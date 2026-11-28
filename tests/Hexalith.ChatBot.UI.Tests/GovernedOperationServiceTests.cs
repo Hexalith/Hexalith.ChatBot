@@ -37,14 +37,16 @@ public sealed class GovernedOperationServiceTests
     [Fact]
     public async Task SubmitGovernedNoteShouldReadOutcomeBackThroughOperationStatusKeyedByAcceptedOperationId()
     {
-        FakeChatBotClient client = new(Response(), Status());
+        const string operationId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ";
+        FakeChatBotClient client = new(Response(operationId: operationId), Status());
         GovernedOperationService service = new(client);
 
         OperationOutcome outcome = await service.SubmitGovernedNoteAsync(TestContext.Current.CancellationToken);
 
-        // The accepted operation identity differs from TaskId and keys both typed status and audit reads.
-        client.LastOperationId.ShouldBe(CommandId);
-        outcome.OperationId.ShouldBe(CommandId);
+        // The accepted operation identity keys both typed reads even when all three receipt IDs differ.
+        client.LastOperationId.ShouldBe(operationId);
+        client.LastAuditHistoryOperationId.ShouldBe(operationId);
+        outcome.OperationId.ShouldBe(operationId);
         outcome.CommandId.ShouldBe(CommandId);
         outcome.CorrelationId.ShouldBe(CorrelationId);
         outcome.LifecycleState.ShouldBe(nameof(LifecycleState.Proposed));

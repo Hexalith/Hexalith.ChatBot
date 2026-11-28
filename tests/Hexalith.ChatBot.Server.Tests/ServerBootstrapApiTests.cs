@@ -1082,7 +1082,7 @@ public sealed class ServerBootstrapApiTests
     /// <summary>
     /// Only ChatBot boundary endpoints answer with ChatBot's typed, audited denial. An unrouted path (no endpoint, the
     /// SDK fallback policy) and an endpoint guarded by another policy keep the framework challenge without a ChatBot
-    /// problem body, correlation headers or a denial fact.
+    /// problem body or a denial fact.
     /// </summary>
     [Theory]
     [InlineData("/api/v1/unrouted-boundary-probe")]
@@ -1090,8 +1090,11 @@ public sealed class ServerBootstrapApiTests
     public async Task NonBoundaryDenialsShouldKeepTheFrameworkChallengeWithoutTypedBodyOrAudit(string route)
     {
         InMemoryAuditWriter audit = new();
+        BoundaryAuthorizationFailureCounter failureCounter = new();
         using WebApplicationFactory<Program> factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder => builder.ConfigureServices(services => services.AddSingleton<IAuditWriter>(audit)));
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services => services
+                .AddSingleton<IAuditWriter>(audit)
+                .AddSingleton<IAuthorizationFailureCounter>(failureCounter)));
         using HttpClient client = factory.CreateClient();
         if (route == "/process")
         {
@@ -1114,6 +1117,7 @@ public sealed class ServerBootstrapApiTests
         body.ShouldNotContain("authentication_denied");
         body.ShouldNotContain(ChatBotProblemTypes.AuthorizationDenied);
         audit.AuthorizationFailures.ShouldBeEmpty();
+        failureCounter.Tenants.ShouldBeEmpty();
     }
 
     [Fact]
@@ -2965,11 +2969,19 @@ public sealed class ServerBootstrapApiTests
             .SendAsync(RecordGovernedNoteRequest("01ARZ3NDEKTSV4RRFFQ69G5FAZ", origin: "ui"), TestContext.Current.CancellationToken)
             .ConfigureAwait(true);
         command.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+        using JsonDocument receipt = JsonDocument.Parse(await command.Content
+            .ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true));
+        string operationId = receipt.RootElement.GetProperty("operationId").GetString().ShouldNotBeNull();
+        operationId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAY");
+        using HttpResponseMessage sameTenant = await client
+            .SendAsync(AuditHistoryRequest(operationId), TestContext.Current.CancellationToken)
+            .ConfigureAwait(true);
+        sameTenant.StatusCode.ShouldBe(HttpStatusCode.OK);
 
         // A foreign tenant reading the very same operation id, an unknown operation, and a malformed id all
         // collapse to the identical safe-not-found (403) so the read never confirms existence across the boundary.
         using HttpResponseMessage crossTenant = await client
-            .SendAsync(AuditHistoryRequest("01ARZ3NDEKTSV4RRFFQ69G5FAX", "tenant-beta"), TestContext.Current.CancellationToken)
+            .SendAsync(AuditHistoryRequest(operationId, "tenant-beta"), TestContext.Current.CancellationToken)
             .ConfigureAwait(true);
         using HttpResponseMessage unknown = await client
             .SendAsync(AuditHistoryRequest("01ARZ3NDEKTSV4RRFFQ69G5FAV", "tenant-beta"), TestContext.Current.CancellationToken)
@@ -2983,7 +2995,9 @@ public sealed class ServerBootstrapApiTests
         invalid.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         string crossTenantBody = await crossTenant.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
         string unknownBody = await unknown.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+        string invalidBody = await invalid.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
         crossTenantBody.ShouldBe(unknownBody);
+        crossTenantBody.ShouldBe(invalidBody);
         using JsonDocument problem = JsonDocument.Parse(crossTenantBody);
         problem.RootElement.GetProperty("code").GetString().ShouldBe("authorization_denied");
         crossTenantBody.ShouldNotContain("tenant-alpha", Case.Insensitive);
@@ -3043,11 +3057,9 @@ public sealed class ServerBootstrapApiTests
         body.ShouldNotContain("payload-sentinel", Case.Insensitive);
         body.ShouldNotContain("tenant-alpha", Case.Insensitive);
 
-        // Fail-closed means no durable end-state: querying the operation status for the rejected submission's
-        // task id collapses to the indistinguishable safe-not-found (403), proving the rejection created no
-        // operation-status record — not just that the HTTP response was a 403.
+        // New status records are keyed by command id. The rejected command's key returns the safe-not-found response.
         using HttpResponseMessage status = await client
-            .SendAsync(OperationStatusRequest("01ARZ3NDEKTSV4RRFFQ69G5FAX"), TestContext.Current.CancellationToken)
+            .SendAsync(OperationStatusRequest("01ARZ3NDEKTSV4RRFFQ69G5FAY"), TestContext.Current.CancellationToken)
             .ConfigureAwait(true);
         status.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         string statusBody = await status.Content

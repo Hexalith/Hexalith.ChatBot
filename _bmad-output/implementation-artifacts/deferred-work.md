@@ -2448,3 +2448,45 @@ archived: 2026-11-24
 - source_spec: `_bmad-output/implementation-artifacts/spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md`
   summary: The AI approval gate's blocked `policy-snapshot-unavailable` (DefaultAiActionPolicyEvaluator.cs:78) is still mapped by ChatBotCommandAdmissionPipeline to the non-retryable 403 `command-not-allowlisted`, although CommandGateway.Denied already maps that reason to a retryable 503.
   evidence: Verified 2026-11-28 during the Story 1.5 round 23–26 patch review (BH-3/EC-1). Every blocked reason became that 403 before this diff, so it predates this change. A transient policy-store outage tells AiRead/AiEffect/HumanEffect callers their command is not allowlisted. The fix belongs with the policy-snapshot/approval-gate owner (Stories 1.6/1.7).
+
+## Deferred from: code review of spec-1-5-establish-stable-operation-identity-and-concurrency-contracts (2026-11-28, round 27)
+
+- **R27-W1 (medium, blind-hunter)** — `ServerBootstrapApiTests.M2ReleaseGateEndpointShouldRequireTheConfiguredSecret` verifies that an application bearer token is rejected on `/health/chatbot/periodic-enforcement/m2`, but omits the symmetric check rejecting `X-ChatBot-M2-Release-Gate-Token` on application boundary routes (`/health/chatbot`, `/api/v1/commands`), healthy `200 OK`, and 401 secret non-leakage. Introduced by commit `7e78d31` (`test(server): pin the M2 release-gate authentication boundary`), outside Story 1.5 scope. [tests/Hexalith.ChatBot.Server.Tests/ServerBootstrapApiTests.cs:1009-1056]
+
+## Deferred from: Story 1.5 build review (2026-11-28, round 28)
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md`
+  summary: Bound recovery marker cleanup to owned paths.
+  evidence: The recovery sweep recursively deletes the configured retention root and permits equality with or ancestry of the run evidence directory. Recovery evidence owns verification that ancestor paths and unrelated files survive cleanup.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md`
+  summary: Keep the recovery Dapr client alive through compensating erase.
+  evidence: The sweep disposes its client before the outer cleanup uses its read-model store. Recovery rebuild owns a failure-path run verifying that the fresh partition is erased before disposal.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md`
+  summary: Apply a deadline during recovery subprocess stream drainage.
+  evidence: Both runtime probes await EOF before waiting for process exit. Recovery tooling owns a stalled-child check that confirms the timeout terminates and reaps the process.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md`
+  summary: Retain recovery attempt summaries for failures during topology and owner startup.
+  evidence: The retention wrapper begins after owner seeding and the mailbox probes. Recovery evidence owns a run that records a failed startup attempt.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md`
+  summary: Preserve the recovery coordinator fault when teardown also fails.
+  evidence: The sweep disposes the app outside the summary boundary. Recovery evidence owns coverage that retains both failures and prevents a successful summary for a failed teardown.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md`
+  summary: Prevent duplicate recovery execution under both compatibility selectors.
+  evidence: The two hosted selectors run the same fault-injection sweep during an unfiltered Tier-3 integration run. Recovery and CI/CD own retaining individual selectors and verifying one sweep per ordinary invocation.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md`
+  summary: Treat malformed Unicode in the recovery admission problem type as unrecognized.
+  evidence: JSON parsing can succeed before string decoding rejects an invalid surrogate. Recovery admission probe coverage should exercise that case within the startup budget.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md`
+  summary: Check signature rejection in the hosted recovery mailbox probe.
+  evidence: The current negative input is malformed token text. Recovery validation owns a well-formed test token with an invalid signature and an assertion of the safe denial and absent admission effects.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md`
+  summary: Keep legacy operation-status action arrays within the OpenAPI contract.
+  evidence: The pre-story wire filter allows an empty result if no persisted action matches a known reason. The operation-status compatibility owner should cover empty and mismatched legacy values without granting retry eligibility.

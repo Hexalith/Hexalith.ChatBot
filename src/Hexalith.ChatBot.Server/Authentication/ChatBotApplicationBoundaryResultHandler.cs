@@ -75,6 +75,7 @@ internal sealed class ChatBotApplicationBoundaryResultHandler : IAuthorizationMi
 
             string commandName = await ReadDeniedCommandNameAsync(context.Request, context.RequestAborted).ConfigureAwait(false);
             string tenantId = actor?.TenantId ?? "unavailable";
+            context.RequestAborted.ThrowIfCancellationRequested();
             try
             {
                 await auditWriter
@@ -156,8 +157,10 @@ internal sealed class ChatBotApplicationBoundaryResultHandler : IAuthorizationMi
                 length += read;
             }
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
+            // The bounded read uses a linked token. Propagate the original request token when the caller aborted.
+            cancellationToken.ThrowIfCancellationRequested();
             return AuditMetadata.UnknownCommandName;
         }
         catch (Exception exception) when (exception is IOException or BadHttpRequestException or InvalidDataException)

@@ -8,6 +8,7 @@ using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Redaction;
 using Hexalith.ChatBot.Server.Gateway.Stages;
 using Hexalith.ChatBot.Server.Tests.Audit;
+using Hexalith.ChatBot.Tests.TrustedAuthority;
 
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
@@ -104,7 +105,8 @@ public sealed class ChatBotApplicationBoundaryResultHandlerTests
     public async Task RequestAbortedDuringMetadataReadMustPropagateWithoutAudit()
     {
         BoundaryAuditWriter audit = new();
-        using ServiceProvider services = Services(audit);
+        BoundaryAuthorizationFailureCounter failureCounter = new();
+        using ServiceProvider services = Services(audit, failureCounter);
         DefaultHttpContext context = Context(services);
         using CancellationTokenSource aborted = new();
         context.RequestAborted = aborted.Token;
@@ -117,14 +119,41 @@ public sealed class ChatBotApplicationBoundaryResultHandlerTests
         context.Request.Body = body;
         try
         {
-            _ = await Should.ThrowAsync<OperationCanceledException>(() => DenyAsync(context)
+            OperationCanceledException exception = await Should.ThrowAsync<OperationCanceledException>(() => DenyAsync(context)
                 .WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken));
+            exception.CancellationToken.ShouldBe(aborted.Token);
             audit.Facts.ShouldBeEmpty();
+            context.Response.Body.Length.ShouldBe(0);
+            failureCounter.Tenants.ShouldBeEmpty();
         }
         finally
         {
             pending.TrySetResult(0);
         }
+    }
+
+    [Fact]
+    public async Task RequestAbortedAtMetadataEndOfStreamMustPropagateWithoutAuditResponseOrCounter()
+    {
+        using CancellationTokenSource aborted = new();
+        BoundaryAuditWriter audit = new();
+        BoundaryAuthorizationFailureCounter failureCounter = new();
+        using ServiceProvider services = Services(audit, failureCounter);
+        DefaultHttpContext context = Context(services);
+        context.RequestAborted = aborted.Token;
+        using BoundaryRequestBodyStream body = new(_ =>
+        {
+            aborted.Cancel();
+            return Task.FromResult(0);
+        });
+        context.Request.Body = body;
+
+        OperationCanceledException exception = await Should.ThrowAsync<OperationCanceledException>(() => DenyAsync(context));
+
+        exception.CancellationToken.ShouldBe(aborted.Token);
+        context.Response.Body.Length.ShouldBe(0);
+        audit.Facts.ShouldBeEmpty();
+        failureCounter.Tenants.ShouldBeEmpty();
     }
 
     [Theory]
@@ -284,18 +313,23 @@ public sealed class ChatBotApplicationBoundaryResultHandlerTests
             .ShouldBe(new AuthorizationFailureReading(audit.Facts.ShouldHaveSingleItem().TenantId, 1, now));
     }
 
-    [Fact]
-    public async Task DeniedReadMustNotCreateACommandAuditFact()
+    [Theory]
+    [InlineData("/api/v1/operations/{operationId}", "GET")]
+    [InlineData("/api/v1/commands", "GET")]
+    [InlineData("/api/v1/operations/{operationId}", "POST")]
+    public async Task DeniedReadMustNotCreateACommandAuditFact(string route, string method)
     {
         BoundaryAuditWriter audit = new();
-        using ServiceProvider services = Services(audit);
-        DefaultHttpContext context = Context(services, "/api/v1/operations/{operationId}");
-        context.Request.Method = HttpMethods.Get;
+        BoundaryAuthorizationFailureCounter failureCounter = new();
+        using ServiceProvider services = Services(audit, failureCounter);
+        DefaultHttpContext context = Context(services, route);
+        context.Request.Method = method;
 
         await DenyAsync(context);
 
         context.Response.StatusCode.ShouldBe(StatusCodes.Status401Unauthorized);
         audit.Facts.ShouldBeEmpty();
+        failureCounter.Tenants.ShouldBeEmpty();
     }
 
     [Theory]
@@ -330,14 +364,59 @@ public sealed class ChatBotApplicationBoundaryResultHandlerTests
     public async Task ForbiddenDenialMustNotAdvertiseABearerChallenge()
     {
         BoundaryAuditWriter audit = new();
-        using ServiceProvider services = Services(audit);
+        BoundaryAuthorizationFailureCounter failureCounter = new();
+        using ServiceProvider services = Services(audit, failureCounter);
         DefaultHttpContext context = Context(services);
+        context.User = TrustedAuthorityFixture.Principal(actorClass: "service");
 
         await DenyAsync(context, PolicyAuthorizationResult.Forbid());
 
         context.Response.StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
         context.Response.Headers.ContainsKey("WWW-Authenticate").ShouldBeFalse();
-        audit.Facts.ShouldHaveSingleItem().ReasonCode.ShouldBe(ChatBotAuthorizationReasonCodes.AuthorizationDenied);
+        ChatBotAuthorizationFailureAuditFact fact = audit.Facts.ShouldHaveSingleItem();
+        fact.ReasonCode.ShouldBe(ChatBotAuthorizationReasonCodes.AuthorizationDenied);
+        fact.TenantId.ShouldBe("tenant-alpha");
+        fact.ActorId.ShouldBe("actor-alpha");
+        failureCounter.Tenants.ShouldBe([fact.TenantId]);
+    }
+
+    [Fact]
+    public async Task ChallengeMustSuppressAnAuthenticatedPrincipalAttachedUpstream()
+    {
+        BoundaryAuditWriter audit = new();
+        BoundaryAuthorizationFailureCounter failureCounter = new();
+        using ServiceProvider services = Services(audit, failureCounter);
+        DefaultHttpContext context = Context(services);
+        context.User = TrustedAuthorityFixture.Principal();
+
+        await DenyAsync(context, PolicyAuthorizationResult.Challenge());
+
+        AssertSafeMetadataDenial(context, audit, AuditMetadata.UnknownCommandName);
+        failureCounter.Tenants.ShouldBe(["unavailable"]);
+    }
+
+    [Fact]
+    public async Task SuccessfulAuthorizationMustInvokeNextWithoutAuditOrCounter()
+    {
+        BoundaryAuditWriter audit = new();
+        BoundaryAuthorizationFailureCounter failureCounter = new();
+        using ServiceProvider services = Services(audit, failureCounter);
+        DefaultHttpContext context = Context(services);
+        int nextCalls = 0;
+
+        await new ChatBotApplicationBoundaryResultHandler().HandleAsync(current =>
+        {
+            current.ShouldBeSameAs(context);
+            nextCalls++;
+            current.Response.StatusCode = StatusCodes.Status204NoContent;
+            return Task.CompletedTask;
+        }, context, new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build(), PolicyAuthorizationResult.Success());
+
+        nextCalls.ShouldBe(1);
+        context.Response.StatusCode.ShouldBe(StatusCodes.Status204NoContent);
+        context.Response.Body.Length.ShouldBe(0);
+        audit.Facts.ShouldBeEmpty();
+        failureCounter.Tenants.ShouldBeEmpty();
     }
 
     [Fact]

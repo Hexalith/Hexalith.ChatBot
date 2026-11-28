@@ -3,24 +3,29 @@ using Hexalith.ChatBot.Server.Gateway.Status;
 namespace Hexalith.ChatBot.Server.Tests.Gateway.Status;
 
 /// <summary>Coordinates two transforms after they read the same snapshot, including real SDK conditional saves.</summary>
-internal sealed class RacingOperationStatusStore(bool sdk) : IOperationStatusStore, IDisposable
+internal sealed class RacingOperationStatusStore : IOperationStatusStore, IDisposable
 {
     private readonly Barrier _ready = new(2);
-    private readonly AtomicOperationStatusReadModelStore _backing = new();
-    private IOperationStatusStore? _inner;
-    private int _callbacks;
-    private bool _armed;
-    private int _calls;
     private readonly ManualResetEventSlim _secondWritten = new();
     private readonly TaskCompletionSource _firstSnapshotRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly AtomicOperationStatusReadModelStore? _backing;
+    private readonly IOperationStatusStore _inner;
+    private int _callbacks;
+    private volatile bool _armed;
+    private int _calls;
+
+    public RacingOperationStatusStore(bool sdk)
+    {
+        _backing = sdk ? new AtomicOperationStatusReadModelStore() : null;
+        _inner = _backing is null ? new InMemoryOperationStatusStore() : new ReadModelOperationStatusStore(_backing);
+    }
 
     public bool SecondWriterWins { get; init; }
     public Action? BeforeRetry { get; set; }
     public Task FirstSnapshotRead => _firstSnapshotRead.Task;
 
-    private IOperationStatusStore Inner => _inner ??= sdk ? new ReadModelOperationStatusStore(_backing) : new InMemoryOperationStatusStore();
-    public int CallbackCount => _callbacks;
-    public int ConditionalConflicts => _backing.ConditionalConflicts;
+    public int CallbackCount => Volatile.Read(ref _callbacks);
+    public int ConditionalConflicts => _backing?.ConditionalConflicts ?? 0;
 
     public void Arm() => _armed = true;
     public void Dispose()
@@ -30,23 +35,39 @@ internal sealed class RacingOperationStatusStore(bool sdk) : IOperationStatusSto
     }
 
     public ValueTask UpsertAsync(OperationStatusRecord record, CancellationToken cancellationToken)
-        => Inner.UpsertAsync(record, cancellationToken);
+        => _inner.UpsertAsync(record, cancellationToken);
 
     public ValueTask<OperationStatusRecord?> TryGetAsync(string tenantId, string operationId, CancellationToken cancellationToken)
-        => Inner.TryGetAsync(tenantId, operationId, cancellationToken);
+        => _inner.TryGetAsync(tenantId, operationId, cancellationToken);
 
-    public async ValueTask UpdateAsync(string tenantId, string operationId,
+    public ValueTask UpdateAsync(string tenantId, string operationId,
+        Func<OperationStatusRecord?, OperationStatusRecord?> update, CancellationToken cancellationToken)
+        => UpdateAsync(tenantId, operationId, null, update, cancellationToken);
+
+    public async ValueTask UpdateAsync(string tenantId, string operationId, string? correlationId,
         Func<OperationStatusRecord?, OperationStatusRecord?> update, CancellationToken cancellationToken)
     {
         int call = _armed ? Interlocked.Increment(ref _calls) : 0;
+        if (call is not (1 or 2))
+        {
+            await _inner.UpdateAsync(tenantId, operationId, correlationId, update, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        bool entered = false;
         try
         {
-            await Inner.UpdateAsync(tenantId, operationId, current =>
+            await _inner.UpdateAsync(tenantId, operationId, correlationId, current =>
             {
-                int callback = _armed ? Interlocked.Increment(ref _callbacks) : 0;
-                if (callback is > 0 and <= 2)
+                Interlocked.Increment(ref _callbacks);
+                if (entered)
                 {
-                    if (callback == 1) { _firstSnapshotRead.TrySetResult(); }
+                    BeforeRetry?.Invoke();
+                }
+                else
+                {
+                    entered = true;
+                    if (call == 1) { _firstSnapshotRead.TrySetResult(); }
                     if (!_ready.SignalAndWait(TimeSpan.FromSeconds(10), cancellationToken))
                     {
                         throw new TimeoutException("Both operation-status transforms must read before either can save.");
@@ -56,12 +77,12 @@ internal sealed class RacingOperationStatusStore(bool sdk) : IOperationStatusSto
                         throw new TimeoutException("The competing update must save before the first callback resumes.");
                     }
                 }
-                if (callback > 2) { BeforeRetry?.Invoke(); }
                 return update(current);
             }, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
+            if (!entered) { _ready.RemoveParticipant(); }
             if (SecondWriterWins && call == 2) { _secondWritten.Set(); }
         }
     }

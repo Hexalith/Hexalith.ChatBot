@@ -400,8 +400,12 @@ public sealed class OperationStatusWorkflowStatusSinkTests
     [Theory]
     [InlineData(false, CorrectionPropagationWorkflowStatuses.Started)]
     [InlineData(false, CorrectionPropagationWorkflowStatuses.Retrying)]
+    [InlineData(false, CorrectionPropagationWorkflowStatuses.Delayed)]
+    [InlineData(false, CorrectionPropagationWorkflowStatuses.Failed)]
     [InlineData(true, CorrectionPropagationWorkflowStatuses.Started)]
     [InlineData(true, CorrectionPropagationWorkflowStatuses.Retrying)]
+    [InlineData(true, CorrectionPropagationWorkflowStatuses.Delayed)]
+    [InlineData(true, CorrectionPropagationWorkflowStatuses.Failed)]
     public async Task OlderWorkflowReportLosingAtomicWriteShouldPreserveCompletedProgressAndDisableRetry(bool sdk, string olderStatus)
     {
         using RacingOperationStatusStore store = new(sdk) { SecondWriterWins = true };
@@ -420,14 +424,11 @@ public sealed class OperationStatusWorkflowStatusSinkTests
             CorrectionPropagationWorkflowFailureCodes.CaseResolutionUnavailable, TestContext.Current.CancellationToken, retryDueAt: now);
         OperationStatusRecord pending = (await store.TryGetAsync(request.TenantId, request.OperationId, TestContext.Current.CancellationToken))!;
         OperationStatusHttpResults.ToJsonElement(pending, now).GetProperty("retryEligible").GetBoolean().ShouldBeTrue();
-        store.Arm();
-        Task older = Task.Run(async () => await olderSink.ReportAsync(request, olderStatus, 3,
-            CorrectionPropagationWorkflowFailureCodes.CaseResolutionUnavailable, TestContext.Current.CancellationToken,
-            retryDueAt: now.AddSeconds(30)).ConfigureAwait(false), TestContext.Current.CancellationToken);
-        await store.FirstSnapshotRead.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await completionSink.ReportAsync(request, CorrectionPropagationWorkflowStatuses.Completed, 0,
-            CorrectionPropagationWorkflowFailureCodes.None, TestContext.Current.CancellationToken);
-        await older.ConfigureAwait(true);
+        await RaceWorkflowReportsAsync(store,
+            token => olderSink.ReportAsync(request, olderStatus, 3,
+                CorrectionPropagationWorkflowFailureCodes.CaseResolutionUnavailable, token, retryDueAt: now.AddSeconds(30)),
+            token => completionSink.ReportAsync(request, CorrectionPropagationWorkflowStatuses.Completed, 0,
+                CorrectionPropagationWorkflowFailureCodes.None, token));
         OperationStatusRecord completed = (await store.TryGetAsync(request.TenantId, request.OperationId, TestContext.Current.CancellationToken))!;
         completed.WorkflowInstanceId.ShouldBe(request.WorkflowInstanceId);
         completed.WorkflowStatus.ShouldBe(CorrectionPropagationWorkflowStatuses.Completed);
@@ -469,15 +470,11 @@ public sealed class OperationStatusWorkflowStatusSinkTests
             "prior-project", "corrected-project", 1, accepted.CorrelationId, now, now.AddMinutes(1), OperationId: accepted.OperationId);
         await olderSink.ReportAsync(request, CorrectionPropagationWorkflowStatuses.Retrying, 1,
             CorrectionPropagationWorkflowFailureCodes.CaseResolutionUnavailable, TestContext.Current.CancellationToken, retryDueAt: now);
-        store.Arm();
-        Task older = Task.Run(async () => await olderSink.ReportAsync(request, olderStatus,
-            olderStatus == CorrectionPropagationWorkflowStatuses.Retrying ? 4 : 0,
-            CorrectionPropagationWorkflowFailureCodes.CaseResolutionUnavailable, TestContext.Current.CancellationToken,
-            retryDueAt: now.AddSeconds(30)).ConfigureAwait(false), TestContext.Current.CancellationToken);
-        await store.FirstSnapshotRead.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await failureSink.ReportAsync(request, CorrectionPropagationWorkflowStatuses.Failed, 5,
-            CorrectionPropagationWorkflowFailureCodes.CaseResolutionUnavailable, TestContext.Current.CancellationToken);
-        await older.ConfigureAwait(true);
+        await RaceWorkflowReportsAsync(store,
+            token => olderSink.ReportAsync(request, olderStatus, olderStatus == CorrectionPropagationWorkflowStatuses.Retrying ? 4 : 0,
+                CorrectionPropagationWorkflowFailureCodes.CaseResolutionUnavailable, token, retryDueAt: now.AddSeconds(30)),
+            token => failureSink.ReportAsync(request, CorrectionPropagationWorkflowStatuses.Failed, 5,
+                CorrectionPropagationWorkflowFailureCodes.CaseResolutionUnavailable, token));
         OperationStatusRecord failed = (await store.TryGetAsync(request.TenantId, request.OperationId, TestContext.Current.CancellationToken))!;
         failed.WorkflowStatus.ShouldBe(CorrectionPropagationWorkflowStatuses.Failed);
         failed.WorkflowRetryCount.ShouldBe(5);
@@ -515,15 +512,11 @@ public sealed class OperationStatusWorkflowStatusSinkTests
             "prior-project", "corrected-project", 1, accepted.CorrelationId, now, now.AddMinutes(1), OperationId: accepted.OperationId);
         await olderSink.ReportAsync(request, CorrectionPropagationWorkflowStatuses.Retrying, 1,
             CorrectionPropagationWorkflowFailureCodes.CaseResolutionUnavailable, TestContext.Current.CancellationToken, retryDueAt: now);
-        store.Arm();
-        Task older = Task.Run(async () => await olderSink.ReportAsync(request, CorrectionPropagationWorkflowStatuses.Retrying, 1,
-            CorrectionPropagationWorkflowFailureCodes.CaseResolutionUnavailable, TestContext.Current.CancellationToken,
-            retryDueAt: now.AddSeconds(30)).ConfigureAwait(false), TestContext.Current.CancellationToken);
-        await store.FirstSnapshotRead.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await newerSink.ReportAsync(request, CorrectionPropagationWorkflowStatuses.Retrying, 3,
-            CorrectionPropagationWorkflowFailureCodes.CaseResolutionUnavailable, TestContext.Current.CancellationToken,
-            retryDueAt: now.AddSeconds(90));
-        await older.ConfigureAwait(true);
+        await RaceWorkflowReportsAsync(store,
+            token => olderSink.ReportAsync(request, CorrectionPropagationWorkflowStatuses.Retrying, 1,
+                CorrectionPropagationWorkflowFailureCodes.CaseResolutionUnavailable, token, retryDueAt: now.AddSeconds(30)),
+            token => newerSink.ReportAsync(request, CorrectionPropagationWorkflowStatuses.Retrying, 3,
+                CorrectionPropagationWorkflowFailureCodes.CaseResolutionUnavailable, token, retryDueAt: now.AddSeconds(90)));
         OperationStatusRecord retrying = (await store.TryGetAsync(request.TenantId, request.OperationId, TestContext.Current.CancellationToken))!;
         retrying.WorkflowStatus.ShouldBe(CorrectionPropagationWorkflowStatuses.Retrying);
         retrying.WorkflowRetryCount.ShouldBe(3);
@@ -534,6 +527,37 @@ public sealed class OperationStatusWorkflowStatusSinkTests
         OperationStatusHttpResults.ToJsonElement(retrying, now.AddSeconds(90)).GetProperty("retryEligible").GetBoolean().ShouldBeTrue();
         store.CallbackCount.ShouldBe(3);
         if (sdk) { store.ConditionalConflicts.ShouldBe(1); }
+    }
+
+    private static async Task RaceWorkflowReportsAsync(RacingOperationStatusStore store,
+        Func<CancellationToken, ValueTask> olderReport, Func<CancellationToken, ValueTask> newerReport)
+    {
+        using CancellationTokenSource race = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        CancellationToken token = race.Token;
+        store.Arm();
+        Task older = Task.Run(() => olderReport(token).AsTask(), token);
+
+        async Task ReportNewerAsync()
+        {
+            try
+            {
+                Task first = await Task.WhenAny(older, store.FirstSnapshotRead).WaitAsync(TimeSpan.FromSeconds(10), token).ConfigureAwait(false);
+                if (first == older)
+                {
+                    await older.ConfigureAwait(false);
+                    throw new InvalidOperationException("The older workflow report completed without entering the status update.");
+                }
+
+                await newerReport(token).ConfigureAwait(false);
+            }
+            catch
+            {
+                await race.CancelAsync().ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        await Task.WhenAll(ReportNewerAsync(), older).ConfigureAwait(false);
     }
 
     [Theory]

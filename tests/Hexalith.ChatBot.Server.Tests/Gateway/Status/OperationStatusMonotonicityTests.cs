@@ -2,9 +2,14 @@ using System.Text.Json;
 
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Messages;
+using Hexalith.ChatBot.Contracts.Queries;
 using Hexalith.ChatBot.Server.Gateway.Status;
 using Hexalith.ChatBot.Server.Operations;
+using Hexalith.ChatBot.Server.Projections;
+using Hexalith.ChatBot.Server.Queries;
 using Hexalith.ChatBot.Server.Tests.Operations;
+using Hexalith.ChatBot.Tests.TrustedAuthority;
+using Hexalith.EventStore.Contracts.Queries;
 
 using Shouldly;
 
@@ -19,6 +24,17 @@ public sealed class OperationStatusMonotonicityTests
 
     private static CommandOperationState Committed()
         => CommandOperationContractTests.Advance(CommandOperationContractTests.Advance(CommandOperationContractTests.Received(), CommandExecutionState.Admitted), CommandExecutionState.Committed, 1);
+
+    private static CommandOperationState RetriedAttempt()
+    {
+        CommandOperationState admitted = CommandOperationContractTests.Advance(CommandOperationContractTests.Received(2), CommandExecutionState.Admitted);
+        CommandOperationState failed = CommandOperationReducer.Transition(admitted, admitted.Revision, CommandExecutionState.Failed,
+            "actor-alpha", admitted.Transitions[^1].OccurredAt.AddSeconds(1), ChatBotMessageCodes.AuditUnavailable,
+            CommandOperationContractTests.CorrelationId, preEffectFailure: true).State.ShouldNotBeNull();
+        var retryIdentity = CommandOperationContractTests.Identity("01ARZ3NDEKTSV4RRFFQ69G5FAX",
+            createdAt: failed.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: failed.Identity.OperationId);
+        return CommandOperationReducer.Retry(failed, retryIdentity, CommandOperationContractTests.Input(), 0).State.ShouldNotBeNull();
+    }
 
     private static OperationStatusRecord Legacy()
         => OperationStatusRecord.Accepted("tenant-alpha", new Hexalith.ChatBot.Client.Generated.CommandSubmissionResponse
@@ -85,9 +101,13 @@ public sealed class OperationStatusMonotonicityTests
         OperationStatusRecord original = Legacy();
         await store.UpdateAsync(original.TenantId, original.OperationId, _ => null, Token);
         (await store.TryGetAsync(original.TenantId, original.OperationId, Token)).ShouldBeNull();
-        await store.UpsertAsync(original, Token);
         await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpdateAsync(original.TenantId, original.OperationId,
-            current => current! with { OperationId = "other-operation" }, Token).AsTask());
+            _ => original with { OperationId = "other-operation" }, Token).AsTask());
+        await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpdateAsync(original.TenantId, original.OperationId,
+            _ => original with { TenantId = "other-tenant" }, Token).AsTask());
+        (await store.TryGetAsync(original.TenantId, original.OperationId, Token)).ShouldBeNull();
+        (await store.TryGetAsync("other-tenant", original.OperationId, Token)).ShouldBeNull();
+        await store.UpsertAsync(original, Token);
         using CancellationTokenSource cancelled = new();
         await Should.ThrowAsync<OperationCanceledException>(() => store.UpdateAsync(original.TenantId, original.OperationId, current =>
         {
@@ -140,6 +160,11 @@ public sealed class OperationStatusMonotonicityTests
                 CorrelationId = receipt.CorrelationId, AcceptedAt = receipt.AcceptedAt } };
         await store.UpsertAsync(receiptFirst ? receipt : replay, Token);
         await store.UpsertAsync(receiptFirst ? replay : receipt, Token);
+        OperationStatusRecord merged = (await store.TryGetAsync(receipt.TenantId, receipt.OperationId, Token)).ShouldNotBeNull();
+        merged.AuditStatus.ShouldBe(OperationStatusRecord.AuditCommitted);
+        merged.DuplicateAttemptCount.ShouldBe(3);
+        JsonSerializer.Serialize(merged.PriorOutcome).ShouldBe(JsonSerializer.Serialize(replay.PriorOutcome));
+        merged.LastUpdatedAt.ShouldBe(replay.LastUpdatedAt);
         await store.UpsertAsync(receipt with { LastUpdatedAt = replay.LastUpdatedAt.AddSeconds(1) }, Token);
         OperationStatusRecord persisted = (await store.TryGetAsync(receipt.TenantId, receipt.OperationId, Token))!;
         persisted.AuditStatus.ShouldBe(OperationStatusRecord.AuditCommitted);
@@ -162,6 +187,7 @@ public sealed class OperationStatusMonotonicityTests
             legacy with { CreatedAt = legacy.AcceptedAt }, legacy with { EquivalenceVersion = "v1" },
             legacy with { PredecessorOperationId = "private predecessor" },
             canonical with { OperationId = canonical.OperationId.ToLowerInvariant(), CommandId = canonical.CommandId.ToLowerInvariant() },
+            canonical with { CommandId = "01ARZ3NDEKTSV4RRFFQ69G5FAX" },
             canonical with { CorrelationId = canonical.CorrelationId.ToLowerInvariant() },
             canonical with { PredecessorOperationId = "not-a-ulid", PriorOutcome = new() { OperationId = "not-a-ulid" } },
             canonical with { PredecessorOperationId = CommandOperationContractTests.CorrelationId.ToLowerInvariant(),
@@ -560,6 +586,12 @@ public sealed class OperationStatusMonotonicityTests
     [InlineData("null-actions", true)]
     [InlineData("legacy-null-actions", false)]
     [InlineData("legacy-null-actions", true)]
+    [InlineData("terminal-reason", false)]
+    [InlineData("terminal-reason", true)]
+    [InlineData("projection-completion", false)]
+    [InlineData("projection-completion", true)]
+    [InlineData("incorrect-safe-actions", false)]
+    [InlineData("incorrect-safe-actions", true)]
     public async Task CanonicalPerStateInvariantsShouldRejectBeforePersisting(string invariant, bool sdk)
     {
         IOperationStatusStore store = Store(sdk);
@@ -584,12 +616,37 @@ public sealed class OperationStatusMonotonicityTests
             "minimum-revision" => admittedStatus with { CanonicalRevision = 0, LastTransition = admittedStatus.LastTransition! with { Revision = 0 } },
             "projected-minimum-revision" => projected with { CanonicalRevision = 2, LastTransition = projected.LastTransition! with { Revision = 2 } },
             "null-actions" => committed with { SafeNextActions = null! },
+            "terminal-reason" => projected with { TerminalReasonCode = null },
+            "projection-completion" => projected with { CompletionStatus = OperationStatusRecord.AcceptedProjectionPending },
+            "incorrect-safe-actions" => projected with { SafeNextActions = [ChatBotMessageNextActions.RetryLater] },
             _ => Legacy() with { SafeNextActions = null! },
         };
         OperationStatusUpdatePolicy.HasValidMetadata(invalid).ShouldBeFalse();
         await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpsertAsync(invalid, Token).AsTask());
         (await store.TryGetAsync(invalid.TenantId, invalid.OperationId, Token)).ShouldBeNull();
         OperationStatusHttpResults.ToJsonElement(invalid).GetProperty("reasonCode").GetString().ShouldBe(ChatBotMessageCodes.GenericDenial);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PersistedNullSafeActionsShouldRejectAValidUpdateAndFailClosedOnRead(bool canonical)
+    {
+        AtomicOperationStatusReadModelStore backing = new();
+        IOperationStatusStore store = new ReadModelOperationStatusStore(backing);
+        OperationStatusRecord valid = canonical ? OperationStatusRecord.FromCanonical(Committed()) : Legacy();
+        string key = ReadModelOperationStatusStore.KeyFor(valid.TenantId, valid.OperationId);
+        using JsonDocument persisted = JsonSerializer.SerializeToDocument(valid with { SafeNextActions = null! }, JsonSerializerOptions.Web);
+        (await backing.TrySaveAsync(ChatBotReadModelStoreNames.StateStoreName, key, persisted, string.Empty, Token)).ShouldBeTrue();
+        string bytes = backing.StoredJson(key);
+        bytes.ShouldContain("\"safeNextActions\":null");
+        OperationStatusRecord corrupt = (await store.TryGetAsync(valid.TenantId, valid.OperationId, Token)).ShouldNotBeNull();
+        corrupt.SafeNextActions.ShouldBeNull();
+        OperationStatusHttpResults.ToJsonElement(corrupt).GetProperty("reasonCode").GetString().ShouldBe(ChatBotMessageCodes.GenericDenial);
+
+        OperationStatusUpdatePolicy.HasValidMetadata(valid).ShouldBeTrue();
+        await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpsertAsync(valid, Token).AsTask());
+        backing.StoredJson(key).ShouldBe(bytes);
     }
 
     /// <summary>Both stores enforce the same nonblank key contract on every read and atomic update.</summary>
@@ -647,75 +704,133 @@ public sealed class OperationStatusMonotonicityTests
     }
 
     [Theory]
-    [InlineData("command")]
-    [InlineData("origin")]
-    [InlineData("resources")]
-    [InlineData("creation")]
-    [InlineData("correlation")]
-    [InlineData("class")]
-    [InlineData("equivalence")]
-    [InlineData("expected")]
-    [InlineData("legacy")]
-    public async Task CanonicalIdentityFieldsAndGuardShouldNeverDrift(string field)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CanonicalIdentityFieldsAndGuardShouldNeverDrift(bool sdk)
     {
-        IOperationStatusStore store = Store(true);
-        OperationStatusRecord original = OperationStatusRecord.FromCanonical(Committed());
+        IOperationStatusStore store = Store(sdk);
+        CommandOperationState received = CommandOperationContractTests.Received();
+        OperationStatusRecord original = OperationStatusRecord.FromCanonical(received);
+        OperationStatusRecord next = OperationStatusRecord.FromCanonical(CommandOperationContractTests.Advance(received, CommandExecutionState.Admitted));
         await store.UpsertAsync(original, Token);
-        OperationStatusRecord changed = field switch
+        string retained = JsonSerializer.Serialize(original);
+        OperationStatusRecord[] candidates =
+        [
+            next with { Origin = "ui" },
+            next with { ResourceIds = ["resource-beta"] },
+            next with { CreatedAt = original.CreatedAt!.Value.AddSeconds(1) },
+            next with { CorrelationId = "01ARZ3NDEKTSV4RRFFQ69G5FAX" },
+            next with { OperationClass = "other" },
+            next with { ExpectedRevision = 1 },
+            Legacy(),
+        ];
+        foreach (OperationStatusRecord candidate in candidates)
         {
-            "command" => original with { CommandId = "01ARZ3NDEKTSV4RRFFQ69G5FAX" },
-            "origin" => original with { Origin = "ui" },
-            "resources" => original with { ResourceIds = ["resource-beta"] },
-            "creation" => original with { CreatedAt = original.CreatedAt!.Value.AddSeconds(1) },
-            "correlation" => original with { CorrelationId = "01ARZ3NDEKTSV4RRFFQ69G5FAX" },
-            "class" => original with { OperationClass = "other" },
-            "equivalence" => original with { EquivalenceVersion = "v2" },
-            "expected" => original with { ExpectedRevision = 1 },
-            _ => original with { CanonicalRevision = null, ExecutionState = null, ProjectionState = null, ExpectedRevision = null, CommittedRevision = null, LastTransition = null },
-        };
-        await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpsertAsync(changed, Token).AsTask());
-        (await store.TryGetAsync(original.TenantId, original.OperationId, Token))!.CanonicalRevision.ShouldBe(2);
+            OperationStatusUpdatePolicy.HasValidMetadata(candidate).ShouldBeTrue();
+            await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpsertAsync(candidate, Token).AsTask());
+            JsonSerializer.Serialize(await store.TryGetAsync(original.TenantId, original.OperationId, Token)).ShouldBe(retained);
+        }
+
+        // v1 is the only valid incoming version. A record already carrying another version still cannot be rewritten.
+        OperationStatusRecord unsupported = original with { EquivalenceVersion = "v2" };
+        string retainedUnsupported = JsonSerializer.Serialize(unsupported);
+        OperationStatusUpdatePolicy.HasValidMetadata(next).ShouldBeTrue();
+        Should.Throw<OperationStatusUpdateConflictException>(() => OperationStatusUpdatePolicy.Apply(unsupported, next));
+        JsonSerializer.Serialize(unsupported).ShouldBe(retainedUnsupported);
+        await store.UpsertAsync(next, Token);
+        JsonSerializer.Serialize(await store.TryGetAsync(original.TenantId, original.OperationId, Token)).ShouldBe(JsonSerializer.Serialize(next));
     }
 
     [Theory]
-    [InlineData("rollback")]
-    [InlineData("commit")]
-    [InlineData("reason")]
-    [InlineData("terminal")]
-    [InlineData("prior")]
-    [InlineData("completion")]
-    [InlineData("actions")]
-    public async Task HigherRevisionShouldPreserveTerminalOutcomeAndCommittedFields(string change)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LegacyStatusShouldRejectCommandDriftAndCanonicalReplacement(bool sdk)
     {
-        IOperationStatusStore store = Store(true);
-        CommandOperationState failed = CommandOperationContractTests.Advance(
-            CommandOperationContractTests.Advance(CommandOperationContractTests.Received(2), CommandExecutionState.Admitted),
-            CommandExecutionState.Failed, preEffectFailure: true);
-        var retryIdentity = CommandOperationContractTests.Identity(Hexalith.ChatBot.Contracts.Identities.ChatBotIdentity.NewUlid(),
-            createdAt: failed.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: failed.Identity.OperationId);
-        CommandOperationState retry = CommandOperationReducer.Retry(failed, retryIdentity, CommandOperationContractTests.Input(), 0).State!;
-        OperationStatusRecord original = OperationStatusRecord.FromCanonical(CommandOperationContractTests.Advance(
-            CommandOperationContractTests.Advance(retry, CommandExecutionState.Admitted), CommandExecutionState.Committed, 1));
+        IOperationStatusStore store = Store(sdk);
+        OperationStatusRecord original = Legacy();
         await store.UpsertAsync(original, Token);
-        OperationStatusRecord candidate = original with { CanonicalRevision = 3, ProjectionState = CommandProjectionState.Projected,
-            CompletionStatus = OperationStatusRecord.Completed, LastUpdatedAt = original.LastUpdatedAt.AddSeconds(1),
-            LastTransition = original.LastTransition! with { Revision = 3, ProjectionState = CommandProjectionState.Projected, OccurredAt = original.LastUpdatedAt.AddSeconds(1) } };
-        candidate = change switch
+        string retained = JsonSerializer.Serialize(original);
+        foreach (OperationStatusRecord candidate in new[]
         {
-            "rollback" => candidate with { ExecutionState = CommandExecutionState.Admitted, CommittedRevision = null,
-                LastTransition = candidate.LastTransition! with { State = CommandExecutionState.Admitted, CommittedRevision = null } },
-            "commit" => candidate with { CommittedRevision = 9, LastTransition = candidate.LastTransition! with { CommittedRevision = 9 } },
-            "reason" => candidate with { ReasonCode = ChatBotMessageCodes.AuditUnavailable },
-            "terminal" => candidate with { TerminalReasonCode = null },
-            "completion" => candidate with { CompletionStatus = OperationStatusRecord.AcceptedProjectionPending },
-            "actions" => candidate with { SafeNextActions = ["retry-later"] },
-            _ => candidate with { PriorOutcome = null },
+            // Canonical snapshots require CommandId == OperationId. Legacy receipts can express command-only drift.
+            original with { CommandId = "01ARZ3NDEKTSV4RRFFQ69G5FAX" },
+            OperationStatusRecord.FromCanonical(CommandOperationContractTests.Received()),
+        })
+        {
+            OperationStatusUpdatePolicy.HasValidMetadata(candidate).ShouldBeTrue();
+            await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpsertAsync(candidate, Token).AsTask());
+            JsonSerializer.Serialize(await store.TryGetAsync(original.TenantId, original.OperationId, Token)).ShouldBe(retained);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HigherRevisionShouldPreserveTerminalOutcomeAndCommittedFields(bool sdk)
+    {
+        IOperationStatusStore store = Store(sdk);
+        CommandOperationState admitted = CommandOperationContractTests.Advance(RetriedAttempt(), CommandExecutionState.Admitted);
+        CommandOperationState committed = CommandOperationContractTests.Advance(admitted, CommandExecutionState.Committed, 1);
+        OperationStatusRecord original = OperationStatusRecord.FromCanonical(committed) with { DuplicateAttemptCount = 2 };
+        await store.UpsertAsync(original, Token);
+        string retained = JsonSerializer.Serialize(original);
+        CommandOperationState projected = CommandOperationReducer.Project(committed, committed.Revision, CommandProjectionState.Projected,
+            "projector", original.LastUpdatedAt.AddSeconds(1), ChatBotMessageCodes.CommandAccepted, original.CorrelationId).State.ShouldNotBeNull();
+        OperationStatusRecord next = OperationStatusRecord.FromCanonical(projected) with { DuplicateAttemptCount = 2 };
+        OperationStatusRecord rollback = OperationStatusRecord.FromCanonical(admitted) with
+        {
+            CanonicalRevision = next.CanonicalRevision, LastUpdatedAt = next.LastUpdatedAt, DuplicateAttemptCount = 2,
+            LastTransition = admitted.Transitions[^1] with { Revision = projected.Revision, OccurredAt = next.LastUpdatedAt },
         };
-        await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpsertAsync(candidate, Token).AsTask());
-        OperationStatusRecord actual = (await store.TryGetAsync(original.TenantId, original.OperationId, Token))!;
-        actual.CanonicalRevision.ShouldBe(2);
-        actual.CommittedRevision.ShouldBe(1);
-        actual.PriorOutcome.ShouldNotBeNull().CorrelationId.ShouldBe(CommandOperationContractTests.CorrelationId);
+        OperationStatusRecord changedPrior = OperationStatusUpdatePolicy.Snapshot(next);
+        changedPrior.PriorOutcome!.CorrelationId = "01ARZ3NDEKTSV4RRFFQ69G5FAX";
+        foreach (OperationStatusRecord candidate in new[]
+        {
+            rollback,
+            next with { ExpectedRevision = 8, CommittedRevision = 9, LastTransition = next.LastTransition! with { CommittedRevision = 9 } },
+            next with { ReasonCode = ChatBotMessageCodes.AuditUnavailable, TerminalReason = ChatBotMessageCodes.AuditUnavailable,
+                TerminalReasonCode = ChatBotMessageCodes.AuditUnavailable,
+                SafeNextActions = [ChatBotMessageCatalog.Resolve(ChatBotMessageCodes.AuditUnavailable).NextAction] },
+            changedPrior,
+            next with { OwnerRole = "reviewer" },
+            next with { DuplicateSafetyNote = "changed safety note" },
+            next with { DuplicateAttemptCount = 1 },
+        })
+        {
+            OperationStatusUpdatePolicy.HasValidMetadata(candidate).ShouldBeTrue();
+            await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpsertAsync(candidate, Token).AsTask());
+            JsonSerializer.Serialize(await store.TryGetAsync(original.TenantId, original.OperationId, Token)).ShouldBe(retained);
+        }
+
+        await store.UpsertAsync(next, Token);
+        JsonSerializer.Serialize(await store.TryGetAsync(original.TenantId, original.OperationId, Token)).ShouldBe(JsonSerializer.Serialize(next));
+    }
+
+    [Fact]
+    public async Task ValidProjectionUpdateShouldNotRewriteThePersistedCommittedRevision()
+    {
+        AtomicOperationStatusReadModelStore backing = new();
+        IOperationStatusStore store = new ReadModelOperationStatusStore(backing);
+        CommandOperationState committed = Committed();
+        OperationStatusRecord original = OperationStatusRecord.FromCanonical(committed);
+        // Seed existing bytes with a mismatched commit revision to keep the expected revision identical across the update.
+        OperationStatusRecord inconsistent = original with
+        {
+            CommittedRevision = 9,
+            LastTransition = original.LastTransition! with { CommittedRevision = 9 },
+        };
+        string key = ReadModelOperationStatusStore.KeyFor(original.TenantId, original.OperationId);
+        (await backing.TrySaveAsync(ChatBotReadModelStoreNames.StateStoreName, key, inconsistent, string.Empty, Token)).ShouldBeTrue();
+        string retained = backing.StoredJson(key);
+        CommandOperationState projected = CommandOperationReducer.Project(committed, committed.Revision, CommandProjectionState.Projected,
+            "projector", original.LastUpdatedAt.AddSeconds(1), ChatBotMessageCodes.CommandAccepted, original.CorrelationId).State.ShouldNotBeNull();
+        OperationStatusRecord next = OperationStatusRecord.FromCanonical(projected);
+        OperationStatusUpdatePolicy.HasValidMetadata(next).ShouldBeTrue();
+        next.ExpectedRevision.ShouldBe(inconsistent.ExpectedRevision);
+
+        await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpsertAsync(next, Token).AsTask());
+
+        backing.StoredJson(key).ShouldBe(retained);
     }
 
     [Theory]
@@ -754,9 +869,60 @@ public sealed class OperationStatusMonotonicityTests
     [Fact]
     public void CanonicalStatusShouldExposeCompleteSafeFactsAndKeepProjectionPendingSeparateFromCommit()
     {
-        CommandOperationState committed = Committed();
+        CommandOperationState committed = CommandOperationContractTests.Advance(
+            CommandOperationContractTests.Advance(RetriedAttempt(), CommandExecutionState.Admitted), CommandExecutionState.Committed, 1);
         OperationStatusRecord record = OperationStatusRecord.FromCanonical(committed) with { PartialOutputCodes = ["metadata-only"] };
         JsonElement wire = OperationStatusHttpResults.ToJsonElement(record, record.LastUpdatedAt);
+        AssertCanonicalPendingStatus(wire);
+        record.LastTransition!.ActorId.ShouldBe("actor-alpha");
+        CommandOperationState projected = CommandOperationReducer.Project(committed, 2, CommandProjectionState.Projected,
+            "projector", record.LastUpdatedAt.AddSeconds(1), ChatBotMessageCodes.CommandAccepted, CommandOperationContractTests.CorrelationId).State!;
+        OperationStatusHttpResults.ToJsonElement(OperationStatusRecord.FromCanonical(projected)).GetProperty("completionStatus").GetString().ShouldBe("completed");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AuthorizedRepeatedAndConcurrentPollingShouldReturnCanonicalStatusWhileProjectionIsPending(bool sdk)
+    {
+        IOperationStatusStore store = Store(sdk);
+        CommandOperationState committed = CommandOperationContractTests.Advance(
+            CommandOperationContractTests.Advance(RetriedAttempt(), CommandExecutionState.Admitted), CommandExecutionState.Committed, 1);
+        OperationStatusRecord record = OperationStatusRecord.FromCanonical(committed) with { PartialOutputCodes = ["metadata-only"] };
+        await store.UpsertAsync(record, Token);
+
+        const int concurrentPollCount = 3;
+        ConcurrentPollingOperationStatusStore concurrentStore = new(store, concurrentPollCount);
+        TrustedAuthorityClock clock = new();
+        var principal = TrustedAuthorityFixture.Principal();
+        var authorizer = TrustedAuthorityFixture.Authorizer(clock, new SyntheticOwnerAuthorityProvider(clock));
+        OperationStatusQueryHandler handler = new(TrustedAuthorityFixture.Resolver(principal), authorizer, store, clock);
+        OperationStatusQueryHandler concurrentHandler = new(TrustedAuthorityFixture.Resolver(principal), authorizer, concurrentStore, clock);
+        QueryEnvelope query = new(record.TenantId, ChatBotReadQueryTypes.Domain, record.OperationId, ChatBotReadQueryTypes.OperationStatus,
+            JsonSerializer.SerializeToUtf8Bytes(new OperationStatusQuery(record.OperationId, null), JsonSerializerOptions.Web),
+            record.CorrelationId, "actor-alpha");
+        using CancellationTokenSource pollDeadline = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        pollDeadline.CancelAfter(TimeSpan.FromSeconds(10));
+        Task<QueryResult> PollAsync(OperationStatusQueryHandler reader) => reader.ExecuteAsync(query, pollDeadline.Token)
+            .WaitAsync(pollDeadline.Token);
+
+        QueryResult first = await PollAsync(handler);
+        QueryResult repeated = await PollAsync(handler);
+        QueryResult[] concurrent = await Task.WhenAll(Enumerable.Range(0, concurrentPollCount).Select(_ => PollAsync(concurrentHandler)));
+        concurrentStore.ReadCount.ShouldBe(concurrentPollCount);
+        foreach (QueryResult poll in concurrent.Prepend(repeated).Prepend(first))
+        {
+            poll.Success.ShouldBeTrue();
+            JsonElement payload = poll.GetPayload();
+            payload.GetProperty("operationId").GetString().ShouldBe(record.OperationId);
+            AssertCanonicalPendingStatus(payload);
+            payload.GetRawText().ShouldBe(first.GetPayload().GetRawText());
+        }
+        JsonSerializer.Serialize(await store.TryGetAsync(record.TenantId, record.OperationId, Token)).ShouldBe(JsonSerializer.Serialize(record));
+    }
+
+    private static void AssertCanonicalPendingStatus(JsonElement wire)
+    {
         wire.GetProperty("executionState").GetString().ShouldBe("Committed");
         wire.GetProperty("projectionState").GetString().ShouldBe("ProjectionPending");
         wire.GetProperty("completionStatus").GetString().ShouldBe("accepted-projection-pending");
@@ -765,19 +931,31 @@ public sealed class OperationStatusMonotonicityTests
         wire.GetProperty("committedRevision").GetInt64().ShouldBe(1);
         wire.GetProperty("origin").GetString().ShouldBe("api");
         wire.GetProperty("resourceIds").EnumerateArray().Single().GetString().ShouldBe("resource-alpha");
-        wire.GetProperty("maxAttempts").GetInt32().ShouldBe(1);
+        DateTimeOffset createdAt = wire.GetProperty("createdAt").GetDateTimeOffset();
+        createdAt.ShouldBe(CommandOperationContractTests.CreatedAt.AddSeconds(3));
+        createdAt.Offset.ShouldBe(TimeSpan.Zero);
+        wire.GetProperty("equivalenceVersion").GetString().ShouldBe("v1");
+        wire.GetProperty("predecessorOperationId").GetString().ShouldBe(CommandOperationContractTests.OperationId);
+        wire.GetProperty("maxAttempts").GetInt32().ShouldBe(2);
+        wire.GetProperty("retryCount").GetInt32().ShouldBe(1);
         wire.GetProperty("hasPartialOutputs").GetBoolean().ShouldBeTrue();
         wire.GetProperty("retryEligible").GetBoolean().ShouldBeFalse();
+        wire.GetProperty("reasonCode").GetString().ShouldBe(ChatBotMessageCodes.CommandAccepted);
+        wire.GetProperty("correlationId").GetString().ShouldBe(CommandOperationContractTests.CorrelationId);
+        wire.GetProperty("safeNextActions").EnumerateArray().Single().GetString().ShouldBe(ChatBotMessageNextActions.None);
+        wire.GetProperty("terminalReason").GetString().ShouldBe(ChatBotMessageCodes.CommandAccepted);
         wire.GetProperty("terminalReasonCode").GetString().ShouldBe(ChatBotMessageCodes.CommandAccepted);
+        JsonElement previous = wire.GetProperty("priorOutcome");
+        previous.GetProperty("operationId").GetString().ShouldBe(CommandOperationContractTests.OperationId);
+        previous.GetProperty("correlationId").GetString().ShouldBe(CommandOperationContractTests.CorrelationId);
+        previous.GetProperty("lifecycleState").GetString().ShouldBe("Failed");
+        previous.GetProperty("reasonCode").GetString().ShouldBe(ChatBotMessageCodes.AuditUnavailable);
+        previous.GetProperty("retryEligible").GetBoolean().ShouldBeFalse();
         JsonElement fact = wire.GetProperty("lastTransition");
         fact.TryGetProperty("actorId", out _).ShouldBeFalse();
-        record.LastTransition!.ActorId.ShouldBe("actor-alpha");
         fact.GetProperty("occurredAt").GetDateTimeOffset().Offset.ShouldBe(TimeSpan.Zero);
         fact.GetProperty("reasonCode").GetString().ShouldBe(ChatBotMessageCodes.CommandAccepted);
         fact.GetProperty("correlationId").GetString().ShouldBe(CommandOperationContractTests.CorrelationId);
-        CommandOperationState projected = CommandOperationReducer.Project(committed, 2, CommandProjectionState.Projected,
-            "projector", record.LastUpdatedAt.AddSeconds(1), ChatBotMessageCodes.CommandAccepted, CommandOperationContractTests.CorrelationId).State!;
-        OperationStatusHttpResults.ToJsonElement(OperationStatusRecord.FromCanonical(projected)).GetProperty("completionStatus").GetString().ShouldBe("completed");
     }
 
     [Theory]

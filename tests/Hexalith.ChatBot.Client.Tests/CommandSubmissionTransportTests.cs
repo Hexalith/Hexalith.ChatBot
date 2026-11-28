@@ -28,6 +28,8 @@ public sealed class CommandSubmissionTransportTests
         CommandSubmissionRequest request = Request();
         request.Concurrency = new CommandOperationConcurrency { ExpectedRevision = 4, DecisionSlotId = "decision:alpha" };
         CommandSubmissionResponse response = await NewClient(handler).SubmitCommandAsync(CorrelationId, TaskId, request, TestContext.Current.CancellationToken);
+        handler.LastTaskId.ShouldBe(TaskId);
+        handler.LastRequestBody.ShouldContain($"\"commandId\":\"{CommandId}\"");
         handler.LastRequestBody.ShouldContain("\"concurrency\":{\"expectedRevision\":4,\"decisionSlotId\":\"decision:alpha\"}");
         response.OperationId.ShouldBe(CommandId);
     }
@@ -76,7 +78,7 @@ public sealed class CommandSubmissionTransportTests
               "hasPartialOutputs":false,
               "terminalReason":"command_accepted",
               "terminalReasonCode":"command_accepted",
-              "lastTransition":{"revision":3,"state":"Committed","projectionState":"ProjectionLagging","occurredAt":"2026-10-15T12:00:03Z","reasonCode":"command_accepted","correlationId":"01ARZ3NDEKTSV4RRFFQ69G5FAW"}
+              "lastTransition":{"revision":3,"state":"Committed","projectionState":"ProjectionLagging","occurredAt":"2026-10-15T12:00:03Z","reasonCode":"dependency_degraded","correlationId":"01ARZ3NDEKTSV4RRFFQ69G5FAW"}
             }
             """);
         OperationStatus status = await NewClient(handler).GetOperationStatusAsync(CommandId, CorrelationId, TaskId, TestContext.Current.CancellationToken);
@@ -105,6 +107,10 @@ public sealed class CommandSubmissionTransportTests
         status.TerminalReason.ShouldBe(ChatBotMessageCode.Command_accepted);
         status.TerminalReasonCode.ShouldBe(ChatBotMessageCode.Command_accepted);
         status.LastTransition.ShouldNotBeNull().Revision.ShouldBe(3);
+        status.LastTransition.State.ShouldBe(CommandExecutionState.Committed);
+        status.LastTransition.ProjectionState.ShouldBe(CommandProjectionState.ProjectionLagging);
+        status.LastTransition.OccurredAt.ShouldBe(new DateTimeOffset(2026, 10, 15, 12, 0, 3, TimeSpan.Zero));
+        status.LastTransition.ReasonCode.ShouldBe(ChatBotMessageCode.Dependency_degraded);
         typeof(CommandOperationTransition).GetProperty("ActorId").ShouldBeNull();
         status.LastTransition.CorrelationId.ShouldBe(CorrelationId);
         status.RetryEligible.ShouldBeFalse();

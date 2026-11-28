@@ -72,6 +72,7 @@ public sealed class CommandOperationContractTests
         {
             "\"unknown\":true}",
             "\"" + revision + "\":1}",
+            "\"" + revision.ToUpperInvariant() + "\":1}",
             "\"" + slot + "\":\"first\",\"" + slot + "\":\"second\"}",
             "\"" + slot + "\":null,\"" + slot + "\":\"second\"}",
             "\"" + slot + "\":\"\"}", "\"" + slot + "\":\" \"}",
@@ -81,6 +82,9 @@ public sealed class CommandOperationContractTests
         {
             Should.Throw<JsonException>(() => JsonSerializer.Deserialize<CommandOperationConcurrency>(prefix + suffix, options));
         }
+        Should.Throw<JsonException>(() => JsonSerializer.Deserialize<CommandOperationConcurrency>("[]", options));
+        Should.Throw<JsonException>(() => JsonSerializer.Deserialize<CommandOperationConcurrency>("{\"" + revision + "\":1.5}", options));
+        Should.Throw<JsonException>(() => JsonSerializer.Deserialize<CommandOperationConcurrency>("{\"" + revision + "\":\"1\"}", options));
         // The published slot is an optional string: an explicit null is malformed rather than an omitted slot.
         Should.Throw<JsonException>(() => JsonSerializer.Deserialize<CommandOperationConcurrency>(prefix + "\"" + slot + "\":null}", options));
         JsonSerializer.Deserialize<CommandOperationConcurrency>("{\"" + revision + "\":0}", options).ShouldBe(new(0));
@@ -465,7 +469,7 @@ public sealed class CommandOperationContractTests
         }
 
         CommandOperationIdentity candidate = Identity(
-            change == "reused-operation" ? OperationId : valid.OperationId,
+            valid.OperationId,
             createdAt: change == "backdated" ? original.Transitions[^1].OccurredAt.AddTicks(-1) : retryAt,
             predecessor: change switch
             {
@@ -718,6 +722,69 @@ public sealed class CommandOperationContractTests
     }
 
     [Theory]
+    [InlineData("[]")]
+    [InlineData("true")]
+    [InlineData("null")]
+    public void ReceiveAndRetryShouldRejectNonObjectInput(string json)
+    {
+        CommandOperationState failed = Advance(Advance(Received(2), CommandExecutionState.Admitted), CommandExecutionState.Failed, preEffectFailure: true);
+        CommandOperationIdentity retry = Identity(ChatBotIdentity.NewUlid(), createdAt: CreatedAt.AddSeconds(3), predecessor: OperationId);
+        CommandOperationResult received = CommandOperationReducer.Receive(Identity(), Input(json), 0);
+        received.Conflict.ShouldBe(CommandOperationConflict.OperationConflict);
+        received.State.ShouldBeNull();
+
+        string retained = JsonSerializer.Serialize(failed);
+        CommandOperationResult retried = CommandOperationReducer.Retry(failed, retry, Input(json), 0);
+        retried.Conflict.ShouldBe(CommandOperationConflict.RetryNotEligible);
+        retried.State.ShouldBeSameAs(failed);
+        JsonSerializer.Serialize(failed).ShouldBe(retained);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void ReceiveShouldRejectAnAttemptCeilingBelowOne(int maxAttempts)
+    {
+        CommandOperationResult result = CommandOperationReducer.Receive(Identity(), Input(), 0, maxAttempts: maxAttempts);
+        result.Conflict.ShouldBe(CommandOperationConflict.InvalidConcurrency);
+        result.State.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(-1L)]
+    public void TransitionAndRetryShouldRejectMissingOrNegativeRevision(long? expectedRevision)
+    {
+        CommandOperationState admitted = Advance(Received(2), CommandExecutionState.Admitted);
+        string retainedAdmitted = JsonSerializer.Serialize(admitted);
+        CommandOperationResult transition = CommandOperationReducer.Transition(admitted, expectedRevision, CommandExecutionState.Committed,
+            "actor-alpha", CreatedAt.AddSeconds(2), ChatBotMessageCodes.CommandAccepted, CorrelationId, 1);
+        transition.Conflict.ShouldBe(CommandOperationConflict.InvalidConcurrency);
+        transition.State.ShouldBeSameAs(admitted);
+        JsonSerializer.Serialize(admitted).ShouldBe(retainedAdmitted);
+
+        CommandOperationState failed = Advance(admitted, CommandExecutionState.Failed, preEffectFailure: true);
+        string retainedFailed = JsonSerializer.Serialize(failed);
+        CommandOperationIdentity successor = Identity(ChatBotIdentity.NewUlid(), createdAt: CreatedAt.AddSeconds(3), predecessor: OperationId);
+        CommandOperationResult retry = CommandOperationReducer.Retry(failed, successor, Input(), expectedRevision);
+        retry.Conflict.ShouldBe(CommandOperationConflict.InvalidConcurrency);
+        retry.State.ShouldBeSameAs(failed);
+        JsonSerializer.Serialize(failed).ShouldBe(retainedFailed);
+    }
+
+    [Fact]
+    public void RejectedTransitionShouldNotCarryAPreEffectFailureFlag()
+    {
+        CommandOperationState admitted = Advance(Received(2), CommandExecutionState.Admitted);
+        CommandOperationTransition rejected = Advance(admitted, CommandExecutionState.Rejected).Transitions[^1];
+        string retained = JsonSerializer.Serialize(admitted);
+        CommandOperationResult result = CommandOperationReducer.Apply(admitted, rejected with { PreEffectFailure = true });
+        result.Conflict.ShouldBe(CommandOperationConflict.InvalidTransition);
+        result.State.ShouldBeSameAs(admitted);
+        JsonSerializer.Serialize(admitted).ShouldBe(retained);
+    }
+
+    [Theory]
     [InlineData(CommandExecutionState.Committed, false)]
     [InlineData(CommandExecutionState.Rejected, false)]
     [InlineData(CommandExecutionState.Failed, false)]
@@ -749,6 +816,13 @@ public sealed class CommandOperationContractTests
             exhausted.Attempt.ShouldBe(2);
             exhausted.Transitions[^1].OccurredAt.ShouldBeGreaterThan(retry.CreatedAt);
             exhausted.RetryEligible.ShouldBeFalse();
+            string retainedExhausted = JsonSerializer.Serialize(exhausted);
+            CommandOperationIdentity successor = Identity(ChatBotIdentity.NewUlid(),
+                createdAt: exhausted.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: exhausted.Identity.OperationId);
+            CommandOperationResult blocked = CommandOperationReducer.Retry(exhausted, successor, Input(), 0);
+            blocked.Conflict.ShouldBe(CommandOperationConflict.RetryNotEligible);
+            blocked.State.ShouldBeSameAs(exhausted);
+            JsonSerializer.Serialize(exhausted).ShouldBe(retainedExhausted);
         }
         else
         {
@@ -771,7 +845,7 @@ public sealed class CommandOperationContractTests
                 ChatBotMessageCodes.CommandAccepted, CorrelationId, target == CommandExecutionState.Committed ? 1 : null);
             return ReferenceEquals(Interlocked.CompareExchange(ref current, candidate.State!, observed), observed)
                 ? candidate : CommandOperationReducer.Transition(current, 1, target, "actor", CreatedAt.AddSeconds(2),
-                    ChatBotMessageCodes.CommandAccepted, CorrelationId);
+                    ChatBotMessageCodes.CommandAccepted, CorrelationId, target == CommandExecutionState.Committed ? 1 : null);
         }, TestContext.Current.CancellationToken);
         CommandOperationResult[] results = await Task.WhenAll(Compete(CommandExecutionState.Committed), Compete(CommandExecutionState.Rejected));
         results.Count(result => result.Succeeded).ShouldBe(1);

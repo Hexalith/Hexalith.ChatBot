@@ -190,6 +190,32 @@ public static partial class OpenApiContractSpineTests
         ValidateExampleNode(root, new YamlScalarNode("01ARZ3NDEKTSV4RRFFQ69G5FAY"), schema, "one-match");
     }
 
+    [Theory]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, false)]
+    public static void ExampleValidationMustCountBooleanOneOfBranches(bool booleanBranch, bool stringValue, bool valid)
+    {
+        YamlMappingNode root = LoadContract();
+        YamlMappingNode schema = new()
+        {
+            { new YamlScalarNode("oneOf"), new YamlSequenceNode(
+                new YamlMappingNode { { new YamlScalarNode("type"), new YamlScalarNode("string") } },
+                new YamlScalarNode(booleanBranch ? "true" : "false")) },
+        };
+        YamlNode value = stringValue ? new YamlScalarNode("value") : new YamlMappingNode();
+        if (valid)
+        {
+            ValidateExampleNode(root, value, schema, "boolean-branch");
+        }
+        else
+        {
+            Should.Throw<ShouldAssertException>(() => ValidateExampleNode(root, value, schema, "boolean-branch"))
+                .Message.ShouldContain("exactly one");
+        }
+    }
+
     [Fact]
     public static void ExampleValidationMustRejectEmptyDeclaredSafeNextActions()
     {
@@ -707,9 +733,16 @@ public static partial class OpenApiContractSpineTests
         if (schema.Children.TryGetValue(new YamlScalarNode("oneOf"), out YamlNode? oneOf))
         {
             int matches = 0;
-            foreach (YamlMappingNode branch in oneOf.ShouldBeOfType<YamlSequenceNode>().Children.OfType<YamlMappingNode>())
+            foreach (YamlNode branch in oneOf.ShouldBeOfType<YamlSequenceNode>().Children)
             {
-                try { ValidateExampleNode(root, value, branch, path); matches++; }
+                if (branch is YamlScalarNode literal && bool.TryParse(literal.Value, out bool acceptsAll))
+                {
+                    matches += acceptsAll ? 1 : 0;
+                    continue;
+                }
+
+                YamlMappingNode objectBranch = branch.ShouldBeOfType<YamlMappingNode>($"{path} oneOf branch must be a boolean or schema object");
+                try { ValidateExampleNode(root, value, objectBranch, path); matches++; }
                 catch (ShouldAssertException) { }
             }
             matches.ShouldBe(1, $"{path} must match exactly one oneOf branch");
