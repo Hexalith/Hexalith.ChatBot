@@ -40,11 +40,8 @@ internal static class OperationStatusUpdatePolicy
         {
             return incoming;
         }
-        // A persisted record without its safe-action array cannot be compared or exposed: fail closed.
-        if (current.SafeNextActions is null)
-        {
-            throw new OperationStatusUpdateConflictException();
-        }
+        // A corrupted persisted record (legacy or canonical) cannot be silently overwritten: fail closed.
+        ValidateCanonical(current);
         if (current.TenantId != incoming.TenantId || current.OperationId != incoming.OperationId ||
             current.CommandId != incoming.CommandId || current.CorrelationId != incoming.CorrelationId ||
             current.AcceptedAt != incoming.AcceptedAt || current.OperationClass != incoming.OperationClass ||
@@ -70,7 +67,7 @@ internal static class OperationStatusUpdatePolicy
         }
         if (current.CanonicalRevision is null || incoming.CanonicalRevision is null ||
             current.ExpectedRevision != incoming.ExpectedRevision || current.MaxAttempts != incoming.MaxAttempts ||
-            current.OriginalOperationId != incoming.OriginalOperationId ||
+            current.RetryCount != incoming.RetryCount || current.OriginalOperationId != incoming.OriginalOperationId ||
             JsonSerializer.Serialize(current.PriorOutcome) != JsonSerializer.Serialize(incoming.PriorOutcome))
         {
             throw new OperationStatusUpdateConflictException();
@@ -101,7 +98,7 @@ internal static class OperationStatusUpdatePolicy
         bool revisionCoversSteps = incoming.CanonicalRevision - current.CanonicalRevision >=
             Math.Max(1, MinimumRevision(incoming) - MinimumRevision(current));
         if ((!projectionAdvances && !executionAdvances) || !revisionCoversSteps ||
-            incoming.LastUpdatedAt < current.LastUpdatedAt || incoming.RetryCount < current.RetryCount ||
+            incoming.LastUpdatedAt < current.LastUpdatedAt ||
             incoming.DuplicateAttemptCount < current.DuplicateAttemptCount ||
             (current.CommittedRevision is not null && current.CommittedRevision != incoming.CommittedRevision) ||
             (current.ProjectionState == CommandProjectionState.Projected && incoming.ProjectionState != CommandProjectionState.Projected) ||
@@ -109,7 +106,7 @@ internal static class OperationStatusUpdatePolicy
             (terminal && (current.ExecutionState != incoming.ExecutionState || current.TerminalReason != incoming.TerminalReason ||
                 current.TerminalReasonCode != incoming.TerminalReasonCode || current.FailureReasonCode != incoming.FailureReasonCode ||
                 current.ReasonCode != incoming.ReasonCode || current.LifecycleState != incoming.LifecycleState ||
-                current.RetryCount != incoming.RetryCount || current.NextRetryAt != incoming.NextRetryAt ||
+                current.NextRetryAt != incoming.NextRetryAt ||
                 current.OwnerRole != incoming.OwnerRole || current.DuplicateSafetyNote != incoming.DuplicateSafetyNote ||
                 !current.SafeNextActions.SequenceEqual(incoming.SafeNextActions))) ||
             (current.PartialOutputCodes ?? []).Except(incoming.PartialOutputCodes ?? []).Any())

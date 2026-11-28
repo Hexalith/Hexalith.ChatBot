@@ -157,6 +157,8 @@ internal static class CommandOperationReducer
             identity.EquivalenceVersion != previous.Identity.EquivalenceVersion ||
             input.ValueKind != JsonValueKind.Object || CoarseIdempotencyCanonicalizer.HashCanonicalJson(input) != previous.CanonicalInputHash || identity.OperationId == previous.Identity.OperationId ||
             identity.OperationId == previous.OriginalOperationId ||
+            identity.OperationId == previous.Identity.PredecessorOperationId ||
+            (previous.PriorOperationIds is not null && previous.PriorOperationIds.Contains(identity.OperationId, StringComparer.Ordinal)) ||
             identity.PredecessorOperationId != previous.Identity.OperationId || identity.TenantId != previous.Identity.TenantId ||
             identity.ActorId != previous.Identity.ActorId || !identity.ResourceIds.SequenceEqual(previous.Identity.ResourceIds) ||
             identity.OperationClass != previous.Identity.OperationClass || identity.CreatedAt < previous.Transitions[^1].OccurredAt)
@@ -167,12 +169,16 @@ internal static class CommandOperationReducer
             ? null
             : occupiedDecision;
         CommandOperationResult result = ReceiveCore(identity, input, expectedRevision, previous.Concurrency.DecisionSlotId, null, occupant, previous.MaxAttempts, allowPredecessor: true);
+        string[] priorIds = previous.PriorOperationIds is null
+            ? [previous.Identity.OperationId]
+            : [.. previous.PriorOperationIds, previous.Identity.OperationId];
         return result.Succeeded ? result with
         {
             State = result.State! with
             {
                 Attempt = previous.Attempt + 1,
                 OriginalOperationId = previous.OriginalOperationId ?? previous.Identity.OperationId,
+                PriorOperationIds = Array.AsReadOnly(priorIds),
                 PriorOutcome = new(previous.Identity.OperationId, previous.Identity.CorrelationId, previous.Identity.CreatedAt,
                     previous.ExecutionState, previous.Transitions[^1].ReasonCode, previous.CommittedRevision),
             },

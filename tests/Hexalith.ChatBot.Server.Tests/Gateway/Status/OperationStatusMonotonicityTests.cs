@@ -36,10 +36,10 @@ public sealed class OperationStatusMonotonicityTests
         return CommandOperationReducer.Retry(failed, retryIdentity, CommandOperationContractTests.Input(), 0).State.ShouldNotBeNull();
     }
 
-    private static CommandOperationState ThirdAttempt()
+    private static CommandOperationState ThirdAttempt(int maxAttempts = 3)
     {
         CommandOperationState first = CommandOperationContractTests.Advance(
-            CommandOperationContractTests.Advance(CommandOperationContractTests.Received(3), CommandExecutionState.Admitted),
+            CommandOperationContractTests.Advance(CommandOperationContractTests.Received(maxAttempts), CommandExecutionState.Admitted),
             CommandExecutionState.Failed, preEffectFailure: true);
         var secondIdentity = CommandOperationContractTests.Identity("01ARZ3NDEKTSV4RRFFQ69G5FAX",
             createdAt: first.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: first.Identity.OperationId);
@@ -210,7 +210,9 @@ public sealed class OperationStatusMonotonicityTests
             canonical with { OperationId = canonical.OperationId.ToLowerInvariant(), CommandId = canonical.CommandId.ToLowerInvariant() },
             canonical with { CommandId = "01ARZ3NDEKTSV4RRFFQ69G5FAX" },
             canonical with { MaxAttempts = 2, RetryCount = 1 },
+            canonical with { MaxAttempts = 3, RetryCount = 2, OriginalOperationId = "01ARZ3NDEKTSV4RRFFQ69G5FAX" },
             retry with { RetryCount = 0 },
+            retry with { RetryCount = 0, OriginalOperationId = retry.OperationId },
             canonical with { OriginalOperationId = null },
             canonical with { OriginalOperationId = "not-a-ulid" },
             canonical with { OriginalOperationId = canonical.OperationId.ToLowerInvariant() },
@@ -220,10 +222,10 @@ public sealed class OperationStatusMonotonicityTests
             third with { OriginalOperationId = third.PredecessorOperationId },
             third with { OriginalOperationId = third.OperationId },
             canonical with { CorrelationId = canonical.CorrelationId.ToLowerInvariant() },
-            retry with { PredecessorOperationId = "not-a-ulid", PriorOutcome = new() { OperationId = "not-a-ulid" } },
-            retry with { PredecessorOperationId = retry.PredecessorOperationId!.ToLowerInvariant(),
-                PriorOutcome = new() { OperationId = retry.PredecessorOperationId!.ToLowerInvariant() } },
-            retry with { PredecessorOperationId = retry.OperationId, PriorOutcome = new() { OperationId = retry.OperationId } },
+            third with { PredecessorOperationId = "not-a-ulid", PriorOutcome = new() { OperationId = "not-a-ulid" } },
+            third with { PredecessorOperationId = third.PredecessorOperationId!.ToLowerInvariant(),
+                PriorOutcome = new() { OperationId = third.PredecessorOperationId!.ToLowerInvariant() } },
+            third with { PredecessorOperationId = third.OperationId, PriorOutcome = new() { OperationId = third.OperationId } },
             retry with { PriorOutcome = null },
             retry with { PriorOutcome = new() { OperationId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ" } },
             canonical with { PriorOutcome = new() },
@@ -895,6 +897,66 @@ public sealed class OperationStatusMonotonicityTests
         JsonElement wire = OperationStatusHttpResults.ToJsonElement(persisted);
         wire.GetProperty("reasonCode").GetString().ShouldBe(ChatBotMessageCodes.GenericDenial);
         wire.TryGetProperty("originalOperationId", out _).ShouldBeFalse();
+
+        CommandOperationState admitted = CommandOperationContractTests.Advance(received, CommandExecutionState.Admitted);
+        OperationStatusRecord next = OperationStatusRecord.FromCanonical(admitted);
+        OperationStatusUpdatePolicy.HasValidMetadata(next).ShouldBeTrue();
+
+        await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpsertAsync(next, Token).AsTask());
+
+        backing.StoredJson(key).ShouldBe(retained);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NonTerminalCanonicalUpdateShouldRejectRetryCountDrift(bool sdk)
+    {
+        IOperationStatusStore store = Store(sdk);
+        CommandOperationState received = ThirdAttempt(maxAttempts: 4);
+        OperationStatusRecord original = OperationStatusRecord.FromCanonical(received);
+        await store.UpsertAsync(original, Token);
+        string retained = JsonSerializer.Serialize(original);
+
+        CommandOperationState admitted = CommandOperationContractTests.Advance(received, CommandExecutionState.Admitted);
+        OperationStatusRecord next = OperationStatusRecord.FromCanonical(admitted);
+        OperationStatusRecord drifted = next with { RetryCount = 3 };
+        OperationStatusUpdatePolicy.HasValidMetadata(drifted).ShouldBeTrue();
+
+        await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpsertAsync(drifted, Token).AsTask());
+        JsonSerializer.Serialize(await store.TryGetAsync(original.TenantId, original.OperationId, Token)).ShouldBe(retained);
+
+        await store.UpsertAsync(next, Token);
+        OperationStatusRecord persisted = (await store.TryGetAsync(original.TenantId, original.OperationId, Token)).ShouldNotBeNull();
+        persisted.RetryCount.ShouldBe(2);
+        persisted.ExecutionState.ShouldBe(CommandExecutionState.Admitted);
+    }
+
+    [Theory]
+    [InlineData("retry-zero-count")]
+    [InlineData("negative-retry-count")]
+    [InlineData("corrupt-audit-status")]
+    [InlineData("corrupt-next-retry-at")]
+    public async Task ValidCanonicalUpdateShouldNotOverwriteCorruptedPersistedCanonicalRecord(string variant)
+    {
+        AtomicOperationStatusReadModelStore backing = new();
+        IOperationStatusStore store = new ReadModelOperationStatusStore(backing);
+        CommandOperationState received = variant == "retry-zero-count" ? RetriedAttempt() : CommandOperationContractTests.Received();
+        OperationStatusRecord original = OperationStatusRecord.FromCanonical(received);
+        OperationStatusRecord corrupted = variant switch
+        {
+            "retry-zero-count" => original with { RetryCount = 0 },
+            "negative-retry-count" => original with { RetryCount = -1 },
+            "corrupt-audit-status" => original with { AuditStatus = "corrupt" },
+            _ => original with { NextRetryAt = original.AcceptedAt.AddMinutes(1) },
+        };
+        OperationStatusUpdatePolicy.HasValidMetadata(corrupted).ShouldBeFalse();
+        string key = ReadModelOperationStatusStore.KeyFor(original.TenantId, original.OperationId);
+        (await backing.TrySaveAsync(ChatBotReadModelStoreNames.StateStoreName, key, corrupted, string.Empty, Token)).ShouldBeTrue();
+        string retained = backing.StoredJson(key);
+
+        OperationStatusRecord persisted = (await store.TryGetAsync(original.TenantId, original.OperationId, Token)).ShouldNotBeNull();
+        OperationStatusHttpResults.ToJsonElement(persisted).GetProperty("reasonCode").GetString().ShouldBe(ChatBotMessageCodes.GenericDenial);
 
         CommandOperationState admitted = CommandOperationContractTests.Advance(received, CommandExecutionState.Admitted);
         OperationStatusRecord next = OperationStatusRecord.FromCanonical(admitted);

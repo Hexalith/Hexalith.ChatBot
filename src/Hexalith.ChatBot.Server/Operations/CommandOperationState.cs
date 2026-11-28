@@ -12,6 +12,7 @@ namespace Hexalith.ChatBot.Server.Operations;
 /// <param name="MaxAttempts">The attempt ceiling; runtime policy approval remains required.</param>
 /// <param name="PriorOutcome">The retained predecessor outcome for a retry.</param>
 /// <param name="OriginalOperationId">The root operation of a retry chain; absent for the first attempt.</param>
+/// <param name="PriorOperationIds">The ordered prior attempt operation identifiers in this retry chain.</param>
 internal sealed record CommandOperationState(
     CommandOperationIdentity Identity,
     string CanonicalInputHash,
@@ -20,7 +21,8 @@ internal sealed record CommandOperationState(
     int Attempt = 1,
     int MaxAttempts = 1,
     CommandOperationPriorOutcome? PriorOutcome = null,
-    string? OriginalOperationId = null)
+    string? OriginalOperationId = null,
+    IReadOnlyList<string>? PriorOperationIds = null)
 {
     /// <summary>Gets the folded canonical revision.</summary>
     public long Revision => Transitions[^1].Revision;
