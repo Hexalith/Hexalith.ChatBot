@@ -181,6 +181,7 @@ public sealed class OperationStatusMonotonicityTests
         IOperationStatusStore store = Store(sdk);
         OperationStatusRecord legacy = Legacy();
         OperationStatusRecord canonical = OperationStatusRecord.FromCanonical(Committed());
+        OperationStatusRecord retry = OperationStatusRecord.FromCanonical(RetriedAttempt());
         foreach (OperationStatusRecord invalid in new[]
         {
             legacy with { Origin = "api" }, legacy with { ResourceIds = ["private resource"] },
@@ -189,6 +190,11 @@ public sealed class OperationStatusMonotonicityTests
             canonical with { EquivalenceVersion = "v2" },
             canonical with { OperationId = canonical.OperationId.ToLowerInvariant(), CommandId = canonical.CommandId.ToLowerInvariant() },
             canonical with { CommandId = "01ARZ3NDEKTSV4RRFFQ69G5FAX" },
+            canonical with { OriginalOperationId = null },
+            canonical with { OriginalOperationId = "not-a-ulid" },
+            canonical with { OriginalOperationId = canonical.OperationId.ToLowerInvariant() },
+            canonical with { OriginalOperationId = "01ARZ3NDEKTSV4RRFFQ69G5FAX" },
+            retry with { OriginalOperationId = retry.OperationId },
             canonical with { CorrelationId = canonical.CorrelationId.ToLowerInvariant() },
             canonical with { PredecessorOperationId = "not-a-ulid", PriorOutcome = new() { OperationId = "not-a-ulid" } },
             canonical with { PredecessorOperationId = CommandOperationContractTests.CorrelationId.ToLowerInvariant(),
@@ -206,6 +212,8 @@ public sealed class OperationStatusMonotonicityTests
             wire.GetProperty("reasonCode").GetString().ShouldBe(ChatBotMessageCodes.GenericDenial);
             wire.TryGetProperty("resourceIds", out _).ShouldBeFalse();
             wire.TryGetProperty("predecessorOperationId", out _).ShouldBeFalse();
+            wire.TryGetProperty("equivalenceVersion", out _).ShouldBeFalse();
+            wire.TryGetProperty("originalOperationId", out _).ShouldBeFalse();
         }
     }
 
@@ -782,6 +790,7 @@ public sealed class OperationStatusMonotonicityTests
         foreach (OperationStatusRecord candidate in new[]
         {
             rollback,
+            next with { OriginalOperationId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ" },
             next with { ExpectedRevision = 8, CommittedRevision = 9, LastTransition = next.LastTransition! with { CommittedRevision = 9 } },
             next with { ReasonCode = ChatBotMessageCodes.AuditUnavailable, TerminalReason = ChatBotMessageCodes.AuditUnavailable,
                 TerminalReasonCode = ChatBotMessageCodes.AuditUnavailable,

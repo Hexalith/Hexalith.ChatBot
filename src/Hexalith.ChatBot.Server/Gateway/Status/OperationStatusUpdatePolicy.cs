@@ -203,6 +203,8 @@ internal static class OperationStatusUpdatePolicy
             record.OperationClass is not { Length: > 0 and <= 80 } || record.OperationClass[0] is not (>= 'a' and <= 'z') ||
             record.OperationClass.Any(character => character is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '-')) ||
             !ChatBotOperationId.TryParse(record.OperationId, out ChatBotOperationId operationId) || operationId.Value != record.OperationId || record.OperationId != record.CommandId ||
+            !ChatBotOperationId.TryParse(record.OriginalOperationId, out ChatBotOperationId originalId) || originalId.Value != record.OriginalOperationId ||
+            (record.PredecessorOperationId is null ? originalId.Value != record.OperationId : originalId.Value == record.OperationId) ||
             !ChatBotCorrelationId.TryParse(record.CorrelationId, out ChatBotCorrelationId correlationId) || correlationId.Value != record.CorrelationId ||
             (record.PredecessorOperationId is { } predecessor &&
                 (!ChatBotOperationId.TryParse(predecessor, out ChatBotOperationId previousId) || previousId.Value != predecessor || predecessor == record.OperationId)) ||
