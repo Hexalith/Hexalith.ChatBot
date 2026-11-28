@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 
 using Shouldly;
 
+using YamlDotNet.Core;
 using YamlDotNet.RepresentationModel;
 
 namespace Hexalith.ChatBot.Contracts.Tests;
@@ -160,12 +161,11 @@ public static partial class OpenApiContractSpineTests
     public static void ExampleValidationMustRejectBothOverlappingAndUnmatchedOneOfBranches(string identifier, bool overlaps)
     {
         YamlMappingNode root = LoadContract();
-        YamlMappingNode schema = new()
-        {
-            { new YamlScalarNode("oneOf"), new YamlSequenceNode(
-                new YamlMappingNode { { new YamlScalarNode("$ref"), new YamlScalarNode("#/components/schemas/TaskId") } },
-                new YamlMappingNode { { new YamlScalarNode("$ref"), new YamlScalarNode("#/components/schemas/CommandId") } }) },
-        };
+        YamlMappingNode schema = LoadMapping("""
+            oneOf:
+              - $ref: '#/components/schemas/TaskId'
+              - $ref: '#/components/schemas/CommandId'
+            """);
         Should.Throw<ShouldAssertException>(() => ValidateExampleNode(root, new YamlScalarNode(identifier), schema, "overlap"))
             .Message.ShouldContain("exactly one");
         if (overlaps)
@@ -181,29 +181,29 @@ public static partial class OpenApiContractSpineTests
     public static void ExampleValidationMustAcceptExactlyOneMatchingOneOfBranch()
     {
         YamlMappingNode root = LoadContract();
-        YamlMappingNode schema = new()
-        {
-            { new YamlScalarNode("oneOf"), new YamlSequenceNode(
-                new YamlMappingNode { { new YamlScalarNode("$ref"), new YamlScalarNode("#/components/schemas/TaskId") } },
-                new YamlMappingNode { { new YamlScalarNode("type"), new YamlScalarNode("integer") } }) },
-        };
+        YamlMappingNode schema = LoadMapping("""
+            oneOf:
+              - $ref: '#/components/schemas/TaskId'
+              - type: integer
+            """);
         ValidateExampleNode(root, new YamlScalarNode("01ARZ3NDEKTSV4RRFFQ69G5FAY"), schema, "one-match");
     }
 
     [Theory]
-    [InlineData(true, true, false)]
-    [InlineData(true, false, true)]
-    [InlineData(false, true, true)]
-    [InlineData(false, false, false)]
-    public static void ExampleValidationMustCountBooleanOneOfBranches(bool booleanBranch, bool stringValue, bool valid)
+    [InlineData("true", true, false)]
+    [InlineData("true", false, true)]
+    [InlineData("false", true, true)]
+    [InlineData("false", false, false)]
+    [InlineData("!!bool 'true'", false, true)]
+    [InlineData("!!bool \"false\"", true, true)]
+    public static void ExampleValidationMustCountBooleanOneOfBranches(string booleanBranch, bool stringValue, bool valid)
     {
         YamlMappingNode root = LoadContract();
-        YamlMappingNode schema = new()
-        {
-            { new YamlScalarNode("oneOf"), new YamlSequenceNode(
-                new YamlMappingNode { { new YamlScalarNode("type"), new YamlScalarNode("string") } },
-                new YamlScalarNode(booleanBranch ? "true" : "false")) },
-        };
+        YamlMappingNode schema = LoadMapping($"""
+            oneOf:
+              - type: string
+              - {booleanBranch}
+            """);
         YamlNode value = stringValue ? new YamlScalarNode("value") : new YamlMappingNode();
         if (valid)
         {
@@ -214,6 +214,25 @@ public static partial class OpenApiContractSpineTests
             Should.Throw<ShouldAssertException>(() => ValidateExampleNode(root, value, schema, "boolean-branch"))
                 .Message.ShouldContain("exactly one");
         }
+    }
+
+    [Theory]
+    [InlineData("'true'")]
+    [InlineData("\"false\"")]
+    [InlineData("!!str true")]
+    [InlineData("!!str false")]
+    [InlineData("True")]
+    [InlineData("fAlSe")]
+    public static void ExampleValidationMustRejectNonBooleanScalarOneOfBranches(string scalarBranch)
+    {
+        YamlMappingNode root = LoadContract();
+        YamlMappingNode schema = LoadMapping($"""
+            oneOf:
+              - {scalarBranch}
+            """);
+
+        Should.Throw<ShouldAssertException>(() => ValidateExampleNode(root, new YamlScalarNode("value"), schema, "scalar-branch"))
+            .Message.ShouldContain("must be a boolean or schema object");
     }
 
     [Fact]
@@ -650,7 +669,12 @@ public static partial class OpenApiContractSpineTests
     private static YamlMappingNode LoadContract()
     {
         File.Exists(ContractPath).ShouldBeTrue("The OpenAPI Contract Spine must be checked in at the story-owned path.");
-        using StringReader reader = new(File.ReadAllText(ContractPath));
+        return LoadMapping(File.ReadAllText(ContractPath));
+    }
+
+    private static YamlMappingNode LoadMapping(string yaml)
+    {
+        using StringReader reader = new(yaml);
         YamlStream stream = new();
         stream.Load(reader);
         return (YamlMappingNode)stream.Documents[0].RootNode;
@@ -735,9 +759,10 @@ public static partial class OpenApiContractSpineTests
             int matches = 0;
             foreach (YamlNode branch in oneOf.ShouldBeOfType<YamlSequenceNode>().Children)
             {
-                if (branch is YamlScalarNode literal && bool.TryParse(literal.Value, out bool acceptsAll))
+                if (branch is YamlScalarNode { Value: "true" or "false" } literal &&
+                    (literal.Tag == "tag:yaml.org,2002:bool" || (literal.Tag.IsEmpty && literal.Style == ScalarStyle.Plain)))
                 {
-                    matches += acceptsAll ? 1 : 0;
+                    matches += literal.Value == "true" ? 1 : 0;
                     continue;
                 }
 

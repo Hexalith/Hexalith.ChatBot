@@ -311,6 +311,9 @@ public sealed class CommandOperationContractTests
         status.OperationId.ShouldBe(thirdId);
         status.RetryCount.ShouldBe(2);
         Hexalith.ChatBot.Server.Gateway.Status.OperationStatusUpdatePolicy.HasValidMetadata(status).ShouldBeTrue();
+        JsonElement wire = Hexalith.ChatBot.Server.Gateway.Status.OperationStatusHttpResults.ToJsonElement(status);
+        wire.GetProperty("originalOperationId").GetString().ShouldBe(OperationId);
+        wire.GetProperty("predecessorOperationId").GetString().ShouldBe(secondId);
         Hexalith.ChatBot.Server.Gateway.Status.OperationStatusRecord.FromCanonical(first).OriginalOperationId.ShouldBe(OperationId);
         Hexalith.ChatBot.Server.Gateway.Status.OperationStatusRecord.FromCanonical(second).OriginalOperationId.ShouldBe(OperationId);
     }

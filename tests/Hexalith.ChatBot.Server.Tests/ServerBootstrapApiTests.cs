@@ -3057,16 +3057,26 @@ public sealed class ServerBootstrapApiTests
         body.ShouldNotContain("payload-sentinel", Case.Insensitive);
         body.ShouldNotContain("tenant-alpha", Case.Insensitive);
 
-        // New status records are keyed by command id. The rejected command's key returns the safe-not-found response.
-        using HttpResponseMessage status = await client
-            .SendAsync(OperationStatusRequest("01ARZ3NDEKTSV4RRFFQ69G5FAY"), TestContext.Current.CancellationToken)
+        // The rejected submission must be absent under both the command ID and the task ID.
+        using HttpRequestMessage commandStatusRequest = OperationStatusRequest("01ARZ3NDEKTSV4RRFFQ69G5FAY");
+        using HttpRequestMessage taskStatusRequest = OperationStatusRequest("01ARZ3NDEKTSV4RRFFQ69G5FAX");
+        using HttpResponseMessage commandStatus = await client
+            .SendAsync(commandStatusRequest, TestContext.Current.CancellationToken)
             .ConfigureAwait(true);
-        status.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-        string statusBody = await status.Content
+        using HttpResponseMessage taskStatus = await client
+            .SendAsync(taskStatusRequest, TestContext.Current.CancellationToken)
+            .ConfigureAwait(true);
+        commandStatus.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        taskStatus.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        string commandStatusBody = await commandStatus.Content
             .ReadAsStringAsync(TestContext.Current.CancellationToken)
             .ConfigureAwait(true);
-        using JsonDocument statusProblem = JsonDocument.Parse(statusBody);
+        string taskStatusBody = await taskStatus.Content
+            .ReadAsStringAsync(TestContext.Current.CancellationToken)
+            .ConfigureAwait(true);
+        using JsonDocument statusProblem = JsonDocument.Parse(commandStatusBody);
         statusProblem.RootElement.GetProperty("code").GetString().ShouldBe("authorization_denied");
+        taskStatusBody.ShouldBe(commandStatusBody);
     }
 
     [Fact]

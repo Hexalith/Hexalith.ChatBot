@@ -186,6 +186,7 @@ public sealed class OperationStatusMonotonicityTests
             legacy with { Origin = "api" }, legacy with { ResourceIds = ["private resource"] },
             legacy with { CreatedAt = legacy.AcceptedAt }, legacy with { EquivalenceVersion = "v1" },
             legacy with { PredecessorOperationId = "private predecessor" },
+            canonical with { EquivalenceVersion = "v2" },
             canonical with { OperationId = canonical.OperationId.ToLowerInvariant(), CommandId = canonical.CommandId.ToLowerInvariant() },
             canonical with { CommandId = "01ARZ3NDEKTSV4RRFFQ69G5FAX" },
             canonical with { CorrelationId = canonical.CorrelationId.ToLowerInvariant() },
@@ -731,12 +732,6 @@ public sealed class OperationStatusMonotonicityTests
             JsonSerializer.Serialize(await store.TryGetAsync(original.TenantId, original.OperationId, Token)).ShouldBe(retained);
         }
 
-        // v1 is the only valid incoming version. A record already carrying another version still cannot be rewritten.
-        OperationStatusRecord unsupported = original with { EquivalenceVersion = "v2" };
-        string retainedUnsupported = JsonSerializer.Serialize(unsupported);
-        OperationStatusUpdatePolicy.HasValidMetadata(next).ShouldBeTrue();
-        Should.Throw<OperationStatusUpdateConflictException>(() => OperationStatusUpdatePolicy.Apply(unsupported, next));
-        JsonSerializer.Serialize(unsupported).ShouldBe(retainedUnsupported);
         await store.UpsertAsync(next, Token);
         JsonSerializer.Serialize(await store.TryGetAsync(original.TenantId, original.OperationId, Token)).ShouldBe(JsonSerializer.Serialize(next));
     }
@@ -804,6 +799,29 @@ public sealed class OperationStatusMonotonicityTests
 
         await store.UpsertAsync(next, Token);
         JsonSerializer.Serialize(await store.TryGetAsync(original.TenantId, original.OperationId, Token)).ShouldBe(JsonSerializer.Serialize(next));
+    }
+
+    [Fact]
+    public async Task ValidCanonicalUpdateShouldNotRewriteThePersistedEquivalenceVersion()
+    {
+        AtomicOperationStatusReadModelStore backing = new();
+        IOperationStatusStore store = new ReadModelOperationStatusStore(backing);
+        CommandOperationState received = CommandOperationContractTests.Received();
+        OperationStatusRecord original = OperationStatusRecord.FromCanonical(received);
+        OperationStatusRecord unsupported = original with { EquivalenceVersion = "v2" };
+        string key = ReadModelOperationStatusStore.KeyFor(original.TenantId, original.OperationId);
+        (await backing.TrySaveAsync(ChatBotReadModelStoreNames.StateStoreName, key, unsupported, string.Empty, Token)).ShouldBeTrue();
+        string retained = backing.StoredJson(key);
+        retained.ShouldContain("\"equivalenceVersion\":\"v2\"");
+
+        CommandOperationState admitted = CommandOperationContractTests.Advance(received, CommandExecutionState.Admitted);
+        OperationStatusRecord next = OperationStatusRecord.FromCanonical(admitted);
+        next.EquivalenceVersion.ShouldBe("v1");
+        OperationStatusUpdatePolicy.HasValidMetadata(next).ShouldBeTrue();
+
+        await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpsertAsync(next, Token).AsTask());
+
+        backing.StoredJson(key).ShouldBe(retained);
     }
 
     [Fact]
@@ -935,6 +953,7 @@ public sealed class OperationStatusMonotonicityTests
         createdAt.ShouldBe(CommandOperationContractTests.CreatedAt.AddSeconds(3));
         createdAt.Offset.ShouldBe(TimeSpan.Zero);
         wire.GetProperty("equivalenceVersion").GetString().ShouldBe("v1");
+        wire.GetProperty("originalOperationId").GetString().ShouldBe(CommandOperationContractTests.OperationId);
         wire.GetProperty("predecessorOperationId").GetString().ShouldBe(CommandOperationContractTests.OperationId);
         wire.GetProperty("maxAttempts").GetInt32().ShouldBe(2);
         wire.GetProperty("retryCount").GetInt32().ShouldBe(1);

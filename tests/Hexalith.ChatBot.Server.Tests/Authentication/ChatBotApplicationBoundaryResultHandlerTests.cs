@@ -317,7 +317,7 @@ public sealed class ChatBotApplicationBoundaryResultHandlerTests
     [InlineData("/api/v1/operations/{operationId}", "GET")]
     [InlineData("/api/v1/commands", "GET")]
     [InlineData("/api/v1/operations/{operationId}", "POST")]
-    public async Task DeniedReadMustNotCreateACommandAuditFact(string route, string method)
+    public async Task DeniedNonCommandSubmissionMustNotCreateAuditFactOrCounter(string route, string method)
     {
         BoundaryAuditWriter audit = new();
         BoundaryAuthorizationFailureCounter failureCounter = new();

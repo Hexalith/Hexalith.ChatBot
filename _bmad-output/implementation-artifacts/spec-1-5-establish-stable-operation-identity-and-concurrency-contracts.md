@@ -2,7 +2,7 @@
 title: 'Establish Stable Operation Identity and Concurrency Contracts'
 type: 'feature'
 created: '2026-10-14'
-status: 'in-progress'
+status: 'in-review'
 baseline_commit: 5bb56567499c6df1c621184d3c3d35aa45521166
 route: 'dispatch'
 review_loop_iteration: 0
@@ -1520,11 +1520,11 @@ The isolated baseline and rebuilt Round 27 live runs each executed one Tier-3 te
 
 Scope covers `git diff --ignore-cr-at-eol 10f7d2c c26fadf -- src tests` (11 files, +604 / -138, 1,179 lines), the Round 27 and Round 28 patches in `c26fadf`. All four layers completed (`blind-hunter`, `edge-case-hunter`, `verification-gap` with no gaps, `acceptance-auditor` with no high or medium violations). 30 raw findings → 0 decision-needed, 5 patch, 0 defer, 16 rejected.
 
-- [ ] [Review][Patch] **R29-P1 (`medium`, `blind-hunter+edge-case-hunter+acceptance-auditor`)** Restore store-level equivalence-version coverage removed by R27-P4. Add `canonical with { EquivalenceVersion = "v2" }` to the invalid list of `StatusMetadataShouldRejectImplicitLegacyUpgradeAndUnnormalizedCanonicalIdentities` (both stores; `ValidateCanonical` requires `"v1"`, `OperationStatusUpdatePolicy.cs:215`). Seed persisted `"equivalenceVersion":"v2"` bytes through `ReadModelOperationStatusStore`, as R27-P7 does, and assert a valid `v1` update conflicts with the stored bytes unchanged (`:52`). Today the only `"v2"` case is a direct `OperationStatusUpdatePolicy.Apply` call [tests/Hexalith.ChatBot.Server.Tests/Gateway/Status/OperationStatusMonotonicityTests.cs:187,733-737]
-- [ ] [Review][Patch] **R29-P2 (`low`, `blind-hunter+edge-case-hunter+acceptance-auditor`)** The EC-1 `oneOf` boolean-branch check uses `bool.TryParse(literal.Value)` regardless of scalar style, so a quoted `"true"`/`"false"` string branch counts as a boolean schema. Exclude `ScalarStyle.SingleQuoted`/`DoubleQuoted` (constructed nodes default to `Any`), and add a quoted-string row asserting the "must be a boolean or schema object" message [tests/Hexalith.ChatBot.Contracts.Tests/OpenApiContractSpineTests.cs:738]
-- [ ] [Review][Patch] **R29-P3 (`low`, `acceptance-auditor`)** `AssertCanonicalPendingStatus` (VG-1) pins the predecessor, creation time and equivalence version but not `originalOperationId`, which `OperationStatusHttpResults.cs:103` emits for canonical records. Assert it equals `CommandOperationContractTests.OperationId` [tests/Hexalith.ChatBot.Server.Tests/Gateway/Status/OperationStatusMonotonicityTests.cs:938]
-- [ ] [Review][Patch] **R29-P4 (`low`, `blind-hunter+edge-case-hunter`)** R27-P2 replaced the rejected submission's task-id status probe (`…FAX`) with the command-id probe (`…FAY`). Keep both, asserting identical safe-not-found bodies, so a regression that keys a rejected command's status by TaskId (the aliasing this story removes) still fails [tests/Hexalith.ChatBot.Server.Tests/ServerBootstrapApiTests.cs:3060-3063]
-- [ ] [Review][Patch] **R29-P5 (`low`, `blind-hunter`)** `DeniedReadMustNotCreateACommandAuditFact` now has a `POST /api/v1/operations/{operationId}` row, which is not a read. Rename it to describe non-command-submission denials (for example `DeniedNonCommandSubmissionMustNotCreateAuditFactOrCounter`) [tests/Hexalith.ChatBot.Server.Tests/Authentication/ChatBotApplicationBoundaryResultHandlerTests.cs:316-333]
+- [x] [Review][Patch] **R29-P1 (`medium`, `blind-hunter+edge-case-hunter+acceptance-auditor`)** Restore store-level equivalence-version coverage removed by R27-P4. Add `canonical with { EquivalenceVersion = "v2" }` to the invalid list of `StatusMetadataShouldRejectImplicitLegacyUpgradeAndUnnormalizedCanonicalIdentities` (both stores; `ValidateCanonical` requires `"v1"`, `OperationStatusUpdatePolicy.cs:215`). Seed persisted `"equivalenceVersion":"v2"` bytes through `ReadModelOperationStatusStore`, as R27-P7 does, and assert a valid `v1` update conflicts with the stored bytes unchanged (`:52`). Today the only `"v2"` case is a direct `OperationStatusUpdatePolicy.Apply` call [tests/Hexalith.ChatBot.Server.Tests/Gateway/Status/OperationStatusMonotonicityTests.cs:187,733-737]
+- [x] [Review][Patch] **R29-P2 (`low`, `blind-hunter+edge-case-hunter+acceptance-auditor`)** The EC-1 `oneOf` boolean-branch check uses `bool.TryParse(literal.Value)` regardless of scalar style, so a quoted `"true"`/`"false"` string branch counts as a boolean schema. Exclude `ScalarStyle.SingleQuoted`/`DoubleQuoted` (constructed nodes default to `Any`), and add a quoted-string row asserting the "must be a boolean or schema object" message [tests/Hexalith.ChatBot.Contracts.Tests/OpenApiContractSpineTests.cs:738]
+- [x] [Review][Patch] **R29-P3 (`low`, `acceptance-auditor`)** `AssertCanonicalPendingStatus` (VG-1) pins the predecessor, creation time and equivalence version but not `originalOperationId`, which `OperationStatusHttpResults.cs:103` emits for canonical records. Assert it equals `CommandOperationContractTests.OperationId` [tests/Hexalith.ChatBot.Server.Tests/Gateway/Status/OperationStatusMonotonicityTests.cs:938]
+- [x] [Review][Patch] **R29-P4 (`low`, `blind-hunter+edge-case-hunter`)** R27-P2 replaced the rejected submission's task-id status probe (`…FAX`) with the command-id probe (`…FAY`). Keep both, asserting identical safe-not-found bodies, so a regression that keys a rejected command's status by TaskId (the aliasing this story removes) still fails [tests/Hexalith.ChatBot.Server.Tests/ServerBootstrapApiTests.cs:3060-3063]
+- [x] [Review][Patch] **R29-P5 (`low`, `blind-hunter`)** `DeniedReadMustNotCreateACommandAuditFact` now has a `POST /api/v1/operations/{operationId}` row, which is not a read. Rename it to describe non-command-submission denials (for example `DeniedNonCommandSubmissionMustNotCreateAuditFactOrCounter`) [tests/Hexalith.ChatBot.Server.Tests/Authentication/ChatBotApplicationBoundaryResultHandlerTests.cs:316-333]
 
 Rejected
 
@@ -1546,6 +1546,31 @@ Rejected
 - **The request token is not rechecked after the audit write (`acceptance-auditor+edge-case-hunter`) — `low`.** A fact for an abort that lands after metadata was read is still an accurate denial record. ASP.NET discards writes to an aborted response, the window is an inherent race, and the fix adds a guard. BH-1 targeted the end-of-stream abort, which is covered.
 
 Code-review actions: **0 decision-needed, 5 patch items left as action items (`R29-P1` through `R29-P5`), 0 deferred, 16 rejected**. Story 1.5 transitions to spec/sprint `in-progress` pending patch resolution.
+
+### Round 29 implementation review (2026-11-28)
+
+Three review layers examined the four-file Round 29 patch against `5c72ce95679c0ef030c7f2a08b99e01254cfd550`. The archived baseline diff includes 838 files across multiple stories.
+
+| ID | Verdict | Route | Evidence |
+| --- | --- | --- | --- |
+| R29B-BH-1 | low | patch | A plain scalar tagged as a string still passed the style-and-text check. |
+| R29B-BH-2 | medium | patch | First-retry polling expects equal root and predecessor IDs. Substituting the predecessor on the wire would pass. |
+| R29B-BH-3 | false | rejected | The authenticated fixture can read an existing tenant operation. The command allowlist override only governs submission, and the status query looks up the requested ID before returning the missing result. |
+| R29B-BH-4 | low | rejected | The renamed test covers challenges. The shared route and method check governs audit and counter effects for both challenge and forbid results, and changing the test's existing authorization matrix exceeds the rename. |
+| R29B-EC-1 | low | patch | YamlDotNet retains the explicit string tag on a plain scalar, so the style check admits the wrong schema type. |
+| R29B-EC-2 | low | patch | YamlDotNet retains the explicit boolean tag on a quoted scalar, so the style check wrongly rejects that Boolean schema. |
+| R29B-EC-3 | low | patch | Case-insensitive Boolean parsing accepts mixed-case text outside the OpenAPI YAML 1.2 JSON schema rules. |
+| R29B-VG-1 | low | patch | Removing plain style from the check left the constructed-node tests passing while a real parsed Boolean branch failed. |
+| R29B-VG-2 | medium | patch | The third-attempt fixture distinguishes the IDs in the record, while the first-retry wire tests cannot detect a root/predecessor substitution. |
+| R29B-VG-3 | low | patch | The parse probe confirmed the explicitly tagged string still counted as a Boolean. |
+
+The accepted findings group into two corrections. Exercise parsed YAML Boolean and string branches under the same resolution rules as OpenAPI, and assert distinct root and predecessor IDs on the third attempt's serialized status. [OpenAPI format](https://spec.openapis.org/oas/v3.1.0.html#format), [YAML JSON schema tag resolution](https://yaml.org/spec/1.2.2/#1022-tag-resolution)
+
+### Round 29 verification (2026-11-28)
+
+All five Round 29 patches and both follow-up corrections passed. `dotnet build Hexalith.ChatBot.slnx --configuration Release -p:UseHexalithProjectReferences=false -m:1 /nr:false` completed with zero warnings and errors. The Release runners used `-noAutoReporters -failSkips -result-trx`. Contracts 564, Client 143, CLI 64, Conformance 152, Server 3,914, Architecture 126, MCP 74, UI 658 and the focused integration recovery-contract class 69 passed with zero failures and skips (5,764 cases). The final TRX audit found all 16 matrix and acceptance methods and every review correction. The generated-client hash and whitespace checks passed. [Local test results](../../TestResults/bmad-1-5/round-29-final/)
+
+The Tier-3 run used the Release IntegrationTests runner through `.github/scripts/run-xunit-v4.sh` with `HEXALITH_CHATBOT_TIER3=1 HEXALITH_CHATBOT_TIER3_REQUIRED=1 HexalithEventStoreFromSource=false UseHexalithProjectReferences=false ChatBotServiceGrants__LifetimeDays=90 XUNIT_REQUIRE_ZERO_SKIPS=1` and selected `TrivialGovernedCommandAspireE2eTests.GovernedCommandsShouldFailClosedWithoutAtomicParticipationInRealDaprTopology`. It exited 1 with one failure and zero skips. Before command submission, EventStore did not observe a committed owner catalog within three minutes. Story 1.5 remains at spec `in-review` and sprint `review` pending live AC5 proof and maintainer approval for completion. [Tier-3 result](../../TestResults/bmad-1-5-round29/topology.trx)
 
 ## Design Notes
 
