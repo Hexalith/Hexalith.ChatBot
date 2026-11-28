@@ -106,7 +106,6 @@ internal static class OperationStatusUpdatePolicy
             (terminal && (current.ExecutionState != incoming.ExecutionState || current.TerminalReason != incoming.TerminalReason ||
                 current.TerminalReasonCode != incoming.TerminalReasonCode || current.FailureReasonCode != incoming.FailureReasonCode ||
                 current.ReasonCode != incoming.ReasonCode || current.LifecycleState != incoming.LifecycleState ||
-                current.NextRetryAt != incoming.NextRetryAt ||
                 current.OwnerRole != incoming.OwnerRole || current.DuplicateSafetyNote != incoming.DuplicateSafetyNote ||
                 !current.SafeNextActions.SequenceEqual(incoming.SafeNextActions))) ||
             (current.PartialOutputCodes ?? []).Except(incoming.PartialOutputCodes ?? []).Any())

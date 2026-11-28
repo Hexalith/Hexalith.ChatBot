@@ -930,6 +930,66 @@ public sealed class OperationStatusMonotonicityTests
         OperationStatusRecord persisted = (await store.TryGetAsync(original.TenantId, original.OperationId, Token)).ShouldNotBeNull();
         persisted.RetryCount.ShouldBe(2);
         persisted.ExecutionState.ShouldBe(CommandExecutionState.Admitted);
+        string retainedAdmitted = JsonSerializer.Serialize(persisted);
+
+        OperationStatusRecord staleDrifted = original with { RetryCount = 3 };
+        OperationStatusUpdatePolicy.HasValidMetadata(staleDrifted).ShouldBeTrue();
+        await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpsertAsync(staleDrifted, Token).AsTask());
+        JsonSerializer.Serialize(await store.TryGetAsync(original.TenantId, original.OperationId, Token)).ShouldBe(retainedAdmitted);
+
+        CommandOperationState thirdFailed = CommandOperationContractTests.Advance(admitted, CommandExecutionState.Failed, preEffectFailure: true);
+        var fourthIdentity = CommandOperationContractTests.Identity("01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+            createdAt: thirdFailed.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: thirdFailed.Identity.OperationId);
+        CommandOperationState fourthReceived = CommandOperationReducer.Retry(thirdFailed, fourthIdentity, CommandOperationContractTests.Input(), 0).State.ShouldNotBeNull();
+        OperationStatusRecord fourthOriginal = OperationStatusRecord.FromCanonical(fourthReceived);
+        await store.UpsertAsync(fourthOriginal, Token);
+        string retainedFourth = JsonSerializer.Serialize(fourthOriginal);
+
+        CommandOperationState fourthAdmitted = CommandOperationContractTests.Advance(fourthReceived, CommandExecutionState.Admitted);
+        OperationStatusRecord downwardDrifted = OperationStatusRecord.FromCanonical(fourthAdmitted) with { RetryCount = 2 };
+        OperationStatusUpdatePolicy.HasValidMetadata(downwardDrifted).ShouldBeTrue();
+        await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpsertAsync(downwardDrifted, Token).AsTask());
+        JsonSerializer.Serialize(await store.TryGetAsync(fourthOriginal.TenantId, fourthOriginal.OperationId, Token)).ShouldBe(retainedFourth);
+    }
+
+    [Theory]
+    [InlineData("execution-state")]
+    [InlineData("projection-state")]
+    [InlineData("expected-revision")]
+    [InlineData("committed-revision")]
+    [InlineData("last-transition")]
+    [InlineData("empty-resource-ids")]
+    public async Task ValidLegacyUpdateShouldNotOverwriteCorruptedPersistedHybridLegacyRecord(string variant)
+    {
+        AtomicOperationStatusReadModelStore backing = new();
+        IOperationStatusStore store = new ReadModelOperationStatusStore(backing);
+        OperationStatusRecord legacy = Legacy();
+        OperationStatusRecord corrupted = variant switch
+        {
+            "execution-state" => legacy with { ExecutionState = CommandExecutionState.Committed },
+            "projection-state" => legacy with { ProjectionState = CommandProjectionState.Projected },
+            "expected-revision" => legacy with { ExpectedRevision = 0 },
+            "committed-revision" => legacy with { CommittedRevision = 1 },
+            "last-transition" => legacy with { LastTransition = CommandOperationContractTests.Received().Transitions[^1] },
+            _ => legacy with { ResourceIds = [] },
+        };
+        OperationStatusUpdatePolicy.HasValidMetadata(corrupted).ShouldBeFalse();
+        string key = ReadModelOperationStatusStore.KeyFor(legacy.TenantId, legacy.OperationId);
+        (await backing.TrySaveAsync(ChatBotReadModelStoreNames.StateStoreName, key, corrupted, string.Empty, Token)).ShouldBeTrue();
+        string retained = backing.StoredJson(key);
+
+        OperationStatusRecord persisted = (await store.TryGetAsync(legacy.TenantId, legacy.OperationId, Token)).ShouldNotBeNull();
+        OperationStatusHttpResults.ToJsonElement(persisted).GetProperty("reasonCode").GetString().ShouldBe(ChatBotMessageCodes.GenericDenial);
+
+        OperationStatusRecord next = legacy with { LastUpdatedAt = legacy.LastUpdatedAt.AddSeconds(5), DuplicateAttemptCount = 1 };
+        OperationStatusUpdatePolicy.HasValidMetadata(next).ShouldBeTrue();
+
+        await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpsertAsync(next, Token).AsTask());
+        backing.StoredJson(key).ShouldBe(retained);
+
+        await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpdateAsync(
+            legacy.TenantId, legacy.OperationId, current => OperationStatusUpdatePolicy.MergeAcceptance(current, next), Token).AsTask());
+        backing.StoredJson(key).ShouldBe(retained);
     }
 
     [Theory]

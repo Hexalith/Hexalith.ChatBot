@@ -327,13 +327,16 @@ public sealed class CommandOperationContractTests
     public void MultiHopRetryShouldRejectReusingAnyAncestorOperationId()
     {
         CommandOperationState first = Advance(Advance(Received(5), CommandExecutionState.Admitted), CommandExecutionState.Failed, preEffectFailure: true);
+        first.PriorOperationIds.ShouldBeNull();
         string secondId = ChatBotIdentity.NewUlid();
         CommandOperationState second = CommandOperationReducer.Retry(first, Identity(secondId,
             createdAt: first.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: OperationId), Input(), 0).State.ShouldNotBeNull();
+        second.PriorOperationIds.ShouldBe([OperationId]);
         second = Advance(Advance(second, CommandExecutionState.Admitted), CommandExecutionState.Failed, preEffectFailure: true);
         string thirdId = ChatBotIdentity.NewUlid();
         CommandOperationState third = CommandOperationReducer.Retry(second, Identity(thirdId,
             createdAt: second.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: secondId), Input(), 0).State.ShouldNotBeNull();
+        third.PriorOperationIds.ShouldBe([OperationId, secondId]);
         third = Advance(Advance(third, CommandExecutionState.Admitted), CommandExecutionState.Failed, preEffectFailure: true);
 
         foreach (string reusedId in new[] { OperationId, secondId })
@@ -351,6 +354,7 @@ public sealed class CommandOperationContractTests
         fourth.Attempt.ShouldBe(4);
         fourth.OriginalOperationId.ShouldBe(OperationId);
         fourth.Identity.PredecessorOperationId.ShouldBe(thirdId);
+        fourth.PriorOperationIds.ShouldBe([OperationId, secondId, thirdId]);
         Hexalith.ChatBot.Server.Gateway.Status.OperationStatusUpdatePolicy.HasValidMetadata(
             Hexalith.ChatBot.Server.Gateway.Status.OperationStatusRecord.FromCanonical(fourth)).ShouldBeTrue();
 
@@ -370,8 +374,55 @@ public sealed class CommandOperationContractTests
         fifth.Attempt.ShouldBe(5);
         fifth.OriginalOperationId.ShouldBe(OperationId);
         fifth.Identity.PredecessorOperationId.ShouldBe(fourthId);
+        fifth.PriorOperationIds.ShouldBe([OperationId, secondId, thirdId, fourthId]);
+        Should.Throw<NotSupportedException>(() => ((IList<string>)fifth.PriorOperationIds!)[0] = ChatBotIdentity.NewUlid());
         Hexalith.ChatBot.Server.Gateway.Status.OperationStatusUpdatePolicy.HasValidMetadata(
             Hexalith.ChatBot.Server.Gateway.Status.OperationStatusRecord.FromCanonical(fifth)).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void MultiHopRetryWithoutPriorOperationIdsShouldRejectPredecessorAndPreserveAncestors()
+    {
+        CommandOperationState first = Advance(Advance(Received(5), CommandExecutionState.Admitted), CommandExecutionState.Failed, preEffectFailure: true);
+        string secondId = ChatBotIdentity.NewUlid();
+        CommandOperationState second = CommandOperationReducer.Retry(first, Identity(secondId,
+            createdAt: first.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: OperationId), Input(), 0).State.ShouldNotBeNull();
+        second = Advance(Advance(second, CommandExecutionState.Admitted), CommandExecutionState.Failed, preEffectFailure: true);
+        string thirdId = ChatBotIdentity.NewUlid();
+        CommandOperationState third = CommandOperationReducer.Retry(second, Identity(thirdId,
+            createdAt: second.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: secondId), Input(), 0).State.ShouldNotBeNull();
+        third = Advance(Advance(third, CommandExecutionState.Admitted), CommandExecutionState.Failed, preEffectFailure: true);
+
+        CommandOperationState legacyThird = third with { PriorOperationIds = null };
+        foreach (string reusedId in new[] { OperationId, secondId })
+        {
+            CommandOperationResult reused = CommandOperationReducer.Retry(legacyThird, Identity(reusedId,
+                createdAt: legacyThird.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: thirdId), Input(), 0);
+            reused.Succeeded.ShouldBeFalse();
+            reused.Conflict.ShouldBe(CommandOperationConflict.RetryNotEligible);
+            reused.State.ShouldBeSameAs(legacyThird);
+        }
+
+        string fourthId = ChatBotIdentity.NewUlid();
+        CommandOperationState fourth = CommandOperationReducer.Retry(legacyThird, Identity(fourthId,
+            createdAt: legacyThird.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: thirdId), Input(), 0).State.ShouldNotBeNull();
+        fourth.PriorOperationIds.ShouldBe([OperationId, secondId, thirdId]);
+
+        fourth = Advance(Advance(fourth, CommandExecutionState.Admitted), CommandExecutionState.Failed, preEffectFailure: true);
+        foreach (string reusedId in new[] { OperationId, secondId, thirdId })
+        {
+            CommandOperationResult reused = CommandOperationReducer.Retry(fourth, Identity(reusedId,
+                createdAt: fourth.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: fourthId), Input(), 0);
+            reused.Succeeded.ShouldBeFalse();
+            reused.Conflict.ShouldBe(CommandOperationConflict.RetryNotEligible);
+            reused.State.ShouldBeSameAs(fourth);
+        }
+
+        string fifthId = ChatBotIdentity.NewUlid();
+        CommandOperationState fifth = CommandOperationReducer.Retry(fourth, Identity(fifthId,
+            createdAt: fourth.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: fourthId), Input(), 0).State.ShouldNotBeNull();
+        fifth.Attempt.ShouldBe(5);
+        fifth.PriorOperationIds.ShouldBe([OperationId, secondId, thirdId, fourthId]);
     }
 
     [Fact]

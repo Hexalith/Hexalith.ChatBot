@@ -169,10 +169,12 @@ internal static class CommandOperationReducer
             ? null
             : occupiedDecision;
         CommandOperationResult result = ReceiveCore(identity, input, expectedRevision, previous.Concurrency.DecisionSlotId, null, occupant, previous.MaxAttempts, allowPredecessor: true);
-        string[] priorIds = previous.PriorOperationIds is null
-            ? [previous.Identity.OperationId]
-            : [.. previous.PriorOperationIds, previous.Identity.OperationId];
-        return result.Succeeded ? result with
+        if (!result.Succeeded)
+        {
+            return result;
+        }
+        string[] priorIds = CollectPriorOperationIds(previous);
+        return result with
         {
             State = result.State! with
             {
@@ -182,6 +184,30 @@ internal static class CommandOperationReducer
                 PriorOutcome = new(previous.Identity.OperationId, previous.Identity.CorrelationId, previous.Identity.CreatedAt,
                     previous.ExecutionState, previous.Transitions[^1].ReasonCode, previous.CommittedRevision),
             },
-        } : result;
+        };
+    }
+
+    private static string[] CollectPriorOperationIds(CommandOperationState previous)
+    {
+        List<string> priorIds = [];
+        AddIfMissing(priorIds, previous.OriginalOperationId);
+        if (previous.PriorOperationIds is not null)
+        {
+            foreach (string id in previous.PriorOperationIds)
+            {
+                AddIfMissing(priorIds, id);
+            }
+        }
+        AddIfMissing(priorIds, previous.Identity.PredecessorOperationId);
+        AddIfMissing(priorIds, previous.Identity.OperationId);
+        return priorIds.ToArray();
+    }
+
+    private static void AddIfMissing(List<string> priorIds, string? id)
+    {
+        if (id is not null && !priorIds.Contains(id, StringComparer.Ordinal))
+        {
+            priorIds.Add(id);
+        }
     }
 }
