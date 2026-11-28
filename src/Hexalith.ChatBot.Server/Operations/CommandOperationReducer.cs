@@ -179,7 +179,7 @@ internal static class CommandOperationReducer
             State = result.State! with
             {
                 Attempt = previous.Attempt + 1,
-                OriginalOperationId = previous.OriginalOperationId ?? previous.Identity.OperationId,
+                OriginalOperationId = priorIds[0],
                 PriorOperationIds = Array.AsReadOnly(priorIds),
                 PriorOutcome = new(previous.Identity.OperationId, previous.Identity.CorrelationId, previous.Identity.CreatedAt,
                     previous.ExecutionState, previous.Transitions[^1].ReasonCode, previous.CommittedRevision),
