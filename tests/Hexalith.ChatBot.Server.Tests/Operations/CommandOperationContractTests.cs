@@ -297,6 +297,11 @@ public sealed class CommandOperationContractTests
         CommandOperationState second = CommandOperationReducer.Retry(first, Identity(secondId,
             createdAt: first.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: OperationId), Input(), 0).State.ShouldNotBeNull();
         second = Advance(Advance(second, CommandExecutionState.Admitted), CommandExecutionState.Failed, preEffectFailure: true);
+        CommandOperationResult reuseRoot = CommandOperationReducer.Retry(second, Identity(OperationId,
+            createdAt: second.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: secondId), Input(), 0);
+        reuseRoot.Succeeded.ShouldBeFalse();
+        reuseRoot.Conflict.ShouldBe(CommandOperationConflict.RetryNotEligible);
+        reuseRoot.State.ShouldBeSameAs(second);
         string thirdId = ChatBotIdentity.NewUlid();
         CommandOperationState third = CommandOperationReducer.Retry(second, Identity(thirdId,
             createdAt: second.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: secondId), Input(), 0).State.ShouldNotBeNull();

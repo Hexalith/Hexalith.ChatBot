@@ -156,6 +156,7 @@ internal static class CommandOperationReducer
         if (!previous.RetryEligible || identity.CommandType != previous.Identity.CommandType ||
             identity.EquivalenceVersion != previous.Identity.EquivalenceVersion ||
             input.ValueKind != JsonValueKind.Object || CoarseIdempotencyCanonicalizer.HashCanonicalJson(input) != previous.CanonicalInputHash || identity.OperationId == previous.Identity.OperationId ||
+            identity.OperationId == previous.OriginalOperationId ||
             identity.PredecessorOperationId != previous.Identity.OperationId || identity.TenantId != previous.Identity.TenantId ||
             identity.ActorId != previous.Identity.ActorId || !identity.ResourceIds.SequenceEqual(previous.Identity.ResourceIds) ||
             identity.OperationClass != previous.Identity.OperationClass || identity.CreatedAt < previous.Transitions[^1].OccurredAt)
