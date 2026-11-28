@@ -169,6 +169,34 @@ public static class ChatBotAuthorityGrantAggregateTests
         Read(granted with { ServiceGrant = null }).ShouldBeNull();
     }
 
+    [Fact]
+    public static void SourceFoldHonoursLegacyGrantPersistedWithNumericSurfaceOrigins()
+    {
+        // EventStore's legacy payload writer used JsonSerializerOptions.Default, which persisted enums as ordinals.
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        string expiresAt = now.AddMinutes(15).ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        string key = ChatBotAuthorityGrantKey.For(TenantId, "client-alpha", "client-alpha",
+            nameof(RecordGovernedNote), "service-grant", "service", ChatBotSurfaceOrigin.Mcp);
+        string legacyPayload = "{\"GrantId\":\"grant-001\",\"TenantId\":\"tenant-alpha\",\"PrincipalId\":\"client-alpha\"," +
+            "\"ResourceId\":\"client-alpha\",\"Operation\":\"RecordGovernedNote\",\"Authority\":\"service-grant\"," +
+            "\"ActorClass\":\"service\",\"Origin\":3,\"ExpiresAt\":\"" + expiresAt + "\",\"ServiceGrant\":{\"GrantId\":\"grant-001\"," +
+            "\"TenantId\":\"tenant-alpha\",\"ServiceClientId\":\"client-alpha\",\"ClientClass\":1," +
+            "\"AllowedCommandNames\":[\"RecordGovernedNote\"],\"AllowedQueryNames\":[],\"SurfaceOrigin\":3," +
+            "\"ExpiresAt\":\"" + expiresAt + "\",\"IsRevoked\":false,\"Scopes\":[\"tenant-alpha\"],\"CommandSetVersion\":\"v1\"," +
+            "\"DelegatedUserId\":null,\"OAuthGrantEvidenceFingerprint\":null}}";
+        StreamReadEvent legacy = new(1, typeof(ChatBotAuthorityGranted).FullName!, System.Text.Encoding.UTF8.GetBytes(legacyPayload),
+            "json", 1, "message-1", null, null, now, "actor-alpha");
+        ChatBotOwnerAuthorityRequest request = new("ChatBot", "client-alpha", TenantId, "client-alpha",
+            nameof(RecordGovernedNote), "service-grant", "service", ChatBotSurfaceOrigin.Mcp, true);
+
+        ChatBotOwnerAuthorityEvidence evidence = ChatBotGrantSourceEvidence.FromStream(request,
+            new AuthoritativeEventStream(new AggregateIdentity(TenantId, "chatbot", key), 1, now, [legacy], "observation-001"), now)
+            .ShouldNotBeNull();
+
+        evidence.IsAllowed.ShouldBeTrue();
+        evidence.ServiceGrant.ShouldNotBeNull().SurfaceOrigin.ShouldBe(ChatBotSurfaceOrigin.Mcp);
+    }
+
     private static GrantChatBotAuthority Grant(string grantId)
     {
         string key = ChatBotAuthorityGrantKey.For(TenantId, "actor-alpha", TenantId, nameof(RecordGovernedNote), "operation", "human", ChatBotSurfaceOrigin.Api);

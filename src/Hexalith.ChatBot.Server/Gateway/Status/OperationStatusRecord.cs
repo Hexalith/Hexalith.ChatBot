@@ -73,6 +73,11 @@ internal sealed record OperationStatusRecord(
     public static OperationStatusRecord FromCanonical(Hexalith.ChatBot.Server.Operations.CommandOperationState state)
     {
         ArgumentNullException.ThrowIfNull(state);
+        if (state.Transitions is not { Count: > 0 })
+        {
+            throw new ArgumentException("A canonical fold requires at least one transition.", nameof(state));
+        }
+
         Hexalith.ChatBot.Server.Operations.CommandOperationTransition fact = state.Transitions[^1];
         Hexalith.ChatBot.Server.Operations.CommandOperationTransition outcome = state.Transitions.FirstOrDefault(
             transition => transition.State is Hexalith.ChatBot.Contracts.Enums.CommandExecutionState.Committed or
@@ -91,7 +96,8 @@ internal sealed record OperationStatusRecord(
             [ChatBotMessageCatalog.Resolve(outcome.ReasonCode).NextAction], state.IsTerminal ? outcome.ReasonCode : null,
             state.Identity.CreatedAt, fact.OccurredAt, state.Identity.OperationClass, state.MaxAttempts,
             FailureReasonCode: failed ? outcome.ReasonCode : null, TerminalReasonCode: state.IsTerminal ? outcome.ReasonCode : null,
-            OriginalOperationId: state.Identity.PredecessorOperationId ?? state.Identity.OperationId,
+            // The root of the retry chain, not merely the immediate predecessor of this attempt.
+            OriginalOperationId: state.OriginalOperationId ?? state.Identity.OperationId,
             ReasonCode: outcome.ReasonCode, ExecutionState: state.ExecutionState, ProjectionState: state.ProjectionState,
             CanonicalRevision: state.Revision, ExpectedRevision: state.Concurrency.ExpectedRevision, CommittedRevision: state.CommittedRevision,
             Origin: Hexalith.ChatBot.Contracts.Enums.ChatBotSurfaceOrigins.ToWireValue(state.Identity.Origin),
@@ -102,9 +108,11 @@ internal sealed record OperationStatusRecord(
                 CommandId = previous.OperationId, OperationId = previous.OperationId, CorrelationId = previous.CorrelationId,
                 AcceptedAt = previous.CreatedAt,
                 LifecycleState = previous.State == Hexalith.ChatBot.Contracts.Enums.CommandExecutionState.Rejected ? LifecycleState.Rejected : LifecycleState.Failed,
-                ReasonCode = Enum.GetValues<ChatBotMessageCode>().First(code => typeof(ChatBotMessageCode).GetField(code.ToString())!
+                // An unknown retained reason maps to the deny-safe generic denial instead of throwing.
+                ReasonCode = Enum.GetValues<ChatBotMessageCode>().Where(code => typeof(ChatBotMessageCode).GetField(code.ToString())!
                     .GetCustomAttributes(typeof(System.Runtime.Serialization.EnumMemberAttribute), false)
-                    .OfType<System.Runtime.Serialization.EnumMemberAttribute>().Any(attribute => attribute.Value == previous.ReasonCode)),
+                    .OfType<System.Runtime.Serialization.EnumMemberAttribute>().Any(attribute => attribute.Value == previous.ReasonCode))
+                    .DefaultIfEmpty(ChatBotMessageCode.Generic_denial).First(),
                 RetryEligible = false,
             });
     }

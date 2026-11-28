@@ -554,9 +554,13 @@ public static class ChatBotMcpServiceTests
     }
 
     [Theory]
+    [InlineData("accepted-operation", "historical-task", "accepted-operation")]
     [InlineData(null, "historical-task", "historical-task")]
     [InlineData("", "historical-task", "historical-task")]
     [InlineData(" ", null, "caller-command")]
+    [InlineData(null, "", "caller-command")]
+    [InlineData(null, " ", "caller-command")]
+    [InlineData(" ", " ", "caller-command")]
     public static void AcceptedFormatterShouldPreserveHistoricalFallbackOnlyWithoutOperationId(string? operationId, string? taskId, string expected)
     {
         CommandSubmissionResponse receipt = new() { OperationId = operationId!, CommandId = "caller-command", TaskId = taskId };

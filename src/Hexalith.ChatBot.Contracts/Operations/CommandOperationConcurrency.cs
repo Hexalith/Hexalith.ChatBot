@@ -18,6 +18,11 @@ public sealed record CommandOperationConcurrency
         if (decisionSlotId is not null)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(decisionSlotId);
+            // Same published bounds as the OpenAPI decisionSlotId and the canonical resource identities.
+            if (!CommandOperationIdentity.IsValidResourceId(decisionSlotId))
+            {
+                throw new ArgumentException("The decision slot must satisfy the published metadata bounds.", nameof(decisionSlotId));
+            }
         }
         ExpectedRevision = expectedRevision.Value;
         DecisionSlotId = decisionSlotId;

@@ -20,11 +20,14 @@ internal sealed class SyntheticObservedAtomicAdmissionValidator(IChatBotAdmissio
     public int AtomicCalls { get; private set; }
     /// <summary>The operation context presented to the real atomic boundary.</summary>
     public ChatBotGatewayContext? AtomicContext { get; private set; }
+    /// <summary>The operation context presented to the first evidence stage, as parsed from the caller's request.</summary>
+    public ChatBotGatewayContext? OperationContext { get; private set; }
 
     /// <inheritdoc />
     public async ValueTask<string?> ValidateOperationAsync(ChatBotGatewayContext context, CancellationToken cancellationToken)
     {
         OperationCalls++;
+        OperationContext = context;
         OperationFailure = await inner.ValidateOperationAsync(context, cancellationToken).ConfigureAwait(false);
         return OperationFailure;
     }

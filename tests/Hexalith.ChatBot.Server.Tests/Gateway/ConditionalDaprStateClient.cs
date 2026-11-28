@@ -20,6 +20,7 @@ internal sealed class ConditionalDaprStateClient(JsonSerializerOptions? jsonOpti
     private readonly List<IdentitySave> _identitySaves = [];
 
     private int _racingSaves;
+    private static readonly TimeSpan PairRendezvousTimeout = TimeSpan.FromSeconds(10);
     private readonly TaskCompletionSource _pairReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public bool RaceNextPair { get; set; }
@@ -105,7 +106,9 @@ internal sealed class ConditionalDaprStateClient(JsonSerializerOptions? jsonOpti
         {
             int attempt = Interlocked.Increment(ref _racingSaves);
             if (attempt == 2) { _pairReady.TrySetResult(); }
-            if (attempt <= 2) { await _pairReady.Task.WaitAsync(cancellationToken).ConfigureAwait(false); }
+            // An independent rendezvous deadline turns a contender that never reaches the client into a test failure
+            // instead of a wait bounded only by whole-run cancellation.
+            if (attempt <= 2) { await _pairReady.Task.WaitAsync(PairRendezvousTimeout, cancellationToken).ConfigureAwait(false); }
         }
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(value, JsonSerializerOptions);
         if (value is CoarseCommandIdentityRecord { Released: true })

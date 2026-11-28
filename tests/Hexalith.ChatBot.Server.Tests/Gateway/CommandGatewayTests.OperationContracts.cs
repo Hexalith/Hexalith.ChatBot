@@ -38,18 +38,21 @@ public sealed partial class CommandGatewayTests
         try
         {
             await status.FirstWriteEntered.WaitAsync(TimeSpan.FromSeconds(5), token);
-            CommandSubmissionResponse receipt = (await gateway.SubmitAsync(submission, token)).Accepted.ShouldNotBeNull();
+            CommandSubmissionResponse receipt = (await gateway.SubmitAsync(submission, token).AsTask().WaitAsync(DependentStepTimeout, token))
+                .Accepted.ShouldNotBeNull();
             OperationStatusWorkflowStatusSink sink = new(status, clock);
-            await sink.ReportAsync(WorkflowRequest(receipt), CorrectionPropagationWorkflowStatuses.Completed, 3, null, token);
+            await sink.ReportAsync(WorkflowRequest(receipt), CorrectionPropagationWorkflowStatuses.Completed, 3, null, token)
+                .AsTask().WaitAsync(DependentStepTimeout, token);
             terminal = (await status.TryGetAsync(BoundTenant, receipt.OperationId, token)).ShouldNotBeNull();
             terminal.AuditStatus.ShouldBe(OperationStatusRecord.AuditReconciling);
         }
         finally
         {
             status.ReleaseFirstWrite();
+            await ObservePausedSubmissionAsync(original);
         }
 
-        (await original.ConfigureAwait(true)).IsAccepted.ShouldBeTrue();
+        (await original.WaitAsync(DependentStepTimeout, token).ConfigureAwait(true)).IsAccepted.ShouldBeTrue();
         OperationStatusRecord stored = (await status.TryGetAsync(BoundTenant, terminal.OperationId, token)).ShouldNotBeNull();
         stored.AuditStatus.ShouldBe(OperationStatusRecord.AuditCommitted);
         stored.CompletionStatus.ShouldBe(OperationStatusRecord.Completed);
@@ -214,20 +217,33 @@ public sealed partial class CommandGatewayTests
             AcceptedAt = FixedClock.FixedUtcNow, LifecycleState = LifecycleState.Proposed,
         };
         await status.UpsertAsync(OperationStatusRecord.Accepted(BoundTenant, historical, false, historical.AcceptedAt), TestContext.Current.CancellationToken);
+        OperationStatusRecord before = (await status.TryGetAsync(BoundTenant, historical.OperationId, TestContext.Current.CancellationToken)).ShouldNotBeNull();
+        string retained = JsonSerializer.Serialize(before);
         RecordingDispatcher dispatcher = new();
         RecordingAuditWriter audit = new();
         InMemoryCoarseIdempotencyStore idempotency = new(new FixedClock());
         CommandGateway gateway = Gateway(dispatcher, operationStatusStore: status, idempotencyStore: idempotency, auditWriter: audit);
         ChatBotGatewayResult result = await gateway.SubmitAsync(Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "new-resource")), TestContext.Current.CancellationToken);
         result.IsAccepted.ShouldBeFalse();
-        result.Problem.ShouldNotBeNull().Status.ShouldBe(409);
+        // The collision is the typed, metadata-only command-execution conflict, not any other 409.
+        ProblemDetails problem = result.Problem.ShouldNotBeNull();
+        problem.Status.ShouldBe(409);
+        problem.Type.ShouldBe(ChatBotProblemTypes.IdempotencyConflict);
+        problem.Code.ShouldBe(ChatBotMessageCodes.IdempotencyConflictCommandExecution);
+        problem.Category.ShouldBe(ProblemDetailsCategory.Conflict);
+        problem.Retryable.ShouldBeFalse();
+        problem.Details.Visibility.ShouldBe(ProblemDetailsDetailsVisibility.Metadata_only);
+        JsonSerializer.Serialize(problem).ShouldNotContain("new-resource");
         dispatcher.DispatchCount.ShouldBe(0);
         idempotency.RecordCount.ShouldBe(0);
         audit.Envelopes.ShouldBeEmpty();
-        OperationStatusRecord stored = (await status.TryGetAsync(BoundTenant, historical.OperationId, TestContext.Current.CancellationToken))!;
-        stored.CommandId.ShouldBe(historical.CommandId);
-        stored.OperationId.ShouldBe(historical.OperationId);
-        stored.AcceptedAt.ShouldBe(historical.AcceptedAt);
+        // A detached read of the whole persisted record is unchanged, not merely the identity fields.
+        OperationStatusRecord after = (await status.TryGetAsync(BoundTenant, historical.OperationId, TestContext.Current.CancellationToken)).ShouldNotBeNull();
+        ReferenceEquals(before, after).ShouldBeFalse();
+        JsonSerializer.Serialize(after).ShouldBe(retained);
+        after.CommandId.ShouldBe(historical.CommandId);
+        after.OperationId.ShouldBe(historical.OperationId);
+        after.AcceptedAt.ShouldBe(historical.AcceptedAt);
     }
 
     [Fact]
@@ -276,24 +292,30 @@ public sealed partial class CommandGatewayTests
         CommandGateway gateway = Gateway(dispatcher, clock: clock, idempotencyStore: idempotency, operationStatusStore: status);
         ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "resource"));
         Task<ChatBotGatewayResult> initial = gateway.SubmitAsync(submission, TestContext.Current.CancellationToken).AsTask();
-        await status.FirstWriteEntered.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        CommandSubmissionResponse receipt = idempotency.Records.ShouldHaveSingleItem().PriorOutcome.ShouldNotBeNull();
-        string originalReceipt = JsonSerializer.Serialize(receipt);
-        if (advancingClock) { clock.UtcNow = clock.UtcNow.AddSeconds(1); }
+        CommandSubmissionResponse receipt;
+        string originalReceipt;
+        // Cleanup is installed before the first wait, so a failed setup step never leaves the original paused.
         try
         {
-            ChatBotGatewayResult racingReplay = await gateway.SubmitAsync(submission, TestContext.Current.CancellationToken);
+            await status.FirstWriteEntered.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            receipt = idempotency.Records.ShouldHaveSingleItem().PriorOutcome.ShouldNotBeNull();
+            originalReceipt = JsonSerializer.Serialize(receipt);
+            if (advancingClock) { clock.UtcNow = clock.UtcNow.AddSeconds(1); }
+            ChatBotGatewayResult racingReplay = await gateway.SubmitAsync(submission, TestContext.Current.CancellationToken).AsTask()
+                .WaitAsync(DependentStepTimeout, TestContext.Current.CancellationToken);
             racingReplay.IsAccepted.ShouldBeTrue();
             AssertPreparedOutcome(racingReplay.Accepted!, receipt);
         }
         finally
         {
             status.ReleaseFirstWrite();
+            await ObservePausedSubmissionAsync(initial);
         }
-        ChatBotGatewayResult original = await initial.ConfigureAwait(true);
+        ChatBotGatewayResult original = await initial.WaitAsync(DependentStepTimeout, TestContext.Current.CancellationToken).ConfigureAwait(true);
         original.IsAccepted.ShouldBeTrue();
         AssertPreparedOutcome(original.Accepted!, receipt);
-        ChatBotGatewayResult recovered = await gateway.SubmitAsync(submission, TestContext.Current.CancellationToken);
+        ChatBotGatewayResult recovered = await gateway.SubmitAsync(submission, TestContext.Current.CancellationToken).AsTask()
+            .WaitAsync(DependentStepTimeout, TestContext.Current.CancellationToken);
         recovered.IsAccepted.ShouldBeTrue();
         AssertPreparedOutcome(recovered.Accepted!, receipt);
         JsonSerializer.Serialize(idempotency.Records.ShouldHaveSingleItem().PriorOutcome).ShouldBe(originalReceipt);
@@ -346,26 +368,21 @@ public sealed partial class CommandGatewayTests
     public async Task CallerCancellationDuringCollisionLookupShouldPropagateWithoutReservationAuditOrDispatch()
     {
         using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        TaskCompletionSource lookupEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        IOperationStatusStore status = TrustedAuthorityBoundaryProxy.Create<IOperationStatusStore>(new InMemoryOperationStatusStore(), method =>
-        {
-            if (method == "TryGetAsync")
-            {
-                lookupEntered.TrySetResult();
-                caller.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(5)).ShouldBeTrue();
-                caller.Token.ThrowIfCancellationRequested();
-            }
-        });
+        // The lookup waits on the token it was given, with its own deadline: a noncancelable lookup token fails the test.
+        CancellationObservingOperationStatusStore status = new();
         InMemoryCoarseIdempotencyStore idempotency = new(new FixedClock());
         RecordingDispatcher dispatcher = new();
         RecordingAuditWriter audit = new();
         CommandGateway gateway = Gateway(dispatcher, idempotencyStore: idempotency, operationStatusStore: status, auditWriter: audit);
         ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "resource"));
         Task<ChatBotGatewayResult> pending = gateway.SubmitAsync(submission, caller.Token).AsTask();
-        await lookupEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        caller.Cancel();
-        OperationCanceledException exception = await Should.ThrowAsync<OperationCanceledException>(() => pending);
+        await status.LookupEntered.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await caller.CancelAsync();
+        OperationCanceledException exception = await Should.ThrowAsync<OperationCanceledException>(
+            () => pending.WaitAsync(DependentStepTimeout, TestContext.Current.CancellationToken));
         exception.CancellationToken.ShouldBe(caller.Token);
+        status.LookupTokenCanBeCanceled.ShouldBeTrue();
+        status.LookupObservedCancellation.ShouldBeTrue();
         idempotency.RecordCount.ShouldBe(0);
         audit.Envelopes.ShouldBeEmpty();
         audit.AuthorizationFailures.ShouldBeEmpty();
@@ -442,5 +459,294 @@ public sealed partial class CommandGatewayTests
         dispatcher.DispatchCount.ShouldBe(0);
         idempotency.RecordCount.ShouldBe(0);
         (await status.TryGetAsync(BoundTenant, submission.Request.CommandId, TestContext.Current.CancellationToken)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task CanonicalRequestShouldFailClosedEvenWhenTheEvidenceValidatorAcceptsAtomicParticipation()
+    {
+        // The validator accepts every stage, so only the gateway's own canonical backstop can refuse this request.
+        FixedClock clock = new();
+        AcceptingTrackingAdmissionEvidenceValidator evidence = new();
+        RecordingDispatcher dispatcher = new();
+        RecordingAuditWriter audit = new();
+        RecordingReplayIntentQueue replay = new();
+        RecordingOperatorAlertSink alerts = new();
+        InMemoryCoarseIdempotencyStore idempotency = new(clock);
+        InMemoryOperationStatusStore status = new();
+        CommandGateway gateway = Gateway(dispatcher, auditWriter: audit, replayQueue: replay, alertSink: alerts, clock: clock,
+            idempotencyStore: idempotency, operationStatusStore: status, admissionEvidence: evidence);
+        ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "resource"));
+        submission.Request.Concurrency = new CommandOperationConcurrency { ExpectedRevision = 0, DecisionSlotId = "decision:alpha" };
+
+        ChatBotGatewayResult result = await gateway.SubmitAsync(submission, TestContext.Current.CancellationToken);
+
+        result.IsAccepted.ShouldBeFalse();
+        ProblemDetails problem = result.Problem.ShouldNotBeNull();
+        problem.Status.ShouldBe(503);
+        problem.Code.ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+        problem.Retryable.ShouldBeFalse();
+        evidence.OperationCalls.ShouldBe(1);
+        evidence.ProfileCalls.ShouldBe(1);
+        evidence.AtomicCalls.ShouldBe(1);
+        idempotency.RecordCount.ShouldBe(0);
+        audit.Envelopes.ShouldBeEmpty();
+        audit.AuthorizationFailures.ShouldBeEmpty();
+        replay.Intents.ShouldBeEmpty();
+        alerts.Alerts.ShouldBeEmpty();
+        (await status.TryGetAsync(BoundTenant, submission.Request.CommandId, TestContext.Current.CancellationToken)).ShouldBeNull();
+        dispatcher.DispatchCount.ShouldBe(0);
+
+        // Control: the same accepting validator admits the unguarded legacy request.
+        submission.Request.Concurrency = null;
+        (await gateway.SubmitAsync(submission, TestContext.Current.CancellationToken)).IsAccepted.ShouldBeTrue();
+        dispatcher.DispatchCount.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task DuplicateReplayShouldNotRewriteAnExistingCanonicalStatus()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        FixedClock clock = new();
+        InMemoryCoarseIdempotencyStore idempotency = new(clock);
+        RecordingDispatcher dispatcher = new();
+        ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "resource"));
+        CommandSubmissionResponse receipt = (await Gateway(dispatcher, clock: clock, idempotencyStore: idempotency).SubmitAsync(submission, token))
+            .Accepted.ShouldNotBeNull();
+        // A canonical fold already owns this operation's status; replay bookkeeping must leave it untouched.
+        InMemoryOperationStatusStore canonicalStatus = new();
+        OperationStatusRecord canonical = OperationStatusRecord.FromCanonical(Hexalith.ChatBot.Server.Operations.CommandOperationReducer.Receive(
+            CommandOperationContractTests.Identity(submission.Request.CommandId), CommandOperationContractTests.Input(), 0).State!);
+        await canonicalStatus.UpsertAsync(canonical, token);
+        string retained = JsonSerializer.Serialize(await canonicalStatus.TryGetAsync(BoundTenant, receipt.OperationId, token));
+
+        ChatBotGatewayResult replay = await Gateway(dispatcher, clock: clock, idempotencyStore: idempotency, operationStatusStore: canonicalStatus)
+            .SubmitAsync(submission, token);
+
+        replay.IsAccepted.ShouldBeTrue();
+        AssertPreparedOutcome(replay.Accepted!, receipt);
+        JsonSerializer.Serialize(await canonicalStatus.TryGetAsync(BoundTenant, receipt.OperationId, token)).ShouldBe(retained);
+        dispatcher.DispatchCount.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task DependencyCancellationDuringPreCommitAuditShouldReleaseTheReservationForALiveCaller()
+    {
+        using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        bool fail = true;
+        RecordingAuditWriter audit = new()
+        {
+            OnPreCommit = () => { if (fail) { throw new OperationCanceledException("Synthetic audit store timeout."); } },
+        };
+        FixedClock clock = new();
+        InMemoryCoarseIdempotencyStore idempotency = new(clock);
+        RecordingDispatcher dispatcher = new();
+        CommandGateway gateway = Gateway(dispatcher, auditWriter: audit, clock: clock, idempotencyStore: idempotency);
+        ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "resource"));
+
+        ChatBotGatewayResult unavailable = await gateway.SubmitAsync(submission, caller.Token);
+
+        // The store-owned cancellation is an audit outage for a live caller: typed, retryable, and nothing is stranded.
+        caller.Token.IsCancellationRequested.ShouldBeFalse();
+        ProblemDetails problem = unavailable.Problem.ShouldNotBeNull();
+        problem.Status.ShouldBe(503);
+        problem.Code.ShouldBe(ChatBotMessageCodes.AuditUnavailable);
+        problem.Retryable.ShouldBeTrue();
+        dispatcher.DispatchCount.ShouldBe(0);
+        fail = false;
+        (await gateway.SubmitAsync(submission, caller.Token)).IsAccepted.ShouldBeTrue();
+        dispatcher.DispatchCount.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task StoreCancellationWhileReleasingAfterPreCommitAuditTimeoutShouldKeepTheTypedAuditOutcome()
+    {
+        using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        RecordingAuditWriter audit = new() { OnPreCommit = () => throw new OperationCanceledException("Synthetic audit store timeout.") };
+        FixedClock clock = new();
+        FaultingIdempotencyStore idempotency = new(new InMemoryCoarseIdempotencyStore(clock))
+        {
+            AbortAdmissionFailure = () => new OperationCanceledException("Synthetic idempotency store timeout."),
+        };
+        RecordingDispatcher dispatcher = new();
+        CommandGateway gateway = Gateway(dispatcher, auditWriter: audit, clock: clock, idempotencyStore: idempotency);
+
+        ChatBotGatewayResult result = await gateway.SubmitAsync(
+            Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "resource")), caller.Token);
+
+        // The release's own store cancellation cannot replace the typed audit outcome for a live caller.
+        caller.Token.IsCancellationRequested.ShouldBeFalse();
+        idempotency.AbortAdmissionCalls.ShouldBe(1);
+        ProblemDetails problem = result.Problem.ShouldNotBeNull();
+        problem.Status.ShouldBe(503);
+        problem.Code.ShouldBe(ChatBotMessageCodes.AuditUnavailable);
+        problem.Retryable.ShouldBeTrue();
+        dispatcher.DispatchCount.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task PossiblyCommittedDispatchFailureShouldStayTypedWhenItsReleaseRaisesStoreCancellation()
+    {
+        using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        FixedClock clock = new();
+        FaultingIdempotencyStore idempotency = new(new InMemoryCoarseIdempotencyStore(clock))
+        {
+            AbortAdmissionFailure = () => new OperationCanceledException("Synthetic idempotency store timeout."),
+        };
+        RecordingReplayIntentQueue replay = new();
+        RecordingOperatorAlertSink alerts = new();
+        CommandGateway gateway = Gateway(new ThrowingDispatcher(), replayQueue: replay, alertSink: alerts, clock: clock, idempotencyStore: idempotency);
+
+        ChatBotGatewayResult result = await gateway.SubmitAsync(
+            Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "resource")), caller.Token);
+
+        // An unknown dispatch failure may have committed; a store-owned cancellation of its release must still leave
+        // the typed outcome, the dispatch replay intent and the operator alert.
+        caller.Token.IsCancellationRequested.ShouldBeFalse();
+        idempotency.AbortAdmissionCalls.ShouldBe(1);
+        ProblemDetails problem = result.Problem.ShouldNotBeNull();
+        problem.Status.ShouldBe(503);
+        problem.Type.ShouldBe(ChatBotProblemTypes.DispatchUnavailable);
+        AuditReplayIntent intent = replay.Intents.ShouldHaveSingleItem();
+        intent.Kind.ShouldBe(AuditReplayIntentKind.PreCommitOperationReplay);
+        intent.ReasonCode.ShouldBe("dispatch_unavailable");
+        OperatorAlert alert = alerts.Alerts.ShouldHaveSingleItem();
+        alert.Kind.ShouldBe(OperatorAlertKind.AuditUnavailable);
+        alert.ReasonCode.ShouldBe("dispatch_unavailable");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StoreCancellationOfThePostDispatchReceiptShouldTakeTheReconciliationPathForALiveCaller(bool fallbackAuditAlsoCancels)
+    {
+        using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        FixedClock clock = new();
+        FaultingIdempotencyStore idempotency = new(new InMemoryCoarseIdempotencyStore(clock))
+        {
+            RecordOutcomeFailure = () => new OperationCanceledException("Synthetic receipt store timeout."),
+        };
+        RecordingAuditWriter audit = new()
+        {
+            OnPostCommit = fallbackAuditAlsoCancels ? new Action(() => throw new OperationCanceledException("Synthetic audit store timeout.")) : null,
+        };
+        RecordingReplayIntentQueue replay = new();
+        RecordingOperatorAlertSink alerts = new();
+        RecordingDispatcher dispatcher = new();
+        CommandGateway gateway = Gateway(dispatcher, auditWriter: audit, replayQueue: replay, alertSink: alerts, clock: clock,
+            idempotencyStore: idempotency);
+
+        ChatBotGatewayResult result = await gateway.SubmitAsync(
+            Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "resource")), caller.Token);
+
+        caller.Token.IsCancellationRequested.ShouldBeFalse();
+        dispatcher.DispatchCount.ShouldBe(1);
+        idempotency.RecordOutcomeCalls.ShouldBe(1);
+        ProblemDetails problem = result.Problem.ShouldNotBeNull();
+        problem.Status.ShouldBe(503);
+        problem.Type.ShouldBe(ChatBotProblemTypes.DependencyUnavailable);
+        problem.Code.ShouldBe(ChatBotMessageCodes.DependencyDegraded);
+        AuditReplayIntent intent = replay.Intents.ShouldHaveSingleItem();
+        intent.Kind.ShouldBe(AuditReplayIntentKind.PostCommitAuditReconciliation);
+        intent.ReasonCode.ShouldBe(fallbackAuditAlsoCancels ? "post_commit_evidence_unavailable" : "idempotency_outcome_unavailable");
+        alerts.Alerts.ShouldHaveSingleItem().Kind.ShouldBe(OperatorAlertKind.PostCommitAuditReconciliationRequired);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnallowlistedDenialAuditOutageShouldReturnTypedDependencyOutcomeFromTheSharedPipeline(bool knownToAuthority)
+    {
+        FixedClock clock = new();
+        RecordingAuditWriter audit = new() { OnAuthorizationFailure = () => throw new IOException("Synthetic audit store outage.") };
+        InMemoryAuthorizationFailureCounter counter = new(clock);
+        InMemoryCoarseIdempotencyStore idempotency = new(clock);
+        ChatBotCommandAdmissionPipeline pipeline = new(new ClaimsAuthenticationStage(), new ClaimsTenantBindingStage(), new PassThroughAuthorizationStage(),
+            new PassThroughRiskClassifier(), new PassThroughApprovalGate(), idempotency, audit, new RecordingReplayIntentQueue(), new RecordingOperatorAlertSink(),
+            new InMemoryOperationStatusStore(), clock, new Hexalith.ChatBot.Server.Lifecycle.StateModel.CommandSubmissionLifecycleTransitionGuard(),
+            knownToAuthority ? new DenyingSpineCommandAllowlist() : new PermissiveSpineCommandAllowlist(),
+            RegressionAuthorityFixture.Authorizer(clock), authorizationFailureCounter: counter,
+            admissionEvidence: new SyntheticLegacyAdmissionEvidenceValidator());
+        ChatBotCommandSubmission submission = knownToAuthority
+            ? Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "resource"))
+            : Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "resource"), commandType: "UnknownSyntheticOperation");
+
+        ChatBotCommandAdmissionDecision decision = await pipeline.AdmitAsync(submission, TestContext.Current.CancellationToken);
+
+        // The SDK /process stage calls this pipeline directly, so an audit outage must be a typed decision, not an exception.
+        decision.IsAccepted.ShouldBeFalse();
+        decision.ReasonCode.ShouldBe(ChatBotMessageCodes.DependencyDegraded);
+        audit.AuthorizationFailures.ShouldHaveSingleItem().ReasonCode.ShouldBe(ChatBotAuthorizationReasonCodes.CommandNotAllowlisted);
+        counter.ReadAndReset().ShouldBeEmpty();
+        idempotency.RecordCount.ShouldBe(0);
+        audit.Envelopes.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("foreign-task-operation", true)]
+    [InlineData("changed-task", true)]
+    [InlineData("removed-task", true)]
+    [InlineData("foreign-task-operation", false)]
+    [InlineData("changed-task", false)]
+    [InlineData("removed-task", false)]
+    public async Task RetainedAuditIntentShouldNotReconcileATaskIdentityTheReservationNeverHeld(string forgery, bool preparedReceipt)
+    {
+        FakeCoarseIdempotencyStateClient state = new();
+        RecordingReplayIntentQueue queue = new();
+        RecordingDispatcher dispatcher = new(onDispatch: () =>
+        {
+            state.RejectIdentityOutcomeSaves = 100;
+            state.RejectReceiptOutcomeSaves = 100;
+            state.RejectPrimaryOutcomeSaves = 100;
+        });
+        CommandGateway gateway = Gateway(dispatcher, idempotencyStore: new DaprCoarseIdempotencyStore(state, new FixedClock()),
+            replayQueue: queue, commandAllowlist: new ChatBotSpineCommandAllowlist());
+        ChatBotCommandSubmission request = Submission(Principal(BoundTenant), RetryCommand(), origin: Hexalith.ChatBot.Contracts.Enums.ChatBotSurfaceOrigin.Ui);
+        (await gateway.SubmitAsync(request, TestContext.Current.CancellationToken)).Problem.ShouldNotBeNull().Status.ShouldBe(503);
+        AuditReplayIntent intent = queue.Intents.ShouldHaveSingleItem();
+        CommandSubmissionResponse genuine = intent.AcceptedOutcome.ShouldNotBeNull();
+        const string foreignTask = "01ARZ3NDEKTSV4RRFFQ69G5FBC";
+        CommandSubmissionResponse forged = new()
+        {
+            CommandId = genuine.CommandId,
+            CorrelationId = genuine.CorrelationId,
+            AcceptedAt = genuine.AcceptedAt,
+            LifecycleState = genuine.LifecycleState,
+            ReasonCode = genuine.ReasonCode,
+            RetryEligible = genuine.RetryEligible,
+            TaskId = forgery == "removed-task" ? null : foreignTask,
+            OperationId = forgery == "foreign-task-operation" ? foreignTask : genuine.OperationId,
+        };
+        state.RejectIdentityOutcomeSaves = 0;
+        state.RejectReceiptOutcomeSaves = 0;
+        state.RejectPrimaryOutcomeSaves = 0;
+        if (!preparedReceipt)
+        {
+            // Without a prepared receipt to compare, only the reservation's own task identity can reject the forgery.
+            state.ReplaceStoredReservation("synthetic-unprepared-reservation");
+        }
+
+        DaprCoarseIdempotencyStore restartedStore = new(state, new FixedClock());
+
+        // Only the task identity the reservation holds can authorize the queued outcome's task-valued identity.
+        (await restartedStore.ReconcileOutcomeAsync(intent with { AcceptedOutcome = forged }, TestContext.Current.CancellationToken)).ShouldBeFalse();
+        state.IdentityRecords.ShouldHaveSingleItem().PriorOutcome.ShouldBeNull();
+        if (preparedReceipt)
+        {
+            (await restartedStore.ReconcileOutcomeAsync(intent, TestContext.Current.CancellationToken)).ShouldBeTrue();
+        }
+
+        dispatcher.DispatchCount.ShouldBe(1);
+    }
+
+    private static readonly TimeSpan DependentStepTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Waits a bounded time for a paused original submission after its release and marks any fault observed, so a failed
+    /// dependent step never leaves the original running or its exception unobserved.
+    /// </summary>
+    private static async Task ObservePausedSubmissionAsync(Task original)
+    {
+        _ = await Task.WhenAny(original, Task.Delay(DependentStepTimeout, CancellationToken.None)).ConfigureAwait(false);
+        _ = original.Exception;
     }
 }

@@ -66,7 +66,24 @@ internal sealed class ChatBotCommandAdmissionPipeline(
     {
         ChatBotAdmissionProfile? profile = _admissionCatalog.Find(command.CommandType);
         if (profile is null) { return ChatBotAuthorizationReasonCodes.CommandNotAllowlisted; }
-        using System.Text.Json.JsonDocument document = System.Text.Json.JsonDocument.Parse(command.Payload);
+        // A marked envelope proves transport integrity only; an absent or unparseable payload is a contract failure,
+        // never an unhandled exception escaping the SDK /process boundary.
+        if (command.Payload is not { Length: > 0 })
+        {
+            return ChatBotMessageCodes.CommandContractInvalid;
+        }
+
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(command.Payload);
+        }
+        catch (JsonException)
+        {
+            return ChatBotMessageCodes.CommandContractInvalid;
+        }
+
+        using JsonDocument parsed = document;
         if (ChatBotCommandAdmissionCatalog.IsExecutorTerminalCommand(command.CommandType))
         {
             return ValidateExecutorTerminalSnapshot(command.CommandType, document.RootElement);
@@ -89,6 +106,19 @@ internal sealed class ChatBotCommandAdmissionPipeline(
             return ChatBotMessageCodes.CommandContractInvalid;
         }
 
+        try
+        {
+            return ValidateExecutorTerminalPayload(commandType, payload);
+        }
+        catch (Exception exception) when (exception is JsonException or NotSupportedException or ArgumentException or InvalidOperationException)
+        {
+            // A snapshot that cannot bind to its declared terminal command is malformed, not an unhandled host failure.
+            return ChatBotMessageCodes.CommandContractInvalid;
+        }
+    }
+
+    private static string? ValidateExecutorTerminalPayload(string commandType, JsonElement payload)
+    {
         if (string.Equals(commandType, nameof(CompleteLowRiskAiAssistance), StringComparison.Ordinal))
         {
             CompleteLowRiskAiAssistance? command = payload.Deserialize<CompleteLowRiskAiAssistance>(ExecutorTerminalJson);
@@ -188,11 +218,8 @@ internal sealed class ChatBotCommandAdmissionPipeline(
 
         if (!requestAuthorizer.IsKnownOperation(submission.Request.CommandType ?? string.Empty, false))
         {
-            await auditWriter.RecordAuthorizationFailureAsync(new ChatBotAuthorizationFailureAuditFact(binding.TenantId, actor.ActorId,
-                AuditMetadata.SafeCommandName(submission.Request.CommandType), ChatBotAuthorizationReasonCodes.CommandNotAllowlisted,
-                submission.CorrelationId, submission.TaskId, ChatBotSurfaceOrigins.ToWireValue(submission.Origin)), cancellationToken).ConfigureAwait(false);
-            authorizationFailureCounter?.Record(binding.TenantId, clock.UtcNow);
-            return ChatBotCommandAdmissionDecision.Rejected(ChatBotAuthorizationReasonCodes.CommandNotAllowlisted, submission.CorrelationId, submission.TaskId);
+            return await DenyAsync(submission, binding.TenantId, actor.ActorId,
+                ChatBotAuthorizationReasonCodes.CommandNotAllowlisted, cancellationToken).ConfigureAwait(false);
         }
 
         ChatBotAuthorityDecision authority = await requestAuthorizer.AuthorizeAsync(trusted, submission.Request.CommandType ?? string.Empty, false, submission.Request.Command, cancellationToken, fallbackAggregateId: submission.Request.CommandId ?? string.Empty).ConfigureAwait(false);
@@ -218,25 +245,9 @@ internal sealed class ChatBotCommandAdmissionPipeline(
 
         if (!commandAllowlist.IsAllowed(submission.Request.CommandType))
         {
-            await auditWriter
-                .RecordAuthorizationFailureAsync(
-                    new ChatBotAuthorizationFailureAuditFact(
-                        binding.TenantId,
-                        actor.ActorId,
-                        AuditMetadata.SafeCommandName(submission.Request.CommandType),
-                        ChatBotAuthorizationReasonCodes.CommandNotAllowlisted,
-                        submission.CorrelationId,
-                        submission.TaskId,
-                        ChatBotSurfaceOrigins.ToWireValue(submission.Origin)),
-                    cancellationToken)
-                .ConfigureAwait(false);
-
-            authorizationFailureCounter?.Record(binding.TenantId, clock.UtcNow);
-
-            return ChatBotCommandAdmissionDecision.Rejected(
-                ChatBotAuthorizationReasonCodes.CommandNotAllowlisted,
-                submission.CorrelationId,
-                submission.TaskId);
+            // The shared denial path keeps an audit-store outage typed (dependency degraded) instead of escaping.
+            return await DenyAsync(submission, binding.TenantId, actor.ActorId,
+                ChatBotAuthorizationReasonCodes.CommandNotAllowlisted, cancellationToken).ConfigureAwait(false);
         }
 
         if (TenantPolicyPersistenceGate.Denies(submission.Request.CommandType))
@@ -273,13 +284,20 @@ internal sealed class ChatBotCommandAdmissionPipeline(
                 return ChatBotCommandAdmissionDecision.Rejected(ChatBotMessageCodes.ClassifierIndeterminate, submission.CorrelationId, submission.TaskId);
             }
             if (classification is not null) { context.SetRiskClassification(classification); }
-            if (classification?.Record is { Rejected: true })
+            // A missing or structurally malformed output is checked first: a rejection flag on an output that cannot be
+            // trusted must not mask the terminal classifier-indeterminate outcome.
+            if (classification?.Record is not { } record || !Enum.IsDefined(record.RiskClass) || record.RiskActionClasses is null ||
+                record.InputTuple is null || record.RiskActionClasses.Any(value => !Enum.IsDefined(value)))
+            {
+                return ChatBotCommandAdmissionDecision.Rejected(ChatBotMessageCodes.ClassifierIndeterminate, submission.CorrelationId, submission.TaskId);
+            }
+            // A well-formed unsupported-command rejection keeps the classifier's own precedence over its indeterminate
+            // flag (its reason is the unsupported action) and stays the blocked-action refusal.
+            if (record.Rejected)
             {
                 return ChatBotCommandAdmissionDecision.Rejected(ChatBotAuthorizationReasonCodes.CommandNotAllowlisted, submission.CorrelationId, submission.TaskId);
             }
-            if (classification?.Record is null || classification.RejectionReasonCode == ChatBotMessageCodes.ClassifierIndeterminate || classification.Record is { IndeterminateReason: not null } ||
-                classification.Record is { } record && (!Enum.IsDefined(record.RiskClass) || record.RiskActionClasses is null || record.InputTuple is null ||
-                    record.RiskActionClasses.Any(value => !Enum.IsDefined(value))))
+            if (classification.RejectionReasonCode == ChatBotMessageCodes.ClassifierIndeterminate || record.IndeterminateReason is not null)
             {
                 return ChatBotCommandAdmissionDecision.Rejected(ChatBotMessageCodes.ClassifierIndeterminate, submission.CorrelationId, submission.TaskId);
             }
@@ -296,7 +314,12 @@ internal sealed class ChatBotCommandAdmissionPipeline(
 
         if (profile is ChatBotAdmissionProfile.AiRead or ChatBotAdmissionProfile.AiEffect or ChatBotAdmissionProfile.HumanEffect)
         {
-            ChatBotApprovalResult approval = await approvalGate.EvaluateAsync(context, cancellationToken).ConfigureAwait(false);
+            ChatBotApprovalResult? approval = await approvalGate.EvaluateAsync(context, cancellationToken).ConfigureAwait(false);
+            if (approval is null || !Enum.IsDefined(approval.Kind))
+            {
+                // An absent or undeclared approval disposition never admits work.
+                return ChatBotCommandAdmissionDecision.Rejected(ChatBotAuthorizationReasonCodes.CommandNotAllowlisted, submission.CorrelationId, submission.TaskId);
+            }
             context.SetApprovalResult(approval);
             if (approval.Kind is ChatBotApprovalResultKind.RoutedToApproval)
             {
@@ -304,7 +327,11 @@ internal sealed class ChatBotCommandAdmissionPipeline(
             }
             if (approval.Kind is ChatBotApprovalResultKind.Blocked)
             {
-                return ChatBotCommandAdmissionDecision.Rejected(ChatBotAuthorizationReasonCodes.CommandNotAllowlisted, submission.CorrelationId, submission.TaskId);
+                // Keep the typed terminal outcome of an unreadable or unclassifiable command; other blocks stay denials.
+                string blockedReason = approval.ReasonCode is ChatBotMessageCodes.ClassifierIndeterminate or ChatBotMessageCodes.CommandContractInvalid
+                    ? approval.ReasonCode
+                    : ChatBotAuthorizationReasonCodes.CommandNotAllowlisted;
+                return ChatBotCommandAdmissionDecision.Rejected(blockedReason, submission.CorrelationId, submission.TaskId);
             }
         }
 
@@ -323,6 +350,13 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         if (atomicFailure is not null)
         {
             return ChatBotCommandAdmissionDecision.Rejected(atomicFailure, submission.CorrelationId, submission.TaskId);
+        }
+
+        // Canonical execution stays closed while A6/A13 owner/protection acceptance is open, whatever evidence
+        // validator is registered (including synthetic or Story 13.2 acceptance validators). Nothing is reserved.
+        if (submission.Request.Concurrency is not null)
+        {
+            return ChatBotCommandAdmissionDecision.Rejected(ChatBotMessageCodes.CanonicalExecutionUnavailable, submission.CorrelationId, submission.TaskId);
         }
 
         // Read-only legacy collision protection precedes reservation and pre-commit audit. This is not
@@ -464,8 +498,10 @@ internal sealed class ChatBotCommandAdmissionPipeline(
 
             return ChatBotCommandAdmissionDecision.Accepted(context, idempotencyDecision.Metadata, lifecycleTransition.Transition);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            // A dependency-owned cancellation (for example an audit-store timeout) while the caller is still live is a
+            // dependency failure: release the reservation instead of stranding it behind an untyped propagation.
             await AbortSafelyAsync(idempotencyDecision.Metadata, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             return ChatBotCommandAdmissionDecision.Rejected(exceptionReason, submission.CorrelationId, submission.TaskId);
@@ -478,9 +514,10 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         {
             await idempotencyStore.AbortAdmissionAsync(metadata, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            // A failed durable cleanup retains its abort fence or bounded pre-dispatch lease.
+            // A failed durable cleanup, including a dependency-owned cancellation, retains its abort fence or bounded
+            // pre-dispatch lease.
         }
     }
 
@@ -506,10 +543,17 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         }
 
         RequireCurrentAuthority(context);
-        await operationStatusStore.UpdateAsync(context.TenantBinding.TenantId, OperationStatusRecord.OperationIdFor(priorOutcome), existingStatus =>
+        await operationStatusStore.UpdateAsync(context.TenantBinding.TenantId, OperationStatusRecord.OperationIdFor(priorOutcome),
+            context.Submission.CorrelationId, existingStatus =>
         {
             cancellationToken.ThrowIfCancellationRequested();
             RequireCurrentAuthority(context);
+            if (existingStatus?.CanonicalRevision is not null)
+            {
+                // A canonical fold is owned by its revision guard; legacy replay bookkeeping never rewrites it.
+                return null;
+            }
+
             OperationStatusRecord replayStatus = existingStatus is not null
                 ? existingStatus with { LastUpdatedAt = clock.UtcNow < existingStatus.LastUpdatedAt ? existingStatus.LastUpdatedAt : clock.UtcNow }
                 : OperationStatusRecord.Accepted(context.TenantBinding.TenantId, priorOutcome, true, clock.UtcNow,
@@ -554,7 +598,7 @@ internal sealed class ChatBotCommandAdmissionPipeline(
                     cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             // Advisory notification cannot replace a safe admission failure.
         }
@@ -580,7 +624,7 @@ internal sealed class ChatBotCommandAdmissionPipeline(
                     cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             // Advisory notification cannot replace a safe admission failure.
         }
@@ -677,7 +721,7 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         {
             intents = replayIntentQueue.Snapshot();
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             return pending;
         }

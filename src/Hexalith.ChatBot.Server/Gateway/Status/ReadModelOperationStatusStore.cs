@@ -11,11 +11,16 @@ internal sealed class ReadModelOperationStatusStore(IReadModelStore store) : IOp
     public ValueTask UpsertAsync(OperationStatusRecord record, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(record);
-        return UpdateAsync(record.TenantId, record.OperationId, _ => record, cancellationToken);
+        return UpdateAsync(record.TenantId, record.OperationId, record.CorrelationId, _ => record, cancellationToken);
     }
 
     /// <inheritdoc/>
-    public async ValueTask UpdateAsync(string tenantId, string operationId,
+    public ValueTask UpdateAsync(string tenantId, string operationId,
+        Func<OperationStatusRecord?, OperationStatusRecord?> update, CancellationToken cancellationToken)
+        => UpdateAsync(tenantId, operationId, null, update, cancellationToken);
+
+    /// <inheritdoc/>
+    public async ValueTask UpdateAsync(string tenantId, string operationId, string? correlationId,
         Func<OperationStatusRecord?, OperationStatusRecord?> update, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(update);
@@ -33,7 +38,7 @@ internal sealed class ReadModelOperationStatusStore(IReadModelStore store) : IOp
                     return incoming is null ? throw new OperationStatusUpdateSkippedException()
                         : OperationStatusUpdatePolicy.ApplyUpdate(tenantId, operationId, current, incoming);
                 },
-                new ReadModelWriteContext(Category: nameof(OperationStatusRecord)),
+                new ReadModelWriteContext(Category: nameof(OperationStatusRecord), CorrelationId: correlationId),
                 cancellationToken: cancellationToken)
             .ConfigureAwait(false);
         }

@@ -281,12 +281,28 @@ public static class ChatBotCliCommandTests
     [InlineData(null, "historical-task", "historical-task")]
     [InlineData("", "historical-task", "historical-task")]
     [InlineData(" ", null, "caller-command")]
+    [InlineData(null, "", "caller-command")]
+    [InlineData(null, " ", "caller-command")]
+    [InlineData(" ", " ", "caller-command")]
     public static void AcceptedFormatterShouldPreserveHistoricalFallbackOnlyWithoutOperationId(string? operationId, string? taskId, string expected)
     {
         CommandSubmissionResponse receipt = new() { OperationId = operationId!, CommandId = "caller-command", TaskId = taskId };
         using JsonDocument json = JsonDocument.Parse(ChatBotCliOutputFormatter.FormatCommandAccepted(receipt, true));
         json.RootElement.GetProperty("operationId").GetString().ShouldBe(expected);
-        ChatBotCliOutputFormatter.FormatCommandAccepted(receipt, false).ShouldContain($"operation-id: {expected}");
+        string text = ChatBotCliOutputFormatter.FormatCommandAccepted(receipt, false);
+        text.ShouldContain($"operation-id: {expected}");
+        // Text mode names a present task identity exactly as JSON mode does, and omits a blank one.
+        if (string.IsNullOrWhiteSpace(taskId))
+        {
+            text.ShouldNotContain("task-id:");
+            // JSON mode writes no taskId member for a blank task identity (null is omitted).
+            json.RootElement.TryGetProperty("taskId", out _).ShouldBeFalse();
+        }
+        else
+        {
+            text.ShouldContain($"task-id: {taskId}");
+            json.RootElement.GetProperty("taskId").GetString().ShouldBe(taskId);
+        }
     }
 
     [Fact]

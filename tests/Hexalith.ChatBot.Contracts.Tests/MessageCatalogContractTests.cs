@@ -65,6 +65,32 @@ public static partial class MessageCatalogContractTests
         entry.DisabledActionReason.ShouldBe(ChatBotDisabledActionReasons.PolicyBlocked);
     }
 
+    /// <summary>An approval-required refusal is a terminal policy block that escalates; it is never a plain denial.</summary>
+    [Fact]
+    public static void ApprovalRequiredShouldBeTerminalPolicyBlockThatEscalates()
+    {
+        ChatBotMessageCatalogEntry entry = ChatBotMessageCatalog.Resolve(ChatBotMessageCodes.ApprovalRequired);
+        entry.Code.ShouldBe("approval-required");
+        entry.State.ShouldBe("blocked");
+        entry.IsTerminal.ShouldBeTrue();
+        entry.NextAction.ShouldBe(ChatBotMessageNextActions.Escalate);
+        entry.DisabledActionReason.ShouldBe(ChatBotDisabledActionReasons.PolicyBlocked);
+        entry.DetailVisibility.ShouldBe(ChatBotDetailVisibility.MetadataOnly);
+    }
+
+    /// <summary>A classifier-indeterminate refusal is a terminal failure that asks for a corrected, linked request.</summary>
+    [Fact]
+    public static void ClassifierIndeterminateShouldBeTerminalFailureThatAsksForCorrection()
+    {
+        ChatBotMessageCatalogEntry entry = ChatBotMessageCatalog.Resolve(ChatBotMessageCodes.ClassifierIndeterminate);
+        entry.Code.ShouldBe("classifier-indeterminate");
+        entry.State.ShouldBe("failed");
+        entry.IsTerminal.ShouldBeTrue();
+        entry.NextAction.ShouldBe(ChatBotMessageNextActions.CorrectRequest);
+        entry.DisabledActionReason.ShouldBe(ChatBotDisabledActionReasons.PolicyBlocked);
+        entry.DetailVisibility.ShouldBe(ChatBotDetailVisibility.MetadataOnly);
+    }
+
     [Fact]
     public static void ExpiredEvidenceShouldDismissWithoutRetry()
     {

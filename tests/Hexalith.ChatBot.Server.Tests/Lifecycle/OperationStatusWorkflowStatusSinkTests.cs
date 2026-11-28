@@ -639,6 +639,74 @@ public sealed class OperationStatusWorkflowStatusSinkTests
         updated.WorkflowLastFailureCode.ShouldBeNull();
     }
 
+    /// <summary>
+    /// A receipt-bound workflow report must never touch a canonical fold or a legacy record whose receipt identity
+    /// differs in any of the four bound fields; the matching control row still applies.
+    /// </summary>
+    [Theory]
+    [InlineData("canonical", false)]
+    [InlineData("canonical", true)]
+    [InlineData("canonical-unbound", false)]
+    [InlineData("canonical-unbound", true)]
+    [InlineData("command", false)]
+    [InlineData("command", true)]
+    [InlineData("correlation", false)]
+    [InlineData("correlation", true)]
+    [InlineData("accepted-at", false)]
+    [InlineData("accepted-at", true)]
+    [InlineData("operation-class", false)]
+    [InlineData("operation-class", true)]
+    [InlineData("matching", false)]
+    [InlineData("matching", true)]
+    public async Task ReceiptBoundReportShouldSkipCanonicalRecordsAndEveryReceiptIdentityMismatch(string mismatch, bool sdk)
+    {
+        ArgumentNullException.ThrowIfNull(mismatch);
+        IOperationStatusStore store = sdk ? new ReadModelOperationStatusStore(new AtomicOperationStatusReadModelStore()) : new InMemoryOperationStatusStore();
+        const string operationId = Hexalith.ChatBot.Server.Tests.Operations.CommandOperationContractTests.OperationId;
+        const string correlationId = Hexalith.ChatBot.Server.Tests.Operations.CommandOperationContractTests.CorrelationId;
+        DateTimeOffset acceptedAt = Hexalith.ChatBot.Server.Tests.Operations.CommandOperationContractTests.CreatedAt;
+        FixedClock clock = new(acceptedAt.AddMinutes(5));
+        OperationStatusRecord seeded = mismatch.StartsWith("canonical", StringComparison.Ordinal)
+            ? OperationStatusRecord.FromCanonical(Hexalith.ChatBot.Server.Tests.Operations.CommandOperationContractTests.Advance(
+                Hexalith.ChatBot.Server.Tests.Operations.CommandOperationContractTests.Advance(
+                    Hexalith.ChatBot.Server.Tests.Operations.CommandOperationContractTests.Received(),
+                    Hexalith.ChatBot.Contracts.Enums.CommandExecutionState.Admitted),
+                Hexalith.ChatBot.Contracts.Enums.CommandExecutionState.Committed, 1))
+            : OperationStatusRecord.Accepted("tenant-alpha", new CommandSubmissionResponse
+            {
+                CommandId = mismatch == "command" ? "01ARZ3NDEKTSV4RRFFQ69G5FAY" : operationId,
+                OperationId = operationId,
+                CorrelationId = correlationId,
+                LifecycleState = LifecycleState.Proposed,
+                AcceptedAt = acceptedAt,
+            }, auditReconciliationRequired: false, acceptedAt);
+        await store.UpsertAsync(seeded, TestContext.Current.CancellationToken);
+        OperationStatusRecord before = (await store.TryGetAsync("tenant-alpha", operationId, TestContext.Current.CancellationToken)).ShouldNotBeNull();
+        string retained = JsonSerializer.Serialize(before);
+        CorrectionPropagationRequest request = new("tenant-alpha", "actor-alpha", "association", "intake", "correction", "wf-1",
+            "prior-project", "corrected-project", 1,
+            mismatch == "correlation" ? "01ARZ3NDEKTSV4RRFFQ69G5FAZ" : correlationId,
+            clock.UtcNow, clock.UtcNow.AddMinutes(1), OperationId: operationId,
+            OperationAcceptedAtUtc: mismatch == "canonical-unbound" ? null : mismatch == "accepted-at" ? before.AcceptedAt.AddSeconds(1) : before.AcceptedAt,
+            OperationClass: mismatch == "canonical-unbound" ? null : mismatch == "operation-class" ? "message-intake" : before.OperationClass);
+
+        await new OperationStatusWorkflowStatusSink(store, clock).ReportAsync(request, CorrectionPropagationWorkflowStatuses.Completed, 2, null,
+            TestContext.Current.CancellationToken);
+
+        OperationStatusRecord after = (await store.TryGetAsync("tenant-alpha", operationId, TestContext.Current.CancellationToken)).ShouldNotBeNull();
+        if (mismatch == "matching")
+        {
+            after.WorkflowStatus.ShouldBe(CorrectionPropagationWorkflowStatuses.Completed);
+            after.WorkflowRetryCount.ShouldBe(2);
+            after.CompletionStatus.ShouldBe(OperationStatusRecord.Completed);
+        }
+        else
+        {
+            JsonSerializer.Serialize(after).ShouldBe(retained);
+            after.WorkflowStatus.ShouldBeNull();
+        }
+    }
+
     private sealed class FixedClock(DateTimeOffset utcNow) : ISystemClock
     {
         public DateTimeOffset UtcNow { get; } = utcNow;

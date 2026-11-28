@@ -253,6 +253,40 @@ public static partial class OpenApiContractSpineTests
         }
     }
 
+    /// <summary>
+    /// Every published catalog code, including the hyphenated approval and classifier refusals answered as HTTP 409 and
+    /// 422, must validate against the ProblemDetails code schema; malformed spellings still fail.
+    /// </summary>
+    [Theory]
+    [InlineData("approval-required", true)]
+    [InlineData("classifier-indeterminate", true)]
+    [InlineData("authentication_denied", true)]
+    [InlineData("project_ai_context_package_unavailable", true)]
+    [InlineData("Approval-required", false)]
+    [InlineData("-approval", false)]
+    [InlineData("_approval", false)]
+    [InlineData("approval required", false)]
+    [InlineData("approval/required", false)]
+    [InlineData("", false)]
+    public static void ProblemDetailsCodeSchemaShouldAcceptEveryPublishedCatalogSpelling(string code, bool valid)
+    {
+        YamlMappingNode root = LoadContract();
+        YamlMappingNode codeSchema = Mapping(Mapping(Mapping(Mapping(Mapping(root, "components"), "schemas"), "ProblemDetails"), "properties"), "code");
+        if (valid)
+        {
+            ValidateExampleNode(root, new YamlScalarNode(code), codeSchema, "ProblemDetails.code");
+        }
+        else
+        {
+            Should.Throw<ShouldAssertException>(() => ValidateExampleNode(root, new YamlScalarNode(code), codeSchema, "ProblemDetails.code"));
+        }
+
+        foreach (string catalogCode in Hexalith.ChatBot.Contracts.Messages.ChatBotMessageCodes.All)
+        {
+            ValidateExampleNode(root, new YamlScalarNode(catalogCode), codeSchema, "ProblemDetails.code:" + catalogCode);
+        }
+    }
+
     [Fact]
     public static void CommandRequestShouldRequireJsonAndBoundCommandTypeBeforeAdmission()
     {

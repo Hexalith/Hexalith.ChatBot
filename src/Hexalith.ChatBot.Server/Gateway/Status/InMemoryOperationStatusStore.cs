@@ -18,6 +18,8 @@ internal sealed class InMemoryOperationStatusStore : IOperationStatusStore
     public ValueTask UpdateAsync(string tenantId, string operationId,
         Func<OperationStatusRecord?, OperationStatusRecord?> update, CancellationToken cancellationToken)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(operationId);
         ArgumentNullException.ThrowIfNull(update);
         OperationStatusKey key = new(tenantId, operationId);
         while (true)
@@ -37,6 +39,9 @@ internal sealed class InMemoryOperationStatusStore : IOperationStatusStore
 
     public ValueTask<OperationStatusRecord?> TryGetAsync(string tenantId, string operationId, CancellationToken cancellationToken)
     {
+        // Same key contract as the production read-model store, so an invalid key never reads as an absent record.
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(operationId);
         cancellationToken.ThrowIfCancellationRequested();
         _ = _records.TryGetValue(new OperationStatusKey(tenantId, operationId), out OperationStatusRecord? record);
         return ValueTask.FromResult(record is null ? null : OperationStatusUpdatePolicy.Snapshot(record));

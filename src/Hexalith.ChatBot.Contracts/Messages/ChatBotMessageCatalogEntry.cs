@@ -39,6 +39,7 @@ public sealed record ChatBotMessageCatalogEntry(
         ChatBotMessageCodes.AssociationCorrectionPropagationComplete or
         ChatBotMessageCodes.ReprocessCreated => "completed",
         ChatBotMessageCodes.CanonicalExecutionUnavailable or
+        ChatBotMessageCodes.ApprovalRequired or
         ChatBotMessageCodes.RefusalBlockedAction or
         ChatBotMessageCodes.AssociationCorrectionPolicyBlocked or
         ChatBotMessageCodes.AssociationAiContextBlocked => "blocked",

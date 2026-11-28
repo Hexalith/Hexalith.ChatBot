@@ -38,7 +38,17 @@ internal sealed class AiActionApprovalGate(IAiActionPolicyEvaluator policyEvalua
     {
         if (string.Equals(context.Submission.Request.CommandType, nameof(DecideAiActionApproval), StringComparison.Ordinal))
         {
-            DecideAiActionApproval decision = ReadDecisionCommand(context);
+            DecideAiActionApproval decision;
+            try
+            {
+                decision = ReadDecisionCommand(context);
+            }
+            catch (Exception exception) when (exception is JsonException or ArgumentException or NotSupportedException or InvalidOperationException)
+            {
+                // An unreadable decision payload is a contract failure, never an unhandled gate exception.
+                return ChatBotApprovalResult.Blocked(ChatBotMessageCodes.CommandContractInvalid);
+            }
+
             string authority = context.Actor.Principal.Claims
                 .FirstOrDefault(static claim => string.Equals(claim.Type, "requester_authority_class", StringComparison.Ordinal))?
                 .Value ?? "undeclared";
@@ -52,7 +62,16 @@ internal sealed class AiActionApprovalGate(IAiActionPolicyEvaluator policyEvalua
 
         if (string.Equals(context.Submission.Request.CommandType, nameof(DecideOutboundApproval), StringComparison.Ordinal))
         {
-            DecideOutboundApproval decision = ReadOutboundDecisionCommand(context);
+            DecideOutboundApproval decision;
+            try
+            {
+                decision = ReadOutboundDecisionCommand(context);
+            }
+            catch (Exception exception) when (exception is JsonException or ArgumentException or NotSupportedException or InvalidOperationException)
+            {
+                return ChatBotApprovalResult.Blocked(ChatBotMessageCodes.CommandContractInvalid);
+            }
+
             string authority = context.Actor.Principal.Claims
                 .FirstOrDefault(static claim => string.Equals(claim.Type, "requester_authority_class", StringComparison.Ordinal))?
                 .Value ?? "undeclared";

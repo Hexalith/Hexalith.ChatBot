@@ -69,6 +69,33 @@ public static partial class SharedContractTypeTests
         ]);
     }
 
+    /// <summary>
+    /// Surface origin and the canonical execution and projection states always cross System.Text.Json as their stable
+    /// wire tokens, never as generation-dependent ordinals. Surface origin still reads the defined ordinals EventStore's
+    /// legacy writer persisted, and rejects undefined ordinals and unknown tokens; the other states reject ordinals.
+    /// </summary>
+    [Fact]
+    public static void CanonicalEnumsShouldSerializeAsStableWireStrings()
+    {
+        AssertEnumWireNames<ChatBotSurfaceOrigin>(["api", "ui", "cli", "mcp", "worker", "mailbox", "ai"]);
+        AssertEnumWireNames<CommandExecutionState>(["Received", "Admitted", "Committed", "Rejected", "Failed"]);
+        AssertEnumWireNames<CommandProjectionState>(["ProjectionPending", "Projected", "ProjectionLagging"]);
+        AssertJsonWireRoundTrip(ChatBotSurfaceOrigin.Mcp, "\"mcp\"");
+        AssertJsonWireRoundTrip(ChatBotSurfaceOrigin.Api, "\"api\"");
+        AssertJsonWireRoundTrip(CommandExecutionState.Committed, "\"Committed\"");
+        AssertJsonWireRoundTrip(CommandProjectionState.ProjectionLagging, "\"ProjectionLagging\"");
+        System.Text.Json.JsonSerializer.Serialize(new { origin = ChatBotSurfaceOrigin.Mailbox }).ShouldBe("{\"origin\":\"mailbox\"}");
+        System.Text.Json.JsonSerializer.Deserialize<ChatBotSurfaceOrigin>("0").ShouldBe(ChatBotSurfaceOrigin.Api);
+        System.Text.Json.JsonSerializer.Deserialize<ChatBotSurfaceOrigin>("6").ShouldBe(ChatBotSurfaceOrigin.Ai);
+        System.Text.Json.JsonSerializer.Serialize(System.Text.Json.JsonSerializer.Deserialize<ChatBotSurfaceOrigin>("3")).ShouldBe("\"mcp\"");
+        foreach (string invalid in new[] { "7", "-1", "2147483648", "1.5", "\"unknown\"", "null" })
+        {
+            Should.Throw<System.Text.Json.JsonException>(() => System.Text.Json.JsonSerializer.Deserialize<ChatBotSurfaceOrigin>(invalid));
+        }
+        Should.Throw<System.Text.Json.JsonException>(() => System.Text.Json.JsonSerializer.Deserialize<CommandExecutionState>("2"));
+        Should.Throw<System.Text.Json.JsonException>(() => System.Text.Json.JsonSerializer.Deserialize<CommandProjectionState>("1"));
+    }
+
     [Fact]
     public static void IdentityHelpersShouldValidateUlidsAndRejectInvalidValues()
     {
@@ -150,6 +177,20 @@ public static partial class SharedContractTypeTests
             .ToArray();
 
         actual.ShouldBe(expected, ignoreOrder: false);
+    }
+
+    private static void AssertJsonWireRoundTrip<TEnum>(TEnum value, string json)
+        where TEnum : struct, Enum
+    {
+        foreach (System.Text.Json.JsonSerializerOptions options in new[]
+        {
+            new System.Text.Json.JsonSerializerOptions(),
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web),
+        })
+        {
+            System.Text.Json.JsonSerializer.Serialize(value, options).ShouldBe(json);
+            System.Text.Json.JsonSerializer.Deserialize<TEnum>(json, options).ShouldBe(value);
+        }
     }
 
     private static string[] PublicTypeNames(string path)

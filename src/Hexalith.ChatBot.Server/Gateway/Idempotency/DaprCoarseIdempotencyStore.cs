@@ -609,7 +609,10 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
               !string.Equals(reservation.CanonicalEquivalenceHash, retry.CanonicalEquivalenceHash, StringComparison.Ordinal))) ||
             !string.Equals(reservation.IdentityKeyHash, identityKey, StringComparison.Ordinal) ||
             !string.Equals(reservation.CorrelationId, outcome.CorrelationId, StringComparison.Ordinal) ||
-            !MatchesOperationIdentity(outcome.OperationId, outcome.CommandId, outcome.TaskId))
+            // The queued outcome's task identity is caller-visible metadata, so only the reserved task can authorize a
+            // task-valued historical operation identity.
+            !string.Equals(outcome.TaskId, reservation.TaskId, StringComparison.Ordinal) ||
+            !MatchesOperationIdentity(outcome.OperationId, outcome.CommandId, reservation.TaskId))
         {
             return false;
         }

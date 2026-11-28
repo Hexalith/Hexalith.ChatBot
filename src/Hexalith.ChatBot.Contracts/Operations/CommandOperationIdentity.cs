@@ -25,6 +25,11 @@ public sealed record CommandOperationIdentity
         {
             throw new ArgumentException("Invalid operation metadata.");
         }
+        if (predecessorOperationId is not null && predecessor.Value == id.Value)
+        {
+            // A retry is always a distinct attempt; an operation can never be its own predecessor.
+            throw new ArgumentException("An operation cannot be its own predecessor.", nameof(predecessorOperationId));
+        }
         string[] resources = resourceIds.ToArray();
         if (resources.Any(resource => !IsValidResourceId(resource)))
         {
@@ -65,13 +70,54 @@ public sealed record CommandOperationIdentity
     public string EquivalenceVersion { get; }
     /// <summary>Gets the failed attempt preceding a distinct retry.</summary>
     public string? PredecessorOperationId { get; }
+
+    /// <summary>Compares every metadata value, including the resource identities element by element.</summary>
+    /// <param name="other">The metadata to compare.</param>
+    /// <returns><see langword="true"/> when both describe the same immutable operation metadata.</returns>
+    public bool Equals(CommandOperationIdentity? other)
+        => other is not null && (ReferenceEquals(this, other) ||
+            (string.Equals(TenantId, other.TenantId, StringComparison.Ordinal) &&
+            string.Equals(OperationId, other.OperationId, StringComparison.Ordinal) &&
+            string.Equals(CommandType, other.CommandType, StringComparison.Ordinal) &&
+            string.Equals(ActorId, other.ActorId, StringComparison.Ordinal) &&
+            Origin == other.Origin &&
+            ResourceIds.SequenceEqual(other.ResourceIds, StringComparer.Ordinal) &&
+            CreatedAt.Equals(other.CreatedAt) &&
+            string.Equals(CorrelationId, other.CorrelationId, StringComparison.Ordinal) &&
+            string.Equals(OperationClass, other.OperationClass, StringComparison.Ordinal) &&
+            string.Equals(EquivalenceVersion, other.EquivalenceVersion, StringComparison.Ordinal) &&
+            string.Equals(PredecessorOperationId, other.PredecessorOperationId, StringComparison.Ordinal)));
+
+    /// <summary>Returns a hash consistent with the value comparison of every metadata value.</summary>
+    /// <returns>The combined hash code.</returns>
+    public override int GetHashCode()
+    {
+        HashCode hash = new();
+        hash.Add(TenantId, StringComparer.Ordinal);
+        hash.Add(OperationId, StringComparer.Ordinal);
+        hash.Add(CommandType, StringComparer.Ordinal);
+        hash.Add(ActorId, StringComparer.Ordinal);
+        hash.Add(Origin);
+        foreach (string resource in ResourceIds)
+        {
+            hash.Add(resource, StringComparer.Ordinal);
+        }
+
+        hash.Add(CreatedAt);
+        hash.Add(CorrelationId, StringComparer.Ordinal);
+        hash.Add(OperationClass, StringComparer.Ordinal);
+        hash.Add(EquivalenceVersion, StringComparer.Ordinal);
+        hash.Add(PredecessorOperationId, StringComparer.Ordinal);
+        return hash.ToHashCode();
+    }
     private static bool IsValidOperationClass(string value)
         => value is { Length: > 0 and <= 80 } && value[0] is >= 'a' and <= 'z' &&
             value.All(character => character is >= 'a' and <= 'z' or >= '0' and <= '9' or '-');
 
     private static bool IsValidActorId(string? actorId) => IsValidMetadataToken(actorId, allowAt: true);
 
-    private static bool IsValidResourceId(string? resourceId) => IsValidMetadataToken(resourceId, allowAt: false);
+    /// <summary>Validates the published bounded resource token, which decision slots share.</summary>
+    internal static bool IsValidResourceId(string? resourceId) => IsValidMetadataToken(resourceId, allowAt: false);
 
     private static bool IsValidMetadataToken(string? value, bool allowAt)
         => value is { Length: > 0 and <= 240 } && value.All(character =>

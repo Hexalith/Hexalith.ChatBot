@@ -40,6 +40,11 @@ internal static class OperationStatusUpdatePolicy
         {
             return incoming;
         }
+        // A persisted record without its safe-action array cannot be compared or exposed: fail closed.
+        if (current.SafeNextActions is null)
+        {
+            throw new OperationStatusUpdateConflictException();
+        }
         if (current.TenantId != incoming.TenantId || current.OperationId != incoming.OperationId ||
             current.CommandId != incoming.CommandId || current.CorrelationId != incoming.CorrelationId ||
             current.AcceptedAt != incoming.AcceptedAt || current.OperationClass != incoming.OperationClass ||
@@ -90,7 +95,12 @@ internal static class OperationStatusUpdatePolicy
         bool executionAdvances = !terminal && current.ExecutionState != incoming.ExecutionState &&
             (incoming.ExecutionState != CommandExecutionState.Received) &&
             (current.ExecutionState != CommandExecutionState.Received || incoming.ExecutionState == CommandExecutionState.Admitted || incoming.CanonicalRevision - current.CanonicalRevision >= 2);
-        if ((!projectionAdvances && !executionAdvances) ||
+        // Every declared step costs one revision: Received -> Admitted -> outcome -> projection progress. A gap smaller
+        // than the folded steps between the two snapshots (for example a single-revision Admitted -> Committed+Projected
+        // jump) cannot come from the reducer.
+        bool revisionCoversSteps = incoming.CanonicalRevision - current.CanonicalRevision >=
+            Math.Max(1, MinimumRevision(incoming) - MinimumRevision(current));
+        if ((!projectionAdvances && !executionAdvances) || !revisionCoversSteps ||
             incoming.LastUpdatedAt < current.LastUpdatedAt || incoming.RetryCount < current.RetryCount ||
             incoming.DuplicateAttemptCount < current.DuplicateAttemptCount ||
             (current.CommittedRevision is not null && current.CommittedRevision != incoming.CommittedRevision) ||
@@ -115,7 +125,8 @@ internal static class OperationStatusUpdatePolicy
         {
             ResourceIds = record.ResourceIds?.ToArray(),
             PartialOutputCodes = record.PartialOutputCodes?.ToArray(),
-            SafeNextActions = record.SafeNextActions.ToArray(),
+            // Retain a persisted null so validation fails closed instead of throwing while copying.
+            SafeNextActions = record.SafeNextActions?.ToArray()!,
             PriorOutcome = record.PriorOutcome is not { } previous ? null : new()
             {
                 CommandId = previous.CommandId, OperationId = previous.OperationId, TaskId = previous.TaskId,
@@ -144,8 +155,22 @@ internal static class OperationStatusUpdatePolicy
         }
     }
 
+    /// <summary>Returns the fewest folded revisions that can produce the snapshot's execution and projection state.</summary>
+    private static long MinimumRevision(OperationStatusRecord record)
+        => record.ExecutionState switch
+        {
+            CommandExecutionState.Received => 0,
+            CommandExecutionState.Admitted => 1,
+            CommandExecutionState.Committed when record.ProjectionState is CommandProjectionState.Projected or CommandProjectionState.ProjectionLagging => 3,
+            _ => 2,
+        };
+
     private static void ValidateCanonical(OperationStatusRecord record)
     {
+        if (record.SafeNextActions is null)
+        {
+            throw new OperationStatusUpdateConflictException();
+        }
         if (record.CanonicalRevision is null)
         {
             if (record.ExecutionState is not null || record.ProjectionState is not null || record.ExpectedRevision is not null ||
@@ -170,7 +195,11 @@ internal static class OperationStatusUpdatePolicy
         bool validCommit = committed
             ? record.ExpectedRevision is >= 0 and < long.MaxValue && record.CommittedRevision == record.ExpectedRevision + 1
             : record.CommittedRevision is null;
-        if (record.CanonicalRevision < 0 || record.ExpectedRevision is null or < 0 ||
+        bool failedOutcome = record.ExecutionState is CommandExecutionState.Rejected or CommandExecutionState.Failed;
+        if (record.CanonicalRevision < MinimumRevision(record) || record.ExpectedRevision is null or < 0 ||
+            record.MaxAttempts < 1 || record.RetryCount < 0 || record.RetryCount >= record.MaxAttempts ||
+            record.AuditStatus != (record.CommittedRevision is null ? OperationStatusRecord.AuditReconciling : OperationStatusRecord.AuditCommitted) ||
+            (failedOutcome ? record.FailureReasonCode != record.ReasonCode : record.FailureReasonCode is not null) ||
             record.OperationClass is not { Length: > 0 and <= 80 } || record.OperationClass[0] is not (>= 'a' and <= 'z') ||
             record.OperationClass.Any(character => character is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '-')) ||
             !ChatBotOperationId.TryParse(record.OperationId, out ChatBotOperationId operationId) || operationId.Value != record.OperationId || record.OperationId != record.CommandId ||

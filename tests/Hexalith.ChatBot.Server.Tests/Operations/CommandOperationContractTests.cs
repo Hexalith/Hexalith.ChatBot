@@ -46,6 +46,7 @@ public sealed class CommandOperationContractTests
         CommandOperationIdentity original = Identity(predecessor: "01ARZ3NDEKTSV4RRFFQ69G5FAX");
         CommandOperationIdentity restored = JsonSerializer.Deserialize<CommandOperationIdentity>(JsonSerializer.Serialize(original, options), options).ShouldNotBeNull();
         JsonSerializer.Serialize(restored, options).ShouldBe(JsonSerializer.Serialize(original, options));
+        restored.ShouldBe(original);
         restored.ResourceIds.ShouldBe(original.ResourceIds);
         Should.Throw<NotSupportedException>(() => ((IList<string>)restored.ResourceIds)[0] = "changed");
         CommandOperationConcurrency guard = new(7, "decision:alpha");
@@ -80,14 +81,81 @@ public sealed class CommandOperationContractTests
         {
             Should.Throw<JsonException>(() => JsonSerializer.Deserialize<CommandOperationConcurrency>(prefix + suffix, options));
         }
-        JsonSerializer.Deserialize<CommandOperationConcurrency>(prefix + "\"" + slot + "\":null}", options).ShouldBe(new(0));
-        // These pre-existing constructor/reducer slot decisions are deliberately narrower in the live adapter.
-        foreach (string accepted in new[] { "decision slot", "decision/slot", new string('s', 241) })
+        // The published slot is an optional string: an explicit null is malformed rather than an omitted slot.
+        Should.Throw<JsonException>(() => JsonSerializer.Deserialize<CommandOperationConcurrency>(prefix + "\"" + slot + "\":null}", options));
+        JsonSerializer.Deserialize<CommandOperationConcurrency>("{\"" + revision + "\":0}", options).ShouldBe(new(0));
+        // The constructor now enforces the same published bounds as the live adapter, so JSON cannot bypass them.
+        foreach (string rejected in new[] { "decision slot", "decision/slot", new string('s', 241) })
         {
-            CommandOperationConcurrency guard = new(0, accepted);
-            JsonSerializer.Deserialize<CommandOperationConcurrency>(JsonSerializer.Serialize(guard, options), options).ShouldBe(guard);
+            Should.Throw<ArgumentException>(() => new CommandOperationConcurrency(0, rejected));
+            Should.Throw<JsonException>(() => JsonSerializer.Deserialize<CommandOperationConcurrency>(
+                prefix + "\"" + slot + "\":" + JsonSerializer.Serialize(rejected) + "}", options));
         }
         Should.Throw<ArgumentException>(() => new CommandOperationConcurrency(0, " "));
+    }
+
+    [Fact]
+    public void ConcurrencyShouldEnforcePublishedDecisionSlotBounds()
+    {
+        foreach (string invalid in new[] { "decision slot", "decision/slot", "decision@slot", "é", new string('s', 241) })
+        {
+            Should.Throw<ArgumentException>(() => new CommandOperationConcurrency(0, invalid));
+        }
+        foreach (string valid in new[] { "decision:alpha", "a.b_c-d:e", "D", new string('s', 240) })
+        {
+            new CommandOperationConcurrency(0, valid).DecisionSlotId.ShouldBe(valid);
+        }
+    }
+
+    [Fact]
+    public void IdentityShouldRejectMalformedCorrelationOriginVersionAndPredecessor()
+    {
+        CommandOperationIdentity Create(string correlation = CorrelationId, ChatBotSurfaceOrigin origin = ChatBotSurfaceOrigin.Api,
+            string version = "v1", string? predecessor = null)
+            => new("tenant", OperationId, "RecordGovernedNote", "actor", origin, ["resource"], CreatedAt, correlation,
+                equivalenceVersion: version, predecessorOperationId: predecessor);
+        _ = Create(predecessor: "01ARZ3NDEKTSV4RRFFQ69G5FAX");
+        foreach (string correlation in new[] { "", "not-a-ulid", "01ARZ3NDEKTSV4RRFFQ69G5FAI", "01ARZ3NDEKTSV4RRFFQ69G5FAW0" })
+        {
+            Should.Throw<ArgumentException>(() => Create(correlation: correlation));
+        }
+        Should.Throw<ArgumentException>(() => Create(origin: (ChatBotSurfaceOrigin)int.MaxValue));
+        foreach (string version in new[] { "", "v2", "V1", "v1 " })
+        {
+            Should.Throw<ArgumentException>(() => Create(version: version));
+        }
+        foreach (string predecessor in new[] { "", " ", "not-a-ulid", "01ARZ3NDEKTSV4RRFFQ69G5FAI" })
+        {
+            Should.Throw<ArgumentException>(() => Create(predecessor: predecessor));
+        }
+    }
+
+    [Theory]
+    [InlineData(OperationId)]
+    [InlineData("01arz3ndektsv4rrffq69g5fav")]
+    public void IdentityShouldRejectItsOwnOperationAsPredecessor(string predecessor)
+    {
+        Should.Throw<ArgumentException>(() => Identity(predecessor: predecessor));
+    }
+
+    [Fact]
+    public void IdentityShouldCompareResourceIdentitiesByValue()
+    {
+        CommandOperationIdentity first = Identity(predecessor: "01ARZ3NDEKTSV4RRFFQ69G5FAX");
+        CommandOperationIdentity second = new("tenant-alpha", OperationId, "RecordGovernedNote", "actor-alpha", ChatBotSurfaceOrigin.Api,
+            new List<string> { "resource-alpha" }, CreatedAt.ToOffset(TimeSpan.FromHours(2)), CorrelationId.ToLowerInvariant(),
+            predecessorOperationId: "01arz3ndektsv4rrffq69g5fax");
+        first.ShouldBe(second);
+        (first == second).ShouldBeTrue();
+        first.GetHashCode().ShouldBe(second.GetHashCode());
+        CommandOperationIdentity reordered = new("tenant-alpha", OperationId, "RecordGovernedNote", "actor-alpha", ChatBotSurfaceOrigin.Api,
+            ["resource-beta", "resource-alpha"], CreatedAt, CorrelationId);
+        CommandOperationIdentity ordered = new("tenant-alpha", OperationId, "RecordGovernedNote", "actor-alpha", ChatBotSurfaceOrigin.Api,
+            ["resource-alpha", "resource-beta"], CreatedAt, CorrelationId);
+        reordered.ShouldNotBe(ordered);
+        Identity().ShouldNotBe(Identity(origin: ChatBotSurfaceOrigin.Ui));
+        Identity().ShouldNotBe(Identity(predecessor: "01ARZ3NDEKTSV4RRFFQ69G5FAX"));
+        Identity().Equals(null).ShouldBeFalse();
     }
 
     [Fact]
@@ -143,6 +211,118 @@ public sealed class CommandOperationContractTests
             Identity(Hexalith.ChatBot.Contracts.Identities.ChatBotIdentity.NewUlid(), predecessor: OperationId), Input(), 0);
         result.Conflict.ShouldBe(CommandOperationConflict.RetryNotEligible);
         result.State.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(nameof(CommandOperationConflict.InvalidConcurrency), ChatBotMessageCodes.CommandContractInvalid)]
+    [InlineData(nameof(CommandOperationConflict.InvalidTransition), ChatBotMessageCodes.InvalidLifecycleTransition)]
+    [InlineData(nameof(CommandOperationConflict.RetryNotEligible), ChatBotMessageCodes.InvalidLifecycleTransition)]
+    [InlineData(nameof(CommandOperationConflict.OperationConflict), ChatBotMessageCodes.IdempotencyConflictCommandExecution)]
+    [InlineData(nameof(CommandOperationConflict.RevisionConflict), ChatBotMessageCodes.IdempotencyConflictCommandExecution)]
+    [InlineData(nameof(CommandOperationConflict.DecisionConflict), ChatBotMessageCodes.IdempotencyConflictCommandExecution)]
+    public void ConflictReasonShouldMapEachKindToItsCatalogCode(string kind, string expected)
+    {
+        CommandOperationConflict conflict = Enum.Parse<CommandOperationConflict>(kind);
+        new CommandOperationResult(Received(), conflict).ReasonCode.ShouldBe(expected);
+        new CommandOperationResult(null, conflict).ReasonCode.ShouldBe(expected);
+        ChatBotMessageCatalog.IsKnown(expected).ShouldBeTrue();
+        new CommandOperationResult(null, (CommandOperationConflict)int.MaxValue).ReasonCode.ShouldBe(ChatBotMessageCodes.GenericDenial);
+        new CommandOperationResult(Received()).ReasonCode.ShouldBe(ChatBotMessageCodes.CommandAccepted);
+    }
+
+    [Fact]
+    public void ReducerResultsShouldCarryTheirKindSpecificReason()
+    {
+        CommandOperationState current = Received();
+        CommandOperationReducer.Receive(Identity(), Input(), -1, current: current).ReasonCode.ShouldBe(ChatBotMessageCodes.CommandContractInvalid);
+        CommandOperationReducer.Receive(Identity(), Input("{\"value\":2}"), 0, current: current).ReasonCode
+            .ShouldBe(ChatBotMessageCodes.IdempotencyConflictCommandExecution);
+        CommandOperationReducer.Transition(current, 0, CommandExecutionState.Failed, "actor", CreatedAt.AddSeconds(1),
+            ChatBotMessageCodes.CommandAccepted, CorrelationId).ReasonCode.ShouldBe(ChatBotMessageCodes.InvalidLifecycleTransition);
+    }
+
+    [Fact]
+    public void NonUtcSpellingOfAStoredTransitionShouldNotReplay()
+    {
+        CommandOperationState admitted = Advance(Received(), CommandExecutionState.Admitted);
+        CommandOperationTransition stored = admitted.Transitions[^1];
+        string retained = JsonSerializer.Serialize(admitted);
+        CommandOperationReducer.Apply(admitted, stored).IsReplay.ShouldBeTrue();
+        CommandOperationResult result = CommandOperationReducer.Apply(admitted, stored with { OccurredAt = stored.OccurredAt.ToOffset(TimeSpan.FromHours(2)) });
+        result.IsReplay.ShouldBeFalse();
+        result.Conflict.ShouldBe(CommandOperationConflict.InvalidTransition);
+        result.State.ShouldBeSameAs(admitted);
+        JsonSerializer.Serialize(admitted).ShouldBe(retained);
+    }
+
+    [Theory]
+    [InlineData("decision slot")]
+    [InlineData("decision/slot")]
+    [InlineData("decision@slot")]
+    [InlineData("241-characters")]
+    public void ReceiveShouldRejectDecisionSlotsOutsidePublishedBounds(string slot)
+    {
+        string decision = slot == "241-characters" ? new string('s', 241) : slot;
+        CommandOperationResult result = CommandOperationReducer.Receive(Identity(), Input(), 0, decision);
+        result.Conflict.ShouldBe(CommandOperationConflict.InvalidConcurrency);
+        result.State.ShouldBeNull();
+        CommandOperationReducer.Receive(Identity(), Input(), 0, new string('s', 240)).Succeeded.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void RetryShouldRespectAnotherOccupantOfTheInheritedDecisionSlot()
+    {
+        CommandOperationState original = Advance(Advance(
+            CommandOperationReducer.Receive(Identity(), Input(), 0, "decision:alpha", maxAttempts: 2).State!,
+            CommandExecutionState.Admitted), CommandExecutionState.Failed, preEffectFailure: true);
+        CommandOperationIdentity retry = Identity(ChatBotIdentity.NewUlid(), createdAt: original.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: OperationId);
+        CommandOperationState occupant = CommandOperationReducer.Receive(Identity(ChatBotIdentity.NewUlid()), Input(), 0, "decision:alpha").State!;
+        CommandOperationResult blocked = CommandOperationReducer.Retry(original, retry, Input(), 0, occupant);
+        blocked.Conflict.ShouldBe(CommandOperationConflict.DecisionConflict);
+        blocked.State.ShouldBeNull();
+        CommandOperationReducer.Retry(original, retry, Input(), 0, original).Succeeded.ShouldBeTrue();
+        CommandOperationReducer.Retry(original, retry, Input(), 0).Succeeded.ShouldBeTrue();
+        original.RetryEligible.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void ThirdAttemptShouldRetainTheRootOriginalOperation()
+    {
+        CommandOperationState first = Advance(Advance(Received(3), CommandExecutionState.Admitted), CommandExecutionState.Failed, preEffectFailure: true);
+        string secondId = ChatBotIdentity.NewUlid();
+        CommandOperationState second = CommandOperationReducer.Retry(first, Identity(secondId,
+            createdAt: first.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: OperationId), Input(), 0).State.ShouldNotBeNull();
+        second = Advance(Advance(second, CommandExecutionState.Admitted), CommandExecutionState.Failed, preEffectFailure: true);
+        string thirdId = ChatBotIdentity.NewUlid();
+        CommandOperationState third = CommandOperationReducer.Retry(second, Identity(thirdId,
+            createdAt: second.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: secondId), Input(), 0).State.ShouldNotBeNull();
+        second.OriginalOperationId.ShouldBe(OperationId);
+        third.OriginalOperationId.ShouldBe(OperationId);
+        third.Attempt.ShouldBe(3);
+        third.Identity.PredecessorOperationId.ShouldBe(secondId);
+        third.PriorOutcome.ShouldNotBeNull().OperationId.ShouldBe(secondId);
+        Hexalith.ChatBot.Server.Gateway.Status.OperationStatusRecord status = Hexalith.ChatBot.Server.Gateway.Status.OperationStatusRecord.FromCanonical(third);
+        status.OriginalOperationId.ShouldBe(OperationId);
+        status.PredecessorOperationId.ShouldBe(secondId);
+        status.OperationId.ShouldBe(thirdId);
+        status.RetryCount.ShouldBe(2);
+        Hexalith.ChatBot.Server.Gateway.Status.OperationStatusUpdatePolicy.HasValidMetadata(status).ShouldBeTrue();
+        Hexalith.ChatBot.Server.Gateway.Status.OperationStatusRecord.FromCanonical(first).OriginalOperationId.ShouldBe(OperationId);
+        Hexalith.ChatBot.Server.Gateway.Status.OperationStatusRecord.FromCanonical(second).OriginalOperationId.ShouldBe(OperationId);
+    }
+
+    [Fact]
+    public void CanonicalStatusMappingShouldGuardEmptyFoldsAndUnknownPriorReasons()
+    {
+        CommandOperationState received = Received();
+        Should.Throw<ArgumentException>(() => Hexalith.ChatBot.Server.Gateway.Status.OperationStatusRecord.FromCanonical(
+            received with { Transitions = Array.AsReadOnly(Array.Empty<CommandOperationTransition>()) }));
+        CommandOperationState retried = received with
+        {
+            PriorOutcome = new(OperationId, CorrelationId, CreatedAt, CommandExecutionState.Failed, "unknown-private-reason", null),
+        };
+        Hexalith.ChatBot.Server.Gateway.Status.OperationStatusRecord.FromCanonical(retried).PriorOutcome.ShouldNotBeNull()
+            .ReasonCode.ShouldBe(Hexalith.ChatBot.Client.Generated.ChatBotMessageCode.Generic_denial);
     }
 
     [Fact]
@@ -275,6 +455,15 @@ public sealed class CommandOperationContractTests
         DateTimeOffset retryAt = original.Transitions[^1].OccurredAt.AddSeconds(1);
         CommandOperationIdentity valid = Identity(ChatBotIdentity.NewUlid(), createdAt: retryAt, predecessor: OperationId);
         CommandOperationReducer.Retry(original, valid, Input(), 0).Succeeded.ShouldBeTrue();
+        if (change == "reused-operation")
+        {
+            // An attempt reusing its predecessor's identity cannot even be constructed, so it never reaches Retry.
+            Should.Throw<ArgumentException>(() => Identity(OperationId, createdAt: retryAt, predecessor: OperationId));
+            original.RetryEligible.ShouldBeTrue();
+            JsonSerializer.Serialize(original).ShouldBe(retained);
+            return;
+        }
+
         CommandOperationIdentity candidate = Identity(
             change == "reused-operation" ? OperationId : valid.OperationId,
             createdAt: change == "backdated" ? original.Transitions[^1].OccurredAt.AddTicks(-1) : retryAt,

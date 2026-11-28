@@ -51,6 +51,15 @@ public sealed class OperationStatusMonotonicityTests
         string bytes = backing.StoredJson(ReadModelOperationStatusStore.KeyFor(original.TenantId, original.OperationId));
         bytes.ShouldContain("\"lifecycleState\":\"Failed\"");
         bytes.ShouldContain("\"reasonCode\":\"audit_unavailable\"");
+        // The canonical enums cross the production serializer as their stable wire tokens, never as ordinals.
+        bytes.ShouldContain("\"executionState\":\"Received\"");
+        bytes.ShouldContain("\"projectionState\":\"ProjectionPending\"");
+        using (JsonDocument persisted = JsonDocument.Parse(bytes))
+        {
+            JsonElement transition = persisted.RootElement.GetProperty("lastTransition");
+            transition.GetProperty("state").GetString().ShouldBe("Received");
+            transition.GetProperty("projectionState").GetString().ShouldBe("ProjectionPending");
+        }
         OperationStatusRecord first = (await store.TryGetAsync(original.TenantId, original.OperationId, Token))!;
         OperationStatusRecord second = (await store.TryGetAsync(original.TenantId, original.OperationId, Token))!;
         ReferenceEquals(first, second).ShouldBeFalse();
@@ -448,6 +457,157 @@ public sealed class OperationStatusMonotonicityTests
         legacyRead.PriorOutcome!.OperationId = "changed-after-read";
         legacyRead.PriorOutcome.PriorOutcome!.CorrelationId = "changed-nested-after-read";
         JsonSerializer.Serialize((await legacyStore.TryGetAsync(legacy.TenantId, legacy.OperationId, Token))!.PriorOutcome).ShouldBe(retainedLegacy);
+    }
+
+    [Fact]
+    public async Task ProductionDaprSerializerShouldPersistCommittedProjectionStatesAsWireStrings()
+    {
+        AtomicOperationStatusReadModelStore backing = new();
+        IOperationStatusStore store = new ReadModelOperationStatusStore(backing);
+        CommandOperationState committed = Committed();
+        CommandOperationState lagging = CommandOperationReducer.Project(committed, 2, CommandProjectionState.ProjectionLagging, "projector",
+            committed.Transitions[^1].OccurredAt.AddSeconds(1), ChatBotMessageCodes.ProjectionRetryable, CommandOperationContractTests.CorrelationId).State!;
+        OperationStatusRecord record = OperationStatusRecord.FromCanonical(lagging);
+        await store.UpsertAsync(record, Token);
+        string bytes = backing.StoredJson(ReadModelOperationStatusStore.KeyFor(record.TenantId, record.OperationId));
+        using JsonDocument persisted = JsonDocument.Parse(bytes);
+        JsonElement root = persisted.RootElement;
+        root.GetProperty("executionState").ValueKind.ShouldBe(JsonValueKind.String);
+        root.GetProperty("executionState").GetString().ShouldBe("Committed");
+        root.GetProperty("projectionState").GetString().ShouldBe("ProjectionLagging");
+        JsonElement transition = root.GetProperty("lastTransition");
+        transition.GetProperty("state").ValueKind.ShouldBe(JsonValueKind.String);
+        transition.GetProperty("state").GetString().ShouldBe("Committed");
+        transition.GetProperty("projectionState").GetString().ShouldBe("ProjectionLagging");
+        OperationStatusRecord restored = (await store.TryGetAsync(record.TenantId, record.OperationId, Token))!;
+        restored.ExecutionState.ShouldBe(CommandExecutionState.Committed);
+        restored.ProjectionState.ShouldBe(CommandProjectionState.ProjectionLagging);
+        restored.LastTransition!.State.ShouldBe(CommandExecutionState.Committed);
+    }
+
+    /// <summary>Store-level regressions and skipped fold steps conflict in both stores and leave the stored fold unchanged.</summary>
+    [Theory]
+    [InlineData("dropped-partial-output", false)]
+    [InlineData("dropped-partial-output", true)]
+    [InlineData("projection-regression", false)]
+    [InlineData("projection-regression", true)]
+    [InlineData("regressed-timestamp", false)]
+    [InlineData("regressed-timestamp", true)]
+    [InlineData("received-to-terminal", false)]
+    [InlineData("received-to-terminal", true)]
+    [InlineData("admitted-to-projected", false)]
+    [InlineData("admitted-to-projected", true)]
+    public async Task StoresShouldRejectRegressionsAndSkippedFoldStepsWithoutPersisting(string regression, bool sdk)
+    {
+        IOperationStatusStore store = Store(sdk);
+        CommandOperationState received = CommandOperationContractTests.Received();
+        CommandOperationState admitted = CommandOperationContractTests.Advance(received, CommandExecutionState.Admitted);
+        CommandOperationState committed = CommandOperationContractTests.Advance(admitted, CommandExecutionState.Committed, 1);
+        CommandOperationState projected = CommandOperationReducer.Project(committed, 2, CommandProjectionState.Projected, "projector",
+            committed.Transitions[^1].OccurredAt.AddSeconds(1), ChatBotMessageCodes.CommandAccepted, CommandOperationContractTests.CorrelationId).State!;
+        static OperationStatusRecord Forge(OperationStatusRecord record, long revision)
+            => record with { CanonicalRevision = revision, LastTransition = record.LastTransition! with { Revision = revision } };
+        OperationStatusRecord projectedStatus = OperationStatusRecord.FromCanonical(projected);
+        (OperationStatusRecord current, OperationStatusRecord incoming) = regression switch
+        {
+            "dropped-partial-output" => (OperationStatusRecord.FromCanonical(committed) with { PartialOutputCodes = ["metadata-only"] },
+                projectedStatus with { PartialOutputCodes = [] }),
+            "projection-regression" => (projectedStatus, projectedStatus with
+            {
+                CanonicalRevision = 4, ProjectionState = CommandProjectionState.ProjectionPending,
+                CompletionStatus = OperationStatusRecord.AcceptedProjectionPending, LastUpdatedAt = projectedStatus.LastUpdatedAt.AddSeconds(1),
+                LastTransition = projectedStatus.LastTransition! with
+                {
+                    Revision = 4, ProjectionState = CommandProjectionState.ProjectionPending, OccurredAt = projectedStatus.LastUpdatedAt.AddSeconds(1),
+                },
+            }),
+            "regressed-timestamp" => (OperationStatusRecord.FromCanonical(committed), projectedStatus with
+            {
+                LastUpdatedAt = committed.Transitions[^1].OccurredAt.AddTicks(-1),
+                LastTransition = projectedStatus.LastTransition! with { OccurredAt = committed.Transitions[^1].OccurredAt.AddTicks(-1) },
+            }),
+            "received-to-terminal" => (Forge(OperationStatusRecord.FromCanonical(received), 1),
+                OperationStatusRecord.FromCanonical(CommandOperationContractTests.Advance(admitted, CommandExecutionState.Failed))),
+            _ => (Forge(OperationStatusRecord.FromCanonical(admitted), 2), projectedStatus),
+        };
+        OperationStatusUpdatePolicy.HasValidMetadata(current).ShouldBeTrue();
+        OperationStatusUpdatePolicy.HasValidMetadata(incoming).ShouldBeTrue();
+        await store.UpsertAsync(current, Token);
+        string retained = JsonSerializer.Serialize(await store.TryGetAsync(current.TenantId, current.OperationId, Token));
+        await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpsertAsync(incoming, Token).AsTask());
+        JsonSerializer.Serialize(await store.TryGetAsync(current.TenantId, current.OperationId, Token)).ShouldBe(retained);
+    }
+
+    /// <summary>Per-state canonical invariants reject a snapshot before either store persists it.</summary>
+    [Theory]
+    [InlineData("audit-status", false)]
+    [InlineData("audit-status", true)]
+    [InlineData("failure-reason", false)]
+    [InlineData("failure-reason", true)]
+    [InlineData("missing-failure-reason", false)]
+    [InlineData("missing-failure-reason", true)]
+    [InlineData("max-attempts", false)]
+    [InlineData("max-attempts", true)]
+    [InlineData("retry-count", false)]
+    [InlineData("retry-count", true)]
+    [InlineData("negative-retry-count", false)]
+    [InlineData("negative-retry-count", true)]
+    [InlineData("minimum-revision", false)]
+    [InlineData("minimum-revision", true)]
+    [InlineData("projected-minimum-revision", false)]
+    [InlineData("projected-minimum-revision", true)]
+    [InlineData("null-actions", false)]
+    [InlineData("null-actions", true)]
+    [InlineData("legacy-null-actions", false)]
+    [InlineData("legacy-null-actions", true)]
+    public async Task CanonicalPerStateInvariantsShouldRejectBeforePersisting(string invariant, bool sdk)
+    {
+        IOperationStatusStore store = Store(sdk);
+        CommandOperationState admitted = CommandOperationContractTests.Advance(CommandOperationContractTests.Received(), CommandExecutionState.Admitted);
+        OperationStatusRecord committed = OperationStatusRecord.FromCanonical(CommandOperationContractTests.Advance(admitted, CommandExecutionState.Committed, 1));
+        OperationStatusRecord failed = OperationStatusRecord.FromCanonical(CommandOperationContractTests.Advance(admitted, CommandExecutionState.Failed));
+        OperationStatusRecord admittedStatus = OperationStatusRecord.FromCanonical(admitted);
+        OperationStatusRecord projected = OperationStatusRecord.FromCanonical(CommandOperationReducer.Project(
+            CommandOperationContractTests.Advance(admitted, CommandExecutionState.Committed, 1), 2, CommandProjectionState.Projected, "projector",
+            CommandOperationContractTests.CreatedAt.AddMinutes(1), ChatBotMessageCodes.CommandAccepted, CommandOperationContractTests.CorrelationId).State!);
+        OperationStatusUpdatePolicy.HasValidMetadata(committed).ShouldBeTrue();
+        OperationStatusUpdatePolicy.HasValidMetadata(failed).ShouldBeTrue();
+        OperationStatusUpdatePolicy.HasValidMetadata(projected).ShouldBeTrue();
+        OperationStatusRecord invalid = invariant switch
+        {
+            "audit-status" => committed with { AuditStatus = OperationStatusRecord.AuditReconciling },
+            "failure-reason" => committed with { FailureReasonCode = ChatBotMessageCodes.AuditUnavailable },
+            "missing-failure-reason" => failed with { FailureReasonCode = null },
+            "max-attempts" => committed with { MaxAttempts = 0 },
+            "retry-count" => committed with { RetryCount = 1 },
+            "negative-retry-count" => committed with { RetryCount = -1 },
+            "minimum-revision" => admittedStatus with { CanonicalRevision = 0, LastTransition = admittedStatus.LastTransition! with { Revision = 0 } },
+            "projected-minimum-revision" => projected with { CanonicalRevision = 2, LastTransition = projected.LastTransition! with { Revision = 2 } },
+            "null-actions" => committed with { SafeNextActions = null! },
+            _ => Legacy() with { SafeNextActions = null! },
+        };
+        OperationStatusUpdatePolicy.HasValidMetadata(invalid).ShouldBeFalse();
+        await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpsertAsync(invalid, Token).AsTask());
+        (await store.TryGetAsync(invalid.TenantId, invalid.OperationId, Token)).ShouldBeNull();
+        OperationStatusHttpResults.ToJsonElement(invalid).GetProperty("reasonCode").GetString().ShouldBe(ChatBotMessageCodes.GenericDenial);
+    }
+
+    /// <summary>Both stores enforce the same nonblank key contract on every read and atomic update.</summary>
+    [Theory]
+    [InlineData("", "01ARZ3NDEKTSV4RRFFQ69G5FAV", false)]
+    [InlineData(" ", "01ARZ3NDEKTSV4RRFFQ69G5FAV", false)]
+    [InlineData("tenant-alpha", "", false)]
+    [InlineData("tenant-alpha", " ", false)]
+    [InlineData("", "01ARZ3NDEKTSV4RRFFQ69G5FAV", true)]
+    [InlineData(" ", "01ARZ3NDEKTSV4RRFFQ69G5FAV", true)]
+    [InlineData("tenant-alpha", "", true)]
+    [InlineData("tenant-alpha", " ", true)]
+    public async Task StoresShouldRejectBlankKeysOnReadsAndUpdates(string tenantId, string operationId, bool sdk)
+    {
+        IOperationStatusStore store = Store(sdk);
+        await Should.ThrowAsync<ArgumentException>(() => store.TryGetAsync(tenantId, operationId, Token).AsTask());
+        await Should.ThrowAsync<ArgumentException>(() => store.UpdateAsync(tenantId, operationId, _ => Legacy(), Token).AsTask());
+        await Should.ThrowAsync<ArgumentException>(() => store.UpdateAsync(tenantId, operationId, Legacy().CorrelationId, _ => Legacy(), Token).AsTask());
     }
 
     [Theory]

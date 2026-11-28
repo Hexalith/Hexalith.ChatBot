@@ -252,6 +252,8 @@ public sealed class ChatBotApplicationBoundaryResultHandlerTests
         context.RequestAborted.CanBeCanceled.ShouldBeTrue();
         context.RequestAborted.IsCancellationRequested.ShouldBeFalse();
         context.Response.StatusCode.ShouldBe(StatusCodes.Status503ServiceUnavailable);
+        // Only the typed 401 names the bearer scheme; a dependency outage is not a challenge.
+        context.Response.Headers.ContainsKey("WWW-Authenticate").ShouldBeFalse();
         ChatBotAuthorizationFailureAuditFact fact = audit.Facts.ShouldHaveSingleItem();
         string response = Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
         using JsonDocument problem = JsonDocument.Parse(response);
@@ -296,6 +298,62 @@ public sealed class ChatBotApplicationBoundaryResultHandlerTests
         audit.Facts.ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData("null-endpoint", false)]
+    [InlineData("null-endpoint", true)]
+    [InlineData("other-policy", false)]
+    [InlineData("other-policy", true)]
+    public async Task NonBoundaryEndpointMustKeepTheFrameworkResultWithoutAuditCounterOrTypedBody(string endpoint, bool forbid)
+    {
+        BoundaryAuditWriter audit = new();
+        BoundaryAuthorizationFailureCounter failureCounter = new();
+        BoundaryAuthenticationService authentication = new();
+        using ServiceProvider services = Services(audit, failureCounter, authentication: authentication);
+        DefaultHttpContext context = Context(services);
+        context.SetEndpoint(endpoint == "null-endpoint" ? null : new RouteEndpoint(
+            _ => throw new InvalidOperationException("Denied endpoint must not execute."), RoutePatternFactory.Parse("/api/v1/commands"), 0,
+            new EndpointMetadataCollection(new AuthorizeAttribute("synthetic-other-policy")), "other-policy-test"));
+
+        await DenyAsync(context, forbid ? PolicyAuthorizationResult.Forbid() : PolicyAuthorizationResult.Challenge());
+
+        authentication.Challenges.ShouldBe(forbid ? 0 : 1);
+        authentication.Forbids.ShouldBe(forbid ? 1 : 0);
+        context.Response.StatusCode.ShouldBe(forbid ? StatusCodes.Status403Forbidden : StatusCodes.Status401Unauthorized);
+        audit.Facts.ShouldBeEmpty();
+        failureCounter.Tenants.ShouldBeEmpty();
+        context.Response.Body.Length.ShouldBe(0);
+        context.Response.Headers.ContainsKey("X-Correlation-Id").ShouldBeFalse();
+        context.Response.Headers.ContainsKey("WWW-Authenticate").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ForbiddenDenialMustNotAdvertiseABearerChallenge()
+    {
+        BoundaryAuditWriter audit = new();
+        using ServiceProvider services = Services(audit);
+        DefaultHttpContext context = Context(services);
+
+        await DenyAsync(context, PolicyAuthorizationResult.Forbid());
+
+        context.Response.StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+        context.Response.Headers.ContainsKey("WWW-Authenticate").ShouldBeFalse();
+        audit.Facts.ShouldHaveSingleItem().ReasonCode.ShouldBe(ChatBotAuthorizationReasonCodes.AuthorizationDenied);
+    }
+
+    [Fact]
+    public async Task EmptyDeniedBodyMustRecordUnknownMetadataWithoutParsing()
+    {
+        BoundaryAuditWriter audit = new();
+        using ServiceProvider services = Services(audit);
+        DefaultHttpContext context = Context(services);
+        using MemoryStream body = new(Array.Empty<byte>());
+        context.Request.Body = body;
+
+        await DenyAsync(context);
+
+        AssertSafeMetadataDenial(context, audit, AuditMetadata.UnknownCommandName);
+    }
+
     private static Exception BodyReadFailure(string failureKind)
         => failureKind switch
         {
@@ -308,10 +366,16 @@ public sealed class ChatBotApplicationBoundaryResultHandlerTests
     private static ServiceProvider Services(
         BoundaryAuditWriter? audit,
         IAuthorizationFailureCounter? failureCounter = null,
-        ISystemClock? clock = null)
+        ISystemClock? clock = null,
+        Microsoft.AspNetCore.Authentication.IAuthenticationService? authentication = null)
     {
         IServiceCollection services = new ServiceCollection().AddLogging()
             .AddSingleton<IChatBotProblemDetailsFactory>(new ChatBotProblemDetailsFactory(new CoarseUserFacingRedactionStage(), new InMemoryUserFacingMessageTelemetry()));
+        if (authentication is not null)
+        {
+            _ = services.AddSingleton(authentication);
+        }
+
         if (audit is not null)
         {
             _ = services.AddSingleton<IAuditWriter>(audit);
@@ -328,6 +392,7 @@ public sealed class ChatBotApplicationBoundaryResultHandlerTests
     private static void AssertSafeMetadataDenial(DefaultHttpContext context, BoundaryAuditWriter audit, string expectedName)
     {
         context.Response.StatusCode.ShouldBe(StatusCodes.Status401Unauthorized);
+        context.Response.Headers.WWWAuthenticate.ToString().ShouldBe("Bearer");
         ChatBotAuthorizationFailureAuditFact fact = audit.Facts.ShouldHaveSingleItem();
         fact.CommandType.ShouldBe(expectedName);
         fact.TenantId.ShouldBe("unavailable");
@@ -359,7 +424,10 @@ public sealed class ChatBotApplicationBoundaryResultHandlerTests
     }
 
     private static Task DenyAsync(HttpContext context)
+        => DenyAsync(context, PolicyAuthorizationResult.Challenge());
+
+    private static Task DenyAsync(HttpContext context, PolicyAuthorizationResult result)
         => new ChatBotApplicationBoundaryResultHandler().HandleAsync(
             _ => throw new InvalidOperationException("Denied request must not advance."), context,
-            new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build(), PolicyAuthorizationResult.Challenge());
+            new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build(), result);
 }

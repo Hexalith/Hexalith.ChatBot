@@ -30,7 +30,7 @@ public static class ChatBotCliOutputFormatter
             operationId,
             commandId = response.CommandId,
             correlationId = response.CorrelationId,
-            taskId = response.TaskId,
+            taskId = string.IsNullOrWhiteSpace(response.TaskId) ? null : response.TaskId,
             lifecycleState = WireName(response.LifecycleState),
             acceptedAt = response.AcceptedAt,
             completionStatus = "accepted-projection-pending",
@@ -42,17 +42,34 @@ public static class ChatBotCliOutputFormatter
             terminalReasonCode = (string?)null,
         };
 
-        return json ? ToJson(shape) : Lines(
+        if (json)
+        {
+            return ToJson(shape);
+        }
+
+        List<string> lines =
+        [
             "outcome: command-accepted",
             $"operation-id: {operationId}",
             $"command-id: {response.CommandId}",
             $"correlation-id: {response.CorrelationId}",
+        ];
+        // Text mode carries the same optional task identity as JSON mode and the safe-denial output.
+        if (!string.IsNullOrWhiteSpace(response.TaskId))
+        {
+            lines.Add($"task-id: {response.TaskId}");
+        }
+
+        lines.AddRange(
+        [
             $"lifecycle-state: {WireName(response.LifecycleState)}",
             "completion-status: accepted-projection-pending",
             "audit-status: reconciling",
             "retry-count: 0",
             "safe-next-action: operation status",
-            "safe-next-action: operation audit");
+            "safe-next-action: operation audit",
+        ]);
+        return Lines(lines);
     }
 
     public static string FormatOperationStatus(OperationStatus status, bool json)

@@ -120,6 +120,32 @@ public sealed class GovernedOperationServiceTests
     }
 
     [Theory]
+    [InlineData(null, "")]
+    [InlineData(null, " ")]
+    [InlineData("", "")]
+    [InlineData(" ", " ")]
+    public async Task BlankHistoricalTaskShouldFallBackToTheCommandIdentity(string? operationId, string taskId)
+    {
+        FakeChatBotClient client = new(Response(taskId: taskId, operationId: operationId), Status());
+        OperationOutcome outcome = await new GovernedOperationService(client).SubmitGovernedNoteAsync(TestContext.Current.CancellationToken);
+        client.LastOperationId.ShouldBe(CommandId);
+        client.LastAuditHistoryOperationId.ShouldBe(CommandId);
+        outcome.OperationId.ShouldBe(CommandId);
+    }
+
+    [Fact]
+    public async Task SubmitGovernedNoteShouldKeepOneCorrelationAcrossSubmissionStatusAndAuditReads()
+    {
+        FakeChatBotClient client = new(Response(), Status());
+
+        _ = await new GovernedOperationService(client).SubmitGovernedNoteAsync(TestContext.Current.CancellationToken);
+
+        // The accepted receipt's correlation identity travels into both follow-up reads instead of minting new ones.
+        client.LastStatusCorrelationId.ShouldBe(CorrelationId);
+        client.LastAuditHistoryCorrelationId.ShouldBe(CorrelationId);
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData(" ")]
@@ -181,6 +207,10 @@ public sealed class GovernedOperationServiceTests
 
         public string? LastAuditHistoryOperationId { get; private set; }
 
+        public string? LastStatusCorrelationId { get; private set; }
+
+        public string? LastAuditHistoryCorrelationId { get; private set; }
+
         public IChatBotCommand? LastSubmittedCommand { get; private set; }
 
         public Task<CommandSubmissionResponse> SubmitAsync(
@@ -202,6 +232,7 @@ public sealed class GovernedOperationServiceTests
             CancellationToken cancellationToken = default)
         {
             LastOperationId = operationId;
+            LastStatusCorrelationId = correlationId;
             return Task.FromResult(status);
         }
 
@@ -212,6 +243,7 @@ public sealed class GovernedOperationServiceTests
             CancellationToken cancellationToken = default)
         {
             LastAuditHistoryOperationId = operationId;
+            LastAuditHistoryCorrelationId = correlationId;
             return Task.FromResult(history ?? new OperationAuditHistory
             {
                 OperationId = operationId,

@@ -39,7 +39,7 @@ internal sealed class OperationStatusWorkflowStatusSink(
             : completed
                 ? ChatBotMessageCodes.AssociationCorrectionPropagationComplete
                 : ChatBotMessageCodes.AssociationCorrectionPropagationPending;
-        await statusStore.UpdateAsync(request.TenantId, request.OperationId, existing =>
+        await statusStore.UpdateAsync(request.TenantId, request.OperationId, request.CorrelationId, existing =>
         {
             if (request.OperationAcceptedAtUtc is { } acceptedAt && !string.IsNullOrWhiteSpace(request.OperationClass))
             {

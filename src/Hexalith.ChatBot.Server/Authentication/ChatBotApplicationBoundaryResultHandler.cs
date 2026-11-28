@@ -110,6 +110,13 @@ internal sealed class ChatBotApplicationBoundaryResultHandler : IAuthorizationMi
             }
         }
 
+        if (authorizeResult.Challenged)
+        {
+            // The typed 401 still names the bearer scheme the caller must present (RFC 9110 section 11.6.1), as the
+            // framework challenge it replaces would.
+            context.Response.Headers.WWWAuthenticate = "Bearer";
+        }
+
         await CommandGatewayHttpResults.ToHttpResult(ChatBotGatewayResult.Denied(
                 problemDetailsFactory.CreateAuthorizationProblem(reasonCode, correlation.CorrelationId, correlation.TaskId)))
             .ExecuteAsync(context)
@@ -159,8 +166,9 @@ internal sealed class ChatBotApplicationBoundaryResultHandler : IAuthorizationMi
             return AuditMetadata.UnknownCommandName;
         }
 
-        if (length > DeniedCommandMetadataLimit)
+        if (length == 0 || length > DeniedCommandMetadataLimit)
         {
+            // An empty body carries no command metadata; it is not parsed.
             return AuditMetadata.UnknownCommandName;
         }
 

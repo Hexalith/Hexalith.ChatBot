@@ -167,6 +167,28 @@ internal sealed class ChatBotProblemDetailsFactory : IChatBotProblemDetailsFacto
         });
     }
 
+    /// <summary>
+    /// Returns the retryable dependency outcome for an AI context package whose authorized metadata is not yet
+    /// available, instead of a misleading authorization denial.
+    /// </summary>
+    public ProblemDetails CreateProjectAiContextPackageUnavailable(string correlationId, string? taskId)
+    {
+        ChatBotMessageCatalogEntry entry = ChatBotMessageCatalog.Resolve(ChatBotMessageCodes.ProjectAiContextPackageUnavailable);
+        return _redactionStage.Apply(new ProblemDetails
+        {
+            Type = ChatBotProblemTypes.DependencyUnavailable,
+            Title = entry.Headline,
+            Status = StatusCodes.Status503ServiceUnavailable,
+            Category = ProblemDetailsCategory.Internal_error,
+            Code = entry.Code,
+            Message = entry.Reason,
+            CorrelationId = correlationId,
+            TaskId = taskId,
+            Retryable = true,
+            ClientAction = ClientAction(entry.NextAction),
+        });
+    }
+
     public ProblemDetails CreateIdempotencyConflict(string correlationId, string? taskId, string? catalogCode = null)
     {
         ChatBotMessageCatalogEntry entry = ChatBotMessageCatalog.Resolve(

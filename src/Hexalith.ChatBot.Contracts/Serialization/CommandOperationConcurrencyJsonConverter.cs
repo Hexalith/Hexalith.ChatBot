@@ -35,12 +35,13 @@ internal sealed class CommandOperationConcurrencyJsonConverter : JsonConverter<C
             }
             else if (property.Name.Equals(slotName, comparison))
             {
-                if (decisionSlotSeen || property.Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+                // The published schema has a string-only optional slot: omit it rather than sending null.
+                if (decisionSlotSeen || property.Value.ValueKind != JsonValueKind.String)
                 {
-                    throw new JsonException("The decision slot must occur once and be a string or null.");
+                    throw new JsonException("The decision slot must occur once and be a string.");
                 }
                 decisionSlotSeen = true;
-                decisionSlotId = property.Value.ValueKind == JsonValueKind.Null ? null : property.Value.GetString();
+                decisionSlotId = property.Value.GetString();
             }
             else
             {

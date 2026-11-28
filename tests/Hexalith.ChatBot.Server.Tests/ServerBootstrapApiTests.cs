@@ -1079,6 +1079,43 @@ public sealed class ServerBootstrapApiTests
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
 
+    /// <summary>
+    /// Only ChatBot boundary endpoints answer with ChatBot's typed, audited denial. An unrouted path (no endpoint, the
+    /// SDK fallback policy) and an endpoint guarded by another policy keep the framework challenge without a ChatBot
+    /// problem body, correlation headers or a denial fact.
+    /// </summary>
+    [Theory]
+    [InlineData("/api/v1/unrouted-boundary-probe")]
+    [InlineData("/process")]
+    public async Task NonBoundaryDenialsShouldKeepTheFrameworkChallengeWithoutTypedBodyOrAudit(string route)
+    {
+        InMemoryAuditWriter audit = new();
+        using WebApplicationFactory<Program> factory = new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services => services.AddSingleton<IAuditWriter>(audit)));
+        using HttpClient client = factory.CreateClient();
+        if (route == "/process")
+        {
+            factory.Services.GetServices<EndpointDataSource>()
+                .SelectMany(static source => source.Endpoints)
+                .OfType<RouteEndpoint>()
+                .Where(static candidate => string.Equals(candidate.RoutePattern.RawText, "/process", StringComparison.OrdinalIgnoreCase))
+                .ShouldHaveSingleItem()
+                .Metadata.GetOrderedMetadata<Microsoft.AspNetCore.Authorization.IAuthorizeData>()
+                .ShouldNotContain(static data => data.Policy == ChatBotApplicationBoundaryPolicy.Name);
+        }
+
+        using HttpResponseMessage response = await client
+            .PostAsync(route, new StringContent("{\"commandType\":\"RecordGovernedNote\"}", System.Text.Encoding.UTF8, "application/json"),
+                TestContext.Current.CancellationToken)
+            .ConfigureAwait(true);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+        body.ShouldNotContain("authentication_denied");
+        body.ShouldNotContain(ChatBotProblemTypes.AuthorizationDenied);
+        audit.AuthorizationFailures.ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task UnknownEndpointShouldDenyAnonymousCallers()
     {

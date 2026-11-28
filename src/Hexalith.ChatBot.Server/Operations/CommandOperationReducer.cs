@@ -27,7 +27,7 @@ internal static class CommandOperationReducer
         ArgumentNullException.ThrowIfNull(identity);
         // Validate guards independently of replay, before comparing semantic input.
         if (expectedRevision is null or < 0 || maxAttempts < 1 ||
-            (decisionSlotId is not null && string.IsNullOrWhiteSpace(decisionSlotId)))
+            (decisionSlotId is not null && !CommandOperationMetadataValidation.IsValidResourceId(decisionSlotId)))
         {
             return new(current, CommandOperationConflict.InvalidConcurrency);
         }
@@ -103,6 +103,11 @@ internal static class CommandOperationReducer
         {
             transition = transition with { CorrelationId = correlation.Value };
         }
+        // DateTimeOffset equality compares instants, so a non-UTC spelling of a stored event must not match as replay.
+        if (transition.OccurredAt.Offset != TimeSpan.Zero)
+        {
+            return new(current, CommandOperationConflict.InvalidTransition);
+        }
         if (current.Transitions.Contains(transition))
         {
             return new(current, IsReplay: true);
@@ -127,7 +132,7 @@ internal static class CommandOperationReducer
             : transition.CommittedRevision is null;
         if ((!projectionChange && !executionChange) || !commitValid || !Enum.IsDefined(transition.State) ||
             !Enum.IsDefined(transition.ProjectionState) || !CommandOperationMetadataValidation.IsValidActorId(transition.ActorId) ||
-            transition.OccurredAt.Offset != TimeSpan.Zero || transition.OccurredAt < current.Transitions[^1].OccurredAt ||
+            transition.OccurredAt < current.Transitions[^1].OccurredAt ||
             !ChatBotIdentity.IsValidUlid(transition.CorrelationId) || !ChatBotMessageCatalog.IsKnown(transition.ReasonCode) ||
             transition.ReasonCode == ChatBotMessageCodes.GenericDenial ||
             (transition.PreEffectFailure && transition.State != CommandExecutionState.Failed))
@@ -138,8 +143,9 @@ internal static class CommandOperationReducer
     }
 
     /// <summary>Creates a distinct predecessor-linked attempt only after an eligible failure before any effect.</summary>
+    /// <remarks>The optional occupant of the inherited decision slot rejects the retry unless it is the predecessor itself.</remarks>
     public static CommandOperationResult Retry(CommandOperationState previous, CommandOperationIdentity identity,
-        JsonElement input, long? expectedRevision)
+        JsonElement input, long? expectedRevision, CommandOperationState? occupiedDecision = null)
     {
         ArgumentNullException.ThrowIfNull(previous);
         ArgumentNullException.ThrowIfNull(identity);
@@ -156,12 +162,16 @@ internal static class CommandOperationReducer
         {
             return new(previous, CommandOperationConflict.RetryNotEligible);
         }
-        CommandOperationResult result = ReceiveCore(identity, input, expectedRevision, previous.Concurrency.DecisionSlotId, null, null, previous.MaxAttempts, allowPredecessor: true);
+        CommandOperationState? occupant = occupiedDecision is not null && occupiedDecision.Identity.OperationId == previous.Identity.OperationId
+            ? null
+            : occupiedDecision;
+        CommandOperationResult result = ReceiveCore(identity, input, expectedRevision, previous.Concurrency.DecisionSlotId, null, occupant, previous.MaxAttempts, allowPredecessor: true);
         return result.Succeeded ? result with
         {
             State = result.State! with
             {
                 Attempt = previous.Attempt + 1,
+                OriginalOperationId = previous.OriginalOperationId ?? previous.Identity.OperationId,
                 PriorOutcome = new(previous.Identity.OperationId, previous.Identity.CorrelationId, previous.Identity.CreatedAt,
                     previous.ExecutionState, previous.Transitions[^1].ReasonCode, previous.CommittedRevision),
             },

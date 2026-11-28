@@ -11,6 +11,14 @@ internal sealed record CommandOperationResult(CommandOperationState? State, Comm
     /// <summary>Gets whether evaluation succeeded.</summary>
     public bool Succeeded => Conflict == CommandOperationConflict.None;
 
-    /// <summary>Gets only a catalog-owned safe reason.</summary>
-    public string ReasonCode => Succeeded ? State!.Transitions[^1].ReasonCode : ChatBotMessageCodes.IdempotencyConflictCommandExecution;
+    /// <summary>Gets the safe reason: each typed rejection kind maps to its catalog-owned safe reason.</summary>
+    public string ReasonCode => Conflict switch
+    {
+        CommandOperationConflict.None => State!.Transitions[^1].ReasonCode,
+        CommandOperationConflict.InvalidConcurrency => ChatBotMessageCodes.CommandContractInvalid,
+        CommandOperationConflict.InvalidTransition or CommandOperationConflict.RetryNotEligible => ChatBotMessageCodes.InvalidLifecycleTransition,
+        CommandOperationConflict.OperationConflict or CommandOperationConflict.RevisionConflict or CommandOperationConflict.DecisionConflict
+            => ChatBotMessageCodes.IdempotencyConflictCommandExecution,
+        _ => ChatBotMessageCodes.GenericDenial,
+    };
 }

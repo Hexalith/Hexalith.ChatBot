@@ -1,4 +1,7 @@
 using System.Runtime.Serialization;
+using System.Text.Json.Serialization;
+
+using Hexalith.ChatBot.Contracts.Serialization;
 
 namespace Hexalith.ChatBot.Contracts.Enums;
 
@@ -8,6 +11,7 @@ namespace Hexalith.ChatBot.Contracts.Enums;
 /// <see cref="Ui"/> and <see cref="Api"/>; the remaining members are reserved for later surfaces.
 /// <see cref="Api"/> (the zero value) is the safe default for an absent or unknown declaration.
 /// </summary>
+[JsonConverter(typeof(ChatBotSurfaceOriginJsonConverter))]
 public enum ChatBotSurfaceOrigin
 {
     [EnumMember(Value = "api")]

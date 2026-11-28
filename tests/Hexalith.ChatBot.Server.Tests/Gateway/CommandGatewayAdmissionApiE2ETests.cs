@@ -139,12 +139,31 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         RecordingDispatcher dispatcher = new();
         RecordingAuditWriter audit = new();
         InMemoryCoarseIdempotencyStore idempotency = new(new SystemClock());
-        using WebApplicationFactory<Program> factory = GatewayFactory("tenant-alpha", dispatcher, audit, idempotencyStore: idempotency, admissionEvidence: new Hexalith.ChatBot.Server.Gateway.Admission.ChatBotAdmissionEvidenceValidator());
+        SyntheticObservedAtomicAdmissionValidator evidence = new(new Hexalith.ChatBot.Server.Gateway.Admission.ChatBotAdmissionEvidenceValidator());
+        using WebApplicationFactory<Program> factory = GatewayFactory("tenant-alpha", dispatcher, audit, idempotencyStore: idempotency, admissionEvidence: evidence);
         using HttpClient client = factory.CreateClient();
         using HttpRequestMessage request = CommandSubmissionRequest("tenant-alpha", "resource");
-        string payload = await request.Content!.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        if (withConcurrency) { request.Content = new StringContent(payload.Replace("\"requestSchemaVersion\": \"v1\"", "\"requestSchemaVersion\": \"v1\", \"concurrency\": {\"expectedRevision\": 0}", StringComparison.Ordinal), Encoding.UTF8, "application/json"); }
+        if (withConcurrency)
+        {
+            // Build the guarded body structurally, so the guard cannot be lost to a formatting-sensitive text edit.
+            System.Text.Json.Nodes.JsonObject body = System.Text.Json.Nodes.JsonNode.Parse(
+                await request.Content!.ReadAsStringAsync(TestContext.Current.CancellationToken))!.AsObject();
+            body["concurrency"] = new System.Text.Json.Nodes.JsonObject { ["expectedRevision"] = 7, ["decisionSlotId"] = "decision:alpha" };
+            request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        }
         using HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        // The guard parsed at the HTTP boundary is exactly the one admission evaluates.
+        evidence.OperationCalls.ShouldBe(1);
+        Hexalith.ChatBot.Client.Generated.CommandOperationConcurrency? observed = evidence.OperationContext.ShouldNotBeNull().Submission.Request.Concurrency;
+        if (withConcurrency)
+        {
+            observed.ShouldNotBeNull().ExpectedRevision.ShouldBe(7);
+            observed.DecisionSlotId.ShouldBe("decision:alpha");
+        }
+        else
+        {
+            observed.ShouldBeNull();
+        }
         response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
         using JsonDocument problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         problem.RootElement.GetProperty("code").GetString().ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
@@ -154,6 +173,49 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         audit.Envelopes.ShouldBeEmpty();
         audit.AuthorizationFailures.ShouldBeEmpty();
         dispatcher.DispatchCount.ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("{\"expectedRevision\":-1}")]
+    [InlineData("{\"expectedRevision\":\"0\"}")]
+    [InlineData("{\"expectedRevision\":0,\"decisionSlotId\":null}")]
+    [InlineData("{\"expectedRevision\":0,\"decisionSlotId\":\"decision slot\"}")]
+    [InlineData("{\"expectedRevision\":0,\"syntheticEnabled\":true}")]
+    public async Task MalformedConcurrencyGuardShouldReturnTypedContractFailureWithoutAdmissionEffects(string guard)
+    {
+        RecordingDispatcher dispatcher = new();
+        RecordingAuditWriter audit = new();
+        InMemoryCoarseIdempotencyStore idempotency = new(new SystemClock());
+        InMemoryOperationStatusStore statuses = new();
+        SyntheticObservedAtomicAdmissionValidator evidence = new(new Hexalith.ChatBot.Server.Gateway.Admission.ChatBotAdmissionEvidenceValidator());
+        using WebApplicationFactory<Program> factory = GatewayFactory("tenant-alpha", dispatcher, audit, operationStatusStore: statuses,
+            idempotencyStore: idempotency, admissionEvidence: evidence);
+        using HttpClient client = factory.CreateClient();
+        using HttpRequestMessage request = CommandSubmissionRequest("tenant-alpha", "resource");
+        System.Text.Json.Nodes.JsonObject body = System.Text.Json.Nodes.JsonNode.Parse(
+            await request.Content!.ReadAsStringAsync(TestContext.Current.CancellationToken))!.AsObject();
+        body["concurrency"] = System.Text.Json.Nodes.JsonNode.Parse(guard);
+        request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+
+        using HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        string responseBody = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        using JsonDocument problem = JsonDocument.Parse(responseBody);
+        problem.RootElement.GetProperty("code").GetString().ShouldBe(ChatBotMessageCodes.CommandContractInvalid);
+        problem.RootElement.GetProperty("retryable").GetBoolean().ShouldBeFalse();
+        problem.RootElement.GetProperty("details").GetProperty("visibility").GetString().ShouldBe("metadata_only");
+        responseBody.ShouldNotContain("decision slot");
+        responseBody.ShouldNotContain("syntheticEnabled");
+        evidence.OperationCalls.ShouldBe(0);
+        evidence.AtomicCalls.ShouldBe(0);
+        idempotency.RecordCount.ShouldBe(0);
+        audit.Envelopes.ShouldBeEmpty();
+        audit.AuthorizationFailures.ShouldBeEmpty();
+        dispatcher.DispatchCount.ShouldBe(0);
+        (await statuses.TryGetAsync("tenant-alpha", "01ARZ3NDEKTSV4RRFFQ69G5FAY", TestContext.Current.CancellationToken)).ShouldBeNull();
     }
 
     [Fact]
@@ -2494,6 +2556,10 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         AssertReplayBody(firstBody, secondBody);
         using JsonDocument replayJson = JsonDocument.Parse(secondBody);
         string storedOperationId = replayJson.RootElement.GetProperty("operationId").GetString().ShouldNotBeNull();
+        // The replayed identity is the submitted command, never either task identity, and it keys the persisted status.
+        storedOperationId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAY");
+        storedOperationId.ShouldNotBe("01ARZ3NDEKTSV4RRFFQ69G5FAX");
+        storedOperationId.ShouldNotBe("01ARZ3NDEKTSV4RRFFQ69G5FBB");
         second.Headers.GetValues("X-Hexalith-Task-Id").Single().ShouldBe(replayJson.RootElement.GetProperty("taskId").GetString());
         second.Headers.GetValues("X-Correlation-Id").Single()
             .ShouldBe(replayJson.RootElement.GetProperty("correlationId").GetString());
@@ -2505,9 +2571,11 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         alertSink.Alerts.ShouldBeEmpty();
 
         OperationStatusRecord? status = await operationStatusStore
-            .TryGetAsync("tenant-alpha", "01ARZ3NDEKTSV4RRFFQ69G5FAY", TestContext.Current.CancellationToken)
+            .TryGetAsync("tenant-alpha", storedOperationId, TestContext.Current.CancellationToken)
             .ConfigureAwait(true);
         status.ShouldNotBeNull();
+        status.OperationId.ShouldBe(storedOperationId);
+        status.CommandId.ShouldBe(storedOperationId);
         status.AuditStatus.ShouldBe(OperationStatusRecord.AuditCommitted);
         secondBody.ShouldNotContain("tenant-alpha", Case.Insensitive);
         secondBody.ShouldNotContain("allowed-resource", Case.Insensitive);
@@ -2731,6 +2799,17 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         foreach (string sentinel in new[] { "payload-tenant", "payload-actor", "restricted-project-sentinel", "raw-secret", "unsafe-secret", "invalid-bearer-token", "payload-secret" })
         {
             safeOutput.ShouldNotContain(sentinel);
+        }
+        // The fact names the signed workload identity; the public denial never does.
+        body.ShouldNotContain("credential-tenant");
+        body.ShouldNotContain("actor-credential-tenant");
+        if (forbidden)
+        {
+            response.Headers.WwwAuthenticate.ShouldBeEmpty();
+        }
+        else
+        {
+            response.Headers.WwwAuthenticate.ShouldHaveSingleItem().Scheme.ShouldBe("Bearer");
         }
         dispatcher.DispatchCount.ShouldBe(0);
         idempotency.RecordCount.ShouldBe(0);

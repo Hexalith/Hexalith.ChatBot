@@ -34,15 +34,16 @@ public sealed class GovernedOperationService(IChatBotClient client)
         string operationId = string.IsNullOrWhiteSpace(response.OperationId)
             ? string.IsNullOrWhiteSpace(response.TaskId) ? response.CommandId : response.TaskId
             : response.OperationId;
+        // One governed submission keeps one correlation identity across its submission, status and audit reads.
         OperationStatus status = await _client
-            .GetOperationStatusAsync(operationId, cancellationToken: cancellationToken)
+            .GetOperationStatusAsync(operationId, correlationId: response.CorrelationId, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
         // Audit history is a REAL tenant-scoped, redacted, metadata-only read of the operation's post-commit
         // audit envelope summary through the spine (Story 1.9 M3) — not a client-side fabrication. The richer
         // governed audit-query/investigation surface is deferred (Epic 9 / Story 9.3).
         OperationAuditHistory auditHistory = await _client
-            .GetOperationAuditHistoryAsync(operationId, cancellationToken: cancellationToken)
+            .GetOperationAuditHistoryAsync(operationId, correlationId: response.CorrelationId, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
         return new OperationOutcome(

@@ -231,8 +231,10 @@ internal sealed class CommandGateway(
                 .RecordOutcomeAsync(idempotency, response, cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            // A dependency-owned cancellation of the receipt write is a receipt outage while the caller is live, so it
+            // takes the same reconciliation path instead of skipping it.
             AuditEnvelope failedReceiptEnvelope = AuditEnvelopeFactory.PostCommit(context, dispatchResult with { AcceptedAt = response.AcceptedAt }, transition, clock.UtcNow);
             bool auditEvidenceRetained = false;
             try
@@ -242,7 +244,7 @@ internal sealed class CommandGateway(
                 AuditWriteResult fallbackAudit = await auditWriter.RecordPostCommitAsync(failedReceiptEnvelope, cancellationToken).ConfigureAwait(false);
                 auditEvidenceRetained = fallbackAudit.Succeeded;
             }
-            catch (Exception auditException) when (auditException is not OperationCanceledException)
+            catch (Exception auditException) when (auditException is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 // The process-local replay intent and alert still carry the exact safe outcome.
             }
@@ -298,7 +300,7 @@ internal sealed class CommandGateway(
             OperationStatusRecord receiptStatus = OperationStatusRecord.Accepted(
                 context.TenantBinding.TenantId, response, !postCommitAudit.Succeeded, clock.UtcNow, idempotency.OperationClass);
             await operationStatusStore
-                .UpdateAsync(receiptStatus.TenantId, receiptStatus.OperationId,
+                .UpdateAsync(receiptStatus.TenantId, receiptStatus.OperationId, receiptStatus.CorrelationId,
                     current => OperationStatusUpdatePolicy.MergeAcceptance(current, receiptStatus), cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -336,9 +338,10 @@ internal sealed class CommandGateway(
         {
             await idempotencyStore.AbortAdmissionAsync(metadata, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            // Durable abort/lease fencing permits later cleanup without changing this safe failure response.
+            // Durable abort/lease fencing permits later cleanup without changing this safe failure response, including
+            // after a store-owned cancellation while the caller is still live.
         }
     }
 
@@ -374,9 +377,16 @@ internal sealed class CommandGateway(
             return ChatBotGatewayResult.Denied(problemDetailsFactory.CreateDependencyUnavailable(decision.CorrelationId, decision.TaskId));
         }
 
-        if (string.Equals(reasonCode, LifecycleTransitionReasonCodes.InvalidTransition, StringComparison.Ordinal))
+        if (string.Equals(reasonCode, LifecycleTransitionReasonCodes.InvalidTransition, StringComparison.Ordinal) ||
+            reasonCode == Contracts.Messages.ChatBotRefusalReasonCodes.ApprovalStateInvalid)
         {
+            // An approval in the wrong state is a lifecycle conflict on an existing decision, not an authorization denial.
             return ChatBotGatewayResult.Denied(problemDetailsFactory.CreateInvalidLifecycleTransition(decision.CorrelationId, decision.TaskId));
+        }
+
+        if (reasonCode == Contracts.Messages.ChatBotMessageCodes.ProjectAiContextPackageUnavailable)
+        {
+            return ChatBotGatewayResult.Denied(problemDetailsFactory.CreateProjectAiContextPackageUnavailable(decision.CorrelationId, decision.TaskId));
         }
 
         if (reasonCode.StartsWith("idempotency_conflict_", StringComparison.Ordinal))
