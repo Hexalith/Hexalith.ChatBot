@@ -1,0 +1,263 @@
+{
+  "schemaVersion": 1,
+  "action": "8.8-P3-H",
+  "disposition": "isolated-host-qualified-owner-acceptance-pending",
+  "sealedAtUtc": "2026-11-28T17:59:22+00:00",
+  "ownerRepository": "https://github.com/Hexalith/Hexalith.ChatBot",
+  "hostSource": {
+    "baseCommit": "e3b5fe2991114833e91e17bae1173844d9ce07c1",
+    "baseTree": "e1023a260a33593f47f7a457c06f5b73c5cd2f42",
+    "overlay": {
+      "path": "source-overlay.tar.gz",
+      "sha256": "7921770f623872cb844ed591532b356559702ab86322c060b6c70fbaee1f13f8"
+    },
+    "compositeRevisionSha256": "29a8a70a745919daa7fa50fac6d1be875f521ad4f8b5d653b97b8b5aa0b2578c",
+    "overlayFiles": {
+      "src/Hexalith.ChatBot.UI/Hosting/Confidential/ConfidentialProjectMount.cs": "67ba341a57ce11d1262a6e0d161f7786caef080ca15a525237546447a6df864e",
+      "src/Hexalith.ChatBot.UI/Hosting/Confidential/ConfidentialProjectRegistration.cs": "389599eb30b13fe62faf771add1142a3dc4b8a703accb35531e2eac385fe6b4f",
+      "src/Hexalith.ChatBot.UI/Hosting/Confidential/ConfidentialProjectSession.cs": "35e1b38bd52c295c883004664ff4653e1498d5861cb746013210e5eebf08e7e7",
+      "src/Hexalith.ChatBot.UI/Hosting/Confidential/IConfidentialProjectMountAuthority.cs": "aceca559f947d1bcede817da3a7ac566fe2e91a6d0d77cda111ec55d003c5a4c",
+      "tests/Hexalith.ChatBot.UI.E2E.Tests/Confidential/ConfidentialEffectTrap.cs": "8ddb1434f3b194a22e365f92b1c1b6289d41043cc6b2c4c257d96ca90a6f6c04",
+      "tests/Hexalith.ChatBot.UI.E2E.Tests/Confidential/ConfidentialHostQualificationTests.cs": "9048e0afccaa4e9fe9bc82729a04f1b27eef7fd4cd730d603894e818fd2fcf0d",
+      "tests/Hexalith.ChatBot.UI.E2E.Tests/Confidential/ConfidentialIssuer.cs": "ea68142ccb5ba342cc6b2b8d3f488d1bef19a6f49dce222a0e787e3a498f9779",
+      "tests/Hexalith.ChatBot.UI.E2E.Tests/Confidential/ConfidentialMountControl.cs": "40c7b6f34ab20f9e89656ebda640040ff664ae505c77378b827da8721a54bc9a",
+      "tests/Hexalith.ChatBot.UI.E2E.Tests/Confidential/ConfidentialMountFixture.cs": "84144ee64db91c8310c26bf164a7bee8d3a83a442fb0575fa65c8f296741a875",
+      "tests/Hexalith.ChatBot.UI.E2E.Tests/Confidential/ConfidentialProbe.cs": "3d3c8e7d45b379ab61ebe04ae83b0e33936480759af49877a6ef05a89ee38706",
+      "tests/Hexalith.ChatBot.UI.E2E.Tests/Confidential/ConfidentialProbeAuthority.cs": "deaa3a0a3953a5c53ba7f18b0b34c61ff58889e37e3c65c138aaa4f7a811eb37",
+      "tests/Hexalith.ChatBot.UI.E2E.Tests/Confidential/ConfidentialUiHost.cs": "2d608d58f3a671086db598fbd43920942802bf5f3875e8a4a4bb1eb85e878296",
+      "src/Hexalith.ChatBot.UI/Components/Pages/ConfidentialProjectOutlet.razor": "ecfde20b13dfd9fe99999f3f9c0f157bc3a2798e1c82741e9657b55e672b745c",
+      "src/Hexalith.ChatBot.UI/Components/Pages/ConfidentialProjectSelection.razor": "3c9a13a98bf16a1b288ec3ec43fc612c5f50c02ab6b4284f5fa139c7a395f33b",
+      "tests/tools/qualify-confidential-host.py": "ef97a117fc595e8046320bb8df3158b6b896eacb76b5803b700df6a22c6b899a"
+    },
+    "runtimeArtifactHashes": {
+      "Hexalith.ChatBot.UI.E2E.Tests.dll": "2eebbbb90d0971e8f7f2a0b8fa5d072f173de3e60a9dc901e84fea341366d070",
+      "Hexalith.ChatBot.UI.E2E.Tests.deps.json": "33e9e2a5ff0f249539236e9625c41cc7346de9814cec0fc7d0623ebddbddbd41",
+      "Hexalith.ChatBot.UI.dll": "57566b3c1c7bd5b9452627d9a08389b65ca52a754bfce57a81af65dd2190e85e",
+      "Hexalith.FrontComposer.Shell.dll": "5ebf3a8931775e718485479218c1a3c934c4f32ed7aea06102c25d23b5aceb26",
+      "Hexalith.FrontComposer.Contracts.dll": "177f2807d2b8a151a88f164015031d98b140b87d6371257f74bd05747103cd8a",
+      "Hexalith.FrontComposer.Contracts.UI.dll": "d1d902c395f0f699ab08c020de33d169aa916c55a9150f330a135eaff10bd2ba"
+    },
+    "ownerPublishedRevision": null
+  },
+  "acceptanceCriteria": {
+    "repository": "https://github.com/Hexalith/Hexalith.Projects",
+    "revision": "609eb9a8b50264aa69bddd1d3575ea6ebab9cd41",
+    "sections": [
+      "action_items > 8.8-P3 > host_prerequisite",
+      "8.8-P3-H confidential Chatbot host prerequisite"
+    ],
+    "fileHashes": {
+      "_bmad-output/implementation-artifacts/sprint-status.yaml": "97004825ba6a347bb426133806898177b2a7fd8d20af7b64189d10efef474d87",
+      "_bmad-output/planning-artifacts/epics.md": "52fe160fad89262fc6cea9a733f1537e8098d532601ffd019cab95dc2926355a"
+    }
+  },
+  "mountContract": {
+    "version": "hexalith.chatbot.confidential-project-mount/v1",
+    "route": "/association-selection",
+    "registrationRevision": "8.8-P3-H-inert-probe/v1",
+    "registrationPin": "d2c1ddec165625e313b13f204263b777c33d77d92486d95550f7f1602a50a9ad",
+    "approvedPinConfiguration": "ChatBot:ConfidentialProjects:RegistrationPin",
+    "surface": "chatbot-confidential-projects",
+    "workload": "chatbot-qualification",
+    "workloadAudience": "chatbot-host",
+    "workloadOperation": "chatbot:probe-mount",
+    "tenantAndActor": "Pinned FrontComposer server-circuit claim extraction and authenticated OIDC sub",
+    "interactiveSession": "Interactive Blazor Server renderer and signed OIDC sid checked with issuer introspection",
+    "registrationPolicy": "One server registration and verifier, exact configured pin, exact current authenticated binding and Project User class"
+  },
+  "dependencies": {
+    "frontComposer": {
+      "repository": "https://github.com/Hexalith/Hexalith.FrontComposer",
+      "revision": "8935f22de016918aa864697c5cbb3237b01557dd",
+      "binding": "Shell server authentication, circuit token relay and user context"
+    },
+    "platformIdentity": {
+      "repository": "https://github.com/Hexalith/Hexalith.Platform",
+      "revision": "4b7fb0654a358912333c8372f0d6d23260bda9c0",
+      "binding": "Keycloak realm and workload-binding/v1 SPI",
+      "providerSha256": "542f5e058d105ff0b313867c7a8cf3aa776cc063640f75e5ab62cd1e3595dbd0",
+      "image": "quay.io/keycloak/keycloak@sha256:0aae0de7fca85525f727d3354df17896092de8bb26ae4c12d89c77e5df8cbce4"
+    },
+    "rootGitlinks": {
+      "references/Hexalith.AI.Tools": "f4c12476ace1c4f10b423c9ac9181882c9f47c3c",
+      "references/Hexalith.Builds": "aebabdadadffa108801992253c7910f37437b115",
+      "references/Hexalith.Commons": "881ab57961de99ee129dd03a61d4a53d537af59d",
+      "references/Hexalith.Conversations": "b59bd9f9ebc00e622e6d329acf8555c64a355aae",
+      "references/Hexalith.EventStore": "737db0cf69a556b6cadb24d0f74534807ad47a89",
+      "references/Hexalith.Folders": "aa51b20f9bbe14e2e401c0e35904f2a88d0179e1",
+      "references/Hexalith.FrontComposer": "8935f22de016918aa864697c5cbb3237b01557dd",
+      "references/Hexalith.McpCli": "96e01c82f1030c36c59511a02db5a3b6ac339f92",
+      "references/Hexalith.Memories": "3b72746d2ca431b52791d9e4c5c0f93f92cf704d",
+      "references/Hexalith.Parties": "bdd03e16616f22488fc07308034c431e7d8258bc",
+      "references/Hexalith.Platform": "4b7fb0654a358912333c8372f0d6d23260bda9c0",
+      "references/Hexalith.PolymorphicSerializations": "693237318be0c52e22fd5c77569b195327495b9a",
+      "references/Hexalith.Projects": "609eb9a8b50264aa69bddd1d3575ea6ebab9cd41",
+      "references/Hexalith.Tenants": "b5cce6f814e692f41c7c91ff6adbe6626d19fb38",
+      "references/Hexalith.Timesheets": "973653e61c7394f200e6890a556f6170cc884ed0",
+      "references/Hexalith.Works": "5d5b56e11eafb121d688fea6f8523fa03863c676"
+    }
+  },
+  "environment": {
+    "dotnetSdk": "11.0.100",
+    "aspNetCoreRuntime": "11.0.0",
+    "configuration": "Debug source mode",
+    "keycloak": "26.6.4",
+    "browser": "Chrome 154.0.8037.57",
+    "playwright": "1.65.1",
+    "maven": "3.9.12",
+    "java": "25.0.5.1",
+    "python": "3.14.4",
+    "isolation": "Private checkout, loopback Kestrel and Keycloak, disposable TLS key, isolated file paths and credentials"
+  },
+  "fixture": {
+    "launcher": "tests/tools/qualify-confidential-host.py",
+    "nativeTest": "Hexalith.ChatBot.UI.E2E.Tests.Confidential.ConfidentialHostQualificationTests.AuthenticatedMountAndLiveRefusalsAsync",
+    "users": [
+      "project-user",
+      "tenant-role"
+    ],
+    "tenants": [
+      "fixture-tenant",
+      "fixture-tenant-role"
+    ],
+    "credential": "ChatBot test fixture emulates the Projects fixture authority. It issues an opaque session-bound probe credential and rejects another session, another audience and reuse. Projects owner verification remains pending.",
+    "qualificationBoundary": "Actual ChatBot UI entry point and pinned identity dependencies. Independently authenticated user and workload. The local fixture supplies Projects actor class and mount verification. The topology has no Projects writer or store."
+  },
+  "commands": {
+    "replay": "run-with-temp bash .artifacts/8.8-P3-H/replay.sh \"$PWD/.artifacts/8.8-P3-H/run\"",
+    "specification": "commands.md",
+    "exitCode": 0
+  },
+  "results": {
+    "chatbotNative": {
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "not-run": 0
+    },
+    "platformNative": {
+      "total": 23,
+      "passed": 23,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "observations": [
+      "authenticated workload credential alone: interactive sign-in required",
+      "Registration pin d2c1ddec165625e313b13f204263b777c33d77d92486d95550f7f1602a50a9ad",
+      "registered Project User: interactive mount; expected Tenant, original actor, session, surface and workload audience; probe credential verified",
+      "authenticated noninteractive prerender: refused before workload verification",
+      "registration: authenticated live binding change unmounted the probe; exact binding reverified",
+      "noninteractive: authenticated live binding change unmounted the probe; exact binding reverified",
+      "workload: authenticated live binding change unmounted the probe; exact binding reverified",
+      "audience: authenticated live binding change unmounted the probe; exact binding reverified",
+      "tenant: authenticated live binding change unmounted the probe; exact binding reverified",
+      "actor: authenticated live binding change unmounted the probe; exact binding reverified",
+      "session: authenticated live binding change unmounted the probe; exact binding reverified",
+      "surface: authenticated live binding change unmounted the probe; exact binding reverified",
+      "rollback: drifted pin unmounted; removing the approved pin kept the probe disabled on reload",
+      "rollback recovery: exact approved pin recovered only after live re-verification",
+      "issuer session revoked: authenticated circuit lost its mount",
+      "Tenant-role identity: authenticated and refused",
+      "missing server registration with an approved pin: authenticated and refused",
+      "business network requests=0; Selection Evidence=0; Confirmation Artifacts=0; Durable Tasks=0; Project effects=0 in the isolated probe host"
+    ],
+    "effects": {
+      "businessRequests": 0,
+      "selectionEvidence": 0,
+      "confirmationArtifacts": 0,
+      "durableTasks": 0,
+      "projectEffects": 0
+    },
+    "cleanup": {
+      "componentFixtureCleanup": true,
+      "observedRemainingContainers": 0,
+      "observedRemainingTemporaryPaths": 0,
+      "failures": []
+    },
+    "rollbackEvidence": "rollback-evidence.json"
+  },
+  "blockers": [
+    {
+      "scope": "Unmapped full ChatBot AppHost baseline",
+      "command": "run-with-temp timeout 35s aspire run --non-interactive --apphost src/Hexalith.ChatBot.AppHost/Hexalith.ChatBot.AppHost.csproj",
+      "exitCode": 6,
+      "result": "Conversations requires the Platform tool-selected source mapping; validation does not resolve dependency mappings.",
+      "log": "aspire-baseline.log",
+      "focusedRecovery": "The isolated replay built through the supported source mapping and passed."
+    }
+  ],
+  "approvals": {
+    "chatBotPresentationOwner": null,
+    "chatBotTestOwner": null,
+    "frontComposerBindingAttestation": null,
+    "platformIdentityBindingAttestation": null,
+    "projectsCompatibilityVerification": null,
+    "requirements": "approvals.md",
+    "projectsReference": "evidence/epic8/8.8-P3-H-chatbot-host-pin.json",
+    "projectsRecorders": [
+      "Product Owner",
+      "Test Architect"
+    ]
+  },
+  "artifacts": [
+    {
+      "path": "approvals.md",
+      "sha256": "fe927468a635162f172ffc1119bb5f9d124248244faa5e74e86e04559ca75576"
+    },
+    {
+      "path": "commands.md",
+      "sha256": "8226789beb2ada97ff385ac8a74b58322eec8062927fa4cdb50def25f75ae85c"
+    },
+    {
+      "path": "replay.sh",
+      "sha256": "f58b3d95bf039efc43f550781c194848e7e390d70780cc796bfa86c6f4d0cbd8"
+    },
+    {
+      "path": "replay.log",
+      "sha256": "736a33078e385fa833678998b69a89cce678137e9576aaf7510c33962ee37c5d"
+    },
+    {
+      "path": "source-files.txt",
+      "sha256": "94333231e391cef91c408dbc8f7b899627f6c6282d8ffcef1bd8de19546d888f"
+    },
+    {
+      "path": "source-overlay.tar.gz",
+      "sha256": "7921770f623872cb844ed591532b356559702ab86322c060b6c70fbaee1f13f8"
+    },
+    {
+      "path": "aspire-baseline.log",
+      "sha256": "83e73d053942de3cc19583f888330d441be5786f7b71ec02e9d316a067129b14"
+    },
+    {
+      "path": "platform-component.log",
+      "sha256": "a5b916b9e148cfb9fe63e4430c1f3dc9e7dd90296ae34fde71c662bd1bf660c7"
+    },
+    {
+      "path": "rollback-evidence.json",
+      "sha256": "a2fd45fa2db2b24872ee8c734dfd1cc7e4b627a2e5fc84a48e4083241e28ded2"
+    },
+    {
+      "path": "run/source-build.log",
+      "sha256": "b917fe8f59f799c46e14606926f2a21f2f90d4c34593721ee2a23dd035184b39"
+    },
+    {
+      "path": "run/platform-build.log",
+      "sha256": "68efd4bdc632985e7691966ff98bc2b16a941394583bc1d5cb8a7724a111fdbb"
+    },
+    {
+      "path": "run/qualification.log",
+      "sha256": "aa8499830c64efa50aa60f55b59bbe46f57b82b30975e19d391eb629d7bcbe00"
+    },
+    {
+      "path": "run/native-results.xml",
+      "sha256": "594d39c5a7dfffbdfc55880bd25d9eb83be93ff226df3a317286bb79f8dfc16d"
+    },
+    {
+      "path": "run/runtime-artifacts.sha256",
+      "sha256": "6bcaa2ba3a9149d3a1b661f0f8331f067eb1ce4f9f1a10a7a90066e25a636b4b"
+    }
+  ]
+}
