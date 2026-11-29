@@ -97,7 +97,10 @@ internal sealed record OperationStatusRecord(
             state.Identity.CreatedAt, fact.OccurredAt, state.Identity.OperationClass, state.MaxAttempts,
             FailureReasonCode: failed ? outcome.ReasonCode : null, TerminalReasonCode: state.IsTerminal ? outcome.ReasonCode : null,
             // The root of the retry chain, not merely the immediate predecessor of this attempt.
-            OriginalOperationId: state.OriginalOperationId ?? state.Identity.OperationId,
+            OriginalOperationId: state.OriginalOperationId
+                ?? state.PriorOperationIds?.FirstOrDefault(static id => id is not null)
+                ?? state.Identity.PredecessorOperationId
+                ?? state.Identity.OperationId,
             ReasonCode: outcome.ReasonCode, ExecutionState: state.ExecutionState, ProjectionState: state.ProjectionState,
             CanonicalRevision: state.Revision, ExpectedRevision: state.Concurrency.ExpectedRevision, CommittedRevision: state.CommittedRevision,
             Origin: Hexalith.ChatBot.Contracts.Enums.ChatBotSurfaceOrigins.ToWireValue(state.Identity.Origin),

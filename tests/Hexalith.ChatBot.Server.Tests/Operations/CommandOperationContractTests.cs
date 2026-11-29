@@ -394,6 +394,11 @@ public sealed class CommandOperationContractTests
         third = Advance(Advance(third, CommandExecutionState.Admitted), CommandExecutionState.Failed, preEffectFailure: true);
 
         CommandOperationState legacySecond = second with { OriginalOperationId = null, PriorOperationIds = null };
+        Hexalith.ChatBot.Server.Gateway.Status.OperationStatusRecord legacySecondStatus =
+            Hexalith.ChatBot.Server.Gateway.Status.OperationStatusRecord.FromCanonical(legacySecond);
+        legacySecondStatus.OriginalOperationId.ShouldBe(OperationId);
+        Hexalith.ChatBot.Server.Gateway.Status.OperationStatusUpdatePolicy.HasValidMetadata(legacySecondStatus).ShouldBeTrue();
+
         CommandOperationState recoveredThird = CommandOperationReducer.Retry(legacySecond, Identity(thirdId,
             createdAt: legacySecond.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: secondId), Input(), 0).State.ShouldNotBeNull();
         recoveredThird.OriginalOperationId.ShouldBe(OperationId);
@@ -417,7 +422,15 @@ public sealed class CommandOperationContractTests
         fourth.OriginalOperationId.ShouldBe(OperationId);
         fourth.PriorOperationIds.ShouldBe([OperationId, secondId, thirdId]);
 
-        CommandOperationState recoveredFourth = CommandOperationReducer.Retry(third with { OriginalOperationId = null }, Identity(fourthId,
+        CommandOperationState legacyThirdWithoutOriginal = third with { OriginalOperationId = null };
+        Hexalith.ChatBot.Server.Gateway.Status.OperationStatusRecord legacyThirdStatus =
+            Hexalith.ChatBot.Server.Gateway.Status.OperationStatusRecord.FromCanonical(legacyThirdWithoutOriginal);
+        legacyThirdStatus.OriginalOperationId.ShouldBe(OperationId);
+        Hexalith.ChatBot.Server.Gateway.Status.OperationStatusUpdatePolicy.HasValidMetadata(legacyThirdStatus).ShouldBeTrue();
+        Hexalith.ChatBot.Server.Gateway.Status.OperationStatusUpdatePolicy.HasValidMetadata(
+            Hexalith.ChatBot.Server.Gateway.Status.OperationStatusRecord.FromCanonical(third with { OriginalOperationId = null, PriorOperationIds = null })).ShouldBeFalse();
+
+        CommandOperationState recoveredFourth = CommandOperationReducer.Retry(legacyThirdWithoutOriginal, Identity(fourthId,
             createdAt: third.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: thirdId), Input(), 0).State.ShouldNotBeNull();
         recoveredFourth.OriginalOperationId.ShouldBe(OperationId);
         recoveredFourth.PriorOperationIds.ShouldBe([OperationId, secondId, thirdId]);
