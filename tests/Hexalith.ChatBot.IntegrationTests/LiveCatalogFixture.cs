@@ -66,7 +66,8 @@ internal sealed class LiveCatalogFixture : IAsyncDisposable
                 "--label", "io.hexalith.chatbot-live.run=" + fixture._runId,
                 "--label", "io.hexalith.chatbot-live.scope=" + Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar),
                 "--label", "io.hexalith.chatbot-live.custody=" + fixture._directory,
-                "--tmpfs", "/data:rw,nosuid,nodev,noexec,size=64m", "--publish", "127.0.0.1::6379",
+                // Redis starts automatic AOF rewrites at 64 MiB and needs space for both generations.
+                "--tmpfs", "/data:rw,nosuid,nodev,noexec,size=512m", "--publish", "127.0.0.1::6379",
                 "redis:7.4.2", "redis-server", "--appendonly", "yes", "--save", ""], cancellationToken).ConfigureAwait(false);
             using (JsonDocument storage = JsonDocument.Parse(await RunAsync(["inspect", "--format",
                 "{\"mounts\":{{json .Mounts}},\"tmpfs\":{{json .HostConfig.Tmpfs}},\"id\":{{json .Id}}}", fixture._containerName], cancellationToken).ConfigureAwait(false)))
