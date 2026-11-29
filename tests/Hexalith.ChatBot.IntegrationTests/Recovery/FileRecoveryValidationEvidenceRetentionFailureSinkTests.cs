@@ -136,6 +136,7 @@ public sealed class FileRecoveryValidationEvidenceRetentionFailureSinkTests
     [InlineData(".")]
     [InlineData("..")]
     [InlineData("markers")]
+    [InlineData("../EVIDENCE")]
     public void PrepareForAttemptRejectsOverlappingRootsBeforeDeletingFiles(string markerPath)
     {
         string evidenceDirectory = Directory.CreateDirectory(Path.Combine(CreateRoot(), "evidence")).FullName;
@@ -195,14 +196,25 @@ public sealed class FileRecoveryValidationEvidenceRetentionFailureSinkTests
         string markerDirectory = Path.Combine(stagingRoot, "markers");
         string evidenceDirectory = Path.Combine(root, "evidence");
         FileRecoveryValidationEvidenceRetentionFailureSink sink = new(markerDirectory, evidenceDirectory);
-        await sink.RecordAsync(
-            Marker(LiveRecoveryValidationJobs.Continuity, ContinuityDrillScenarios.EventStoreOutage, DateTimeOffset.UtcNow),
-            TestContext.Current.CancellationToken).ConfigureAwait(true);
-        string ownedMarker = Directory.GetFiles(markerDirectory, "*.retention-failure.json").ShouldHaveSingleItem();
+        (string Job, string Scenario)[] scenarios =
+        [
+            (LiveRecoveryValidationJobs.Continuity, ContinuityDrillScenarios.EventStoreOutage),
+            (LiveRecoveryValidationJobs.ControlledLossPath, ControlledLossPathReport.SubscriptionNotificationRejectionScenario),
+            (LiveRecoveryValidationJobs.ProjectionRebuild, RecoveryValidationEvidenceRetentionFailureMarker.ProjectionRebuildScenario),
+            (LiveRecoveryValidationJobs.ScopedOutage, ScopedOutageDependencies.Graph),
+        ];
+        DateTimeOffset failedAt = DateTimeOffset.UtcNow;
+        foreach ((string job, string scenario) in scenarios)
+        {
+            await sink.RecordAsync(Marker(job, scenario, failedAt), TestContext.Current.CancellationToken).ConfigureAwait(true);
+        }
+
+        string[] ownedMarkers = Directory.GetFiles(markerDirectory, "*.retention-failure.json");
+        ownedMarkers.Length.ShouldBe(scenarios.Length);
         string summary = Path.Combine(markerDirectory, LiveRecoveryValidationAttemptSummary.FileName);
         string unrelated = Path.Combine(markerDirectory, "unrelated.retention-failure.json");
         string nestedDirectory = Directory.CreateDirectory(Path.Combine(markerDirectory, "nested")).FullName;
-        string nested = Path.Combine(nestedDirectory, Path.GetFileName(ownedMarker));
+        string nested = Path.Combine(nestedDirectory, Path.GetFileName(ownedMarkers[0]));
         File.WriteAllText(summary, "previous summary");
         File.WriteAllText(unrelated, "unrelated file");
         File.WriteAllText(nested, "nested file");
@@ -210,7 +222,7 @@ public sealed class FileRecoveryValidationEvidenceRetentionFailureSinkTests
         string prepared = FileRecoveryValidationEvidenceRetentionFailureSink.PrepareForAttempt(markerDirectory, evidenceDirectory);
 
         Directory.Exists(prepared).ShouldBeTrue();
-        File.Exists(ownedMarker).ShouldBeFalse();
+        ownedMarkers.ShouldAllBe(marker => !File.Exists(marker));
         File.Exists(summary).ShouldBeFalse();
         File.ReadAllText(unrelated).ShouldBe("unrelated file");
         File.ReadAllText(nested).ShouldBe("nested file");

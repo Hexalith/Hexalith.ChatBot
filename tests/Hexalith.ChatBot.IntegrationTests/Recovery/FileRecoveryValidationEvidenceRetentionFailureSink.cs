@@ -55,7 +55,8 @@ internal sealed class FileRecoveryValidationEvidenceRetentionFailureSink :
 
         string markerPath = Path.GetFullPath(
             Path.Combine(_markerRoot, MarkerFileName(marker.JobId, marker.Scenario)));
-        if (!IsSameOrContained(markerPath, _markerRoot) || string.Equals(markerPath, _markerRoot, PathComparison))
+        if (!IsSameOrContained(markerPath, _markerRoot, PathComparison)
+            || string.Equals(markerPath, _markerRoot, PathComparison))
         {
             throw new InvalidOperationException("The retention-failure marker path escaped its configured root.");
         }
@@ -118,9 +119,11 @@ internal sealed class FileRecoveryValidationEvidenceRetentionFailureSink :
 
     private static void RequireIndependentMarkerRoot(string markerRoot, string evidenceRoot)
     {
-        if (string.Equals(markerRoot, Path.GetPathRoot(markerRoot), PathComparison)
-            || IsSameOrContained(markerRoot, evidenceRoot)
-            || IsSameOrContained(evidenceRoot, markerRoot))
+        // Case sensitivity can vary by mount, so roots that may alias cannot establish that cleanup is independent.
+        const StringComparison comparison = StringComparison.OrdinalIgnoreCase;
+        if (string.Equals(markerRoot, Path.GetPathRoot(markerRoot), comparison)
+            || IsSameOrContained(markerRoot, evidenceRoot, comparison)
+            || IsSameOrContained(evidenceRoot, markerRoot, comparison))
         {
             throw new ArgumentException(
                 "The retention-failure root must be a dedicated directory independent of the canonical evidence directory.");
@@ -149,18 +152,18 @@ internal sealed class FileRecoveryValidationEvidenceRetentionFailureSink :
         return ResolveDirectoryPath(new DirectoryInfo(target.FullName), remainingLinks - 1);
     }
 
-    private static bool IsSameOrContained(string candidatePath, string rootPath)
+    private static bool IsSameOrContained(string candidatePath, string rootPath, StringComparison comparison)
     {
         string candidate = Path.GetFullPath(candidatePath);
         string root = Path.GetFullPath(rootPath);
-        if (string.Equals(candidate, root, PathComparison))
+        if (string.Equals(candidate, root, comparison))
         {
             return true;
         }
 
         string rootPrefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
             + Path.DirectorySeparatorChar;
-        return candidate.StartsWith(rootPrefix, PathComparison);
+        return candidate.StartsWith(rootPrefix, comparison);
     }
 
     private static string MarkerFileName(string jobId, string scenario)
