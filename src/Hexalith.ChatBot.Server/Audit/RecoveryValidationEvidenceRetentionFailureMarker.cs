@@ -56,22 +56,18 @@ internal sealed record RecoveryValidationEvidenceRetentionFailureMarker(
             string.Equals(Kind, RetentionFailureKind, StringComparison.Ordinal) &&
             RecoveryValidationEvidenceManifest.IsCanonicalUlid(RunId) &&
             LiveRecoveryValidationJobs.All.Contains(JobId) &&
-            IsClosedScenario(JobId, Scenario) &&
+            ScenariosFor(JobId).Contains(Scenario, StringComparer.Ordinal) &&
             FailedAtUtc.Offset == TimeSpan.Zero &&
             string.Equals(ReasonCode, EvidenceRetentionFailedReasonCode, StringComparison.Ordinal);
 
-    /// <summary>Returns whether <paramref name="scenario"/> is a closed token for <paramref name="jobId"/>.</summary>
-    internal static bool IsClosedScenario(string jobId, string scenario)
+    /// <summary>Returns the closed scenario tokens for <paramref name="jobId"/>.</summary>
+    internal static IReadOnlyCollection<string> ScenariosFor(string jobId)
         => jobId switch
         {
-            LiveRecoveryValidationJobs.Continuity => ContinuityDrillScenarios.Contains(scenario),
-            LiveRecoveryValidationJobs.ControlledLossPath => string.Equals(
-                scenario,
-                ControlledLossPathReport.SubscriptionNotificationRejectionScenario,
-                StringComparison.Ordinal),
-            LiveRecoveryValidationJobs.ProjectionRebuild =>
-                string.Equals(scenario, ProjectionRebuildScenario, StringComparison.Ordinal),
-            LiveRecoveryValidationJobs.ScopedOutage => ScopedOutageDependencies.Contains(scenario),
-            _ => false,
+            LiveRecoveryValidationJobs.Continuity => ContinuityDrillScenarios.All,
+            LiveRecoveryValidationJobs.ControlledLossPath => [ControlledLossPathReport.SubscriptionNotificationRejectionScenario],
+            LiveRecoveryValidationJobs.ProjectionRebuild => [ProjectionRebuildScenario],
+            LiveRecoveryValidationJobs.ScopedOutage => ScopedOutageDependencies.All,
+            _ => [],
         };
 }

@@ -20,21 +20,26 @@ internal sealed class FileRecoveryValidationEvidenceRetentionFailureSink :
     public FileRecoveryValidationEvidenceRetentionFailureSink(
         string markerDirectory,
         string evidenceDirectory)
+        => _markerRoot = ValidateMarkerRoot(markerDirectory, evidenceDirectory);
+
+    /// <summary>Prepares the independent marker root and removes only the previous attempt's reserved files.</summary>
+    internal static string PrepareForAttempt(string markerDirectory, string evidenceDirectory)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(markerDirectory);
-        ArgumentException.ThrowIfNullOrWhiteSpace(evidenceDirectory);
-        if (!Path.IsPathFullyQualified(markerDirectory) || !Path.IsPathFullyQualified(evidenceDirectory))
+        string markerRoot = ResolveDirectoryPath(new DirectoryInfo(ValidateMarkerRoot(markerDirectory, evidenceDirectory)));
+        string evidenceRoot = ResolveDirectoryPath(new DirectoryInfo(evidenceDirectory));
+        RequireIndependentMarkerRoot(markerRoot, evidenceRoot);
+        Directory.CreateDirectory(markerRoot);
+
+        foreach (string jobId in LiveRecoveryValidationJobs.All)
         {
-            throw new ArgumentException("Recovery evidence and retention-failure roots must be absolute paths.");
+            foreach (string scenario in RecoveryValidationEvidenceRetentionFailureMarker.ScenariosFor(jobId))
+            {
+                File.Delete(Path.Combine(markerRoot, MarkerFileName(jobId, scenario)));
+            }
         }
 
-        _markerRoot = Path.GetFullPath(markerDirectory);
-        string evidenceRoot = Path.GetFullPath(evidenceDirectory);
-        if (IsSameOrContained(_markerRoot, evidenceRoot) || IsSameOrContained(evidenceRoot, _markerRoot))
-        {
-            throw new ArgumentException(
-                "The retention-failure root must be independent of the canonical evidence directory.");
-        }
+        File.Delete(Path.Combine(markerRoot, LiveRecoveryValidationAttemptSummary.FileName));
+        return markerRoot;
     }
 
     /// <inheritdoc />
@@ -48,10 +53,8 @@ internal sealed class FileRecoveryValidationEvidenceRetentionFailureSink :
             throw new InvalidOperationException("The retention-failure marker failed bounded metadata validation.");
         }
 
-        string safeJob = Sanitize(marker.JobId);
-        string safeScenario = Sanitize(marker.Scenario);
         string markerPath = Path.GetFullPath(
-            Path.Combine(_markerRoot, $"{safeJob}-{safeScenario}.retention-failure.json"));
+            Path.Combine(_markerRoot, MarkerFileName(marker.JobId, marker.Scenario)));
         if (!IsSameOrContained(markerPath, _markerRoot) || string.Equals(markerPath, _markerRoot, PathComparison))
         {
             throw new InvalidOperationException("The retention-failure marker path escaped its configured root.");
@@ -94,7 +97,57 @@ internal sealed class FileRecoveryValidationEvidenceRetentionFailureSink :
     }
 
     private static StringComparison PathComparison
-        => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
+    private static string ValidateMarkerRoot(string markerDirectory, string evidenceDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(markerDirectory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(evidenceDirectory);
+        if (!Path.IsPathFullyQualified(markerDirectory) || !Path.IsPathFullyQualified(evidenceDirectory))
+        {
+            throw new ArgumentException("Recovery evidence and retention-failure roots must be absolute paths.");
+        }
+
+        string markerRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(markerDirectory));
+        string evidenceRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(evidenceDirectory));
+        RequireIndependentMarkerRoot(markerRoot, evidenceRoot);
+        return markerRoot;
+    }
+
+    private static void RequireIndependentMarkerRoot(string markerRoot, string evidenceRoot)
+    {
+        if (string.Equals(markerRoot, Path.GetPathRoot(markerRoot), PathComparison)
+            || IsSameOrContained(markerRoot, evidenceRoot)
+            || IsSameOrContained(evidenceRoot, markerRoot))
+        {
+            throw new ArgumentException(
+                "The retention-failure root must be a dedicated directory independent of the canonical evidence directory.");
+        }
+    }
+
+    private static string ResolveDirectoryPath(DirectoryInfo directory, int remainingLinks = 40)
+    {
+        if (directory.Parent is not { } parent)
+        {
+            return directory.FullName;
+        }
+
+        // Resolve the parent first so a linked ancestor is detected even when the leaf does not exist yet.
+        DirectoryInfo candidate = new(Path.Combine(ResolveDirectoryPath(parent, remainingLinks), directory.Name));
+        if (candidate.LinkTarget is null && (!candidate.Exists || (candidate.Attributes & FileAttributes.ReparsePoint) == 0))
+        {
+            return candidate.FullName;
+        }
+
+        if (remainingLinks == 0 || candidate.ResolveLinkTarget(returnFinalTarget: false) is not { } target)
+        {
+            throw new ArgumentException("A recovery evidence or retention-failure directory link could not be resolved.");
+        }
+
+        return ResolveDirectoryPath(new DirectoryInfo(target.FullName), remainingLinks - 1);
+    }
 
     private static bool IsSameOrContained(string candidatePath, string rootPath)
     {
@@ -109,6 +162,9 @@ internal sealed class FileRecoveryValidationEvidenceRetentionFailureSink :
             + Path.DirectorySeparatorChar;
         return candidate.StartsWith(rootPrefix, PathComparison);
     }
+
+    private static string MarkerFileName(string jobId, string scenario)
+        => $"{Sanitize(jobId)}-{Sanitize(scenario)}.retention-failure.json";
 
     private static string Sanitize(string token)
     {

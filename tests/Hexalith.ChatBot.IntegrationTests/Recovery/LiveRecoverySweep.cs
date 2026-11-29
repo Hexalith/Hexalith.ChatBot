@@ -75,17 +75,8 @@ internal sealed class LiveRecoverySweep
         string mailboxClientSecret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         string runId = ChatBotCorrelationId.New().Value;
 
-        // Resolved and reset BEFORE the topology starts, for two reasons.
-        //
-        // 1. Fail fast. Resolving the variable only after startup burned the whole 15-minute provisioning budget
-        //    before reporting a lane that simply forgot to set it.
-        // 2. Run isolation. The marker root is workflow-owned and its filenames are deterministic per job+scenario,
-        //    not per run, while the canonical evidence directory is run-scoped. A root that survives between runs
-        //    (a local Tier-3 re-run, or any runner whose temp is not wiped per job) therefore carries a previous
-        //    run's marker into this attempt, where it fails `marker.RunId == attempt.RunId` and turns a healthy run
-        //    into `retention_failure_marker_invalid` both in process and after upload. The producer owns this root,
-        //    so it starts it empty rather than filtering foreign markers at load -- the gate must keep treating a
-        //    run-mismatched marker as fail-closed proof of tampering.
+        // Reset the reserved marker and summary files before topology startup. Their names are stable across
+        // attempts, so stale files would otherwise reach the same fail-closed gate as current evidence.
         string? producerRoot = Environment.GetEnvironmentVariable("HEXALITH_CHATBOT_RECOVERY_PRODUCER_ROOT");
         if (producerRoot is not null && !Path.IsPathFullyQualified(producerRoot))
         {
@@ -94,13 +85,7 @@ internal sealed class LiveRecoverySweep
 
         string canonicalEvidenceDirectory = Path.Combine(
             producerRoot ?? Path.Combine(RepositoryRoot(), "TestResults", "live-recovery"), runId);
-        string markerRoot = RetentionFailureDirectory(canonicalEvidenceDirectory);
-        if (Directory.Exists(markerRoot))
-        {
-            Directory.Delete(markerRoot, recursive: true);
-        }
-
-        Directory.CreateDirectory(markerRoot);
+        string markerRoot = PrepareRetentionFailureDirectory(canonicalEvidenceDirectory);
         LiveCatalogFixture catalog = await LiveCatalogFixture.CreateAsync(cancellationToken).ConfigureAwait(true);
         await using ConfiguredAsyncDisposable catalogScope = catalog.ConfigureAwait(true);
         using PortReservationSet internalGrpcReservations = PortReservationSet.Reserve(DaprInternalGrpcAppIds.Length);
@@ -762,7 +747,7 @@ internal sealed class LiveRecoverySweep
         return locator;
     }
 
-    private static string RetentionFailureDirectory(string evidenceDirectory)
+    private static string PrepareRetentionFailureDirectory(string evidenceDirectory)
     {
         string? configured = Environment.GetEnvironmentVariable(RetentionFailureDirectoryVariable);
         if (string.IsNullOrWhiteSpace(configured) || !Path.IsPathFullyQualified(configured))
@@ -771,18 +756,7 @@ internal sealed class LiveRecoverySweep
                 $"{RetentionFailureDirectoryVariable} must name an absolute workflow-owned runner-temp directory.");
         }
 
-        string markerRoot = Path.GetFullPath(configured);
-        string evidenceRoot = Path.GetFullPath(evidenceDirectory);
-        if (markerRoot.StartsWith(
-            evidenceRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                + Path.DirectorySeparatorChar,
-            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException(
-                $"{RetentionFailureDirectoryVariable} must be outside the canonical evidence directory.");
-        }
-
-        return markerRoot;
+        return FileRecoveryValidationEvidenceRetentionFailureSink.PrepareForAttempt(configured, evidenceDirectory);
     }
 
     private static string[] CanonicalEvidenceFiles(string evidenceDirectory, string pattern)

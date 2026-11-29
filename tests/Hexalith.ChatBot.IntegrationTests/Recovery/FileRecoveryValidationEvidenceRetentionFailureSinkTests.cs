@@ -130,6 +130,92 @@ public sealed class FileRecoveryValidationEvidenceRetentionFailureSinkTests
             new FileRecoveryValidationEvidenceRetentionFailureSink("relative-markers", evidenceDirectory));
     }
 
+    /// <summary>Preserves existing evidence when the configured marker directory overlaps it.</summary>
+    /// <param name="markerPath">The marker directory relative to the evidence directory.</param>
+    [Theory]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData("markers")]
+    public void PrepareForAttemptRejectsOverlappingRootsBeforeDeletingFiles(string markerPath)
+    {
+        string evidenceDirectory = Directory.CreateDirectory(Path.Combine(CreateRoot(), "evidence")).FullName;
+        string markerDirectory = Directory.CreateDirectory(Path.Combine(evidenceDirectory, markerPath)).FullName;
+        string previousSummary = Path.Combine(markerDirectory, LiveRecoveryValidationAttemptSummary.FileName);
+        string canonicalEvidence = Path.Combine(evidenceDirectory, "canonical.report.json");
+        File.WriteAllText(previousSummary, "previous summary");
+        File.WriteAllText(canonicalEvidence, "canonical evidence");
+
+        _ = Should.Throw<ArgumentException>(() =>
+            FileRecoveryValidationEvidenceRetentionFailureSink.PrepareForAttempt(
+                markerDirectory + Path.DirectorySeparatorChar,
+                evidenceDirectory));
+
+        File.ReadAllText(previousSummary).ShouldBe("previous summary");
+        File.ReadAllText(canonicalEvidence).ShouldBe("canonical evidence");
+    }
+
+    /// <summary>Rejects a marker directory whose parent link aliases the evidence directory.</summary>
+    [Fact]
+    public void PrepareForAttemptRejectsLinkedAncestorsBeforeDeletingFiles()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Creating directory symbolic links requires Windows privileges.");
+        string root = CreateRoot();
+        string evidenceDirectory = Directory.CreateDirectory(Path.Combine(root, "evidence")).FullName;
+        string evidenceChild = Directory.CreateDirectory(Path.Combine(evidenceDirectory, "child")).FullName;
+        string previousSummary = Path.Combine(evidenceChild, LiveRecoveryValidationAttemptSummary.FileName);
+        File.WriteAllText(previousSummary, "canonical evidence");
+        string alias = Path.Combine(root, "alias");
+        Directory.CreateSymbolicLink(alias, evidenceDirectory);
+
+        _ = Should.Throw<ArgumentException>(() =>
+            FileRecoveryValidationEvidenceRetentionFailureSink.PrepareForAttempt(
+                Path.Combine(alias, "child"),
+                evidenceDirectory));
+
+        File.ReadAllText(previousSummary).ShouldBe("canonical evidence");
+    }
+
+    /// <summary>Clears reserved marker and summary files while preserving other files and directories.</summary>
+    /// <param name="linkedParent">Whether the marker directory uses a linked parent path.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PrepareForAttemptRemovesOnlyOwnedTopLevelFilesAsync(bool linkedParent)
+    {
+        Assert.SkipWhen(linkedParent && OperatingSystem.IsWindows(), "Creating directory symbolic links requires Windows privileges.");
+        string root = CreateRoot();
+        string stagingRoot = Directory.CreateDirectory(Path.Combine(root, "staging")).FullName;
+        if (linkedParent)
+        {
+            string alias = Path.Combine(root, "staging-alias");
+            Directory.CreateSymbolicLink(alias, stagingRoot);
+            stagingRoot = alias;
+        }
+
+        string markerDirectory = Path.Combine(stagingRoot, "markers");
+        string evidenceDirectory = Path.Combine(root, "evidence");
+        FileRecoveryValidationEvidenceRetentionFailureSink sink = new(markerDirectory, evidenceDirectory);
+        await sink.RecordAsync(
+            Marker(LiveRecoveryValidationJobs.Continuity, ContinuityDrillScenarios.EventStoreOutage, DateTimeOffset.UtcNow),
+            TestContext.Current.CancellationToken).ConfigureAwait(true);
+        string ownedMarker = Directory.GetFiles(markerDirectory, "*.retention-failure.json").ShouldHaveSingleItem();
+        string summary = Path.Combine(markerDirectory, LiveRecoveryValidationAttemptSummary.FileName);
+        string unrelated = Path.Combine(markerDirectory, "unrelated.retention-failure.json");
+        string nestedDirectory = Directory.CreateDirectory(Path.Combine(markerDirectory, "nested")).FullName;
+        string nested = Path.Combine(nestedDirectory, Path.GetFileName(ownedMarker));
+        File.WriteAllText(summary, "previous summary");
+        File.WriteAllText(unrelated, "unrelated file");
+        File.WriteAllText(nested, "nested file");
+
+        string prepared = FileRecoveryValidationEvidenceRetentionFailureSink.PrepareForAttempt(markerDirectory, evidenceDirectory);
+
+        Directory.Exists(prepared).ShouldBeTrue();
+        File.Exists(ownedMarker).ShouldBeFalse();
+        File.Exists(summary).ShouldBeFalse();
+        File.ReadAllText(unrelated).ShouldBe("unrelated file");
+        File.ReadAllText(nested).ShouldBe("nested file");
+    }
+
     [Fact]
     public async Task RecordAsyncRejectsUnknownMetadataWithoutWritingAFile()
     {
