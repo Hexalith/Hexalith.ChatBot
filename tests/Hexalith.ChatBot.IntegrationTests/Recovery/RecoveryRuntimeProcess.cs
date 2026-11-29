@@ -29,23 +29,49 @@ internal static class RecoveryRuntimeProcess
         }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         {
-            try
+            bool canceledByCaller = cancellationToken.IsCancellationRequested;
+            Exception? cleanupFailure = await TerminateAndReapAsync(process).ConfigureAwait(false);
+            if (canceledByCaller)
             {
-                if (!process.HasExited)
-                {
-                    process.Kill(entireProcessTree: true);
-                }
-            }
-            catch (InvalidOperationException) when (process.HasExited)
-            {
-                // The process exited between the check and the termination request.
+                throw new OperationCanceledException("The recovery runtime probe was canceled.", cleanupFailure, cancellationToken);
             }
 
-            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            throw new TimeoutException("The recovery runtime probe exceeded its deadline.");
+            throw new TimeoutException("The recovery runtime probe exceeded its deadline.", cleanupFailure);
         }
 
         return await output.ConfigureAwait(false);
+    }
+
+    private static async Task<Exception?> TerminateAndReapAsync(Process process)
+    {
+        Exception? terminationFailure = null;
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch (InvalidOperationException) when (process.HasExited)
+        {
+            // The process exited between the check and the termination request.
+        }
+        catch (Exception exception)
+        {
+            terminationFailure = exception;
+        }
+
+        // After the direct child exits, the OS may have reparented descendants that still hold its pipes.
+        // The probe deadline bounds drainage even in that case. Only the direct child can be reaped here.
+        using CancellationTokenSource reapDeadline = new(TimeSpan.FromSeconds(5));
+        try
+        {
+            await process.WaitForExitAsync(reapDeadline.Token).ConfigureAwait(false);
+            return terminationFailure;
+        }
+        catch (Exception exception)
+        {
+            return terminationFailure is null ? exception : new AggregateException(terminationFailure, exception);
+        }
     }
 }

@@ -51,6 +51,49 @@ public sealed class RecoveryRuntimeProcessTests
         }
     }
 
+    /// <summary>Checks that inherited pipes cannot block the deadline after the direct child exits.</summary>
+    [Fact]
+    public async Task ExitedProbeWithInheritedPipesShouldStillTimeOutAsync()
+    {
+        CancellationToken testToken = TestContext.Current.CancellationToken;
+        string released = Path.GetTempFileName();
+        try
+        {
+            using Process process = StartShell(
+                "exec 3<&0; (printf 'ready\\n'; read -r unused <&3; exec 1>&- 2>&-; printf done > \"$1\") & exit 0",
+                released);
+            try
+            {
+                await process.WaitForExitAsync(testToken).WaitAsync(TimeSpan.FromSeconds(10), testToken).ConfigureAwait(true);
+                process.ExitCode.ShouldBe(0);
+                string? ready = await process.StandardOutput.ReadLineAsync(testToken).AsTask()
+                    .WaitAsync(TimeSpan.FromSeconds(10), testToken).ConfigureAwait(true);
+                ready.ShouldBe("ready");
+
+                TimeoutException timeout = await Should.ThrowAsync<TimeoutException>(() =>
+                    RecoveryRuntimeProcess.ReadOutputAsync(process, TimeSpan.FromMilliseconds(250), testToken)
+                        .WaitAsync(TimeSpan.FromSeconds(10), testToken)).ConfigureAwait(true);
+
+                timeout.Message.ShouldBe("The recovery runtime probe exceeded its deadline.");
+                new FileInfo(released).Length.ShouldBe(0);
+            }
+            finally
+            {
+                // The direct child has exited. Release the background descendant with the fixture-owned stdin.
+                process.StandardInput.Close();
+                using CancellationTokenSource cleanupDeadline = new(TimeSpan.FromSeconds(5));
+                while (new FileInfo(released).Length == 0)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(25), cleanupDeadline.Token).ConfigureAwait(true);
+                }
+            }
+        }
+        finally
+        {
+            File.Delete(released);
+        }
+    }
+
     /// <summary>Checks that ordinary output and a nonzero exit code remain available.</summary>
     [Fact]
     public async Task CompletedProbeShouldExposeOutputAndExitCodeAsync()
@@ -65,7 +108,7 @@ public sealed class RecoveryRuntimeProcessTests
         process.ExitCode.ShouldBe(7);
     }
 
-    private static Process StartShell(string command)
+    private static Process StartShell(string command, params string[] arguments)
     {
         const string Shell = "/bin/sh";
         Assert.SkipUnless(File.Exists(Shell), "The child-process fixture uses a POSIX shell.");
@@ -78,6 +121,12 @@ public sealed class RecoveryRuntimeProcessTests
         };
         start.ArgumentList.Add("-c");
         start.ArgumentList.Add(command);
+        start.ArgumentList.Add("recovery-probe");
+        foreach (string argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
         return Process.Start(start).ShouldNotBeNull();
     }
 }
