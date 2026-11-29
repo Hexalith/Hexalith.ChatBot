@@ -14,6 +14,9 @@ internal sealed class DaprAppIdHandler(string appId, string? apiToken) : Delegat
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        // The resilience pipeline can send the same message again after a transient response.
+        request.Headers.Remove("dapr-app-id");
+        request.Headers.Remove("dapr-api-token");
         _ = request.Headers.TryAddWithoutValidation("dapr-app-id", appId);
         if (!string.IsNullOrEmpty(apiToken))
         {
