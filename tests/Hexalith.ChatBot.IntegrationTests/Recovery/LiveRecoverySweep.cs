@@ -1139,12 +1139,12 @@ internal sealed class LiveRecoverySweep(Func<CancellationToken, Task<LiveCatalog
             return document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty("type", out JsonElement type)
                 && type.ValueKind == JsonValueKind.String
-                && (string.Equals(type.GetString(), ChatBotProblemTypes.DispatchUnavailable, StringComparison.Ordinal)
-                    || string.Equals(type.GetString(), ChatBotProblemTypes.CanonicalExecutionUnavailable, StringComparison.Ordinal));
+                && (type.GetString() is ChatBotProblemTypes.DispatchUnavailable or ChatBotProblemTypes.CanonicalExecutionUnavailable);
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
-            // A body that is not a problem document proves nothing; keep retrying inside the startup budget.
+            // JSON parsing can succeed before GetString rejects an invalid escaped surrogate.
+            // An unreadable problem type leaves the response subject to the existing startup retry budget.
             return false;
         }
     }

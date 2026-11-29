@@ -266,6 +266,17 @@ public sealed class LiveContinuityAspireE2eContractTests
     public void MailboxAdmissionProofRequiresAPostAuthorizationUnavailableProblemType(string problemDetails, bool expected)
         => LiveRecoverySweep.IsPostAuthorizationUnavailableProblem(problemDetails).ShouldBe(expected);
 
+    /// <summary>Malformed problem types leave Service Unavailable responses eligible for startup retry.</summary>
+    /// <param name="problemDetails">JSON containing an unpaired surrogate in the problem type.</param>
+    [Theory]
+    [InlineData("{\"type\":\"\\ud800\"}")]
+    [InlineData("{\"type\":\"\\udc00\"}")]
+    public void MailboxAdmissionRetriesServiceUnavailableWithMalformedProblemType(string problemDetails)
+    {
+        LiveRecoverySweep.ProvesMailboxAdmission(HttpStatusCode.ServiceUnavailable, problemDetails).ShouldBeFalse();
+        LiveRecoverySweep.IsTransientMailboxAdmissionStatus(HttpStatusCode.ServiceUnavailable).ShouldBeTrue();
+    }
+
     /// <summary>
     /// The live authenticated admission probe is only meaningful when its body passes the OpenAPI request contract,
     /// which is validated after authentication and before admission: an authenticated contract-invalid body answers
