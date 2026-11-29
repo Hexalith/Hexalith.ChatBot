@@ -12,7 +12,7 @@
 @if (_mount is { } mount && _registration is { } registration)
 {
     <CascadingValue Value="mount.Session" IsFixed="true" @key="mount">
-        <DynamicComponent Type="registration.ComponentType" />
+        @ChildContent(registration.ComponentType)
     </CascadingValue>
 }
 
@@ -23,6 +23,10 @@
     private ConfidentialProjectMount? _mount;
     private Task? _verification;
     private int _authenticationVersion;
+
+    /// <summary>Renders the route and its registered component after mount authorization.</summary>
+    [Parameter, EditorRequired]
+    public RenderFragment<Type> ChildContent { get; set; } = default!;
 
     protected override Task OnAfterRenderAsync(bool firstRender)
     {

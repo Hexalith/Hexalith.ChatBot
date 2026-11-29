@@ -238,6 +238,8 @@ public static class ChatBotUiTextKey
     public const string AssociationReviewTitle = "AssociationReview_Title";
     public const string AssociationReviewValidationCandidateRequired = "AssociationReview_Validation_CandidateRequired";
     public const string AssociationReviewValidationDecisionUnavailable = "AssociationReview_Validation_DecisionUnavailable";
+    /// <summary>The localized heading for the confidential association selection page.</summary>
+    public const string AssociationSelectionTitle = "AssociationSelection_Title";
     public const string AuditHistoryMetadataOnly = "AuditHistory_MetadataOnly";
     public const string AuditHistoryTitle = "AuditHistory_Title";
     /// <summary>The localized guidance while the audit record is pending.</summary>
@@ -1170,6 +1172,7 @@ public static class ChatBotUiTextKey
         AssociationReviewTitle,
         AssociationReviewValidationCandidateRequired,
         AssociationReviewValidationDecisionUnavailable,
+        AssociationSelectionTitle,
         AuditHistoryMetadataOnly,
         AuditHistoryTitle,
         AuditHistoryAwaitingRecord,

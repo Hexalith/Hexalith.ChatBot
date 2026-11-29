@@ -17,6 +17,7 @@ public sealed class ConfidentialHostQualificationTests(ITestOutputHelper output)
 {
     private const string Path = "/association-selection";
     private const string Marker = "Confidential host probe mounted";
+    private const string HeadingId = "association-selection-title";
     private static readonly string[] Faults = ["registration", "noninteractive", "workload", "audience", "tenant", "actor", "session", "surface"];
 
     /// <summary>Verifies live mount, binding refusals, rollback and issuer-side session revocation.</summary>
@@ -59,9 +60,13 @@ public sealed class ConfidentialHostQualificationTests(ITestOutputHelper output)
         IPage page = await userContext.NewPageAsync().ConfigureAwait(true);
         page.SetDefaultTimeout(15_000);
         ILocator marker = page.GetByText(Marker, new() { Exact = true });
+        ILocator heading = page.Locator("#" + HeadingId);
 
         await LoginAsync(page, app.BaseAddress!, "project-user", issuer.Password).ConfigureAwait(true);
         await marker.WaitForAsync(new() { State = WaitForSelectorState.Visible }).ConfigureAwait(true);
+        (await heading.IsVisibleAsync().ConfigureAwait(true)).ShouldBeTrue();
+        string mountedTitle = await heading.InnerTextAsync().ConfigureAwait(true);
+        await Assertions.Expect(page).ToHaveTitleAsync(mountedTitle).ConfigureAwait(true);
         ConfidentialProjectSession mounted = probe.Observations.Single();
         mounted.Tenant.ShouldBe("fixture-tenant");
         mounted.OriginalActor.ShouldBe("6cc63450-e376-4728-912a-404f883de433");
@@ -74,7 +79,9 @@ public sealed class ConfidentialHostQualificationTests(ITestOutputHelper output)
         IAPIRequestContext prerender = userContext.APIRequest;
         IAPIResponse prerendered = await prerender.GetAsync(new Uri(app.BaseAddress!, Path).AbsoluteUri).ConfigureAwait(true);
         prerendered.Status.ShouldBe(200);
-        (await prerendered.TextAsync().ConfigureAwait(true)).ShouldNotContain(Marker);
+        string prerenderedContent = await prerendered.TextAsync().ConfigureAwait(true);
+        prerenderedContent.ShouldNotContain(Marker);
+        prerenderedContent.ShouldNotContain(HeadingId);
         output.WriteLine("authenticated noninteractive prerender: refused before workload verification");
 
         foreach (string fault in Faults)
@@ -106,6 +113,8 @@ public sealed class ConfidentialHostQualificationTests(ITestOutputHelper output)
 
         await issuer.RevokeAsync(mounted.InteractiveSession, stopping).ConfigureAwait(true);
         await marker.WaitForAsync(new() { State = WaitForSelectorState.Detached }).ConfigureAwait(true);
+        (await heading.CountAsync().ConfigureAwait(true)).ShouldBe(0);
+        await Assertions.Expect(page).Not.ToHaveTitleAsync(mountedTitle).ConfigureAwait(true);
         control.Observations.ShouldContain(observation => observation.Fault == "revoked" && observation.Session == mounted);
         output.WriteLine("issuer session revoked: authenticated circuit lost its mount");
 
@@ -114,7 +123,10 @@ public sealed class ConfidentialHostQualificationTests(ITestOutputHelper output)
         IPage tenantPage = await tenantContext.NewPageAsync().ConfigureAwait(true);
         await LoginAsync(tenantPage, app.BaseAddress!, "tenant-role", issuer.Password).ConfigureAwait(true);
         await WaitForObservationAsync(control, "fixture-tenant-role", stopping).ConfigureAwait(true);
-        (await tenantPage.ContentAsync().ConfigureAwait(true)).ShouldNotContain(Marker);
+        string tenantContent = await tenantPage.ContentAsync().ConfigureAwait(true);
+        tenantContent.ShouldNotContain(Marker);
+        tenantContent.ShouldNotContain(HeadingId);
+        await Assertions.Expect(tenantPage).Not.ToHaveTitleAsync(mountedTitle).ConfigureAwait(true);
         output.WriteLine("Tenant-role identity: authenticated and refused");
 
         using ConfidentialUiHost unregistered = Configure(keyDirectory, issuer, control, probe, outgoing, false);
@@ -124,6 +136,8 @@ public sealed class ConfidentialHostQualificationTests(ITestOutputHelper output)
         IPage unregisteredPage = await unregisteredContext.NewPageAsync().ConfigureAwait(true);
         await LoginAsync(unregisteredPage, unregistered.Address, "project-user", issuer.Password).ConfigureAwait(true);
         await VerifyAbsentAsync(unregisteredPage.GetByText(Marker, new() { Exact = true })).ConfigureAwait(true);
+        (await unregisteredPage.Locator("#" + HeadingId).CountAsync().ConfigureAwait(true)).ShouldBe(0);
+        await Assertions.Expect(unregisteredPage).Not.ToHaveTitleAsync(mountedTitle).ConfigureAwait(true);
         probe.Observations.Count.ShouldBe(beforeRollback + 1);
         output.WriteLine("missing server registration with an approved pin: authenticated and refused");
 

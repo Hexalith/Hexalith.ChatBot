@@ -83,12 +83,21 @@ for project in "${projects[@]}"; do
         bash "$script_directory/../actions/after-unit-tests/run-native-review-queues.sh"
     fi
 
+    runner_arguments=()
+    if [[ "$lane" == "Hexalith.ChatBot.UI.E2E.Tests" ]]; then
+        # The qualification harness provisions the issuer and opts into this explicit test.
+        # xUnit emits pending when the test remains in the ordinary selection.
+        runner_arguments+=(
+            -method- Hexalith.ChatBot.UI.E2E.Tests.Confidential.ConfidentialHostQualificationTests.AuthenticatedMountAndLiveRefusalsAsync
+        )
+    fi
+
     trx="${results_root}/${lane}.trx"
     rm -f -- "$trx" "${trx}.sha256"
     XUNIT_TEST_LANE="$lane" bash "$runner_boundary" \
         "$runner" \
         "${results_root}/${lane}.ctrf.json" \
-        -result-trx "$trx" \
+        -result-trx "$trx" "${runner_arguments[@]}" \
         > "${results_root}/${lane}.runner.jsonl"
     if [[ ! -s "$trx" ]]; then
         printf 'xUnit runner did not create TRX evidence: %s\n' "$trx" >&2

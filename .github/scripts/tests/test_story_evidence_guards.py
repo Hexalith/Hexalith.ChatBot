@@ -306,6 +306,95 @@ class StoryEvidenceGuardsTests(unittest.TestCase):
         self.assertEqual(json.loads((results / "Zero.Tests.ctrf.json").read_text())["results"]["summary"]["tests"], 0)
         self.assertFalse(list(results.glob("*.sha256")))
 
+    def xunit_runner_fixture(self):
+        report = self.work / "report.json"
+        version = "4.0.0"
+        catalog_response = {"Items": {"PackageVersion": [{
+            "Identity": "xunit.v3",
+            "Version": version,
+            "DefiningProjectFullPath": str(ROOT / "references/Hexalith.Builds/Props/Directory.Packages.props"),
+        }]}}
+        dotnet = self.bin / "dotnet"
+        dotnet.write_text(f"#!/usr/bin/env bash\nprintf '%s\\n' {shlex.quote(json.dumps(catalog_response))}\n",
+                          encoding="utf-8")
+        dotnet.chmod(0o755)
+        runner = self.bin / "fixture-runner"
+        runner.write_text(
+            '#!/usr/bin/env bash\nset -eu\n'
+            f"""printf '%s\\n' "$@" > {shlex.quote(str(self.work))}/"${{XUNIT_TEST_LANE:-direct}}.args"
+while (( $# )); do
+    case "$1" in
+        -result-ctrf) cp -- {shlex.quote(str(report))} "$2"; shift ;;
+        -result-trx) printf '<TestRun/>\\n' > "$2"; shift ;;
+    esac
+    shift
+done
+""",
+            encoding="utf-8")
+        runner.chmod(0o755)
+        return runner, report, version
+
+    @staticmethod
+    def write_xunit_report(report, version, status, summary_status):
+        counts = dict(passed=1, failed=0, skipped=0, pending=0, other=0)
+        counts[summary_status] += 1
+        report.write_text(json.dumps({"results": {
+            "tool": {"name": "xUnit.net v3", "version": version},
+            "summary": {"tests": 2, **counts},
+            "tests": [{"name": "CompletedTest", "status": "passed"},
+                      {"name": "OtherTest", "status": status}],
+        }}), encoding="utf-8")
+
+    def test_xunit_report_pending_and_other_outcomes_fail_before_attestation(self):
+        runner, report, version = self.xunit_runner_fixture()
+        evidence = self.work / "evidence.ctrf.json"
+        checksum = evidence.with_suffix(".json.sha256")
+
+        cases = [
+            ("skipped", "skipped", False, None),
+            ("skipped", "skipped", True, "Required xUnit lane reported skipped tests"),
+            ("pending", "pending", False, "xUnit lane reported pending tests: ['OtherTest']"),
+            ("pending", "pending", True, "xUnit lane reported pending tests: ['OtherTest']"),
+            ("pending", "passed", False, "CTRF summary does not match test result statuses"),
+            ("other", "other", False, "xUnit lane reported unclassified test outcomes"),
+        ]
+        for status, summary_status, zero_skips, error in cases:
+            with self.subTest(status=status, summary_status=summary_status, zero_skips=zero_skips):
+                self.write_xunit_report(report, version, status, summary_status)
+                result = subprocess.run(
+                    ["bash", str(SCRIPTS / "run-xunit-v4.sh"), str(runner), str(evidence)],
+                    cwd=ROOT, env={**self.env, "XUNIT_REQUIRE_ZERO_SKIPS": str(int(zero_skips))},
+                    text=True, capture_output=True, timeout=120)
+                if error is None:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertTrue(checksum.is_file())
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(error, result.stderr)
+                    self.assertFalse(checksum.exists())
+                self.assertTrue(evidence.is_file())
+
+    def test_ordinary_lanes_exclude_only_the_explicit_ui_qualification_method(self):
+        runner, report, version = self.xunit_runner_fixture()
+        self.write_xunit_report(report, version, "passed", "passed")
+        test_root = self.work / "tests"
+        ui_lane = "Hexalith.ChatBot.UI.E2E.Tests"
+        for lane in (ui_lane, "Other.Tests"):
+            (test_root / lane).mkdir(parents=True)
+            (test_root / lane / f"{lane}.csproj").touch()
+        self.env.update(MERGE_TEST_ROOT=str(test_root), MERGE_TEST_EXPECTED_LANES="2",
+                        MERGE_TEST_RUNNER_OVERRIDE=str(runner), MERGE_TEST_RESULTS_ROOT=str(self.work / "results"))
+
+        result = self.execute("run-merge-test-lanes.sh", ROOT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        method = (f"{ui_lane}.Confidential.ConfidentialHostQualificationTests."
+                  "AuthenticatedMountAndLiveRefusalsAsync")
+        ui_args = (self.work / f"{ui_lane}.args").read_text().splitlines()
+        other_args = (self.work / "Other.Tests.args").read_text().splitlines()
+        after_trx = ui_args.index("-result-trx") + 2
+        self.assertEqual(ui_args[after_trx:], ["-method-", method])
+        self.assertEqual(other_args[other_args.index("-result-trx") + 2:], [])
+
 
 
 class SourceMappingWrapperTests(unittest.TestCase):

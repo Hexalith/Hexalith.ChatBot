@@ -114,6 +114,7 @@
   <data name="AssociationReview_Validation_CorrectionTargetUnchanged" xml:space="preserve"><value>Cette association pointe déjà vers le projet sélectionné.</value></data>
   <data name="AssociationReview_Validation_UnsupportedWireValue" xml:space="preserve"><value>Cette association utilise un état que cet écran ne reconnaît pas encore.</value></data>
   <data name="AssociationReview_Title" xml:space="preserve"><value>Revue d'association</value></data>
+  <data name="AssociationSelection_Title" xml:space="preserve"><value>Sélection d'association</value></data>
   <data name="AssociationReview_Validation_CandidateRequired" xml:space="preserve"><value>Sélectionnez un candidat avant de prévisualiser cette décision.</value></data>
   <data name="AssociationReview_Validation_DecisionUnavailable" xml:space="preserve"><value>L'enregistrement de décision n'est pas encore disponible.</value></data>
   <data name="AuditHistory_MetadataOnly" xml:space="preserve"><value>L'historique d'audit ci-dessous contient uniquement des métadonnées.</value></data>

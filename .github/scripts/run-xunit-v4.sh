@@ -71,19 +71,35 @@ if not isinstance(version, str) or not (version == expected_version or version.s
 summary = results.get("summary")
 if not isinstance(summary, dict):
     raise SystemExit("CTRF evidence has no results.summary object")
-passed = summary.get("passed")
-failed = summary.get("failed")
-skipped = summary.get("skipped")
+outcomes = {status: summary.get(status) for status in ("passed", "failed", "skipped", "pending", "other")}
 tests = summary.get("tests")
-if not all(type(value) is int and value >= 0 for value in (tests, passed, failed, skipped)):
+if not all(type(value) is int and value >= 0 for value in (tests, *outcomes.values())):
     raise SystemExit(f"CTRF summary contains invalid counts: {summary!r}")
-if tests != passed + failed + skipped:
+if tests != sum(outcomes.values()):
     raise SystemExit(f"CTRF summary test count does not match its outcomes: {summary!r}")
-if passed + failed == 0:
+
+rows = results.get("tests")
+if not isinstance(rows, list):
+    raise SystemExit("CTRF evidence has no results.tests array")
+actual = dict.fromkeys(outcomes, 0)
+for row in rows:
+    status = row.get("status") if isinstance(row, dict) else None
+    if not isinstance(status, str) or status not in outcomes:
+        raise SystemExit(f"CTRF evidence contains an invalid test status: {status!r}")
+    actual[status] += 1
+if actual != outcomes:
+    raise SystemExit(f"CTRF summary does not match test result statuses: {actual!r}, {summary!r}")
+
+if outcomes["pending"]:
+    pending = [row.get("name") for row in rows if row["status"] == "pending"]
+    raise SystemExit(f"xUnit lane reported pending tests: {pending!r}")
+if outcomes["other"]:
+    raise SystemExit(f"xUnit lane reported unclassified test outcomes: {summary!r}")
+if outcomes["passed"] + outcomes["failed"] == 0:
     raise SystemExit(f"xUnit lane executed zero tests: {summary!r}")
-if failed != 0:
+if outcomes["failed"]:
     raise SystemExit(f"xUnit lane reported failed tests: {summary!r}")
-if require_zero_skips and skipped != 0:
+if require_zero_skips and outcomes["skipped"]:
     raise SystemExit(f"Required xUnit lane reported skipped tests: {summary!r}")
 
 print(json.dumps({"evidence": str(evidence_path), "runner": version, "summary": summary}, sort_keys=True))

@@ -114,6 +114,7 @@
   <data name="AssociationReview_Validation_CorrectionTargetUnchanged" xml:space="preserve"><value>This association already points at the selected project.</value></data>
   <data name="AssociationReview_Validation_UnsupportedWireValue" xml:space="preserve"><value>This association uses a state this screen does not recognize yet.</value></data>
   <data name="AssociationReview_Title" xml:space="preserve"><value>Association review</value></data>
+  <data name="AssociationSelection_Title" xml:space="preserve"><value>Association selection</value></data>
   <data name="AssociationReview_Validation_CandidateRequired" xml:space="preserve"><value>Select a candidate before previewing this decision.</value></data>
   <data name="AssociationReview_Validation_DecisionUnavailable" xml:space="preserve"><value>Decision recording is not available yet.</value></data>
   <data name="AuditHistory_MetadataOnly" xml:space="preserve"><value>Audit history below is metadata-only.</value></data>
