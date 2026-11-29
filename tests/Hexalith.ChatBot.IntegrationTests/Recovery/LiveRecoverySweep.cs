@@ -165,6 +165,7 @@ internal sealed class LiveRecoverySweep
         await catalog.ConfigureAsync(builder, cancellationToken, enableProjectionWorkers: true).ConfigureAwait(true);
 
         DistributedApplication application = await builder.BuildAsync(cancellationToken).ConfigureAwait(true);
+        DaprClient? recoveryDaprClient = null;
         IReadOnlyList<string>? rebuildFreshKeys = null;
         IReadModelConditionalEraser? rebuildEraser = null;
         TimeSpan rebuildEraseTimeout = TimeSpan.FromMinutes(3);
@@ -220,7 +221,7 @@ internal sealed class LiveRecoverySweep
             await AssertMailboxTokenAdmissionAsync(application, mailboxAccessToken, ServerDiagnostics, startup.Token)
                 .ConfigureAwait(true);
             await AssertInvalidMailboxBearerIsRejectedBeforeAdmissionAsync(application, startup.Token).ConfigureAwait(true);
-            using DaprClient recoveryDaprClient = new DaprClientBuilder()
+            recoveryDaprClient = new DaprClientBuilder()
                 .UseGrpcEndpoint(application.GetEndpoint("chatbot-dapr-cli", "grpc").ToString())
                 .UseHttpEndpoint(application.GetEndpoint("chatbot-dapr-cli", "http").ToString())
                 .Build();
@@ -573,6 +574,40 @@ internal sealed class LiveRecoverySweep
         }
         finally
         {
+            try
+            {
+                await EraseRebuildPartitionAndDisposeClientAsync(
+                    recoveryDaprClient,
+                    rebuildEraser,
+                    rebuildFreshKeys,
+                    rebuildEraseTimeout,
+                    runId,
+                    freshPartitionTenant).ConfigureAwait(true);
+            }
+            finally
+            {
+                await application.DisposeAsync().ConfigureAwait(true);
+            }
+        }
+    }
+
+    /// <summary>Performs post-capture compensation while the read-model client is still available.</summary>
+    /// <param name="recoveryClient">The client owned by the recovery attempt, when construction succeeded.</param>
+    /// <param name="rebuildEraser">The conditional eraser backed by the client, when available.</param>
+    /// <param name="rebuildFreshKeys">The exact keys that the rebuild could have written.</param>
+    /// <param name="rebuildEraseTimeout">The independent cleanup deadline.</param>
+    /// <param name="runId">The attempt identifier for cleanup diagnostics.</param>
+    /// <param name="freshPartitionTenant">The rebuild partition identifier for cleanup diagnostics.</param>
+    internal static async Task EraseRebuildPartitionAndDisposeClientAsync(
+        IDisposable? recoveryClient,
+        IReadModelConditionalEraser? rebuildEraser,
+        IReadOnlyList<string>? rebuildFreshKeys,
+        TimeSpan rebuildEraseTimeout,
+        string runId,
+        string? freshPartitionTenant)
+    {
+        using (recoveryClient)
+        {
             // Decision 2 option 1: Task 4 may have left failed-partition keys; erase after evidence capture attempt.
             if (rebuildEraser is not null && rebuildFreshKeys is { Count: > 0 })
             {
@@ -580,7 +615,7 @@ internal sealed class LiveRecoverySweep
                 {
                     await LiveProjectionRebuildDriver
                         .ErasePartitionAsync(rebuildEraser, rebuildFreshKeys, rebuildEraseTimeout)
-                        .ConfigureAwait(true);
+                        .ConfigureAwait(false);
                 }
                 catch (Exception exception)
                 {
@@ -593,8 +628,6 @@ internal sealed class LiveRecoverySweep
                         $"({rebuildFreshKeys.Count} keys): {exception}");
                 }
             }
-
-            await application.DisposeAsync().ConfigureAwait(true);
         }
     }
 

@@ -159,6 +159,7 @@ public sealed class LiveProjectionRebuildDriverTests
         // write (the reconstructed source) land, then fail on its second (the attachment set) — rejecting every
         // write instead would leave zero fresh keys ever written, so a regression that erased them anyway would not
         // fail this test.
+        IReadOnlyList<string> baselineKeys = readModels.Keys(ChatBotReadModelStoreNames.StateStoreName);
         int writesAfterSeed = readModels.Writes;
         readModels.FailOnWriteNumber = writesAfterSeed + 2;
         int erasesBefore = readModels.Erases;
@@ -200,6 +201,20 @@ public sealed class LiveProjectionRebuildDriverTests
         // absent and fail this assertion.
         anyFreshKeyPresent.ShouldBeTrue();
         readModels.Erases.ShouldBe(erasesBefore);
+
+        // The store rejects observations after its backing client's lifetime ends.
+        using CancellationTokenSource clientLifetime = new();
+        readModels.OnReadKey = _ => clientLifetime.Token.ThrowIfCancellationRequested();
+        await LiveRecoverySweep.EraseRebuildPartitionAndDisposeClientAsync(
+            clientLifetime,
+            readModels,
+            freshKeys,
+            Options().RestorationTimeout,
+            "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+            freshTenant).ConfigureAwait(true);
+
+        readModels.Keys(ChatBotReadModelStoreNames.StateStoreName).ShouldBe(baselineKeys);
+        Should.Throw<ObjectDisposedException>(() => _ = clientLifetime.Token);
     }
 
     [Fact]
