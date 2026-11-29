@@ -32,12 +32,17 @@ namespace Hexalith.ChatBot.IntegrationTests.Recovery;
 /// Tier-3 proof that continuity, projection-rebuild, and scoped-outage coordinators run live fault injection and pass
 /// the evidence gate.
 /// </summary>
-internal sealed class LiveRecoverySweep
+/// <param name="createCatalog">The isolated catalog fixture factory, if supplied.</param>
+internal sealed class LiveRecoverySweep(Func<CancellationToken, Task<LiveCatalogFixture>>? createCatalog = null)
 {
+    private readonly Func<CancellationToken, Task<LiveCatalogFixture>> _createCatalog =
+        createCatalog ?? LiveCatalogFixture.CreateAsync;
+
     private const string RetentionFailureDirectoryVariable =
         "HEXALITH_CHATBOT_RECOVERY_RETENTION_FAILURE_DIR";
 
     private static readonly TimeSpan RuntimeProbeTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan LiveRestorationTimeout = TimeSpan.FromMinutes(3);
 
     private static readonly string[] DaprInternalGrpcAppIds =
     [
@@ -66,15 +71,6 @@ internal sealed class LiveRecoverySweep
         using CancellationTokenSource workflowDeadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         workflowDeadline.CancelAfter(workflowTimeout);
         CancellationToken cancellationToken = workflowDeadline.Token;
-        string tenantRef = RecoveryValidationTopology.LogicalTenantRef;
-        // Minted from a CSPRNG, not from the ULID correlation-id generator. ULIDs are time-ordered with a predictable
-        // timestamp prefix and the same generator produces the runId that is published in evidence artifacts, so a
-        // ULID-derived secret leaked far more structure than a credential should.
-        string controllerSecret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-
-        // Distinct from the controller secret on purpose: the fault-injection header must never double as the
-        // Keycloak confidential-client secret that mints CaptureMailboxMessageIntake service-client tokens.
-        string mailboxClientSecret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         string runId = ChatBotCorrelationId.New().Value;
 
         // Reset the reserved marker and summary files before topology startup. Their names are stable across
@@ -88,7 +84,51 @@ internal sealed class LiveRecoverySweep
         string canonicalEvidenceDirectory = Path.Combine(
             producerRoot ?? Path.Combine(RepositoryRoot(), "TestResults", "live-recovery"), runId);
         string markerRoot = PrepareRetentionFailureDirectory(canonicalEvidenceDirectory);
-        LiveCatalogFixture catalog = await LiveCatalogFixture.CreateAsync(cancellationToken).ConfigureAwait(true);
+        await RunPreparedAttemptAsync(
+            runId, canonicalEvidenceDirectory, markerRoot, workflowTimeout, cancellationToken).ConfigureAwait(true);
+    }
+
+    /// <summary>Runs the live topology and sweep within the independent attempt-retention boundary.</summary>
+    /// <param name="runId">The attempt identifier.</param>
+    /// <param name="canonicalEvidenceDirectory">The run-scoped canonical evidence directory.</param>
+    /// <param name="markerRoot">The prepared independent evidence directory.</param>
+    /// <param name="workflowTimeout">The total workflow budget.</param>
+    /// <param name="cancellationToken">The workflow cancellation token.</param>
+    internal ValueTask RunPreparedAttemptAsync(
+        string runId,
+        string canonicalEvidenceDirectory,
+        string markerRoot,
+        TimeSpan workflowTimeout,
+        CancellationToken cancellationToken)
+    {
+        DateTimeOffset attemptStartedAtUtc = DateTimeOffset.UtcNow;
+        InMemoryOperatorAlertSink alerts = new();
+        return RunRecoveryAttemptAsync(
+            () => RunTopologyAndScenariosAsync(
+                runId, canonicalEvidenceDirectory, markerRoot, workflowTimeout,
+                attemptStartedAtUtc, alerts, cancellationToken),
+            markerRoot, enabled: true, runId, attemptStartedAtUtc, alerts, LiveRestorationTimeout);
+    }
+
+    private async ValueTask RunTopologyAndScenariosAsync(
+        string runId,
+        string canonicalEvidenceDirectory,
+        string markerRoot,
+        TimeSpan workflowTimeout,
+        DateTimeOffset attemptStartedAtUtc,
+        InMemoryOperatorAlertSink alerts,
+        CancellationToken cancellationToken)
+    {
+        string tenantRef = RecoveryValidationTopology.LogicalTenantRef;
+        // Minted from a CSPRNG, not from the ULID correlation-id generator. ULIDs are time-ordered with a predictable
+        // timestamp prefix and the same generator produces the runId that is published in evidence artifacts, so a
+        // ULID-derived secret leaked far more structure than a credential should.
+        string controllerSecret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+
+        // Distinct from the controller secret on purpose: the fault-injection header must never double as the
+        // Keycloak confidential-client secret that mints CaptureMailboxMessageIntake service-client tokens.
+        string mailboxClientSecret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        LiveCatalogFixture catalog = await _createCatalog(cancellationToken).ConfigureAwait(true);
         await using ConfiguredAsyncDisposable catalogScope = catalog.ConfigureAwait(true);
         using PortReservationSet internalGrpcReservations = PortReservationSet.Reserve(DaprInternalGrpcAppIds.Length);
         List<string> arguments =
@@ -170,7 +210,7 @@ internal sealed class LiveRecoverySweep
         DaprClient? recoveryDaprClient = null;
         IReadOnlyList<string>? rebuildFreshKeys = null;
         IReadModelConditionalEraser? rebuildEraser = null;
-        TimeSpan rebuildEraseTimeout = TimeSpan.FromMinutes(3);
+        TimeSpan rebuildEraseTimeout = LiveRestorationTimeout;
         string? freshPartitionTenant = null;
         try
         {
@@ -252,7 +292,7 @@ internal sealed class LiveRecoverySweep
                 // can still retain a measured 901-second miss instead of canceling at 900. See
                 // LiveContinuityAspireE2eContractTests.HostedControlledLossBudgetCanMeasurePastRpoTargetWithinSmallestWorkflowWindow.
                 PerScenarioTimeout = TimeSpan.FromMinutes(20),
-                RestorationTimeout = TimeSpan.FromMinutes(3),
+                RestorationTimeout = LiveRestorationTimeout,
                 WorkflowTimeout = workflowTimeout,
                 EvidenceDirectory = evidenceDirectory,
                 EvidenceLocator = EvidenceArtifactLocator(),
@@ -284,10 +324,10 @@ internal sealed class LiveRecoverySweep
             FileRecoveryValidationEvidenceRetentionFailureSink retentionFailures = new(
                 retentionFailureDirectory,
                 evidenceDirectory);
-            DateTimeOffset attemptStartedAtUtc = DateTimeOffset.UtcNow;
             InMemoryAuditWriter audit = new();
-            InMemoryOperatorAlertSink alerts = new();
-            await RunRecoveryAttemptAsync(async () =>
+            await RunScenariosAsync().ConfigureAwait(true);
+
+            async ValueTask RunScenariosAsync()
             {
                 ContinuityDrillCoordinator coordinator = new(
                     runner,
@@ -571,8 +611,7 @@ internal sealed class LiveRecoverySweep
                 manifestFiles.Length.ShouldBe(
                     reportFiles.Length,
                     "Every retained report must have a matching evidence manifest.");
-            }, retentionFailureDirectory, options.Enabled, runId, attemptStartedAtUtc, alerts,
-                options.RestorationTimeout).ConfigureAwait(true);
+            }
         }
         finally
         {
@@ -633,7 +672,7 @@ internal sealed class LiveRecoverySweep
         }
     }
 
-    /// <summary>Retains an incomplete independent attempt summary after any coordinator-stage failure.</summary>
+    /// <summary>Retains an incomplete independent attempt summary after a failure within the prepared attempt.</summary>
     /// <param name="run">The complete coordinator sequence, including setup and final assertions.</param>
     /// <param name="directory">The workflow-owned independent summary directory.</param>
     /// <param name="enabled">Whether the live attempt is enabled.</param>

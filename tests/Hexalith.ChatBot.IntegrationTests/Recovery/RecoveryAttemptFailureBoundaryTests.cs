@@ -11,6 +11,47 @@ public sealed class RecoveryAttemptFailureBoundaryTests
 {
     private const string RunId = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
 
+    /// <summary>A failure while creating the isolated topology retains the run's incomplete summary.</summary>
+    [Fact]
+    public async Task PreparedLiveAttemptRetainsIncompleteSummaryWhenCatalogSetupFails()
+    {
+        DirectoryInfo root = Directory.CreateTempSubdirectory("recovery-startup-");
+        string evidence = Path.Combine(root.FullName, "evidence");
+        string markers = Path.Combine(root.FullName, "markers");
+        IOException failure = new("Catalog setup failed.");
+        DateTimeOffset before = DateTimeOffset.UtcNow;
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        try
+        {
+            LiveRecoverySweep sweep = new(token =>
+            {
+                token.ShouldBe(cancellationToken);
+                return Task.FromException<LiveCatalogFixture>(failure);
+            });
+            Exception observed = await Should.ThrowAsync<IOException>(async () =>
+                await sweep.RunPreparedAttemptAsync(
+                    RunId, evidence, markers, TimeSpan.FromMinutes(1), cancellationToken).ConfigureAwait(true)).ConfigureAwait(true);
+
+            observed.ShouldBeSameAs(failure);
+            LiveRecoveryValidationAttemptSummary summary = JsonSerializer.Deserialize<LiveRecoveryValidationAttemptSummary>(
+                await File.ReadAllTextAsync(
+                    Path.Combine(markers, LiveRecoveryValidationAttemptSummary.FileName), cancellationToken).ConfigureAwait(true),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web)).ShouldNotBeNull();
+            summary.Enabled.ShouldBeTrue();
+            summary.RunId.ShouldBe(RunId);
+            summary.StartedAtUtc.ShouldBeGreaterThanOrEqualTo(before);
+            summary.CompletedAtUtc.ShouldNotBeNull().ShouldBeGreaterThanOrEqualTo(summary.StartedAtUtc);
+            summary.LatestAttemptCompletedSuccessfully.ShouldBeFalse();
+            summary.AlertsDeliveredByJob.Keys.ShouldBe(LiveRecoveryValidationJobs.All, ignoreOrder: true);
+            summary.AlertsDeliveredByJob.Values.ShouldAllBe(count => count == 0);
+            Directory.Exists(evidence).ShouldBeFalse();
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     /// <summary>Every stage exception preserves the original failure and observed delivered alerts.</summary>
     /// <param name="failedStage">Continuity, dataset setup, rebuild or scoped-outage stage index.</param>
     /// <param name="canceled">Whether the stage fails with caller cancellation.</param>
