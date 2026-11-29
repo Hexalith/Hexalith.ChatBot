@@ -24,6 +24,7 @@ internal static class PackageCatalogTestHelper
         {
             ["UseHexalithProjectReferences"] = "false",
             ["Hexalith1BuildPackageProps"] = authorityPath,
+            ["Hexalith2BuildPackageProps"] = authorityPath,
             ["HexalithBuildPackageVersions1"] = authorityPath,
             ["HexalithBuildsResolvedRoot"] = Path.GetDirectoryName(Path.GetDirectoryName(authorityPath))!,
             ["HexalithBuildsRoot"] = Path.GetDirectoryName(Path.GetDirectoryName(authorityPath))!,

@@ -11,6 +11,9 @@ repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd -- "$repository_root"
 export HexalithBuildsRoot="${HexalithBuildsRoot:-${repository_root}/references/Hexalith.Builds}"
 export HexalithEventStoreRoot="${HexalithEventStoreRoot:-${repository_root}/references/Hexalith.EventStore}"
+# Parties uses its standalone package pins unless the caller supplies an explicit catalog selection.
+export Hexalith1BuildPackageProps="${HexalithBuildsRoot}/Props/Directory.Packages.props"
+export Hexalith2BuildPackageProps="$Hexalith1BuildPackageProps"
 export HexalithEventStoreFromSource=false
 export UseHexalithProjectReferences=false
 # Platform's CI guard requires the published Builds tooling instead of its source project reference.
@@ -18,6 +21,12 @@ if [[ -z "${HexalithBuildsPublishedToolRoot:-}" ]]; then
     HexalithBuildsPublishedToolRoot="$(bash "${repository_root}/.github/scripts/resolve-published-builds-tooling.sh")"
 fi
 export HexalithBuildsPublishedToolRoot
+
+# Aspire owner preparation launches independent builds after this GitHub Actions step.
+if [[ -n "${GITHUB_ENV:-}" ]]; then
+    printf 'Hexalith1BuildPackageProps=%s\nHexalith2BuildPackageProps=%s\n' \
+        "$Hexalith1BuildPackageProps" "$Hexalith2BuildPackageProps" >> "$GITHUB_ENV"
+fi
 
 # The story-evidence gate run step invokes the native xUnit v4 host from
 # tests/.../bin/Release/net11.0. Building only the gate tool or IntegrationTests
