@@ -37,6 +37,8 @@ internal sealed class LiveRecoverySweep
     private const string RetentionFailureDirectoryVariable =
         "HEXALITH_CHATBOT_RECOVERY_RETENTION_FAILURE_DIR";
 
+    private static readonly TimeSpan RuntimeProbeTimeout = TimeSpan.FromSeconds(10);
+
     private static readonly string[] DaprInternalGrpcAppIds =
     [
         "eventstore",
@@ -56,7 +58,7 @@ internal sealed class LiveRecoverySweep
 
     internal async Task RunAsync()
     {
-        RequireTier3Runtime();
+        await RequireTier3RuntimeAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
         TimeSpan workflowTimeout = RecoveryWorkflowTimeout(
             Environment.GetEnvironmentVariable("HEXALITH_CHATBOT_RECOVERY_WORKFLOW_TIMEOUT_MINUTES"));
         // Setup and scenarios draw from the same in-process budget. Start it before
@@ -276,7 +278,7 @@ internal sealed class LiveRecoverySweep
             FileRecoveryValidationEvidenceSink evidence = new(
                 options,
                 RecoveryRepositoryCommitResolver.Resolve(),
-                InstalledDaprRuntimeVersion(),
+                await InstalledDaprRuntimeVersionAsync(cancellationToken).ConfigureAwait(true),
                 ResolvedAspireVersion(),
                 ResolvedAppHostVersion());
             FileRecoveryValidationEvidenceRetentionFailureSink retentionFailures = new(
@@ -833,11 +835,11 @@ internal sealed class LiveRecoverySweep
         return TimeSpan.FromMinutes(minutes);
     }
 
-    private static void RequireTier3Runtime()
+    private static async Task RequireTier3RuntimeAsync(CancellationToken cancellationToken)
     {
         bool available = string.Equals(Environment.GetEnvironmentVariable("HEXALITH_CHATBOT_TIER3"), "1", StringComparison.Ordinal) &&
-            CommandSucceeds("docker", "info") &&
-            CommandSucceeds("dapr", "--version");
+            await CommandSucceedsAsync("docker", "info", cancellationToken).ConfigureAwait(false) &&
+            await CommandSucceedsAsync("dapr", "--version", cancellationToken).ConfigureAwait(false);
         bool required = string.Equals(Environment.GetEnvironmentVariable("HEXALITH_CHATBOT_TIER3_REQUIRED"), "1", StringComparison.Ordinal);
         if (required && !available)
         {
@@ -847,7 +849,7 @@ internal sealed class LiveRecoverySweep
         Assert.SkipUnless(available, "Set HEXALITH_CHATBOT_TIER3=1 with Docker and DAPR available to run live recovery validation.");
     }
 
-    private static bool CommandSucceeds(string fileName, string arguments)
+    private static async Task<bool> CommandSucceedsAsync(string fileName, string arguments, CancellationToken cancellationToken)
     {
         try
         {
@@ -862,21 +864,13 @@ internal sealed class LiveRecoverySweep
                 return false;
             }
 
-            // Drain both streams concurrently: reading them sequentially can deadlock if the un-drained stream fills
-            // its OS pipe buffer before the process closes the stream being read first.
-            Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
-            Task<string> stderrTask = process.StandardError.ReadToEndAsync();
-            Task.WaitAll(stdoutTask, stderrTask);
-            if (!process.WaitForExit(10_000))
-            {
-                process.Kill(entireProcessTree: true);
-                return false;
-            }
-
+            _ = await RecoveryRuntimeProcess.ReadOutputAsync(process, RuntimeProbeTimeout, cancellationToken)
+                .ConfigureAwait(false);
             return process.ExitCode == 0;
         }
         catch (Exception)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return false;
         }
     }
@@ -917,7 +911,7 @@ internal sealed class LiveRecoverySweep
             : throw new InvalidOperationException("The Aspire version was not a safe evidence token.");
     }
 
-    private static string InstalledDaprRuntimeVersion()
+    private static async Task<string> InstalledDaprRuntimeVersionAsync(CancellationToken cancellationToken)
     {
         using Process? process = Process.Start(new ProcessStartInfo("dapr", "--version")
         {
@@ -930,12 +924,18 @@ internal sealed class LiveRecoverySweep
             throw new InvalidOperationException("The DAPR runtime version could not be resolved for live evidence.");
         }
 
-        // Drain both streams concurrently — see CommandSucceeds for why sequential ReadToEnd can deadlock.
-        Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
-        Task<string> stderrTask = process.StandardError.ReadToEndAsync();
-        Task.WaitAll(stdoutTask, stderrTask);
-        string stdout = stdoutTask.Result;
-        if (!process.WaitForExit(10_000) || process.ExitCode != 0)
+        string stdout;
+        try
+        {
+            stdout = await RecoveryRuntimeProcess.ReadOutputAsync(process, RuntimeProbeTimeout, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (TimeoutException exception)
+        {
+            throw new InvalidOperationException("The DAPR runtime version could not be resolved for live evidence.", exception);
+        }
+
+        if (process.ExitCode != 0)
         {
             throw new InvalidOperationException("The DAPR runtime version could not be resolved for live evidence.");
         }
