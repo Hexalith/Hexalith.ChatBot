@@ -266,15 +266,32 @@ public sealed class LiveContinuityAspireE2eContractTests
     public void MailboxAdmissionProofRequiresAPostAuthorizationUnavailableProblemType(string problemDetails, bool expected)
         => LiveRecoverySweep.IsPostAuthorizationUnavailableProblem(problemDetails).ShouldBe(expected);
 
-    /// <summary>Malformed problem types leave Service Unavailable responses eligible for startup retry.</summary>
+    /// <summary>The startup probe retries malformed problem types and recognizes admission on the next request.</summary>
     /// <param name="problemDetails">JSON containing an unpaired surrogate in the problem type.</param>
     [Theory]
     [InlineData("{\"type\":\"\\ud800\"}")]
     [InlineData("{\"type\":\"\\udc00\"}")]
-    public void MailboxAdmissionRetriesServiceUnavailableWithMalformedProblemType(string problemDetails)
+    public async Task MailboxAdmissionRetriesServiceUnavailableWithMalformedProblemType(string problemDetails)
     {
-        LiveRecoverySweep.ProvesMailboxAdmission(HttpStatusCode.ServiceUnavailable, problemDetails).ShouldBeFalse();
-        LiveRecoverySweep.IsTransientMailboxAdmissionStatus(HttpStatusCode.ServiceUnavailable).ShouldBeTrue();
+        string recognizedProblem = JsonSerializer.Serialize(new { type = ChatBotProblemTypes.CanonicalExecutionUnavailable });
+        using SequenceHttpMessageHandler handler = new((requestNumber, _) => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+        {
+            Content = new StringContent(requestNumber switch
+            {
+                1 => problemDetails,
+                2 => recognizedProblem,
+                _ => throw new InvalidOperationException("Unexpected additional mailbox admission request."),
+            }, Encoding.UTF8, "application/problem+json"),
+        });
+        using HttpClient client = new(handler) { BaseAddress = new Uri("http://chatbot.test") };
+
+        await LiveRecoverySweep.AssertMailboxTokenAdmissionAsync(
+            client,
+            "mailbox-bearer",
+            static () => string.Empty,
+            TestContext.Current.CancellationToken).ConfigureAwait(true);
+
+        handler.Requests.ShouldBe(2);
     }
 
     /// <summary>

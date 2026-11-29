@@ -290,8 +290,12 @@ internal sealed class LiveRecoverySweep(Func<CancellationToken, Task<LiveCatalog
                     .ConfigureAwait(true);
                 await RecoveryMailboxOwnerProvisioner.SeedAsync(application, mailboxAccessToken, startupToken)
                     .ConfigureAwait(true);
-                await AssertMailboxTokenAdmissionAsync(application, mailboxAccessToken, ServerDiagnostics, startupToken)
-                    .ConfigureAwait(true);
+                using (HttpClient mailboxAdmissionClient = application.CreateHttpClient("chatbot"))
+                {
+                    await AssertMailboxTokenAdmissionAsync(mailboxAdmissionClient, mailboxAccessToken, ServerDiagnostics, startupToken)
+                        .ConfigureAwait(true);
+                }
+
                 await AssertInvalidMailboxBearerIsRejectedBeforeAdmissionAsync(application, startupToken).ConfigureAwait(true);
                 recoveryDaprClient = new DaprClientBuilder()
                     .UseGrpcEndpoint(application.GetEndpoint("chatbot-dapr-cli", "grpc").ToString())
@@ -1066,13 +1070,16 @@ internal sealed class LiveRecoverySweep(Func<CancellationToken, Task<LiveCatalog
     /// order in-process.
     /// </para>
     /// </remarks>
-    private static async Task AssertMailboxTokenAdmissionAsync(
-        DistributedApplication application,
+    /// <param name="client">The HTTP client connected to the ChatBot command endpoint.</param>
+    /// <param name="accessToken">The mailbox bearer.</param>
+    /// <param name="serverDiagnostics">Provides server diagnostics if the probe fails.</param>
+    /// <param name="cancellationToken">Cancellation for the existing startup budget.</param>
+    internal static async Task AssertMailboxTokenAdmissionAsync(
+        HttpClient client,
         string accessToken,
         Func<string> serverDiagnostics,
         CancellationToken cancellationToken)
     {
-        using HttpClient client = application.CreateHttpClient("chatbot");
         // Contract-valid but deliberately non-executable: Auth must pass; atomic participation remains unavailable
         // and IntakeId is not a ULID if dispatch is ever reached. The command must not be Accepted.
         string body = MailboxAdmissionProbeBody(ChatBotCommandId.New().Value);
