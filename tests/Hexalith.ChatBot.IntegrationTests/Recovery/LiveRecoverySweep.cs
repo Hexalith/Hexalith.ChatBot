@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -212,7 +213,9 @@ internal sealed class LiveRecoverySweep(Func<CancellationToken, Task<LiveCatalog
         IReadModelConditionalEraser? rebuildEraser = null;
         TimeSpan rebuildEraseTimeout = LiveRestorationTimeout;
         string? freshPartitionTenant = null;
-        try
+        await RunWithTeardownAsync(RunApplicationAsync, TeardownApplicationAsync).ConfigureAwait(true);
+
+        async ValueTask RunApplicationAsync()
         {
             using CancellationTokenSource startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
@@ -613,23 +616,45 @@ internal sealed class LiveRecoverySweep(Func<CancellationToken, Task<LiveCatalog
                     "Every retained report must have a matching evidence manifest.");
             }
         }
-        finally
-        {
-            try
-            {
-                await EraseRebuildPartitionAndDisposeClientAsync(
+
+        ValueTask TeardownApplicationAsync()
+            => RunWithTeardownAsync(
+                () => new ValueTask(EraseRebuildPartitionAndDisposeClientAsync(
                     recoveryDaprClient,
                     rebuildEraser,
                     rebuildFreshKeys,
                     rebuildEraseTimeout,
                     runId,
-                    freshPartitionTenant).ConfigureAwait(true);
-            }
-            finally
-            {
-                await application.DisposeAsync().ConfigureAwait(true);
-            }
+                    freshPartitionTenant)),
+                application.DisposeAsync);
+    }
+
+    /// <summary>Runs recovery work and its teardown while preserving failures from both phases.</summary>
+    /// <param name="run">The recovery work to execute.</param>
+    /// <param name="teardown">The teardown to perform after recovery work finishes or fails.</param>
+    internal static async ValueTask RunWithTeardownAsync(Func<ValueTask> run, Func<ValueTask> teardown)
+    {
+        ExceptionDispatchInfo? runFailure = null;
+        try
+        {
+            await run().ConfigureAwait(true);
         }
+        catch (Exception exception)
+        {
+            runFailure = ExceptionDispatchInfo.Capture(exception);
+        }
+
+        try
+        {
+            await teardown().ConfigureAwait(true);
+        }
+        catch (Exception teardownFailure) when (runFailure is not null)
+        {
+            throw new AggregateException("Recovery work and teardown both failed.",
+                runFailure.SourceException, teardownFailure);
+        }
+
+        runFailure?.Throw();
     }
 
     /// <summary>Performs post-capture compensation while the read-model client is still available.</summary>

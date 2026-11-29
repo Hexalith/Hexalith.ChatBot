@@ -244,6 +244,66 @@ public sealed class RecoveryAttemptFailureBoundaryTests
         }
     }
 
+    /// <summary>Application teardown failures invalidate the successful summary and preserve any coordinator failure.</summary>
+    /// <param name="coordinatorFails">Whether the coordinator already failed when teardown starts.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ApplicationTeardownFailureRetainsIncompleteSummaryAndOriginalFailures(bool coordinatorFails)
+    {
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("recovery-teardown-");
+        string path = Path.Combine(directory.FullName, LiveRecoveryValidationAttemptSummary.FileName);
+        DateTimeOffset started = DateTimeOffset.UtcNow;
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        IOException coordinatorFailure = new("Coordinator failed.");
+        IOException teardownFailure = new("Application disposal failed.");
+        try
+        {
+            Exception? observed = await Record.ExceptionAsync(() => LiveRecoverySweep.RunRecoveryAttemptAsync(
+                () => LiveRecoverySweep.RunWithTeardownAsync(
+                    async () =>
+                    {
+                        if (coordinatorFails)
+                        {
+                            throw coordinatorFailure;
+                        }
+
+                        await File.WriteAllTextAsync(path, "{\"latestAttemptCompletedSuccessfully\":true}", cancellationToken)
+                            .ConfigureAwait(true);
+                    },
+                    () => ValueTask.FromException(teardownFailure)),
+                directory.FullName,
+                enabled: true,
+                RunId,
+                started,
+                new InMemoryOperatorAlertSink(),
+                TimeSpan.FromSeconds(5)).AsTask()).ConfigureAwait(true);
+
+            if (coordinatorFails)
+            {
+                IReadOnlyList<Exception> failures = observed.ShouldBeOfType<AggregateException>().InnerExceptions;
+                failures.Count.ShouldBe(2);
+                failures[0].ShouldBeSameAs(coordinatorFailure);
+                failures[1].ShouldBeSameAs(teardownFailure);
+            }
+            else
+            {
+                observed.ShouldBeSameAs(teardownFailure);
+            }
+
+            LiveRecoveryValidationAttemptSummary summary = JsonSerializer.Deserialize<LiveRecoveryValidationAttemptSummary>(
+                await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(true),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web)).ShouldNotBeNull();
+            summary.LatestAttemptCompletedSuccessfully.ShouldBeFalse();
+            summary.RunId.ShouldBe(RunId);
+            summary.StartedAtUtc.ShouldBe(started);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     /// <summary>A successful sequence preserves its existing final summary without creating a failure record.</summary>
     [Fact]
     public async Task SuccessfulSequencePreservesItsFinalSummary()
