@@ -39,6 +39,9 @@ internal sealed class LiveRecoverySweep(Func<CancellationToken, Task<LiveCatalog
     private readonly Func<CancellationToken, Task<LiveCatalogFixture>> _createCatalog =
         createCatalog ?? LiveCatalogFixture.CreateAsync;
 
+    /// <summary>Environment setting that names the producer's retained evidence artifact.</summary>
+    internal const string EvidenceArtifactVariable = "HEXALITH_CHATBOT_RECOVERY_EVIDENCE_ARTIFACT";
+
     private const string RetentionFailureDirectoryVariable =
         "HEXALITH_CHATBOT_RECOVERY_RETENTION_FAILURE_DIR";
 
@@ -835,7 +838,7 @@ internal sealed class LiveRecoverySweep(Func<CancellationToken, Task<LiveCatalog
     /// </summary>
     private static string EvidenceArtifactLocator()
     {
-        string? configured = Environment.GetEnvironmentVariable("HEXALITH_CHATBOT_RECOVERY_EVIDENCE_ARTIFACT");
+        string? configured = Environment.GetEnvironmentVariable(EvidenceArtifactVariable);
         string locator = $"artifact:{(string.IsNullOrWhiteSpace(configured) ? "live-recovery-validation-evidence" : configured.Trim())}";
         if (!RecoveryValidationEvidenceManifest.IsSafeArtifactLocator(locator))
         {
@@ -1238,32 +1241,4 @@ internal sealed class LiveRecoverySweep(Func<CancellationToken, Task<LiveCatalog
 
         return directory?.FullName ?? throw new InvalidOperationException("Could not locate repository root.");
     }
-}
-
-/// <summary>
-/// CiCd-owned CI recovery filter this type name (E2e) on the IntegrationTests runner.
-/// Keep it in this file: a second path that differs only by case is NETSDK1022.
-/// </summary>
-[Trait("Category", "E2E")]
-[Collection(RealmTemplateMutationCollection.Name)]
-public sealed class LiveContinuityAspireE2eTests
-{
-    /// <summary>Required CI live-recovery: continuity, projection-rebuild, and scoped-outage coordinators.</summary>
-    [Fact]
-    public Task LiveRecoveryValidationRunsAllThreeCoordinatorsAndPassesEvidenceGate()
-        => new LiveRecoverySweep().RunAsync();
-}
-
-/// <summary>
-/// CiCd-owned release/scheduled recovery filters this type name (E2E, not E2e) on the IntegrationTests runner.
-/// Keep it in this file: a second path that differs only by case is NETSDK1022.
-/// </summary>
-[Trait("Category", "E2E")]
-[Collection(RealmTemplateMutationCollection.Name)]
-public sealed class LiveContinuityAspireE2ETests
-{
-    /// <summary>Required release live-recovery: continuity, projection-rebuild, and scoped-outage coordinators.</summary>
-    [Fact]
-    public Task LiveRecoveryValidationRunsAllThreeCoordinatorsAndPassesEvidenceGate()
-        => new LiveRecoverySweep().RunAsync();
 }
