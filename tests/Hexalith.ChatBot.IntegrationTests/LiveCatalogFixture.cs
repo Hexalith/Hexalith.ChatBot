@@ -215,6 +215,7 @@ internal sealed class LiveCatalogFixture : IAsyncDisposable
                 new(tenants, "api/v1/streams/read/workload", ["POST"]),
                 new(parties, "api/v1/commands/bound/workload", ["POST"]),
                 new(parties, "api/v1/streams/read/workload", ["POST"]),
+                new(Project("memories"), "api/v1/commands/bound/workload", ["POST"]),
                 new(projects, "api/v1/queries/owner-authority/workload", ["POST"]),
                 new(projects, "api/v1/streams/read/workload", ["POST"]),
                 new(projects, "api/v1/commands", ["POST"]),
