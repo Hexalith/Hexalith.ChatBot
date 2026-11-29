@@ -327,8 +327,11 @@ internal static class RecoveryMailboxOwnerProvisioner
                         commandType = type, payload = JsonSerializer.SerializeToElement(payload) }),
                 };
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                request.Headers.Add(tenant.StartsWith("platform:", StringComparison.Ordinal)
-                    ? "X-Hexalith-Scope" : "X-Hexalith-Tenant", tenant);
+                if (tenant.StartsWith("platform:", StringComparison.Ordinal))
+                {
+                    request.Headers.Add("X-Hexalith-Scope", tenant);
+                }
+
                 using HttpResponseMessage response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
                 submissionStatus = response.StatusCode;
                 result = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);

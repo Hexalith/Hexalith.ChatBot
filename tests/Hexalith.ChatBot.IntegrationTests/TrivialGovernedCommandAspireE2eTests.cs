@@ -551,8 +551,11 @@ public sealed class TrivialGovernedCommandAspireE2eTests
                 }),
             };
             submit.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-            submit.Headers.Add(tenant.StartsWith("platform:", StringComparison.Ordinal)
-                ? "X-Hexalith-Scope" : "X-Hexalith-Tenant", tenant);
+            if (tenant.StartsWith("platform:", StringComparison.Ordinal))
+            {
+                submit.Headers.Add("X-Hexalith-Scope", tenant);
+            }
+
             try
             {
                 using HttpResponseMessage response = await eventStore.SendAsync(submit, cancellationToken).ConfigureAwait(false);
