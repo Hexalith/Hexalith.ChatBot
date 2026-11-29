@@ -304,6 +304,61 @@ public sealed class RecoveryAttemptFailureBoundaryTests
         }
     }
 
+    /// <summary>Application, builder, and catalog teardown faults preserve the original coordinator failure in disposal order.</summary>
+    [Fact]
+    public async Task NestedTopologyTeardownsPreserveEveryFailureAndRetainIncompleteSummary()
+    {
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("recovery-topology-teardown-");
+        IOException coordinatorFailure = new("Coordinator failed.");
+        IOException applicationFailure = new("Application disposal failed.");
+        IOException builderFailure = new("Builder disposal failed.");
+        IOException catalogFailure = new("Catalog disposal failed.");
+        List<Exception> observedOrder = [];
+        DateTimeOffset started = DateTimeOffset.UtcNow;
+        try
+        {
+            AggregateException reported = await Should.ThrowAsync<AggregateException>(() =>
+                LiveRecoverySweep.RunRecoveryAttemptAsync(
+                    () => LiveRecoverySweep.RunWithTeardownAsync(RunBuilderAsync, () => Fail(catalogFailure)),
+                    directory.FullName,
+                    enabled: true,
+                    RunId,
+                    started,
+                    new InMemoryOperatorAlertSink(),
+                    TimeSpan.FromSeconds(5)).AsTask()).ConfigureAwait(true);
+
+            reported.InnerExceptions[1].ShouldBeSameAs(catalogFailure);
+            AggregateException builder = reported.InnerExceptions[0].ShouldBeOfType<AggregateException>();
+            builder.InnerExceptions[1].ShouldBeSameAs(builderFailure);
+            AggregateException application = builder.InnerExceptions[0].ShouldBeOfType<AggregateException>();
+            application.InnerExceptions[0].ShouldBeSameAs(coordinatorFailure);
+            application.InnerExceptions[1].ShouldBeSameAs(applicationFailure);
+            observedOrder.ShouldBe([coordinatorFailure, applicationFailure, builderFailure, catalogFailure]);
+
+            string summaryPath = Path.Combine(directory.FullName, LiveRecoveryValidationAttemptSummary.FileName);
+            LiveRecoveryValidationAttemptSummary summary = JsonSerializer.Deserialize<LiveRecoveryValidationAttemptSummary>(
+                await File.ReadAllTextAsync(summaryPath, TestContext.Current.CancellationToken).ConfigureAwait(true),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web)).ShouldNotBeNull();
+            summary.LatestAttemptCompletedSuccessfully.ShouldBeFalse();
+            summary.RunId.ShouldBe(RunId);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+
+        ValueTask RunBuilderAsync()
+            => LiveRecoverySweep.RunWithTeardownAsync(
+                () => LiveRecoverySweep.RunWithTeardownAsync(() => Fail(coordinatorFailure), () => Fail(applicationFailure)),
+                () => Fail(builderFailure));
+
+        ValueTask Fail(Exception failure)
+        {
+            observedOrder.Add(failure);
+            return ValueTask.FromException(failure);
+        }
+    }
+
     /// <summary>A successful sequence preserves its existing final summary without creating a failure record.</summary>
     [Fact]
     public async Task SuccessfulSequencePreservesItsFinalSummary()
