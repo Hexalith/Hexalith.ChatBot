@@ -47,6 +47,9 @@ internal static class CommandGatewayServiceCollectionExtensions
     private static string Ipv4Loopback(string endpoint)
         => endpoint.Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase);
 
+    private static string EventStoreAppId(IConfiguration configuration)
+        => configuration["ChatBot:EventStoreDaprAppId"] ?? EventStoreDaprAppId;
+
     private static Dapr.Client.DaprClient BuildDaprClient(System.Text.Json.JsonSerializerOptions? jsonSerializerOptions = null)
     {
         Dapr.Client.DaprClientBuilder builder = new();
@@ -103,7 +106,8 @@ internal static class CommandGatewayServiceCollectionExtensions
 
         // The real dispatcher routes admitted commands into EventStore through the signed bound workload path.
         // The submission authenticates without a forged user JWT and goes through the chatbot's OWN DAPR
-        // sidecar via service invocation tagged `dapr-app-id: eventstore` (the DaprAppIdHandler) — the receiving
+        // sidecar via service invocation tagged `dapr-app-id: eventstore` (AddEventStoreDaprServiceInvocation, which
+        // must stay the innermost handler or the SDK refuses every sidecar-bound gateway request) — the receiving
         // EventStore sidecar then injects the verified `dapr-caller-app-id: chatbot` header that EventStore's
         // DaprInternal scheme validates against its allow-list (the AppHost grants `chatbot`). BaseAddress is the
         // caller's own sidecar (DAPR_HTTP_ENDPOINT / DAPR_HTTP_PORT, default 3500); the literal localhost host is
@@ -118,15 +122,15 @@ internal static class CommandGatewayServiceCollectionExtensions
         _ = services
             .AddEventStoreGatewayClient(options => options.BaseAddress = new Uri(daprHttpEndpoint))
             .AddHttpMessageHandler<ChatBotBoundCommandHandler>()
-            .AddHttpMessageHandler(serviceProvider => new DaprAppIdHandler(
-                serviceProvider.GetRequiredService<IConfiguration>()["ChatBot:EventStoreDaprAppId"]
-                    ?? EventStoreDaprAppId,
-                daprApiToken));
+            .AddEventStoreDaprServiceInvocation(
+                static serviceProvider => serviceProvider.GetRequiredService<IConfiguration>(),
+                EventStoreAppId,
+                _ => daprApiToken);
         _ = services.AddHttpClient<ChatBotBoundOwnerStreamGateway>(client => client.BaseAddress = new Uri(daprHttpEndpoint))
-            .AddHttpMessageHandler(serviceProvider => new DaprAppIdHandler(
-                serviceProvider.GetRequiredService<IConfiguration>()["ChatBot:EventStoreDaprAppId"]
-                    ?? EventStoreDaprAppId,
-                daprApiToken));
+            .AddEventStoreDaprServiceInvocation(
+                static serviceProvider => serviceProvider.GetRequiredService<IConfiguration>(),
+                EventStoreAppId,
+                _ => daprApiToken);
 
         // M0 read model is projected into an in-memory, tenant-partitioned store (mirrors the Folders default;
         // the DAPR chatbot-statestore-backed store is the production swap). Projection writes stay idempotent
