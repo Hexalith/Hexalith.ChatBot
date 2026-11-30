@@ -47,9 +47,6 @@ internal static class CommandGatewayServiceCollectionExtensions
     private static string Ipv4Loopback(string endpoint)
         => endpoint.Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase);
 
-    private static string EventStoreAppId(IConfiguration configuration)
-        => configuration["ChatBot:EventStoreDaprAppId"] ?? EventStoreDaprAppId;
-
     private static Dapr.Client.DaprClient BuildDaprClient(System.Text.Json.JsonSerializerOptions? jsonSerializerOptions = null)
     {
         Dapr.Client.DaprClientBuilder builder = new();
@@ -72,7 +69,9 @@ internal static class CommandGatewayServiceCollectionExtensions
         return builder.Build();
     }
 
-    public static IServiceCollection AddChatBotCommandGateway(this IServiceCollection services)
+    public static IServiceCollection AddChatBotCommandGateway(
+        this IServiceCollection services,
+        IConfiguration? configuration = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         services.AddHttpContextAccessor();
@@ -113,24 +112,20 @@ internal static class CommandGatewayServiceCollectionExtensions
         // caller's own sidecar (DAPR_HTTP_ENDPOINT / DAPR_HTTP_PORT, default 3500); the literal localhost host is
         // deliberately opaque to AddServiceDiscovery so it stays a direct sidecar call. Do not rewrite that
         // host to 127.0.0.1: Development TechnicalHttp catalogs bind OwnedEndpoint to the sidecar URL the
-        // catalog observed (typically http://localhost:port). In-process tests replace IEventStoreGatewayClient
-        // with an accepting fake, so this wiring is exercised only in the live topology.
+        // catalog observed (typically http://localhost:port). The routing tests cover the registered address and
+        // header replacement in process. Sidecar forwarding and EventStore acceptance require the live topology.
         string daprHttpEndpoint = Environment.GetEnvironmentVariable("DAPR_HTTP_ENDPOINT")
             ?? $"http://127.0.0.1:{Environment.GetEnvironmentVariable("DAPR_HTTP_PORT") ?? "3500"}";
         string? daprApiToken = Environment.GetEnvironmentVariable("DAPR_API_TOKEN");
+        // Pin the destination at startup so configuration reloads cannot redirect a command retry.
+        string eventStoreAppId = configuration?["ChatBot:EventStoreDaprAppId"] ?? EventStoreDaprAppId;
         services.AddTransient<ChatBotBoundCommandHandler>();
         _ = services
             .AddEventStoreGatewayClient(options => options.BaseAddress = new Uri(daprHttpEndpoint))
             .AddHttpMessageHandler<ChatBotBoundCommandHandler>()
-            .AddEventStoreDaprServiceInvocation(
-                static serviceProvider => serviceProvider.GetRequiredService<IConfiguration>(),
-                EventStoreAppId,
-                _ => daprApiToken);
+            .AddEventStoreDaprServiceInvocation(eventStoreAppId, daprApiToken);
         _ = services.AddHttpClient<ChatBotBoundOwnerStreamGateway>(client => client.BaseAddress = new Uri(daprHttpEndpoint))
-            .AddEventStoreDaprServiceInvocation(
-                static serviceProvider => serviceProvider.GetRequiredService<IConfiguration>(),
-                EventStoreAppId,
-                _ => daprApiToken);
+            .AddEventStoreDaprServiceInvocation(eventStoreAppId, daprApiToken);
 
         // M0 read model is projected into an in-memory, tenant-partitioned store (mirrors the Folders default;
         // the DAPR chatbot-statestore-backed store is the production swap). Projection writes stay idempotent

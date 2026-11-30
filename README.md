@@ -74,6 +74,8 @@ The retained AppHost is a local-development umbrella only. It wires ChatBot with
 
 The default AppHost launch profile selects `Development`, which loads the AppHost user secrets (`hexalith-chatbot`). Configure the [mailbox secret](#local-service-credentials) before starting; external Projects/Memories endpoints and tokens are optional overrides. Start it from the repository root with `aspire run`, or use `aspire start --non-interactive` for a detached agent session. The dashboard uses `https://localhost:17278`.
 
+The ChatBot Server reads `ChatBot:EventStoreDaprAppId` at startup and defaults to `eventstore`. Aspire sets the app ID for its topology through `ChatBot__EventStoreDaprAppId`. Restart the Server after changing the setting so both EventStore clients use the new destination.
+
 Runtime component names are intentional:
 
 - `statestore` is the canonical EventStore actor/status/archive/checkpoint store.

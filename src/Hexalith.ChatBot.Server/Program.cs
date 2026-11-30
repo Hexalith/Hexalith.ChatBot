@@ -70,7 +70,7 @@ _ = builder.Services
         "The ChatBot projection identity requires an AppId and ServiceVersion that are safe stable identifiers; "
         + "EventStore compares them verbatim and refuses the whole named-projection capability on any mismatch.")
     .ValidateOnStart();
-_ = builder.Services.AddChatBotCommandGateway();
+_ = builder.Services.AddChatBotCommandGateway(builder.Configuration);
 _ = builder.Services.AddScoped<ChatBotDomainServiceAdmissionStage>();
 _ = builder.Services.AddEventStoreDomainServiceTerminalRefusal<ChatBotDomainServiceAdmissionStage>(
     "chatbot", nameof(Hexalith.ChatBot.Contracts.Commands.ExecuteAdminQueueOperation),

@@ -124,7 +124,7 @@ public static class DomainServiceSdkHostAdoptionAdrTests
 
         program.ShouldContain("AddEventStoreDomainService(typeof(GovernedOperationAggregate).Assembly)");
         program.ShouldContain("UseEventStoreDomainService()");
-        program.ShouldContain("AddChatBotCommandGateway()");
+        program.ShouldContain("AddChatBotCommandGateway(builder.Configuration)");
         program.ShouldContain("ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter(ChatBotMetrics.MeterName, ChatBotMessageCatalog.FallbackMeterName))");
         program.ShouldContain("MapChatBotCompatibilityEndpoints()");
         program.ShouldContain("MapChatBotProjectionSubscriptionCompatibilityEndpoints()");
