@@ -1414,6 +1414,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
             ReasonCode = outcome.ReasonCode,
             RetryEligible = outcome.RetryEligible,
         };
+
     /// <summary>Accepts current caller-command identities and exact historical task-based receipts.</summary>
     private static bool MatchesOperationIdentity(string operationId, string commandId, string? taskId)
         => string.Equals(operationId, commandId, StringComparison.Ordinal) ||

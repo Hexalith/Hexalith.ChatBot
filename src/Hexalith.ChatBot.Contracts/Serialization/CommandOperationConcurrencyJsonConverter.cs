@@ -23,40 +23,40 @@ internal sealed class CommandOperationConcurrencyJsonConverter : JsonConverter<C
         string revisionName = Name(nameof(CommandOperationConcurrency.ExpectedRevision), options);
         string slotName = Name(nameof(CommandOperationConcurrency.DecisionSlotId), options);
         StringComparison comparison = options.PropertyNameCaseInsensitive ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        foreach (JsonProperty property in document.RootElement.EnumerateObject())
-        {
-            if (property.Name.Equals(revisionName, comparison))
-            {
-                if (expectedRevision is not null || property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetInt64(out long revision) || revision < 0)
-                {
-                    throw new JsonException("The expected revision must be a nonnegative integer.");
-                }
-                expectedRevision = revision;
-            }
-            else if (property.Name.Equals(slotName, comparison))
-            {
-                // The published schema has a string-only optional slot: omit it rather than sending null.
-                if (decisionSlotSeen || property.Value.ValueKind != JsonValueKind.String)
-                {
-                    throw new JsonException("The decision slot must occur once and be a string.");
-                }
-                decisionSlotSeen = true;
-                decisionSlotId = property.Value.GetString();
-            }
-            else
-            {
-                throw new JsonException("Unknown revision guard member.");
-            }
-        }
-        if (expectedRevision is null)
-        {
-            throw new JsonException("The expected revision is required.");
-        }
         try
         {
+            foreach (JsonProperty property in document.RootElement.EnumerateObject())
+            {
+                if (property.Name.Equals(revisionName, comparison))
+                {
+                    if (expectedRevision is not null || property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetInt64(out long revision) || revision < 0)
+                    {
+                        throw new JsonException("The expected revision must be a nonnegative integer.");
+                    }
+                    expectedRevision = revision;
+                }
+                else if (property.Name.Equals(slotName, comparison))
+                {
+                    // The published schema has a string-only optional slot: omit it rather than sending null.
+                    if (decisionSlotSeen || property.Value.ValueKind != JsonValueKind.String)
+                    {
+                        throw new JsonException("The decision slot must occur once and be a string.");
+                    }
+                    decisionSlotSeen = true;
+                    decisionSlotId = property.Value.GetString();
+                }
+                else
+                {
+                    throw new JsonException("Unknown revision guard member.");
+                }
+            }
+            if (expectedRevision is null)
+            {
+                throw new JsonException("The expected revision is required.");
+            }
             return new(expectedRevision, decisionSlotId);
         }
-        catch (ArgumentException exception)
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
         {
             throw new JsonException("Invalid revision guard metadata.", exception);
         }

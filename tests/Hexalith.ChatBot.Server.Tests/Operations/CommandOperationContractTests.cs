@@ -25,7 +25,10 @@ public sealed class CommandOperationContractTests
         => CommandOperationReducer.Receive(Identity(), Input(), 0, maxAttempts: maxAttempts).State!;
 
     internal static JsonElement Input(string text = "{\"value\":1,\"other\":true}")
-        => JsonDocument.Parse(text).RootElement.Clone();
+    {
+        using JsonDocument document = JsonDocument.Parse(text);
+        return document.RootElement.Clone();
+    }
 
     internal static CommandOperationState Advance(CommandOperationState state, CommandExecutionState target,
         long? committedRevision = null, bool preEffectFailure = false)
@@ -71,6 +74,8 @@ public sealed class CommandOperationContractTests
         foreach (string suffix in new[]
         {
             "\"unknown\":true}",
+            "\"\\uD800\":true}", "\"\\uDC00\":true}",
+            "\"" + slot + "\":\"\\uD800\"}", "\"" + slot + "\":\"\\uDC00\"}",
             "\"" + revision + "\":1}",
             "\"" + revision.ToUpperInvariant() + "\":1}",
             "\"" + slot + "\":\"first\",\"" + slot + "\":\"second\"}",

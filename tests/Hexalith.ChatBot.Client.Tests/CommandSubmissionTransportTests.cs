@@ -32,6 +32,12 @@ public sealed class CommandSubmissionTransportTests
         handler.LastRequestBody.ShouldContain($"\"commandId\":\"{CommandId}\"");
         handler.LastRequestBody.ShouldContain("\"concurrency\":{\"expectedRevision\":4,\"decisionSlotId\":\"decision:alpha\"}");
         response.OperationId.ShouldBe(CommandId);
+
+        CommandSubmissionRequest slotless = Request();
+        slotless.Concurrency = new CommandOperationConcurrency { ExpectedRevision = 4, DecisionSlotId = null };
+        _ = await NewClient(handler).SubmitCommandAsync(CorrelationId, TaskId, slotless, TestContext.Current.CancellationToken);
+        handler.LastRequestBody.ShouldContain("\"concurrency\":{\"expectedRevision\":4}");
+        handler.LastRequestBody.ShouldNotContain("decisionSlotId");
     }
 
     [Fact]
@@ -149,6 +155,7 @@ public sealed class CommandSubmissionTransportTests
         handler.LastRequestBody.ShouldContain("\"commandType\":\"CaptureTaskIntent\"");
         handler.LastRequestBody.ShouldContain("\"requestSchemaVersion\":\"v1\"");
         handler.LastRequestBody.ShouldContain("\"origin\":\"ui\"");
+        handler.LastRequestBody.ShouldNotContain("\"concurrency\"");
         handler.LastRequestBody.ShouldNotContain("tenantId", Case.Insensitive);
         handler.LastRequestBody.ShouldNotContain("EventStore", Case.Insensitive);
         handler.LastRequestBody.ShouldNotContain("Dapr", Case.Insensitive);

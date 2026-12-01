@@ -146,8 +146,9 @@ internal static class RecoveryMailboxOwnerProvisioner
                 && type.ValueKind == JsonValueKind.String
                 && string.Equals(type.GetString(), ChatBotProblemTypes.CanonicalExecutionUnavailable, StringComparison.Ordinal);
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
+            // JSON parsing can succeed before GetString rejects an escaped unpaired surrogate.
             return false;
         }
     }

@@ -548,9 +548,10 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         {
             cancellationToken.ThrowIfCancellationRequested();
             RequireCurrentAuthority(context);
-            if (existingStatus?.CanonicalRevision is not null)
+            if (existingStatus is not null &&
+                (existingStatus.CanonicalRevision is not null || !string.Equals(existingStatus.CommandId, priorOutcome.CommandId, StringComparison.Ordinal)))
             {
-                // A canonical fold is owned by its revision guard; legacy replay bookkeeping never rewrites it.
+                // Replay bookkeeping cannot update a canonical fold or a historical task key now owned by another command.
                 return null;
             }
 

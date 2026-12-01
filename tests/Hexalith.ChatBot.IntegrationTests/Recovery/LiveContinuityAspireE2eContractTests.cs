@@ -392,6 +392,14 @@ public sealed class LiveContinuityAspireE2eContractTests
         RecoveryMailboxOwnerProvisioner.IsCanonicalExecutionRefusal(statusCode, body).ShouldBe(expected);
     }
 
+    /// <summary>Unpaired Unicode surrogates in a 503 problem type do not escape the fail-fast check.</summary>
+    /// <param name="body">JSON containing an escaped unpaired surrogate in the problem type.</param>
+    [Theory]
+    [InlineData("{\"type\":\"\\ud800\"}")]
+    [InlineData("{\"type\":\"\\udc00\"}")]
+    public void MailboxOwnerSeedTreatsUnpairedSurrogateProblemTypesAsNonRefusal(string body)
+        => RecoveryMailboxOwnerProvisioner.IsCanonicalExecutionRefusal(HttpStatusCode.ServiceUnavailable, body).ShouldBeFalse();
+
     private sealed class CapturingRetentionFailureSink : IRecoveryValidationEvidenceRetentionFailureSink
     {
         public List<RecoveryValidationEvidenceRetentionFailureMarker> Markers { get; } = [];

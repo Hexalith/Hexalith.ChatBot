@@ -58,6 +58,18 @@ internal static class OperationStatusHttpResults
                 .Distinct()
                 .ToList()
             : [ChatBotMessageNextAction.Dismiss];
+
+        // The pure fold establishes only state eligibility. No canonical retry profile has been approved,
+        // so the public boundary withholds both retry eligibility and the retry action for canonical records.
+        bool retryEligible = knownReason && record.CanonicalRevision is null && !entry.IsTerminal &&
+            safeNextActions.Contains(ChatBotMessageNextAction.RetryLater) &&
+            record.NextRetryAt is { } due && due <= now &&
+            record.RetryCount < record.MaxAttempts;
+        if (record.CanonicalRevision is not null && !retryEligible && safeNextActions.Contains(ChatBotMessageNextAction.RetryLater))
+        {
+            safeNextActions = [ChatBotMessageNextAction.None];
+        }
+
         return new OperationStatus
         {
             OperationId = record.OperationId,
@@ -65,20 +77,13 @@ internal static class OperationStatusHttpResults
             CorrelationId = record.CorrelationId,
             LifecycleState = knownReason ? record.LifecycleState : LifecycleState.Failed,
             ReasonCode = knownReason ? ParseCode(record.ReasonCode) : ChatBotMessageCode.Generic_denial,
-            // The pure fold establishes only state eligibility. No canonical retry profile has been approved,
-            // so it cannot authorize retries through this public boundary, even for an eligible pre-effect failure.
-            RetryEligible = knownReason && record.CanonicalRevision is null && !entry.IsTerminal &&
-                safeNextActions.Contains(ChatBotMessageNextAction.RetryLater) &&
-                record.NextRetryAt is { } due && due <= now &&
-                record.RetryCount < record.MaxAttempts,
+            RetryEligible = retryEligible,
             PriorOutcome = !knownReason || previous is null ? null : new PriorCommandOutcome
             {
                 CommandId = previous.CommandId,
                 CorrelationId = previous.CorrelationId,
-                OperationId = string.IsNullOrWhiteSpace(previous.OperationId)
-                    ? string.IsNullOrWhiteSpace(previous.TaskId) ? previous.CommandId : previous.TaskId
-                    : previous.OperationId,
-                TaskId = previous.TaskId,
+                OperationId = OperationStatusRecord.OperationIdFor(previous),
+                TaskId = string.IsNullOrWhiteSpace(previous.TaskId) ? null : previous.TaskId,
                 LifecycleState = previous.LifecycleState,
                 AcceptedAt = previous.AcceptedAt.ToUniversalTime(),
                 ReasonCode = previous.ReasonCode,

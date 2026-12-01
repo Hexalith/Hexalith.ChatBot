@@ -183,6 +183,11 @@ public sealed class CommandGatewayAdmissionApiE2ETests
     [InlineData("{\"expectedRevision\":0,\"decisionSlotId\":null}")]
     [InlineData("{\"expectedRevision\":0,\"decisionSlotId\":\"decision slot\"}")]
     [InlineData("{\"expectedRevision\":0,\"syntheticEnabled\":true}")]
+    [InlineData("{\"expectedRevision\":0,\"\\uD800\":false}")]
+    [InlineData("{\"expectedRevision\":0,\"\\uDC00\":false}")]
+    [InlineData("{\"expectedRevision\":0,\"decisionSlotId\":\"\\uD800\"}")]
+    [InlineData("{\"expectedRevision\":0,\"decisionSlotId\":\"\\uDC00\"}")]
+    [InlineData("{\"expectedRevision\":0,\"decisionSlotId\":\" decision:alpha \"}")]
     public async Task MalformedConcurrencyGuardShouldReturnTypedContractFailureWithoutAdmissionEffects(string guard)
     {
         RecordingDispatcher dispatcher = new();
@@ -194,10 +199,10 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             idempotencyStore: idempotency, admissionEvidence: evidence);
         using HttpClient client = factory.CreateClient();
         using HttpRequestMessage request = CommandSubmissionRequest("tenant-alpha", "resource");
-        System.Text.Json.Nodes.JsonObject body = System.Text.Json.Nodes.JsonNode.Parse(
-            await request.Content!.ReadAsStringAsync(TestContext.Current.CancellationToken))!.AsObject();
-        body["concurrency"] = System.Text.Json.Nodes.JsonNode.Parse(guard);
-        request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        using HttpContent originalContent = request.Content!;
+        string body = await originalContent.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        // Keep malformed escapes in the request so the hosted adapter handles their decoding.
+        request.Content = new StringContent(body.TrimEnd()[..^1] + ",\"concurrency\":" + guard + "}", Encoding.UTF8, "application/json");
 
         using HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
 

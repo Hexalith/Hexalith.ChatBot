@@ -300,8 +300,50 @@ public sealed class OperationStatusWorkflowStatusSinkTests
             LifecycleState = LifecycleState.Proposed,
             AcceptedAt = now,
         };
-        JsonElement wire = OperationStatusHttpResults.ToJsonElement(RetryableRecord(now) with { PriorOutcome = previous }, now);
-        wire.GetProperty("priorOutcome").GetProperty("operationId").GetString().ShouldBe(expected);
+        OperationStatusRecord record = RetryableRecord(now) with { PriorOutcome = previous };
+        JsonElement wire = OperationStatusHttpResults.ToJsonElement(record, now);
+        wire.GetProperty("operationId").GetString().ShouldBe(record.OperationId);
+        JsonElement priorOutcome = wire.GetProperty("priorOutcome");
+        priorOutcome.GetProperty("operationId").GetString().ShouldBe(expected);
+        bool hasTask = priorOutcome.TryGetProperty("taskId", out JsonElement wireTask);
+        hasTask.ShouldBe(!string.IsNullOrWhiteSpace(taskId));
+        if (hasTask)
+        {
+            wireTask.GetString().ShouldBe(taskId);
+        }
+    }
+
+    /// <summary>Historical receipt resolution skips blank operation and task identities before falling back to command identity.</summary>
+    /// <param name="operationId">The stored receipt operation identity.</param>
+    /// <param name="taskId">The stored receipt task identity.</param>
+    /// <param name="expected">The expected resolved operation identity.</param>
+    [Theory]
+    [InlineData("accepted-operation", "historical-task", "accepted-operation")]
+    [InlineData(null, "historical-task", "historical-task")]
+    [InlineData("", "historical-task", "historical-task")]
+    [InlineData(" ", null, "01ARZ3NDEKTSV4RRFFQ69G5FAY")]
+    [InlineData(null, "", "01ARZ3NDEKTSV4RRFFQ69G5FAY")]
+    [InlineData(null, " ", "01ARZ3NDEKTSV4RRFFQ69G5FAY")]
+    [InlineData(" ", " ", "01ARZ3NDEKTSV4RRFFQ69G5FAY")]
+    public void OperationIdForAndAcceptedShouldSkipBlankTaskIdWhenResolvingHistoricalOperationId(
+        string? operationId,
+        string? taskId,
+        string expected)
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        CommandSubmissionResponse response = new()
+        {
+            CommandId = "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+            OperationId = operationId!,
+            CorrelationId = "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+            TaskId = taskId,
+            ReasonCode = ChatBotMessageCode.Command_accepted,
+            LifecycleState = LifecycleState.Proposed,
+            AcceptedAt = now,
+        };
+
+        OperationStatusRecord.OperationIdFor(response).ShouldBe(expected);
+        OperationStatusRecord.Accepted("tenant", response, auditReconciliationRequired: false, now).OperationId.ShouldBe(expected);
     }
 
     private static OperationStatusRecord RetryableRecord(DateTimeOffset now)

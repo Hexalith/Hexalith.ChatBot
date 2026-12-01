@@ -19,7 +19,11 @@ internal sealed class DelayedInitialOperationStatusStore(bool failInitialWrite, 
     public ValueTask UpsertAsync(OperationStatusRecord record, CancellationToken cancellationToken)
         => _inner.UpsertAsync(record, cancellationToken);
 
-    public async ValueTask UpdateAsync(string tenantId, string operationId,
+    public ValueTask UpdateAsync(string tenantId, string operationId,
+        Func<OperationStatusRecord?, OperationStatusRecord?> update, CancellationToken cancellationToken)
+        => UpdateAsync(tenantId, operationId, null, update, cancellationToken);
+
+    public async ValueTask UpdateAsync(string tenantId, string operationId, string? correlationId,
         Func<OperationStatusRecord?, OperationStatusRecord?> update, CancellationToken cancellationToken)
     {
         if (Interlocked.Increment(ref _writes) == 1)
@@ -31,7 +35,7 @@ internal sealed class DelayedInitialOperationStatusStore(bool failInitialWrite, 
                 throw new InvalidOperationException("Injected initial status write failure.");
             }
         }
-        await _inner.UpdateAsync(tenantId, operationId, update, cancellationToken).ConfigureAwait(false);
+        await _inner.UpdateAsync(tenantId, operationId, correlationId, update, cancellationToken).ConfigureAwait(false);
     }
 
     public ValueTask<OperationStatusRecord?> TryGetAsync(string tenantId, string operationId, CancellationToken cancellationToken)

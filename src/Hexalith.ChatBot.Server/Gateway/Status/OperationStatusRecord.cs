@@ -64,7 +64,9 @@ internal sealed record OperationStatusRecord(
     public static string OperationIdFor(CommandSubmissionResponse response)
     {
         ArgumentNullException.ThrowIfNull(response);
-        return string.IsNullOrWhiteSpace(response.OperationId) ? response.TaskId ?? response.CommandId : response.OperationId;
+        return string.IsNullOrWhiteSpace(response.OperationId)
+            ? string.IsNullOrWhiteSpace(response.TaskId) ? response.CommandId : response.TaskId
+            : response.OperationId;
     }
 
     /// <summary>Maps an authoritative folded canonical outcome. This pure mapping does not perform runtime writes.</summary>

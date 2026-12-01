@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 
 using Hexalith.ChatBot.Server.Gateway;
 
@@ -49,7 +50,7 @@ public sealed class CommandOperationConcurrencyAdapterTests
     [InlineData("null")]
     public async Task CanonicalDecisionSlotShouldRejectTokensOutsidePublishedBounds(string slot)
     {
-        string token = slot == "241-characters" ? System.Text.Json.JsonSerializer.Serialize(new string('x', 241)) : slot;
+        string token = slot == "241-characters" ? JsonSerializer.Serialize(new string('x', 241)) : slot;
         var parsed = await CommandSubmissionContractAdapter.ReadAsync(Context("{\"expectedRevision\":0,\"decisionSlotId\":" + token + "}"), TestContext.Current.CancellationToken);
         parsed.Request.ShouldBeNull();
     }
@@ -62,6 +63,30 @@ public sealed class CommandOperationConcurrencyAdapterTests
         canonical.Request!.Concurrency!.DecisionSlotId.ShouldBe("decision:alpha");
         var legacy = await CommandSubmissionContractAdapter.ReadAsync(Context(null), TestContext.Current.CancellationToken);
         legacy.Request.ShouldNotBeNull().Concurrency.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task CanonicalDecisionSlotShouldAcceptMaximumLengthIncludingAllAllowedCharacterKinds()
+    {
+        string slot = "Az0:._-".PadRight(240, 'x');
+        DefaultHttpContext context = Context(JsonSerializer.Serialize(new { expectedRevision = 0, decisionSlotId = slot }));
+
+        var parsed = await CommandSubmissionContractAdapter.ReadAsync(context, TestContext.Current.CancellationToken);
+
+        parsed.Request.ShouldNotBeNull().Concurrency.ShouldNotBeNull().DecisionSlotId.ShouldBe(slot);
+    }
+
+    [Fact]
+    public async Task DisposedRequestBodyShouldPropagateInsteadOfReturningContractValidationFailure()
+    {
+        DefaultHttpContext context = new();
+        context.Request.ContentType = "application/json";
+        MemoryStream disposed = new(Encoding.UTF8.GetBytes("{}"));
+        disposed.Dispose();
+        context.Request.Body = disposed;
+
+        await Should.ThrowAsync<ObjectDisposedException>(
+            () => CommandSubmissionContractAdapter.ReadAsync(context, TestContext.Current.CancellationToken));
     }
 
     private static DefaultHttpContext Context(string? concurrency)

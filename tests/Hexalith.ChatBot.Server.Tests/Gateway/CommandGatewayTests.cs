@@ -434,8 +434,13 @@ public sealed partial class CommandGatewayTests
         dispatcher.DispatchCount.ShouldBe(1);
     }
 
-    [Fact]
-    public async Task DaprStateStoreShouldReplayUnexpiredPreUpgradeGenericRecordByLegacyKey()
+    [Theory]
+    [InlineData(TaskId, false)]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData(" ", false)]
+    [InlineData(TaskId, true)]
+    public async Task DaprStateStoreShouldReplayUnexpiredPreUpgradeGenericRecordByLegacyKey(string? historicalTaskId, bool competingReceipt)
     {
         FixedClock clock = new();
         FakeCoarseIdempotencyStateClient previousState = new();
@@ -446,6 +451,7 @@ public sealed partial class CommandGatewayTests
         CoarseIdempotencyRecord stored = previousState.DomainRecords.Single();
         CommandSubmissionResponse oldOutcome = stored.PriorOutcome!;
         oldOutcome.OperationId = null!;
+        oldOutcome.TaskId = historicalTaskId;
         CoarseIdempotencyRecord legacy = stored with
         {
             CoarseKeyHash = stored.LegacyKeyHash!,
@@ -456,8 +462,20 @@ public sealed partial class CommandGatewayTests
         FakeCoarseIdempotencyStateClient upgradedState = new();
         upgradedState.SeedDomain(legacy);
         RecordingDispatcher upgradedDispatcher = new();
-        CommandGateway upgradedGateway = Gateway(upgradedDispatcher,
-            idempotencyStore: new DaprCoarseIdempotencyStore(upgradedState, clock));
+        InMemoryOperationStatusStore statuses = new();
+        string? competingStatus = null;
+        if (competingReceipt)
+        {
+            CommandGateway competingGateway = Gateway(new RecordingDispatcher(), clock: clock, operationStatusStore: statuses);
+            ChatBotGatewayResult accepted = await competingGateway.SubmitAsync(
+                Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "competing-resource"), commandId: TaskId),
+                TestContext.Current.CancellationToken);
+            accepted.Accepted.ShouldNotBeNull().OperationId.ShouldBe(TaskId);
+            OperationStatusRecord current = (await statuses.TryGetAsync(BoundTenant, TaskId, TestContext.Current.CancellationToken)).ShouldNotBeNull();
+            competingStatus = JsonSerializer.Serialize(current);
+        }
+        CommandGateway upgradedGateway = Gateway(upgradedDispatcher, clock: clock,
+            idempotencyStore: new DaprCoarseIdempotencyStore(upgradedState, clock), operationStatusStore: statuses);
 
         ChatBotGatewayResult replay = await upgradedGateway.SubmitAsync(submission, TestContext.Current.CancellationToken);
         ChatBotGatewayResult changed = await upgradedGateway.SubmitAsync(
@@ -465,8 +483,35 @@ public sealed partial class CommandGatewayTests
             TestContext.Current.CancellationToken);
 
         prior.IsAccepted.ShouldBeTrue();
-        replay.IsAccepted.ShouldBeTrue();
-        replay.Accepted.ShouldNotBeNull().OperationId.ShouldBe(submission.TaskId);
+        CommandSubmissionResponse receipt = replay.Accepted.ShouldNotBeNull();
+        string expectedOperationId = string.IsNullOrWhiteSpace(historicalTaskId) ? submission.Request.CommandId : historicalTaskId;
+        using JsonDocument wire = JsonDocument.Parse(Newtonsoft.Json.JsonConvert.SerializeObject(receipt));
+        JsonElement root = wire.RootElement;
+        JsonElement priorWire = root.GetProperty("priorOutcome");
+        foreach (JsonElement outcome in new[] { root, priorWire })
+        {
+            outcome.GetProperty("operationId").GetString().ShouldBe(expectedOperationId);
+            bool hasTask = outcome.TryGetProperty("taskId", out JsonElement wireTask);
+            hasTask.ShouldBe(!string.IsNullOrWhiteSpace(historicalTaskId));
+            if (hasTask)
+            {
+                wireTask.GetString().ShouldBe(historicalTaskId);
+            }
+        }
+        OperationStatusRecord persisted = (await statuses.TryGetAsync(BoundTenant, expectedOperationId, TestContext.Current.CancellationToken)).ShouldNotBeNull();
+        if (competingReceipt)
+        {
+            JsonSerializer.Serialize(persisted).ShouldBe(competingStatus);
+        }
+        else
+        {
+            persisted.CommandId.ShouldBe(submission.Request.CommandId);
+            persisted.OperationId.ShouldBe(expectedOperationId);
+            CommandSubmissionResponse persistedPrior = persisted.PriorOutcome.ShouldNotBeNull();
+            persistedPrior.CommandId.ShouldBe(submission.Request.CommandId);
+            persistedPrior.OperationId.ShouldBeNull();
+            persistedPrior.TaskId.ShouldBe(historicalTaskId);
+        }
         changed.IsAccepted.ShouldBeFalse();
         upgradedDispatcher.DispatchCount.ShouldBe(0);
     }

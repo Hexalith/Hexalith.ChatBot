@@ -27,20 +27,21 @@ internal sealed class ReadModelOperationStatusStore(IReadModelStore store) : IOp
         try
         {
             _ = await ReadModelWritePolicy
-            .UpdateAsync<OperationStatusRecord>(
-                store,
-                ChatBotReadModelStoreNames.StateStoreName,
-                KeyFor(tenantId, operationId),
-                current =>
-                {
-                    OperationStatusRecord? incoming = update(current is null ? null : OperationStatusUpdatePolicy.Snapshot(current));
-                    cancellationToken.ThrowIfCancellationRequested();
-                    return incoming is null ? throw new OperationStatusUpdateSkippedException()
-                        : OperationStatusUpdatePolicy.ApplyUpdate(tenantId, operationId, current, incoming);
-                },
-                new ReadModelWriteContext(Category: nameof(OperationStatusRecord), CorrelationId: correlationId),
-                cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
+                .UpdateAsync<OperationStatusRecord>(
+                    store,
+                    ChatBotReadModelStoreNames.StateStoreName,
+                    KeyFor(tenantId, operationId),
+                    current =>
+                    {
+                        OperationStatusRecord? incoming = update(current is null ? null : OperationStatusUpdatePolicy.Snapshot(current));
+                        cancellationToken.ThrowIfCancellationRequested();
+                        OperationStatusRecord? next = incoming is null
+                            ? null : OperationStatusUpdatePolicy.ApplyUpdate(tenantId, operationId, current, incoming);
+                        return next is null || ReferenceEquals(next, current) ? throw new OperationStatusUpdateSkippedException() : next;
+                    },
+                    new ReadModelWriteContext(Category: nameof(OperationStatusRecord), CorrelationId: correlationId),
+                    cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (OperationStatusUpdateSkippedException)
         {

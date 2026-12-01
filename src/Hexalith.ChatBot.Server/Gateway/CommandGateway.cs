@@ -89,7 +89,8 @@ internal sealed class CommandGateway(
         if (admissionDecision.Kind == ChatBotCommandAdmissionDecisionKind.ReplayPriorOutcome)
         {
             CommandSubmissionResponse stored = admissionDecision.PriorOutcome!;
-            stored.OperationId = string.IsNullOrWhiteSpace(stored.OperationId) ? stored.TaskId ?? stored.CommandId : stored.OperationId;
+            stored.OperationId = OperationStatusRecord.OperationIdFor(stored);
+            stored.TaskId = string.IsNullOrWhiteSpace(stored.TaskId) ? null : stored.TaskId;
             stored.AcceptedAt = stored.AcceptedAt.ToUniversalTime();
             stored.PriorOutcome = new PriorCommandOutcome
             {

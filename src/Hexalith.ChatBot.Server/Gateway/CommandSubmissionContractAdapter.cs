@@ -8,6 +8,7 @@ using Hexalith.ChatBot.Client.Generated;
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.Server.Gateway.Correlation;
+using Hexalith.ChatBot.Server.Operations;
 
 namespace Hexalith.ChatBot.Server.Gateway;
 
@@ -84,64 +85,76 @@ internal static partial class CommandSubmissionContractAdapter
             return (null, null);
         }
 
+        JsonDocument document;
         try
         {
-            using JsonDocument document = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: cancellationToken)
+            document = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
-            JsonElement root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-            {
-                return (null, null);
-            }
-
-            // Resolve correlation from a valid caller identity even when another field is malformed.
-            if (root.TryGetProperty("commandId", out JsonElement idElement) &&
-                idElement.ValueKind == JsonValueKind.String &&
-                ChatBotCommandId.TryParse(idElement.GetString(), out ChatBotCommandId parsedId))
-            {
-                context.ResolveCorrelationContext(parsedId.Value);
-            }
-
-            if (root.EnumerateObject().Any(property => !RequestProperties.Contains(property.Name)) ||
-                !RequiredString(root, "commandId", out string? commandId) ||
-                !ChatBotCommandId.TryParse(commandId, out ChatBotCommandId commandIdentifier) ||
-                !RequiredString(root, "commandType", out string? commandType) ||
-                commandType!.Length > CommandTypeMaxLength ||
-                CommandTypePattern().Match(commandType).Length != commandType.Length ||
-                commandType.EndsWith(ForbiddenCommandTypeSuffix, StringComparison.Ordinal) ||
-                !RequiredString(root, "requestSchemaVersion", out string? version) ||
-                !string.Equals(version, RequestSchemaVersion, StringComparison.Ordinal) ||
-                !root.TryGetProperty("command", out JsonElement command) ||
-                command.ValueKind != JsonValueKind.Object ||
-                !OptionalEnum(root, "actorType", ActorTypes) ||
-                !OptionalEnum(root, "riskClass", RiskClasses) ||
-                !OptionalEnum(root, "thresholdBand", ThresholdBands) ||
-                !OptionalEnum(root, "origin", SurfaceOrigins) ||
-                !ValidConcurrency(root) ||
-                !ValidateKnownCommand(commandType, command))
-            {
-                return (null, null);
-            }
-
-            string? origin = root.TryGetProperty("origin", out JsonElement originElement)
-                ? originElement.GetString()
-                : null;
-            return (new CommandSubmissionRequest
-            {
-                CommandId = commandIdentifier.Value,
-                CommandType = commandType,
-                Command = command.Clone(),
-                RequestSchemaVersion = CommandSubmissionRequestRequestSchemaVersion.V1,
-                Concurrency = root.TryGetProperty("concurrency", out JsonElement concurrency) ? new CommandOperationConcurrency
-                {
-                    ExpectedRevision = concurrency.GetProperty("expectedRevision").GetInt64(),
-                    DecisionSlotId = concurrency.TryGetProperty("decisionSlotId", out JsonElement slot) ? slot.GetString() : null,
-                } : null,
-            }, origin);
         }
         catch (JsonException)
         {
             return (null, null);
+        }
+
+        using (document)
+        {
+            try
+            {
+                JsonElement root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object)
+                {
+                    return (null, null);
+                }
+
+                // Resolve correlation from a valid caller identity even when another field is malformed.
+                if (root.TryGetProperty("commandId", out JsonElement idElement) &&
+                    idElement.ValueKind == JsonValueKind.String &&
+                    ChatBotCommandId.TryParse(idElement.GetString(), out ChatBotCommandId parsedId))
+                {
+                    context.ResolveCorrelationContext(parsedId.Value);
+                }
+
+                if (root.EnumerateObject().Any(property => !RequestProperties.Contains(property.Name)) ||
+                    !RequiredString(root, "commandId", out string? commandId) ||
+                    !ChatBotCommandId.TryParse(commandId, out ChatBotCommandId commandIdentifier) ||
+                    !RequiredString(root, "commandType", out string? commandType) ||
+                    commandType!.Length > CommandTypeMaxLength ||
+                    CommandTypePattern().Match(commandType).Length != commandType.Length ||
+                    commandType.EndsWith(ForbiddenCommandTypeSuffix, StringComparison.Ordinal) ||
+                    !RequiredString(root, "requestSchemaVersion", out string? version) ||
+                    !string.Equals(version, RequestSchemaVersion, StringComparison.Ordinal) ||
+                    !root.TryGetProperty("command", out JsonElement command) ||
+                    command.ValueKind != JsonValueKind.Object ||
+                    !OptionalEnum(root, "actorType", ActorTypes) ||
+                    !OptionalEnum(root, "riskClass", RiskClasses) ||
+                    !OptionalEnum(root, "thresholdBand", ThresholdBands) ||
+                    !OptionalEnum(root, "origin", SurfaceOrigins) ||
+                    !ValidConcurrency(root) ||
+                    !ValidateKnownCommand(commandType, command))
+                {
+                    return (null, null);
+                }
+
+                string? origin = root.TryGetProperty("origin", out JsonElement originElement)
+                    ? originElement.GetString()
+                    : null;
+                return (new CommandSubmissionRequest
+                {
+                    CommandId = commandIdentifier.Value,
+                    CommandType = commandType,
+                    Command = command.Clone(),
+                    RequestSchemaVersion = CommandSubmissionRequestRequestSchemaVersion.V1,
+                    Concurrency = root.TryGetProperty("concurrency", out JsonElement concurrency) ? new CommandOperationConcurrency
+                    {
+                        ExpectedRevision = concurrency.GetProperty("expectedRevision").GetInt64(),
+                        DecisionSlotId = concurrency.TryGetProperty("decisionSlotId", out JsonElement slot) ? slot.GetString() : null,
+                    } : null,
+                }, origin);
+            }
+            catch (Exception exception) when (exception is JsonException or (InvalidOperationException and not ObjectDisposedException))
+            {
+                return (null, null);
+            }
         }
     }
 
@@ -161,8 +174,7 @@ internal static partial class CommandSubmissionContractAdapter
             guard.TryGetProperty("expectedRevision", out JsonElement revision) && revision.ValueKind == JsonValueKind.Number &&
             revision.TryGetInt64(out long value) && value >= 0 &&
             (!guard.TryGetProperty("decisionSlotId", out JsonElement slot) ||
-                (slot.ValueKind == JsonValueKind.String && slot.GetString() is { Length: > 0 and <= 240 } token &&
-                    token.All(character => char.IsAsciiLetterOrDigit(character) || character is ':' or '.' or '_' or '-')));
+                (slot.ValueKind == JsonValueKind.String && CommandOperationMetadataValidation.IsValidResourceId(slot.GetString())));
     }
 
     private static bool RequiredString(JsonElement root, string name, out string? value)

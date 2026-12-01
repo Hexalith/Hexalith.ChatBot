@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 using Hexalith.ChatBot.Client.Generated;
 using Hexalith.ChatBot.Server.Gateway;
@@ -122,14 +124,112 @@ public static class CommandSubmissionRequestContractDriftTests
         request.ShouldNotBeNull($"The adapter rejected a body without the optional '{property}' member.");
     }
 
+    /// <summary>Binds the server adapter's <c>concurrency</c> checks to the published <c>CommandOperationConcurrency</c> schema.</summary>
+    [Fact]
+    public static async Task AdapterConcurrencyGuardShouldMatchThePublishedConcurrencySchema()
+    {
+        YamlMappingNode schemas = Mapping(Mapping(LoadContract(), "components"), "schemas");
+        string concurrencyRef = Scalar(Mapping(Mapping(Mapping(schemas, "CommandSubmissionRequest"), "properties"), "concurrency"), "$ref");
+        const string prefix = "#/components/schemas/";
+        concurrencyRef.ShouldStartWith(prefix);
+        YamlMappingNode concurrency = Mapping(schemas, concurrencyRef[prefix.Length..]);
+        Scalar(concurrency, "type").ShouldBe("object");
+        Scalar(concurrency, "additionalProperties").ShouldBe("false");
+
+        YamlMappingNode properties = Mapping(concurrency, "properties");
+        string[] required = Values(Sequence(concurrency, "required"));
+        YamlMappingNode expectedRevision = Mapping(properties, "expectedRevision");
+        Scalar(expectedRevision, "type").ShouldBe("integer");
+        Scalar(expectedRevision, "format").ShouldBe("int64");
+        long minRevision = long.Parse(Scalar(expectedRevision, "minimum"), CultureInfo.InvariantCulture);
+
+        YamlMappingNode decisionSlot = Mapping(properties, "decisionSlotId");
+        Scalar(decisionSlot, "type").ShouldBe("string");
+        int minSlotLength = int.Parse(Scalar(decisionSlot, "minLength"), CultureInfo.InvariantCulture);
+        int maxSlotLength = int.Parse(Scalar(decisionSlot, "maxLength"), CultureInfo.InvariantCulture);
+        Regex slotPattern = new(Scalar(decisionSlot, "pattern"), RegexOptions.CultureInvariant);
+
+        JsonObject validBody = ValidBodyWithEveryDeclaredProperty(schemas);
+        JsonObject CloneBody() => validBody.DeepClone().AsObject();
+
+        // Additional properties are rejected.
+        JsonObject extraPropertyBody = CloneBody();
+        extraPropertyBody["concurrency"]!.AsObject()["undeclared"] = true;
+        (await ReadAsync(extraPropertyBody).ConfigureAwait(true)).Request.ShouldBeNull();
+
+        // Required concurrency properties are rejected when omitted; optional ones stay accepted.
+        foreach (string property in Keys(properties))
+        {
+            JsonObject memberBody = CloneBody();
+            memberBody["concurrency"]!.AsObject().Remove(property).ShouldBeTrue(property);
+            (CommandSubmissionRequest? parsed, _) = await ReadAsync(memberBody).ConfigureAwait(true);
+            if (required.Contains(property, StringComparer.Ordinal))
+            {
+                parsed.ShouldBeNull($"The adapter accepted concurrency without required '{property}'.");
+            }
+            else
+            {
+                parsed.ShouldNotBeNull($"The adapter rejected concurrency without optional '{property}'.");
+            }
+        }
+
+        // Expected revisions support the schema minimum and the full int64 range.
+        JsonObject minRevisionBody = CloneBody();
+        minRevisionBody["concurrency"]!.AsObject()["expectedRevision"] = minRevision;
+        (await ReadAsync(minRevisionBody).ConfigureAwait(true)).Request.ShouldNotBeNull();
+
+        JsonObject belowMinRevisionBody = CloneBody();
+        belowMinRevisionBody["concurrency"]!.AsObject()["expectedRevision"] = minRevision - 1;
+        (await ReadAsync(belowMinRevisionBody).ConfigureAwait(true)).Request.ShouldBeNull();
+
+        JsonObject maxRevisionBody = CloneBody();
+        maxRevisionBody["concurrency"]!.AsObject()["expectedRevision"] = long.MaxValue;
+        (await ReadAsync(maxRevisionBody).ConfigureAwait(true)).Request.ShouldNotBeNull()
+            .Concurrency.ShouldNotBeNull().ExpectedRevision.ShouldBe(long.MaxValue);
+
+        JsonObject aboveMaxRevisionBody = CloneBody();
+        aboveMaxRevisionBody["concurrency"]!.AsObject()["expectedRevision"] = JsonValue.Create((ulong)long.MaxValue + 1);
+        (await ReadAsync(aboveMaxRevisionBody).ConfigureAwait(true)).Request.ShouldBeNull();
+
+        // Decision slot length bounds match schema minLength and maxLength.
+        JsonObject minSlotBody = CloneBody();
+        minSlotBody["concurrency"]!.AsObject()["decisionSlotId"] = new string('a', minSlotLength);
+        (await ReadAsync(minSlotBody).ConfigureAwait(true)).Request.ShouldNotBeNull();
+
+        JsonObject belowMinSlotBody = CloneBody();
+        belowMinSlotBody["concurrency"]!.AsObject()["decisionSlotId"] = new string('a', minSlotLength - 1);
+        (await ReadAsync(belowMinSlotBody).ConfigureAwait(true)).Request.ShouldBeNull();
+
+        JsonObject maxSlotBody = CloneBody();
+        maxSlotBody["concurrency"]!.AsObject()["decisionSlotId"] = new string('a', maxSlotLength);
+        (await ReadAsync(maxSlotBody).ConfigureAwait(true)).Request.ShouldNotBeNull();
+
+        JsonObject aboveMaxSlotBody = CloneBody();
+        aboveMaxSlotBody["concurrency"]!.AsObject()["decisionSlotId"] = new string('a', maxSlotLength + 1);
+        (await ReadAsync(aboveMaxSlotBody).ConfigureAwait(true)).Request.ShouldBeNull();
+
+        // Printable ASCII, control characters, and non-ASCII letters/digits match the OpenAPI decisionSlotId pattern identically in the adapter.
+        foreach (char character in Enumerable.Range(' ', '~' - ' ' + 1).Select(static code => (char)code)
+            .Concat(['\0', '\t', '\n', '\r', '\u007F', 'é', '٠', 'Ａ']))
+        {
+            string candidate = character.ToString();
+            bool schemaAllows = slotPattern.IsMatch(candidate);
+            JsonObject charBody = CloneBody();
+            charBody["concurrency"]!.AsObject()["decisionSlotId"] = candidate;
+            bool adapterAllows = (await ReadAsync(charBody).ConfigureAwait(true)).Request is not null;
+            adapterAllows.ShouldBe(schemaAllows, $"Adapter decisionSlotId disagreed with OpenAPI pattern for character '{character}' (U+{(int)character:X4}).");
+        }
+    }
+
     /// <summary>
     /// Builds a contract-valid body containing every root property the YAML declares; enum members take their first
     /// published value. A newly declared member without a sample here fails the build of this body.
     /// </summary>
     private static JsonObject ValidBodyWithEveryDeclaredProperty()
+        => ValidBodyWithEveryDeclaredProperty(Mapping(Mapping(LoadContract(), "components"), "schemas"));
+
+    private static JsonObject ValidBodyWithEveryDeclaredProperty(YamlMappingNode schemas)
     {
-        YamlMappingNode root = LoadContract();
-        YamlMappingNode schemas = Mapping(Mapping(root, "components"), "schemas");
         YamlMappingNode properties = Mapping(Mapping(schemas, "CommandSubmissionRequest"), "properties");
         JsonObject body = [];
         foreach (string name in Keys(properties))

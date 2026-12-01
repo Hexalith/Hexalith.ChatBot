@@ -46,6 +46,4 @@ internal sealed class InMemoryOperationStatusStore : IOperationStatusStore
         _ = _records.TryGetValue(new OperationStatusKey(tenantId, operationId), out OperationStatusRecord? record);
         return ValueTask.FromResult(record is null ? null : OperationStatusUpdatePolicy.Snapshot(record));
     }
-
-
 }

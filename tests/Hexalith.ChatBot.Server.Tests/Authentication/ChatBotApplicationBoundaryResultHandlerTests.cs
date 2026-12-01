@@ -80,19 +80,22 @@ public sealed class ChatBotApplicationBoundaryResultHandlerTests
     }
 
     [Theory]
-    [InlineData("{\"commandType\":\"\\uD800\"}", "unknown_command")]
-    [InlineData("{\"commandType\":\"\\uDC00\"}", "unknown_command")]
-    [InlineData("{\"\\uD800\":\"x\",\"commandType\":\"RecordGovernedNote\"}", "unknown_command")]
-    [InlineData("{\"\\uDC00\":\"x\",\"commandType\":\"RecordGovernedNote\"}", "unknown_command")]
-    [InlineData("{\"commandType\":\"alice@example.com\"}", "unknown_command")]
-    [InlineData("{\"commandType\":\"AliceSmith\"}", "unknown_command")]
-    [InlineData("{\"commandType\":\"recordGovernedNote\"}", "unknown_command")]
-    [InlineData("{\"commandType\":\"RecordGovernedNote\"}", "RecordGovernedNote")]
-    public async Task MalformedStringsAndNoncanonicalMetadataMustNotDisclosePersonalData(string json, string expectedName)
+    [InlineData("{\"commandType\":\"\\uD800\"}", "unknown_command", "application/json")]
+    [InlineData("{\"commandType\":\"\\uDC00\"}", "unknown_command", "application/json")]
+    [InlineData("{\"\\uD800\":\"x\",\"commandType\":\"RecordGovernedNote\"}", "unknown_command", "application/json")]
+    [InlineData("{\"\\uDC00\":\"x\",\"commandType\":\"RecordGovernedNote\"}", "unknown_command", "application/json")]
+    [InlineData("{\"commandType\":\"alice@example.com\"}", "unknown_command", "application/json")]
+    [InlineData("{\"commandType\":\"AliceSmith\"}", "unknown_command", "application/json")]
+    [InlineData("{\"commandType\":\"recordGovernedNote\"}", "unknown_command", "application/json")]
+    [InlineData("{\"commandType\":\"RecordGovernedNote\"}", "RecordGovernedNote", "application/json")]
+    [InlineData("{\"commandType\":\"RecordGovernedNote\"}", "unknown_command", "text/plain")]
+    [InlineData("{\"commandType\":\"RecordGovernedNote\"}", "unknown_command", "application/vnd.chatbot+json")]
+    public async Task MalformedStringsAndNoncanonicalMetadataMustNotDisclosePersonalData(string json, string expectedName, string contentType)
     {
         BoundaryAuditWriter audit = new();
         using ServiceProvider services = Services(audit);
         DefaultHttpContext context = Context(services);
+        context.Request.ContentType = contentType;
         using MemoryStream body = new(Encoding.UTF8.GetBytes(json));
         context.Request.Body = body;
 

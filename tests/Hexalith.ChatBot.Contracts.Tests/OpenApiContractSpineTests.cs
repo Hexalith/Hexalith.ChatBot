@@ -89,11 +89,18 @@ public static partial class OpenApiContractSpineTests
     public static void CommandSubmissionOperationShouldCoverHappyPathAndCriticalFailures()
     {
         YamlMappingNode operation = Operation(LoadContract(), "/api/v1/commands", "post");
-        Scalar(operation, "description").ShouldContain("non-retryable");
-        Scalar(operation, "description").ShouldContain("canonical_execution_unavailable");
+        string description = Scalar(operation, "description");
+        description.ShouldContain(
+            "After earlier admission checks, including authorization and the policy persistence gate, " +
+            "every mutation and bookkeeping write, with or without caller concurrency, fails closed with HTTP 503 " +
+            "and the non-retryable canonical_execution_unavailable catalog code until accepted atomic owner participation " +
+            "is available; callers must not automatically retry that refusal.");
+        description.ShouldContain(
+            "The policy persistence gate takes precedence for all eight policy snapshot commands, " +
+            "returning HTTP 503 dependency_degraded with retryable: true and clientAction: retry-later even when concurrency is present.");
         string[] responseCodes = RequiredKeys(Mapping(operation, "responses"));
 
-        ShouldContainAll(responseCodes, ["202", "400", "401", "403", "409", "500"]);
+        ShouldContainAll(responseCodes, ["202", "400", "401", "403", "409", "422", "500", "503"]);
     }
 
     [Fact]
