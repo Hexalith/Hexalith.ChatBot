@@ -3,6 +3,8 @@ using Hexalith.ChatBot.Server.Gateway.Status;
 namespace Hexalith.ChatBot.Server.Tests.Gateway.Status;
 
 /// <summary>Holds authorized poll reads until all expected readers reach the underlying store.</summary>
+/// <param name="inner">The underlying status store to delegate reads to once all readers have arrived.</param>
+/// <param name="expectedReads">The number of concurrent reads required to release the rendezvous.</param>
 internal sealed class ConcurrentPollingOperationStatusStore(IOperationStatusStore inner, int expectedReads) : IOperationStatusStore
 {
     private readonly TaskCompletionSource _readersReady = new(TaskCreationOptions.RunContinuationsAsynchronously);

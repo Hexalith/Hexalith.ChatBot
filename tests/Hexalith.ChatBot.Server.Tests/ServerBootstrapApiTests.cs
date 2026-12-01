@@ -13,9 +13,9 @@ using Hexalith.ChatBot.Server.Adapters.AiProvider;
 using Hexalith.ChatBot.Server.Adapters.Projects;
 using Hexalith.ChatBot.Server.Association;
 using Hexalith.ChatBot.Server.Association.Scoring;
+using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Authentication;
 using Hexalith.ChatBot.Server.Authorization;
-using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Idempotency;
 using Hexalith.ChatBot.Server.Gateway.Status;
@@ -3373,7 +3373,7 @@ public sealed class ServerBootstrapApiTests
         {
             SdkRouteFixtureAuthorization.AllowCanonicalRouteHandlers(services);
             configureServices?.Invoke(services);
-        }).WithWebHostBuilder(builder => { builder.ConfigureFiniteReceiver(); });
+        }).WithWebHostBuilder(builder => builder.ConfigureFiniteReceiver());
 
     private static WebApplicationFactory<Program> DomainServiceEndpointFactory(
         Action<IServiceCollection>? configureServices = null)

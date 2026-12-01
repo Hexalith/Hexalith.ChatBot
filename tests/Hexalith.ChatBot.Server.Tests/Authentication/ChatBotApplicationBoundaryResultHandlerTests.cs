@@ -2,8 +2,8 @@ using System.Text;
 using System.Text.Json;
 
 using Hexalith.ChatBot.Contracts.Messages;
-using Hexalith.ChatBot.Server.Authentication;
 using Hexalith.ChatBot.Server.Audit;
+using Hexalith.ChatBot.Server.Authentication;
 using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Redaction;
 using Hexalith.ChatBot.Server.Gateway.Stages;
@@ -211,14 +211,19 @@ public sealed class ChatBotApplicationBoundaryResultHandlerTests
     public async Task CancelledDenialMustPropagateCancellationWithoutAuditOrEndpointEffects()
     {
         BoundaryAuditWriter audit = new();
-        using ServiceProvider services = Services(audit);
+        BoundaryAuthorizationFailureCounter failureCounter = new();
+        using ServiceProvider services = Services(audit, failureCounter);
         DefaultHttpContext context = Context(services);
         using CancellationTokenSource cancelled = new();
         await cancelled.CancelAsync();
         context.RequestAborted = cancelled.Token;
 
-        _ = await Should.ThrowAsync<OperationCanceledException>(() => DenyAsync(context));
+        OperationCanceledException exception = await Should.ThrowAsync<OperationCanceledException>(() => DenyAsync(context));
+
+        exception.CancellationToken.ShouldBe(cancelled.Token);
         audit.Facts.ShouldBeEmpty();
+        context.Response.Body.Length.ShouldBe(0);
+        failureCounter.Tenants.ShouldBeEmpty();
     }
 
     [Theory]
@@ -236,9 +241,10 @@ public sealed class ChatBotApplicationBoundaryResultHandlerTests
         DefaultHttpContext context = Context(services);
         context.RequestAborted = aborted.Token;
 
-        _ = await Should.ThrowAsync<OperationCanceledException>(() => DenyAsync(context));
+        OperationCanceledException exception = await Should.ThrowAsync<OperationCanceledException>(() => DenyAsync(context));
 
         // The write ran and the caller aborted inside it, so nothing may be written to the aborted response.
+        exception.CancellationToken.ShouldBe(aborted.Token);
         _ = audit.Facts.ShouldHaveSingleItem();
         context.Response.StatusCode.ShouldNotBe(StatusCodes.Status503ServiceUnavailable);
         context.Response.Body.Length.ShouldBe(0);

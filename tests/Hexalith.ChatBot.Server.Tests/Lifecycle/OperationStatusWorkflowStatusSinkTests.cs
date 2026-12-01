@@ -5,6 +5,7 @@ using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Gateway.Status;
 using Hexalith.ChatBot.Server.Lifecycle.Workflows;
+using Hexalith.ChatBot.Server.Tests.Gateway;
 using Hexalith.ChatBot.Server.Tests.Gateway.Status;
 
 using Shouldly;
@@ -517,7 +518,10 @@ public sealed class OperationStatusWorkflowStatusSinkTests
         wire.GetProperty("safeNextActions").EnumerateArray().Single().GetString().ShouldBe(ChatBotMessageNextActions.None);
         wire.GetProperty("retryEligible").GetBoolean().ShouldBeFalse();
         store.CallbackCount.ShouldBe(3);
-        if (sdk) { store.ConditionalConflicts.ShouldBe(1); }
+        if (sdk)
+        {
+            store.ConditionalConflicts.ShouldBe(1);
+        }
     }
 
     [Theory]
@@ -563,7 +567,10 @@ public sealed class OperationStatusWorkflowStatusSinkTests
         wire.GetProperty("terminalReason").GetString().ShouldBe(ChatBotMessageCodes.AssociationCorrectionPropagationFailed);
         wire.GetProperty("retryEligible").GetBoolean().ShouldBeFalse();
         store.CallbackCount.ShouldBe(3);
-        if (sdk) { store.ConditionalConflicts.ShouldBe(1); }
+        if (sdk)
+        {
+            store.ConditionalConflicts.ShouldBe(1);
+        }
     }
 
     [Theory]
@@ -599,7 +606,10 @@ public sealed class OperationStatusWorkflowStatusSinkTests
         OperationStatusHttpResults.ToJsonElement(retrying, now.AddSeconds(30)).GetProperty("retryEligible").GetBoolean().ShouldBeFalse();
         OperationStatusHttpResults.ToJsonElement(retrying, now.AddSeconds(90)).GetProperty("retryEligible").GetBoolean().ShouldBeTrue();
         store.CallbackCount.ShouldBe(3);
-        if (sdk) { store.ConditionalConflicts.ShouldBe(1); }
+        if (sdk)
+        {
+            store.ConditionalConflicts.ShouldBe(1);
+        }
     }
 
     private static async Task RaceWorkflowReportsAsync(RacingOperationStatusStore store,
@@ -684,21 +694,40 @@ public sealed class OperationStatusWorkflowStatusSinkTests
     }
 
     [Theory]
-    [InlineData("", false)]
-    [InlineData(" ", false)]
-    [InlineData("", true)]
-    [InlineData(" ", true)]
-    public async Task WorkflowReportWithoutTenantShouldBeIgnoredWithoutAStoreKeyFailure(string tenantId, bool sdk)
+    [InlineData(null, "01ARZ3NDEKTSV4RRFFQ69G5FAX", false)]
+    [InlineData("", "01ARZ3NDEKTSV4RRFFQ69G5FAX", false)]
+    [InlineData(" ", "01ARZ3NDEKTSV4RRFFQ69G5FAX", false)]
+    [InlineData(null, "01ARZ3NDEKTSV4RRFFQ69G5FAX", true)]
+    [InlineData("", "01ARZ3NDEKTSV4RRFFQ69G5FAX", true)]
+    [InlineData(" ", "01ARZ3NDEKTSV4RRFFQ69G5FAX", true)]
+    [InlineData("tenant-alpha", null, false)]
+    [InlineData("tenant-alpha", "", false)]
+    [InlineData("tenant-alpha", " ", false)]
+    [InlineData("tenant-alpha", null, true)]
+    [InlineData("tenant-alpha", "", true)]
+    [InlineData("tenant-alpha", " ", true)]
+    public async Task WorkflowReportWithoutTenantShouldBeIgnoredWithoutAStoreKeyFailure(string? tenantId, string? operationId, bool sdk)
     {
-        IOperationStatusStore store = sdk ? new ReadModelOperationStatusStore(new AtomicOperationStatusReadModelStore()) : new InMemoryOperationStatusStore();
+        int writeAttempts = 0;
+        AtomicOperationStatusReadModelStore? backing = sdk ? new AtomicOperationStatusReadModelStore() : null;
+        IOperationStatusStore store = backing is not null
+            ? new ReadModelOperationStatusStore(backing)
+            : new FaultingGatewayOperationStatusStore(() => writeAttempts++);
         FixedClock clock = new(new DateTimeOffset(2026, 8, 9, 10, 0, 0, TimeSpan.Zero));
-        CorrectionPropagationRequest request = new(tenantId, "actor", "association", "intake", "correction", "workflow",
+        CorrectionPropagationRequest request = new(tenantId!, "actor", "association", "intake", "correction", "workflow",
             "prior-project", "corrected-project", 1, "01ARZ3NDEKTSV4RRFFQ69G5FAW", clock.UtcNow, clock.UtcNow.AddMinutes(1),
-            OperationId: "01ARZ3NDEKTSV4RRFFQ69G5FAX", OperationAcceptedAtUtc: clock.UtcNow, OperationClass: "correction");
+            OperationId: operationId!, OperationAcceptedAtUtc: clock.UtcNow, OperationClass: "correction");
 
         await Should.NotThrowAsync(() => new OperationStatusWorkflowStatusSink(store, clock)
             .ReportAsync(request, CorrectionPropagationWorkflowStatuses.Started, 0, null, TestContext.Current.CancellationToken).AsTask());
-        (await store.TryGetAsync("tenant-alpha", request.OperationId, TestContext.Current.CancellationToken)).ShouldBeNull();
+        if (backing is not null)
+        {
+            backing.ConditionalSaveCalls.ShouldBe(0);
+        }
+        else
+        {
+            writeAttempts.ShouldBe(0);
+        }
     }
 
     [Theory]
@@ -779,6 +808,8 @@ public sealed class OperationStatusWorkflowStatusSinkTests
     /// A receipt-bound workflow report must never touch a canonical fold or a legacy record whose receipt identity
     /// differs in any of the four bound fields; the matching control row still applies.
     /// </summary>
+    /// <param name="mismatch">The seeded record mismatch scenario or matching control case.</param>
+    /// <param name="sdk">Whether to run against the SDK read-model status store instead of the in-memory store.</param>
     [Theory]
     [InlineData("canonical", false)]
     [InlineData("canonical", true)]

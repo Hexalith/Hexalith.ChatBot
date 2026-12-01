@@ -1,9 +1,9 @@
 using System.Text.Json;
 
+using Hexalith.ChatBot.Contracts;
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.Contracts.Messages;
-using Hexalith.ChatBot.Contracts;
 using Hexalith.ChatBot.Server.Operations;
 
 using Shouldly;
@@ -368,6 +368,21 @@ public sealed class CommandOperationContractTests
             ChatBotMessageCodes.CommandAccepted, CorrelationId, CommittedRevision: 1));
         wrapped.Conflict.ShouldBe(CommandOperationConflict.RevisionConflict);
         wrapped.State.ShouldBeSameAs(admitted);
+
+        CommandOperationState maxExpected = Advance(
+            CommandOperationReducer.Receive(Identity(), Input(), long.MaxValue).State.ShouldNotBeNull(),
+            CommandExecutionState.Admitted);
+        string retainedMaxExpected = JsonSerializer.Serialize(maxExpected);
+        foreach (long candidateCommit in new[] { long.MinValue, 0L, long.MaxValue })
+        {
+            CommandOperationResult expectedOverflow = CommandOperationReducer.Transition(maxExpected, maxExpected.Revision,
+                CommandExecutionState.Committed, "actor-alpha", maxExpected.Transitions[^1].OccurredAt.AddSeconds(1),
+                ChatBotMessageCodes.CommandAccepted, CorrelationId, committedRevision: candidateCommit);
+            expectedOverflow.Conflict.ShouldBe(CommandOperationConflict.InvalidTransition);
+            expectedOverflow.State.ShouldBeSameAs(maxExpected);
+        }
+
+        JsonSerializer.Serialize(maxExpected).ShouldBe(retainedMaxExpected);
     }
 
     [Fact]
@@ -940,6 +955,52 @@ public sealed class CommandOperationContractTests
         CommandOperationReducer.Transition(admitted, 1, CommandExecutionState.Committed, "actor", CreatedAt.AddSeconds(2),
             ChatBotMessageCodes.CommandAccepted, CorrelationId, 9).Conflict.ShouldBe(CommandOperationConflict.InvalidTransition);
         admitted.Revision.ShouldBe(1);
+    }
+
+    [Fact]
+    public void CommittedRevisionBindingShouldEnforceStateAndProjectionInvariants()
+    {
+        CommandOperationState received = Received();
+        string retainedReceived = JsonSerializer.Serialize(received);
+        CommandOperationResult admittedWithCommit = CommandOperationReducer.Transition(received, 0, CommandExecutionState.Admitted,
+            "actor-alpha", CreatedAt.AddSeconds(1), ChatBotMessageCodes.CommandAccepted, CorrelationId, committedRevision: 1);
+        admittedWithCommit.Conflict.ShouldBe(CommandOperationConflict.InvalidTransition);
+        admittedWithCommit.State.ShouldBeSameAs(received);
+        JsonSerializer.Serialize(received).ShouldBe(retainedReceived);
+
+        CommandOperationState admitted = Advance(received, CommandExecutionState.Admitted);
+        string retainedAdmitted = JsonSerializer.Serialize(admitted);
+        foreach (long? invalidCommit in new long?[] { null, -1L })
+        {
+            CommandOperationResult commitRejected = CommandOperationReducer.Transition(admitted, 1, CommandExecutionState.Committed,
+                "actor-alpha", CreatedAt.AddSeconds(2), ChatBotMessageCodes.CommandAccepted, CorrelationId, committedRevision: invalidCommit);
+            commitRejected.Conflict.ShouldBe(CommandOperationConflict.InvalidTransition);
+            commitRejected.State.ShouldBeSameAs(admitted);
+        }
+
+        foreach (CommandExecutionState nonCommitted in new[] { CommandExecutionState.Rejected, CommandExecutionState.Failed })
+        {
+            CommandOperationResult nonCommitWithRevision = CommandOperationReducer.Transition(admitted, 1, nonCommitted,
+                "actor-alpha", CreatedAt.AddSeconds(2), ChatBotMessageCodes.CommandAccepted, CorrelationId, committedRevision: 1);
+            nonCommitWithRevision.Conflict.ShouldBe(CommandOperationConflict.InvalidTransition);
+            nonCommitWithRevision.State.ShouldBeSameAs(admitted);
+        }
+
+        JsonSerializer.Serialize(admitted).ShouldBe(retainedAdmitted);
+
+        CommandOperationState committed = Advance(admitted, CommandExecutionState.Committed, 1);
+        string retainedCommitted = JsonSerializer.Serialize(committed);
+        foreach (long? mismatchedRevision in new long?[] { null, 2L })
+        {
+            CommandOperationResult projectionDrift = CommandOperationReducer.Apply(committed, new CommandOperationTransition(
+                committed.Revision + 1, CommandExecutionState.Committed, CommandProjectionState.Projected,
+                "projector", CreatedAt.AddSeconds(3), ChatBotMessageCodes.CommandAccepted, CorrelationId,
+                CommittedRevision: mismatchedRevision));
+            projectionDrift.Conflict.ShouldBe(CommandOperationConflict.InvalidTransition);
+            projectionDrift.State.ShouldBeSameAs(committed);
+        }
+
+        JsonSerializer.Serialize(committed).ShouldBe(retainedCommitted);
     }
 
     [Theory]

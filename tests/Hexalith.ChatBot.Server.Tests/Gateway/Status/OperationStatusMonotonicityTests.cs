@@ -197,8 +197,19 @@ public sealed class OperationStatusMonotonicityTests
         OperationStatusUpdatePolicy.HasValidMetadata(third).ShouldBeTrue();
         OperationStatusRecord mismatchedPriorCommand = OperationStatusUpdatePolicy.Snapshot(retry);
         mismatchedPriorCommand.PriorOutcome!.CommandId = "not-a-ulid";
+        OperationStatusRecord mismatchedPriorOperation = OperationStatusUpdatePolicy.Snapshot(retry);
+        mismatchedPriorOperation.PriorOutcome!.OperationId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ";
         OperationStatusRecord mismatchedPriorCorrelation = OperationStatusUpdatePolicy.Snapshot(retry);
         mismatchedPriorCorrelation.PriorOutcome!.CorrelationId = "not-a-ulid";
+        OperationStatusRecord malformedPredecessor = OperationStatusUpdatePolicy.Snapshot(third) with { PredecessorOperationId = "not-a-ulid" };
+        malformedPredecessor.PriorOutcome!.OperationId = "not-a-ulid";
+        malformedPredecessor.PriorOutcome.CommandId = "not-a-ulid";
+        OperationStatusRecord lowercasePredecessor = OperationStatusUpdatePolicy.Snapshot(third) with { PredecessorOperationId = third.PredecessorOperationId!.ToLowerInvariant() };
+        lowercasePredecessor.PriorOutcome!.OperationId = third.PredecessorOperationId!.ToLowerInvariant();
+        lowercasePredecessor.PriorOutcome.CommandId = third.PredecessorOperationId!.ToLowerInvariant();
+        OperationStatusRecord selfPredecessor = OperationStatusUpdatePolicy.Snapshot(third) with { PredecessorOperationId = third.OperationId };
+        selfPredecessor.PriorOutcome!.OperationId = third.OperationId;
+        selfPredecessor.PriorOutcome.CommandId = third.OperationId;
         OperationStatusRecord retryablePrior = OperationStatusUpdatePolicy.Snapshot(retry);
         retryablePrior.PriorOutcome!.ReasonCode = Hexalith.ChatBot.Client.Generated.ChatBotMessageCode.Audit_unavailable;
         retryablePrior.PriorOutcome.RetryEligible = true;
@@ -221,6 +232,7 @@ public sealed class OperationStatusMonotonicityTests
             canonical with { CreatedAt = futureCreation, AcceptedAt = futureCreation },
             canonical with { CreatedAt = canonical.AcceptedAt.AddSeconds(-1) },
             canonical with { OperationId = canonical.OperationId.ToLowerInvariant(), CommandId = canonical.CommandId.ToLowerInvariant() },
+            retry with { OperationId = retry.OperationId.ToLowerInvariant(), CommandId = retry.CommandId.ToLowerInvariant() },
             canonical with { CommandId = "01ARZ3NDEKTSV4RRFFQ69G5FAX" },
             canonical with { MaxAttempts = 2, RetryCount = 1 },
             canonical with { MaxAttempts = 3, RetryCount = 2, OriginalOperationId = "01ARZ3NDEKTSV4RRFFQ69G5FAX" },
@@ -235,12 +247,11 @@ public sealed class OperationStatusMonotonicityTests
             third with { OriginalOperationId = third.PredecessorOperationId },
             third with { OriginalOperationId = third.OperationId },
             canonical with { CorrelationId = canonical.CorrelationId.ToLowerInvariant() },
-            third with { PredecessorOperationId = "not-a-ulid", PriorOutcome = new() { OperationId = "not-a-ulid" } },
-            third with { PredecessorOperationId = third.PredecessorOperationId!.ToLowerInvariant(),
-                PriorOutcome = new() { OperationId = third.PredecessorOperationId!.ToLowerInvariant() } },
-            third with { PredecessorOperationId = third.OperationId, PriorOutcome = new() { OperationId = third.OperationId } },
+            malformedPredecessor,
+            lowercasePredecessor,
+            selfPredecessor,
             retry with { PriorOutcome = null },
-            retry with { PriorOutcome = new() { OperationId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ" } },
+            mismatchedPriorOperation,
             mismatchedPriorCommand,
             mismatchedPriorCorrelation,
             retryablePrior,
@@ -339,7 +350,10 @@ public sealed class OperationStatusMonotonicityTests
     public void CanonicalStatusShouldUseFoldedExecutionAndProjectionAsAuthority(CommandExecutionState state)
     {
         CommandOperationState folded = CommandOperationContractTests.Received(2);
-        if (state != CommandExecutionState.Received) { folded = CommandOperationContractTests.Advance(folded, CommandExecutionState.Admitted); }
+        if (state != CommandExecutionState.Received)
+        {
+            folded = CommandOperationContractTests.Advance(folded, CommandExecutionState.Admitted);
+        }
         if (state is not (CommandExecutionState.Received or CommandExecutionState.Admitted))
         {
             folded = CommandOperationContractTests.Advance(folded, state, state == CommandExecutionState.Committed ? 1 : null, state == CommandExecutionState.Failed);
@@ -353,7 +367,10 @@ public sealed class OperationStatusMonotonicityTests
         wire.GetProperty("safeNextActions").EnumerateArray().Single().GetString().ShouldBe(ChatBotMessageCatalog.Resolve(record.ReasonCode).NextAction);
         wire.GetProperty("retryEligible").GetBoolean().ShouldBeFalse();
         wire.GetProperty("lastTransition").TryGetProperty("actorId", out _).ShouldBeFalse();
-        if (state != CommandExecutionState.Committed) { wire.TryGetProperty("committedRevision", out _).ShouldBeFalse(); }
+        if (state != CommandExecutionState.Committed)
+        {
+            wire.TryGetProperty("committedRevision", out _).ShouldBeFalse();
+        }
     }
 
     [Theory]
@@ -536,11 +553,18 @@ public sealed class OperationStatusMonotonicityTests
             current = result.State!;
             await store.UpsertAsync(OperationStatusRecord.FromCanonical(current), Token);
             OperationStatusRecord persisted = (await store.TryGetAsync(current.Identity.TenantId, current.Identity.OperationId, Token))!;
+            string expectedCompletion = projection == CommandProjectionState.Projected
+                ? OperationStatusRecord.Completed
+                : OperationStatusRecord.AcceptedProjectionPending;
+            persisted.ProjectionState.ShouldBe(projection);
+            persisted.CompletionStatus.ShouldBe(expectedCompletion);
             persisted.ReasonCode.ShouldBe(ChatBotMessageCodes.AssociationDecisionAccepted);
             persisted.TerminalReason.ShouldBe(ChatBotMessageCodes.AssociationDecisionAccepted);
             persisted.TerminalReasonCode.ShouldBe(ChatBotMessageCodes.AssociationDecisionAccepted);
             persisted.LastTransition.ShouldNotBeNull().ReasonCode.ShouldBe(ChatBotMessageCodes.ProjectionRetryable);
             JsonElement wire = OperationStatusHttpResults.ToJsonElement(persisted);
+            wire.GetProperty("projectionState").GetString().ShouldBe(projection.ToString());
+            wire.GetProperty("completionStatus").GetString().ShouldBe(expectedCompletion);
             wire.GetProperty("reasonCode").GetString().ShouldBe(ChatBotMessageCodes.AssociationDecisionAccepted);
             wire.GetProperty("lastTransition").GetProperty("reasonCode").GetString().ShouldBe(ChatBotMessageCodes.ProjectionRetryable);
         }
@@ -601,6 +625,7 @@ public sealed class OperationStatusMonotonicityTests
         root.GetProperty("executionState").ValueKind.ShouldBe(JsonValueKind.String);
         root.GetProperty("executionState").GetString().ShouldBe("Committed");
         root.GetProperty("projectionState").GetString().ShouldBe("ProjectionLagging");
+        root.GetProperty("completionStatus").GetString().ShouldBe(OperationStatusRecord.AcceptedProjectionPending);
         JsonElement transition = root.GetProperty("lastTransition");
         transition.GetProperty("state").ValueKind.ShouldBe(JsonValueKind.String);
         transition.GetProperty("state").GetString().ShouldBe("Committed");
@@ -608,7 +633,53 @@ public sealed class OperationStatusMonotonicityTests
         OperationStatusRecord restored = (await store.TryGetAsync(record.TenantId, record.OperationId, Token))!;
         restored.ExecutionState.ShouldBe(CommandExecutionState.Committed);
         restored.ProjectionState.ShouldBe(CommandProjectionState.ProjectionLagging);
+        restored.CompletionStatus.ShouldBe(OperationStatusRecord.AcceptedProjectionPending);
         restored.LastTransition!.State.ShouldBe(CommandExecutionState.Committed);
+        JsonElement wire = OperationStatusHttpResults.ToJsonElement(restored);
+        wire.GetProperty("projectionState").GetString().ShouldBe("ProjectionLagging");
+        wire.GetProperty("completionStatus").GetString().ShouldBe(OperationStatusRecord.AcceptedProjectionPending);
+    }
+
+    /// <summary>Valid forward catch-up jumps and additive partial outputs persist monotonically across both stores.</summary>
+    [Theory]
+    [InlineData("received-to-committed", false)]
+    [InlineData("received-to-committed", true)]
+    [InlineData("received-to-projected", false)]
+    [InlineData("received-to-projected", true)]
+    [InlineData("admitted-to-projected", false)]
+    [InlineData("admitted-to-projected", true)]
+    [InlineData("additive-partial-outputs", false)]
+    [InlineData("additive-partial-outputs", true)]
+    public async Task StoresShouldAcceptValidForwardCatchUpJumpsAndAdditivePartialOutputs(string jump, bool sdk)
+    {
+        IOperationStatusStore store = Store(sdk);
+        CommandOperationState received = CommandOperationContractTests.Received();
+        CommandOperationState admitted = CommandOperationContractTests.Advance(received, CommandExecutionState.Admitted);
+        CommandOperationState committed = CommandOperationContractTests.Advance(admitted, CommandExecutionState.Committed, 1);
+        CommandOperationState projected = CommandOperationReducer.Project(committed, 2, CommandProjectionState.Projected, "projector",
+            committed.Transitions[^1].OccurredAt.AddSeconds(1), ChatBotMessageCodes.CommandAccepted, CommandOperationContractTests.CorrelationId).State!;
+        OperationStatusRecord receivedStatus = OperationStatusRecord.FromCanonical(received);
+        OperationStatusRecord admittedStatus = OperationStatusRecord.FromCanonical(admitted);
+        OperationStatusRecord committedStatus = OperationStatusRecord.FromCanonical(committed);
+        OperationStatusRecord projectedStatus = OperationStatusRecord.FromCanonical(projected);
+        (OperationStatusRecord current, OperationStatusRecord incoming) = jump switch
+        {
+            "received-to-committed" => (receivedStatus, committedStatus),
+            "received-to-projected" => (receivedStatus, projectedStatus),
+            "admitted-to-projected" => (admittedStatus, projectedStatus),
+            "additive-partial-outputs" => (committedStatus with { PartialOutputCodes = ["partial:alpha"] },
+                projectedStatus with { PartialOutputCodes = ["partial:alpha", "partial:beta"] }),
+            _ => throw new ArgumentOutOfRangeException(nameof(jump), jump, "Unexpected catch-up jump variant."),
+        };
+        await store.UpsertAsync(current, Token);
+        await store.UpsertAsync(incoming, Token);
+        OperationStatusRecord persisted = (await store.TryGetAsync(incoming.TenantId, incoming.OperationId, Token)).ShouldNotBeNull();
+        persisted.CanonicalRevision.ShouldBe(incoming.CanonicalRevision);
+        persisted.ExecutionState.ShouldBe(incoming.ExecutionState);
+        persisted.ProjectionState.ShouldBe(incoming.ProjectionState);
+        persisted.CompletionStatus.ShouldBe(incoming.CompletionStatus);
+        persisted.PartialOutputCodes.ShouldBe(incoming.PartialOutputCodes);
+        JsonSerializer.Serialize(persisted).ShouldBe(JsonSerializer.Serialize(incoming));
     }
 
     /// <summary>Store-level regressions and skipped fold steps conflict in both stores and leave the stored fold unchanged.</summary>
@@ -623,20 +694,50 @@ public sealed class OperationStatusMonotonicityTests
     [InlineData("received-to-terminal", true)]
     [InlineData("admitted-to-projected", false)]
     [InlineData("admitted-to-projected", true)]
+    [InlineData("failed-to-committed", false)]
+    [InlineData("failed-to-committed", true)]
+    [InlineData("rejected-to-committed", false)]
+    [InlineData("rejected-to-committed", true)]
+    [InlineData("failed-higher-revision", false)]
+    [InlineData("failed-higher-revision", true)]
+    [InlineData("admitted-to-received", false)]
+    [InlineData("admitted-to-received", true)]
+    [InlineData("projected-to-lagging", false)]
+    [InlineData("projected-to-lagging", true)]
+    [InlineData("lagging-to-pending", false)]
+    [InlineData("lagging-to-pending", true)]
+    [InlineData("lagging-higher-revision", false)]
+    [InlineData("lagging-higher-revision", true)]
     public async Task StoresShouldRejectRegressionsAndSkippedFoldStepsWithoutPersisting(string regression, bool sdk)
     {
         IOperationStatusStore store = Store(sdk);
         CommandOperationState received = CommandOperationContractTests.Received();
         CommandOperationState admitted = CommandOperationContractTests.Advance(received, CommandExecutionState.Admitted);
         CommandOperationState committed = CommandOperationContractTests.Advance(admitted, CommandExecutionState.Committed, 1);
+        CommandOperationState failed = CommandOperationContractTests.Advance(admitted, CommandExecutionState.Failed);
+        CommandOperationState rejected = CommandOperationContractTests.Advance(admitted, CommandExecutionState.Rejected);
+        CommandOperationState lagging = CommandOperationReducer.Project(committed, 2, CommandProjectionState.ProjectionLagging, "projector",
+            committed.Transitions[^1].OccurredAt.AddSeconds(1), ChatBotMessageCodes.ProjectionRetryable, CommandOperationContractTests.CorrelationId).State!;
         CommandOperationState projected = CommandOperationReducer.Project(committed, 2, CommandProjectionState.Projected, "projector",
             committed.Transitions[^1].OccurredAt.AddSeconds(1), ChatBotMessageCodes.CommandAccepted, CommandOperationContractTests.CorrelationId).State!;
-        static OperationStatusRecord Forge(OperationStatusRecord record, long revision)
-            => record with { CanonicalRevision = revision, LastTransition = record.LastTransition! with { Revision = revision } };
+        static OperationStatusRecord Forge(OperationStatusRecord record, long revision, DateTimeOffset? occurredAt = null)
+        {
+            DateTimeOffset timestamp = occurredAt ?? record.LastUpdatedAt;
+            return record with
+            {
+                CanonicalRevision = revision,
+                LastUpdatedAt = timestamp,
+                LastTransition = record.LastTransition! with { Revision = revision, OccurredAt = timestamp },
+            };
+        }
+        OperationStatusRecord committedStatus = OperationStatusRecord.FromCanonical(committed);
+        OperationStatusRecord failedStatus = OperationStatusRecord.FromCanonical(failed);
+        OperationStatusRecord rejectedStatus = OperationStatusRecord.FromCanonical(rejected);
+        OperationStatusRecord laggingStatus = OperationStatusRecord.FromCanonical(lagging);
         OperationStatusRecord projectedStatus = OperationStatusRecord.FromCanonical(projected);
         (OperationStatusRecord current, OperationStatusRecord incoming) = regression switch
         {
-            "dropped-partial-output" => (OperationStatusRecord.FromCanonical(committed) with { PartialOutputCodes = ["metadata-only"] },
+            "dropped-partial-output" => (committedStatus with { PartialOutputCodes = ["metadata-only"] },
                 projectedStatus with { PartialOutputCodes = [] }),
             "projection-regression" => (projectedStatus, projectedStatus with
             {
@@ -647,14 +748,22 @@ public sealed class OperationStatusMonotonicityTests
                     Revision = 4, ProjectionState = CommandProjectionState.ProjectionPending, OccurredAt = projectedStatus.LastUpdatedAt.AddSeconds(1),
                 },
             }),
-            "regressed-timestamp" => (OperationStatusRecord.FromCanonical(committed), projectedStatus with
+            "regressed-timestamp" => (committedStatus, projectedStatus with
             {
                 LastUpdatedAt = committed.Transitions[^1].OccurredAt.AddTicks(-1),
                 LastTransition = projectedStatus.LastTransition! with { OccurredAt = committed.Transitions[^1].OccurredAt.AddTicks(-1) },
             }),
-            "received-to-terminal" => (Forge(OperationStatusRecord.FromCanonical(received), 1),
-                OperationStatusRecord.FromCanonical(CommandOperationContractTests.Advance(admitted, CommandExecutionState.Failed))),
-            _ => (Forge(OperationStatusRecord.FromCanonical(admitted), 2), projectedStatus),
+            "received-to-terminal" => (Forge(OperationStatusRecord.FromCanonical(received), 1), failedStatus),
+            "admitted-to-projected" => (Forge(OperationStatusRecord.FromCanonical(admitted), 2), projectedStatus),
+            "failed-to-committed" => (failedStatus, Forge(committedStatus, 3, failedStatus.LastUpdatedAt.AddSeconds(1))),
+            "rejected-to-committed" => (rejectedStatus, Forge(committedStatus, 3, rejectedStatus.LastUpdatedAt.AddSeconds(1))),
+            "failed-higher-revision" => (failedStatus, Forge(failedStatus, 3, failedStatus.LastUpdatedAt.AddSeconds(1))),
+            "admitted-to-received" => (OperationStatusRecord.FromCanonical(admitted),
+                Forge(OperationStatusRecord.FromCanonical(received), 2, admitted.Transitions[^1].OccurredAt.AddSeconds(1))),
+            "projected-to-lagging" => (projectedStatus, Forge(laggingStatus, 4, projectedStatus.LastUpdatedAt.AddSeconds(1))),
+            "lagging-to-pending" => (laggingStatus, Forge(committedStatus, 4, laggingStatus.LastUpdatedAt.AddSeconds(1))),
+            "lagging-higher-revision" => (laggingStatus, Forge(laggingStatus, 4, laggingStatus.LastUpdatedAt.AddSeconds(1))),
+            _ => throw new ArgumentOutOfRangeException(nameof(regression), regression, "Unexpected regression variant."),
         };
         OperationStatusUpdatePolicy.HasValidMetadata(current).ShouldBeTrue();
         OperationStatusUpdatePolicy.HasValidMetadata(incoming).ShouldBeTrue();
@@ -690,20 +799,29 @@ public sealed class OperationStatusMonotonicityTests
     [InlineData("terminal-reason", true)]
     [InlineData("projection-completion", false)]
     [InlineData("projection-completion", true)]
+    [InlineData("lagging-completion", false)]
+    [InlineData("lagging-completion", true)]
+    [InlineData("pending-completion", false)]
+    [InlineData("pending-completion", true)]
     [InlineData("incorrect-safe-actions", false)]
     [InlineData("incorrect-safe-actions", true)]
     public async Task CanonicalPerStateInvariantsShouldRejectBeforePersisting(string invariant, bool sdk)
     {
         IOperationStatusStore store = Store(sdk);
         CommandOperationState admitted = CommandOperationContractTests.Advance(CommandOperationContractTests.Received(), CommandExecutionState.Admitted);
-        OperationStatusRecord committed = OperationStatusRecord.FromCanonical(CommandOperationContractTests.Advance(admitted, CommandExecutionState.Committed, 1));
+        CommandOperationState committedState = CommandOperationContractTests.Advance(admitted, CommandExecutionState.Committed, 1);
+        OperationStatusRecord committed = OperationStatusRecord.FromCanonical(committedState);
         OperationStatusRecord failed = OperationStatusRecord.FromCanonical(CommandOperationContractTests.Advance(admitted, CommandExecutionState.Failed));
         OperationStatusRecord admittedStatus = OperationStatusRecord.FromCanonical(admitted);
+        OperationStatusRecord lagging = OperationStatusRecord.FromCanonical(CommandOperationReducer.Project(
+            committedState, 2, CommandProjectionState.ProjectionLagging, "projector",
+            CommandOperationContractTests.CreatedAt.AddMinutes(1), ChatBotMessageCodes.ProjectionRetryable, CommandOperationContractTests.CorrelationId).State!);
         OperationStatusRecord projected = OperationStatusRecord.FromCanonical(CommandOperationReducer.Project(
-            CommandOperationContractTests.Advance(admitted, CommandExecutionState.Committed, 1), 2, CommandProjectionState.Projected, "projector",
+            committedState, 2, CommandProjectionState.Projected, "projector",
             CommandOperationContractTests.CreatedAt.AddMinutes(1), ChatBotMessageCodes.CommandAccepted, CommandOperationContractTests.CorrelationId).State!);
         OperationStatusUpdatePolicy.HasValidMetadata(committed).ShouldBeTrue();
         OperationStatusUpdatePolicy.HasValidMetadata(failed).ShouldBeTrue();
+        OperationStatusUpdatePolicy.HasValidMetadata(lagging).ShouldBeTrue();
         OperationStatusUpdatePolicy.HasValidMetadata(projected).ShouldBeTrue();
         OperationStatusRecord invalid = invariant switch
         {
@@ -718,13 +836,18 @@ public sealed class OperationStatusMonotonicityTests
             "null-actions" => committed with { SafeNextActions = null! },
             "terminal-reason" => projected with { TerminalReasonCode = null },
             "projection-completion" => projected with { CompletionStatus = OperationStatusRecord.AcceptedProjectionPending },
+            "lagging-completion" => lagging with { CompletionStatus = OperationStatusRecord.Completed },
+            "pending-completion" => committed with { CompletionStatus = OperationStatusRecord.Completed },
             "incorrect-safe-actions" => projected with { SafeNextActions = [ChatBotMessageNextActions.RetryLater] },
-            _ => Legacy() with { SafeNextActions = null! },
+            "legacy-null-actions" => Legacy() with { SafeNextActions = null! },
+            _ => throw new ArgumentOutOfRangeException(nameof(invariant), invariant, "Unexpected invariant variant."),
         };
         OperationStatusUpdatePolicy.HasValidMetadata(invalid).ShouldBeFalse();
         await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpsertAsync(invalid, Token).AsTask());
         (await store.TryGetAsync(invalid.TenantId, invalid.OperationId, Token)).ShouldBeNull();
-        OperationStatusHttpResults.ToJsonElement(invalid).GetProperty("reasonCode").GetString().ShouldBe(ChatBotMessageCodes.GenericDenial);
+        JsonElement wire = OperationStatusHttpResults.ToJsonElement(invalid);
+        wire.GetProperty("reasonCode").GetString().ShouldBe(ChatBotMessageCodes.GenericDenial);
+        wire.GetProperty("completionStatus").GetString().ShouldBe(OperationStatusRecord.Failed);
     }
 
     [Theory]
@@ -834,6 +957,7 @@ public sealed class OperationStatusMonotonicityTests
             next with { CorrelationId = "01ARZ3NDEKTSV4RRFFQ69G5FAX" },
             next with { OperationClass = "other" },
             next with { ExpectedRevision = 1 },
+            next with { MaxAttempts = 2 },
             Legacy(),
         ];
         foreach (OperationStatusRecord candidate in candidates)
@@ -1046,7 +1170,8 @@ public sealed class OperationStatusMonotonicityTests
             "expected-revision" => legacy with { ExpectedRevision = 0 },
             "committed-revision" => legacy with { CommittedRevision = 1 },
             "last-transition" => legacy with { LastTransition = CommandOperationContractTests.Received().Transitions[^1] },
-            _ => legacy with { ResourceIds = [] },
+            "empty-resource-ids" => legacy with { ResourceIds = [] },
+            _ => throw new ArgumentOutOfRangeException(nameof(variant), variant, "Unexpected legacy corruption variant."),
         };
         OperationStatusUpdatePolicy.HasValidMetadata(corrupted).ShouldBeFalse();
         string key = ReadModelOperationStatusStore.KeyFor(legacy.TenantId, legacy.OperationId);
@@ -1083,7 +1208,8 @@ public sealed class OperationStatusMonotonicityTests
             "retry-zero-count" => original with { RetryCount = 0 },
             "negative-retry-count" => original with { RetryCount = -1 },
             "corrupt-audit-status" => original with { AuditStatus = "corrupt" },
-            _ => original with { NextRetryAt = original.AcceptedAt.AddMinutes(1) },
+            "corrupt-next-retry-at" => original with { NextRetryAt = original.AcceptedAt.AddMinutes(1) },
+            _ => throw new ArgumentOutOfRangeException(nameof(variant), variant, "Unexpected canonical corruption variant."),
         };
         OperationStatusUpdatePolicy.HasValidMetadata(corrupted).ShouldBeFalse();
         string key = ReadModelOperationStatusStore.KeyFor(original.TenantId, original.OperationId);
@@ -1171,8 +1297,15 @@ public sealed class OperationStatusMonotonicityTests
         {
             Interlocked.Increment(ref entered);
             workersReady.SignalAndWait(Token);
-            try { await store.UpsertAsync(record, Token).ConfigureAwait(false); return true; }
-            catch (OperationStatusUpdateConflictException) { return false; }
+            try
+            {
+                await store.UpsertAsync(record, Token).ConfigureAwait(false);
+                return true;
+            }
+            catch (OperationStatusUpdateConflictException)
+            {
+                return false;
+            }
         }, Token);
         bool[] results = await Task.WhenAll(Write(committed), Write(rejected));
         entered.ShouldBe(2);
@@ -1182,7 +1315,10 @@ public sealed class OperationStatusMonotonicityTests
         string winningEndState = JsonSerializer.Serialize(results[0] ? committed : rejected);
         JsonSerializer.Serialize(actual).ShouldBe(winningEndState);
         JsonSerializer.Serialize(await store.TryGetAsync(first.TenantId, first.OperationId, Token)).ShouldBe(winningEndState);
-        if (sdk) { backing.ConditionalConflicts.ShouldBe(1); }
+        if (sdk)
+        {
+            backing.ConditionalConflicts.ShouldBe(1);
+        }
     }
 
     [Fact]
@@ -1258,16 +1394,20 @@ public sealed class OperationStatusMonotonicityTests
         TrustedAuthorityClock clock = new();
         var principal = TrustedAuthorityFixture.Principal();
         var authorizer = TrustedAuthorityFixture.Authorizer(clock, new SyntheticOwnerAuthorityProvider(clock));
-        OperationStatusQueryHandler handler = new(TrustedAuthorityFixture.Resolver(principal), authorizer, store, clock);
+        AuthoritativeRecordingWorkflowRuntime workflowRuntime = new();
+        OperationStatusQueryHandler handler = new(TrustedAuthorityFixture.Resolver(principal), authorizer, store, clock, workflowRuntime);
         QueryEnvelope query = new(corrupt.TenantId, ChatBotReadQueryTypes.Domain, corrupt.OperationId, ChatBotReadQueryTypes.OperationStatus,
             JsonSerializer.SerializeToUtf8Bytes(new OperationStatusQuery(corrupt.OperationId, null), JsonSerializerOptions.Web),
             corrupt.CorrelationId, "actor-alpha");
 
         QueryResult poll = await handler.ExecuteAsync(query, Token);
         poll.Success.ShouldBeTrue();
+        workflowRuntime.ReadProgressCalls.ShouldBe(0);
         JsonElement payload = poll.GetPayload();
         payload.GetProperty("reasonCode").GetString().ShouldBe(ChatBotMessageCodes.GenericDenial);
+        payload.GetProperty("retryEligible").GetBoolean().ShouldBeFalse();
         payload.TryGetProperty("nextRetryAt", out _).ShouldBeFalse();
+        payload.TryGetProperty("workflowInstanceId", out _).ShouldBeFalse();
         payload.TryGetProperty("canonicalRevision", out _).ShouldBeFalse();
         backing.StoredJson(key).ShouldBe(persisted);
     }
@@ -1311,23 +1451,39 @@ public sealed class OperationStatusMonotonicityTests
     }
 
     [Theory]
-    [InlineData("private-completion", "committed", "committed")]
-    [InlineData("completed", "private-audit", "reconciling")]
-    [InlineData("0", "1", "reconciling")]
-    public void UnknownPersistedStatusShouldReturnGenericDenial(string completion, string audit, string expectedAudit)
+    [InlineData("private-completion", "committed", "committed", false)]
+    [InlineData("accepted-projection-pending", "private-audit", "reconciling", false)]
+    [InlineData("0", "1", "reconciling", false)]
+    [InlineData("private-completion", "committed", "committed", true)]
+    [InlineData("accepted-projection-pending", "private-audit", "reconciling", true)]
+    [InlineData("0", "1", "reconciling", true)]
+    public void UnknownPersistedStatusShouldReturnGenericDenial(string completion, string audit, string expectedAudit, bool canonical)
     {
-        OperationStatusRecord record = OperationStatusRecord.FromCanonical(Committed()) with
+        OperationStatusRecord record = canonical
+            ? OperationStatusRecord.FromCanonical(Committed()) with
+            {
+                CompletionStatus = completion,
+                AuditStatus = audit,
+                ResourceIds = ["private-resource"],
+            }
+            : Legacy() with
+            {
+                CompletionStatus = completion,
+                AuditStatus = audit,
+                DuplicateSafetyNote = "private-note",
+            };
+        if (!canonical)
         {
-            CompletionStatus = completion,
-            AuditStatus = audit,
-            ResourceIds = ["private-resource"],
-        };
-        System.Text.Json.JsonElement wire = OperationStatusHttpResults.ToJsonElement(record);
+            // Keep metadata validation passing on legacy rows so knownCompletion and knownAudit are isolated.
+            OperationStatusUpdatePolicy.HasValidMetadata(record).ShouldBeTrue();
+        }
+        JsonElement wire = OperationStatusHttpResults.ToJsonElement(record);
         wire.GetProperty("operationId").GetString().ShouldBe(record.OperationId);
         wire.GetProperty("completionStatus").GetString().ShouldBe("failed");
         wire.GetProperty("auditStatus").GetString().ShouldBe(expectedAudit);
         wire.GetProperty("partialOutputs").GetProperty("auditStatus").GetString().ShouldBe(expectedAudit);
         wire.GetProperty("reasonCode").GetString().ShouldBe("generic_denial");
+        wire.GetProperty("safeNextActions").EnumerateArray().Single().GetString().ShouldBe(ChatBotMessageNextActions.Dismiss);
         wire.GetProperty("retryEligible").GetBoolean().ShouldBeFalse();
         wire.GetRawText().ShouldNotContain("private-");
     }
@@ -1335,12 +1491,36 @@ public sealed class OperationStatusMonotonicityTests
     [Fact]
     public void UnknownSafeReasonShouldSuppressAllNewMetadataAndRetryPermission()
     {
-        OperationStatusRecord record = OperationStatusRecord.FromCanonical(Committed()) with { ReasonCode = "private-reason", Origin = "private-origin",
-            ResourceIds = ["private-resource"], LastTransition = Committed().Transitions[^1] with { ActorId = "private-actor" } };
-        string wire = OperationStatusHttpResults.ToJsonElement(record).GetRawText();
-        wire.ShouldContain("generic_denial");
-        wire.ShouldNotContain("private-");
-        wire.ShouldNotContain("lastTransition");
-        wire.ShouldNotContain("committedRevision");
+        CommandOperationState committed = CommandOperationContractTests.Advance(
+            CommandOperationContractTests.Advance(RetriedAttempt(), CommandExecutionState.Admitted), CommandExecutionState.Committed, 1);
+        OperationStatusRecord valid = OperationStatusRecord.FromCanonical(committed) with { PartialOutputCodes = ["metadata-only"] };
+        OperationStatusUpdatePolicy.HasValidMetadata(valid).ShouldBeTrue();
+        foreach (OperationStatusRecord record in new[]
+        {
+            valid with { ReasonCode = "private-reason" },
+            valid with
+            {
+                ReasonCode = "private-reason", Origin = "private-origin", ResourceIds = ["private-resource"],
+                LastTransition = committed.Transitions[^1] with { ActorId = "private-actor" },
+            },
+        })
+        {
+            JsonElement wire = OperationStatusHttpResults.ToJsonElement(record);
+            string raw = wire.GetRawText();
+            wire.GetProperty("reasonCode").GetString().ShouldBe(ChatBotMessageCodes.GenericDenial);
+            wire.GetProperty("retryEligible").GetBoolean().ShouldBeFalse();
+            wire.GetProperty("safeNextActions").EnumerateArray().Single().GetString().ShouldBe(ChatBotMessageNextActions.Dismiss);
+            wire.GetProperty("hasPartialOutputs").GetBoolean().ShouldBeFalse();
+            raw.ShouldNotContain("private-");
+            foreach (string suppressed in new[]
+            {
+                "executionState", "projectionState", "canonicalRevision", "expectedRevision", "committedRevision",
+                "origin", "resourceIds", "createdAt", "equivalenceVersion", "originalOperationId",
+                "predecessorOperationId", "priorOutcome", "lastTransition",
+            })
+            {
+                wire.TryGetProperty(suppressed, out _).ShouldBeFalse();
+            }
+        }
     }
 }
