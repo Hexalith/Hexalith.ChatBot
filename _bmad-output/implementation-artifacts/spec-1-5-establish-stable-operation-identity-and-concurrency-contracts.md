@@ -2151,6 +2151,16 @@ Architecture passed 125 of 126, with the unchanged `RootDeclaredSiblingPackageWr
 
 The spec stays `in-review` and the sprint entry `review`. The live AC5 proof, the Architecture failure, the Group B and C review chunks and maintainer approval still gate completion.
 
+### Live AC5 attempt and upstream blockers (2026-12-01)
+
+The maintainer approved completion on 2026-12-01, conditional on the live Tier-3 run passing. Two runs of `GovernedCommandsShouldFailClosedWithoutAtomicParticipationInRealDaprTopology` at `31271019` (`TestResults/story-1-5-ac5-20261201150811/` and `TestResults/story-1-5-ac5-20261201151731/`) exited 1 with every Aspire resource Healthy. Memories probe-tenant provisioning reached workflow state `FAILED` before ChatBot admission ran.
+
+Temporary, reverted diagnostics (`TestResults/diag-503-20261201152202/`) showed EventStore's Development route-catalog receivers refusing Memories' bound-workload `register-tenant` commands with an empty-body 503. Memories sends no `X-Hexalith-Route-Catalog-*` peer-binding headers. The fix belongs to Memories or EventStore.
+
+`5486396b` moved the FrontComposer gitlink to `29e72417`, which fixed the Commons pin. The Architecture check now fails on FrontComposer's `Hexalith.Conversations` 2.2.1 pin against catalog 2.2.2. The fix belongs to FrontComposer.
+
+Both blockers are recorded in `deferred-work.md`. The story stays in review until both upstream fixes land, the live AC5 run passes with zero skips, and the Architecture suite passes.
+
 ### Current-run validation (2026-10-15)
 
 - `dotnet build Hexalith.ChatBot.slnx --configuration Debug -p:UseHexalithProjectReferences=true -m:1 /nr:false` passed with zero warnings/errors. Focused Server and Conformance project builds with the same configuration also passed.
