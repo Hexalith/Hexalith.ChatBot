@@ -60,6 +60,69 @@ public sealed partial class AcceptedCommandDispatcherTests
     }
 
     [Theory]
+    [InlineData(nameof(GrantChatBotAuthority), "authority:invalid")]
+    [InlineData(nameof(GrantChatBotAuthority), " ")]
+    [InlineData(nameof(RevokeChatBotAuthority), "authority:invalid")]
+    [InlineData(nameof(RevokeChatBotAuthority), " ")]
+    public async Task AuthorityCommandWithInvalidEventStoreAggregateIdShouldFailAsValidationBeforeExternalSubmission(string commandType, string authorityKey)
+    {
+        // A client-supplied aggregate key the SDK would reject is a 400 validation failure, never a retryable outage.
+        RecordingEventStoreGatewayClient gateway = new();
+        AcceptedCommandDispatcher dispatcher = new(gateway, new NoOpParticipantResolutionOrchestrator(),
+            new NoOpAssociationScoringOrchestrator(), new SystemClock());
+        JsonSerializerOptions web = new(JsonSerializerDefaults.Web);
+        JsonElement command = commandType == nameof(GrantChatBotAuthority)
+            ? JsonSerializer.SerializeToElement(new GrantChatBotAuthority(authorityKey, "grant-001", "principal-001", "resource-001",
+                nameof(RecordGovernedNote), "write", "user", ChatBotSurfaceOrigin.Api, DateTimeOffset.UnixEpoch.AddYears(60)), web)
+            : JsonSerializer.SerializeToElement(new RevokeChatBotAuthority(authorityKey, "grant-001"), web);
+        ChatBotGatewayContext context = Context(command, commandType: commandType);
+
+        _ = await Should.ThrowAsync<CommandDispatchValidationException>(
+            () => dispatcher.DispatchAsync(context, TestContext.Current.CancellationToken).AsTask());
+
+        gateway.Submitted.ShouldBeEmpty();
+        context.ExternalEffectAttempted.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DependencyCancellationBeforeSubmissionShouldBeNotSubmittedOnlyWhileTheCallerIsLive(bool callerAborts)
+    {
+        using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        RecordingEventStoreGatewayClient gateway = new();
+        AcceptedCommandDispatcher dispatcher = new(gateway, new NoOpParticipantResolutionOrchestrator(),
+            new NoOpAssociationScoringOrchestrator(), new SystemClock());
+        ChatBotGatewayContext context = Context(WireCommand(NoteId));
+        context.SetDispatchTargetBinding((_, _) =>
+        {
+            if (!callerAborts)
+            {
+                throw new OperationCanceledException("Synthetic target binding store timeout.");
+            }
+
+            caller.Cancel();
+            throw new OperationCanceledException(caller.Token);
+        });
+
+        if (callerAborts)
+        {
+            OperationCanceledException aborted = await Should.ThrowAsync<OperationCanceledException>(
+                () => dispatcher.DispatchAsync(context, caller.Token).AsTask());
+            aborted.CancellationToken.ShouldBe(caller.Token);
+        }
+        else
+        {
+            CommandNotSubmittedException notSubmitted = await Should.ThrowAsync<CommandNotSubmittedException>(
+                () => dispatcher.DispatchAsync(context, caller.Token).AsTask());
+            notSubmitted.InnerException.ShouldBeOfType<OperationCanceledException>();
+        }
+
+        gateway.Submitted.ShouldBeEmpty();
+        context.ExternalEffectAttempted.ShouldBeFalse();
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task AuthorityChangingDuringTargetBindingPreventsExternalDispatchAndAllowsFreshRetry(bool revoked)

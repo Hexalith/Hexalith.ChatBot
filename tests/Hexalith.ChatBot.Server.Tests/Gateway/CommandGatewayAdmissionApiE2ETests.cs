@@ -167,6 +167,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
         using JsonDocument problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         problem.RootElement.GetProperty("code").GetString().ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+        problem.RootElement.GetProperty("type").GetString().ShouldBe(ChatBotProblemTypes.CanonicalExecutionUnavailable);
         problem.RootElement.GetProperty("retryable").GetBoolean().ShouldBeFalse();
         problem.RootElement.GetProperty("clientAction").GetString().ShouldBe("none");
         idempotency.RecordCount.ShouldBe(0);

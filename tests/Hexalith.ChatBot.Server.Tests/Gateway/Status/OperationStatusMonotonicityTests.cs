@@ -71,13 +71,8 @@ public sealed class OperationStatusMonotonicityTests
             createdAt: failed.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: failed.Identity.OperationId);
         CommandOperationState retry = CommandOperationReducer.Retry(failed, retryIdentity, CommandOperationContractTests.Input(), 0).State!;
         OperationStatusRecord original = OperationStatusRecord.FromCanonical(retry);
-        original.PriorOutcome!.PriorOutcome = new()
-        {
-            OperationId = "01ARZ3NDEKTSV4RRFFQ69G5FAY", CommandId = "01ARZ3NDEKTSV4RRFFQ69G5FAY",
-            CorrelationId = original.CorrelationId, TaskId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ", AcceptedAt = original.AcceptedAt.AddMinutes(-1),
-            LifecycleState = Hexalith.ChatBot.Client.Generated.LifecycleState.Failed,
-            ReasonCode = Hexalith.ChatBot.Client.Generated.ChatBotMessageCode.Audit_unavailable,
-        };
+        // A canonical predecessor summary is single-level and task-free, so its own wire values carry the proof.
+        original.PriorOutcome!.ReasonCode = Hexalith.ChatBot.Client.Generated.ChatBotMessageCode.Audit_unavailable;
         await store.UpsertAsync(original, Token);
         string bytes = backing.StoredJson(ReadModelOperationStatusStore.KeyFor(original.TenantId, original.OperationId));
         bytes.ShouldContain("\"lifecycleState\":\"Failed\"");
@@ -95,13 +90,12 @@ public sealed class OperationStatusMonotonicityTests
         OperationStatusRecord second = (await store.TryGetAsync(original.TenantId, original.OperationId, Token))!;
         ReferenceEquals(first, second).ShouldBeFalse();
         ReferenceEquals(first.PriorOutcome, second.PriorOutcome).ShouldBeFalse();
-        ReferenceEquals(first.PriorOutcome!.PriorOutcome, second.PriorOutcome!.PriorOutcome).ShouldBeFalse();
         JsonSerializer.Serialize(first).ShouldBe(JsonSerializer.Serialize(original));
         await store.UpsertAsync(original, Token);
         await store.UpsertAsync(second, Token);
         backing.StoredJson(ReadModelOperationStatusStore.KeyFor(original.TenantId, original.OperationId)).ShouldBe(bytes);
         await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpsertAsync(original with { DuplicateAttemptCount = 1 }, Token).AsTask());
-        first.PriorOutcome.PriorOutcome!.ReasonCode = Hexalith.ChatBot.Client.Generated.ChatBotMessageCode.Command_accepted;
+        first.PriorOutcome!.ReasonCode = Hexalith.ChatBot.Client.Generated.ChatBotMessageCode.Command_accepted;
         await Should.ThrowAsync<OperationStatusUpdateConflictException>(() => store.UpsertAsync(first, Token).AsTask());
         backing.StoredJson(ReadModelOperationStatusStore.KeyFor(original.TenantId, original.OperationId)).ShouldBe(bytes);
         JsonSerializer.Serialize(await store.TryGetAsync(original.TenantId, original.OperationId, Token)).ShouldBe(JsonSerializer.Serialize(original));
@@ -208,6 +202,15 @@ public sealed class OperationStatusMonotonicityTests
         OperationStatusRecord retryablePrior = OperationStatusUpdatePolicy.Snapshot(retry);
         retryablePrior.PriorOutcome!.ReasonCode = Hexalith.ChatBot.Client.Generated.ChatBotMessageCode.Audit_unavailable;
         retryablePrior.PriorOutcome.RetryEligible = true;
+        OperationStatusRecord taskValuedPrior = OperationStatusUpdatePolicy.Snapshot(retry);
+        taskValuedPrior.PriorOutcome!.TaskId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ";
+        OperationStatusRecord nestedPrior = OperationStatusUpdatePolicy.Snapshot(retry);
+        nestedPrior.PriorOutcome!.PriorOutcome = new() { CommandId = CommandOperationContractTests.OperationId,
+            OperationId = CommandOperationContractTests.OperationId, CorrelationId = CommandOperationContractTests.CorrelationId };
+        OperationStatusRecord undeclaredPriorReason = OperationStatusUpdatePolicy.Snapshot(retry);
+        undeclaredPriorReason.PriorOutcome!.ReasonCode = (Hexalith.ChatBot.Client.Generated.ChatBotMessageCode)int.MaxValue;
+        OperationStatusRecord genericPriorReason = OperationStatusUpdatePolicy.Snapshot(retry);
+        genericPriorReason.PriorOutcome!.ReasonCode = Hexalith.ChatBot.Client.Generated.ChatBotMessageCode.Generic_denial;
         DateTimeOffset futureCreation = canonical.LastUpdatedAt.AddSeconds(1);
         foreach (OperationStatusRecord invalid in new[]
         {
@@ -241,6 +244,20 @@ public sealed class OperationStatusMonotonicityTests
             mismatchedPriorCommand,
             mismatchedPriorCorrelation,
             retryablePrior,
+            taskValuedPrior,
+            nestedPrior,
+            undeclaredPriorReason,
+            genericPriorReason,
+            canonical with { DuplicateAttemptCount = -1 },
+            legacy with { DuplicateAttemptCount = -1 },
+            canonical with { WorkflowInstanceId = "workflow-alpha" },
+            canonical with { WorkflowStatus = "running" },
+            canonical with { WorkflowRetryCount = 1 },
+            canonical with { WorkflowLastFailureCode = ChatBotMessageCodes.AuditUnavailable },
+            // The same instant spelled with a non-UTC offset breaks offset-sensitive equal-revision replay comparison.
+            canonical with { LastUpdatedAt = canonical.LastUpdatedAt.ToOffset(TimeSpan.FromHours(2)) },
+            canonical with { LastTransition = canonical.LastTransition! with { PreEffectFailure = true } },
+            canonical with { LastTransition = canonical.LastTransition! with { ReasonCode = ChatBotMessageCodes.AuditUnavailable } },
             canonical with { PriorOutcome = new() },
             canonical with { ReasonCode = ChatBotMessageCodes.AuditUnavailable },
             canonical with { SafeNextActions = [ChatBotMessageNextActions.RetryLater] },

@@ -121,6 +121,45 @@ public sealed partial class CommandGatewayTests
         audit.Envelopes.ShouldBeEmpty();
     }
 
+    /// <summary>A dependency-cancelled classifier is indeterminate for a live caller, while a caller abort stays a cancellation.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ClassifierCancellationShouldDistinguishDependencyTimeoutFromCallerAbortBeforeBookkeeping(bool callerAborts)
+    {
+        using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        CancellingRiskClassifier classifier = new(callerAborts ? caller : null);
+        RecordingDispatcher dispatcher = new();
+        RecordingAuditWriter audit = new();
+        RecordingReplayIntentQueue replay = new();
+        InMemoryCoarseIdempotencyStore identities = new(new FixedClock());
+        InMemoryOperationStatusStore statuses = new();
+        CommandGateway gateway = Gateway(dispatcher, auditWriter: audit, replayQueue: replay, idempotencyStore: identities,
+            operationStatusStore: statuses, riskClassifier: classifier);
+        ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), AiProposalCommand());
+
+        if (callerAborts)
+        {
+            await Should.ThrowAsync<OperationCanceledException>(() => gateway.SubmitAsync(submission, caller.Token).AsTask());
+        }
+        else
+        {
+            ChatBotGatewayResult result = await gateway.SubmitAsync(submission, caller.Token);
+            result.IsAccepted.ShouldBeFalse();
+            result.Problem!.Status.ShouldBe(422);
+            result.Problem.Code.ShouldBe(ChatBotMessageCodes.ClassifierIndeterminate);
+            result.Problem.Retryable.ShouldBeFalse();
+        }
+
+        classifier.Calls.ShouldBe(1);
+        dispatcher.DispatchCount.ShouldBe(0);
+        identities.RecordCount.ShouldBe(0);
+        audit.Envelopes.ShouldBeEmpty();
+        audit.AuthorizationFailures.ShouldBeEmpty();
+        replay.Intents.ShouldBeEmpty();
+        (await statuses.TryGetAsync(BoundTenant, submission.Request.CommandId, TestContext.Current.CancellationToken)).ShouldBeNull();
+    }
+
     /// <summary>Verifies sdk Admission Should Reject Signed And Unsigned Bookkeeping Without Commit Participation.</summary>
     [Theory]
     [InlineData(false)]
@@ -171,6 +210,37 @@ public sealed partial class CommandGatewayTests
         replay.Intents.ShouldBeEmpty();
         alerts.Alerts.ShouldBeEmpty();
         (await statuses.TryGetAsync(BoundTenant, operation, TestContext.Current.CancellationToken)).ShouldBeNull();
+    }
+
+    /// <summary>Marked-commit revalidation evaluates the issuer's own actor class and machine client, never a default user.</summary>
+    [Theory]
+    [InlineData("user", null)]
+    [InlineData("service", "synthetic-service-client")]
+    [InlineData("ai", "synthetic-ai-client")]
+    public async Task MarkedCommitRevalidationShouldPreserveTheIssuerActorClassAndServiceClient(string actorClass, string? serviceClientId)
+    {
+        FixedClock clock = new();
+        SyntheticObservedAtomicAdmissionValidator evidence = SyntheticBookkeepingEvidence(clock);
+        InMemoryCoarseIdempotencyStore identities = new(clock);
+        ChatBotCommandAdmissionPipeline pipeline = new(new ClaimsAuthenticationStage(), new ClaimsTenantBindingStage(), new PassThroughAuthorizationStage(),
+            new PassThroughRiskClassifier(), new PassThroughApprovalGate(), identities, new RecordingAuditWriter(), new RecordingReplayIntentQueue(),
+            new RecordingOperatorAlertSink(), new InMemoryOperationStatusStore(), clock, new CommandSubmissionLifecycleTransitionGuard(),
+            new PermissiveSpineCommandAllowlist(), Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.Authorizer(clock), admissionEvidence: evidence);
+        const string operation = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        Hexalith.EventStore.Contracts.Commands.CommandEnvelope envelope = new(operation, BoundTenant, "chatbot", operation,
+            nameof(Contracts.Commands.RecordGovernedNote), System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new Contracts.Commands.RecordGovernedNote(operation)),
+            CorrelationId, null, ActorId, new Dictionary<string, string> { ["actorId"] = ActorId, ["surfaceOrigin"] = "api" });
+        Hexalith.ChatBot.Server.Authentication.ChatBotRequestContext issuer = new(ActorId, BoundTenant, actorClass, serviceClientId,
+            ChatBotSurfaceOrigin.Api, Principal(BoundTenant));
+
+        _ = await pipeline.RevalidateMarkedCommitAsync(envelope, issuer, TestContext.Current.CancellationToken);
+
+        ChatBotAuthenticatedActor actor = evidence.OperationContext.ShouldNotBeNull().Actor;
+        actor.ActorId.ShouldBe(ActorId);
+        actor.ActorType.ShouldBe(actorClass);
+        actor.ServiceClientId.ShouldBe(serviceClientId);
+        actor.RequestContext.ShouldBeSameAs(issuer);
+        identities.RecordCount.ShouldBe(0);
     }
 
     /// <summary>The SDK admission hook enforces the same classifier, approval and caller-metadata failures as HTTP.</summary>

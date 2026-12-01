@@ -738,6 +738,196 @@ public sealed partial class CommandGatewayTests
         dispatcher.DispatchCount.ShouldBe(1);
     }
 
+    [Theory]
+    [InlineData(true, false, ChatBotMessageCodes.IdempotencyConflictCommandExecution)]
+    [InlineData(true, true, ChatBotMessageCodes.IdempotencyConflictRetry)]
+    [InlineData(false, true, ChatBotMessageCodes.IdempotencyConflictRetry)]
+    public async Task LegacySubmissionShouldNotDispatchOverAnOccupiedStatusAndShouldUseItsOperationClassConflict(
+        bool canonicalOccupant, bool retry, string expectedCode)
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        const string commandId = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        InMemoryOperationStatusStore status = new();
+        OperationStatusRecord occupant = canonicalOccupant
+            ? OperationStatusRecord.FromCanonical(Hexalith.ChatBot.Server.Operations.CommandOperationReducer.Receive(
+                CommandOperationContractTests.Identity(commandId), CommandOperationContractTests.Input(), 0).State!)
+            : OperationStatusRecord.Accepted(BoundTenant, new CommandSubmissionResponse
+            {
+                CommandId = "01ARZ3NDEKTSV4RRFFQ69G5FBA", OperationId = commandId, TaskId = commandId,
+                CorrelationId = "01ARZ3NDEKTSV4RRFFQ69G5FAW", AcceptedAt = FixedClock.FixedUtcNow, LifecycleState = LifecycleState.Proposed,
+            }, false, FixedClock.FixedUtcNow);
+        await status.UpsertAsync(occupant, token);
+        string retained = JsonSerializer.Serialize(await status.TryGetAsync(BoundTenant, commandId, token));
+        RecordingDispatcher dispatcher = new();
+        RecordingAuditWriter audit = new();
+        InMemoryCoarseIdempotencyStore idempotency = new(new FixedClock());
+        CommandGateway gateway = Gateway(dispatcher, operationStatusStore: status, idempotencyStore: idempotency, auditWriter: audit);
+        ChatBotCommandSubmission submission = retry
+            ? Submission(Principal(BoundTenant), RetryCommand(), origin: Hexalith.ChatBot.Contracts.Enums.ChatBotSurfaceOrigin.Ui, commandId: commandId)
+            : Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "resource"), commandId: commandId);
+
+        ChatBotGatewayResult result = await gateway.SubmitAsync(submission, token);
+
+        // A canonical record owns its CommandId even when the ids match; a legacy request must refuse before any effect.
+        ProblemDetails problem = result.Problem.ShouldNotBeNull();
+        problem.Status.ShouldBe(409);
+        problem.Type.ShouldBe(ChatBotProblemTypes.IdempotencyConflict);
+        problem.Code.ShouldBe(expectedCode);
+        dispatcher.DispatchCount.ShouldBe(0);
+        idempotency.RecordCount.ShouldBe(0);
+        audit.Envelopes.ShouldBeEmpty();
+        JsonSerializer.Serialize(await status.TryGetAsync(BoundTenant, commandId, token)).ShouldBe(retained);
+    }
+
+    [Theory]
+    [InlineData("message-intake")]
+    [InlineData("participant-resolution")]
+    [InlineData("association-scoring")]
+    [InlineData("association-threshold-policy")]
+    [InlineData("association-decision")]
+    [InlineData("correction")]
+    [InlineData("retry")]
+    [InlineData("low-risk-ai-assistance")]
+    [InlineData("ai-approval-decision")]
+    [InlineData("outbound-approval-decision")]
+    [InlineData("approved-ai-action-execution")]
+    [InlineData("outbound-draft-creation")]
+    [InlineData("outbound-send")]
+    [InlineData("command-execution")]
+    public void OccupiedStatusConflictClassShouldMatchTheComposedReservationClass(string sample)
+    {
+        object command = sample switch
+        {
+            "message-intake" => MailboxCommand(),
+            "participant-resolution" => new Hexalith.ChatBot.Contracts.Commands.ResolveMailboxMessageParticipants(
+                "participant-resolution-001", "01ARZ3NDEKTSV4RRFFQ69G5FAZ", "controlled-mailbox-001", [], [], [], "participant-kernel"),
+            "association-scoring" => AssociationScoringCommand("scoring-kernel"),
+            "association-threshold-policy" => new Hexalith.ChatBot.Contracts.Commands.SetAssociationConfidenceThresholds(
+                "association", 0.9, 0.6, "policy-v1", null, null),
+            "association-decision" => AssociationDecisionCommand(),
+            "correction" => AssociationCorrectionCommand(),
+            "retry" => RetryCommand(),
+            "low-risk-ai-assistance" => LowRiskExecutionCommand(),
+            "ai-approval-decision" => ApprovalDecisionCommand(),
+            "outbound-approval-decision" => new Hexalith.ChatBot.Contracts.Commands.DecideOutboundApproval(
+                "approval:outbound-draft-001", "outbound-draft-001", "project-001", Hexalith.ChatBot.Contracts.Enums.ApprovalDecisionKind.Approve,
+                "outbound-decision-001", 4, CorrelationId),
+            "approved-ai-action-execution" => ApprovedExecutionCommand(),
+            "outbound-draft-creation" => OutboundDraftCommand(),
+            "outbound-send" => OutboundSendCommand("send-001"),
+            _ => new Hexalith.ChatBot.Contracts.Commands.RecordGovernedNote("01ARZ3NDEKTSV4RRFFQ69G5FAZ"),
+        };
+        ChatBotGatewayContext context = DirectContext(command, "01ARZ3NDEKTSV4RRFFQ69G5FAY");
+
+        // The occupied-status refusal must name the same class the reservation itself would use.
+        string composed = CoarseIdempotencyComposer.ComposeCommandExecutionRecord(context, FixedClock.FixedUtcNow).OperationClass;
+        CoarseIdempotencyComposer.OperationClassFor(context).Code.ShouldBe(composed);
+        composed.ShouldBe(sample switch
+        {
+            "ai-approval-decision" or "outbound-approval-decision" => CoarseIdempotencyOperationClass.ApprovalDecision.Code,
+            _ => sample,
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReservationCancellationEscapingAdmissionShouldBeTypedOnlyWhileTheCallerIsLive(bool callerAborts)
+    {
+        using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        FaultingIdempotencyStore idempotency = new(new InMemoryCoarseIdempotencyStore(new FixedClock()))
+        {
+            RecordAdmissionFailure = () => CancellationFor(caller, callerAborts, "Synthetic reservation store timeout."),
+        };
+        RecordingDispatcher dispatcher = new();
+        RecordingAuditWriter audit = new();
+        RecordingReplayIntentQueue replay = new();
+        CommandGateway gateway = Gateway(dispatcher, auditWriter: audit, replayQueue: replay, idempotencyStore: idempotency);
+        ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "resource"));
+
+        if (callerAborts)
+        {
+            await Should.ThrowAsync<OperationCanceledException>(() => gateway.SubmitAsync(submission, caller.Token).AsTask());
+        }
+        else
+        {
+            ProblemDetails problem = (await gateway.SubmitAsync(submission, caller.Token)).Problem.ShouldNotBeNull();
+            problem.Status.ShouldBe(503);
+            problem.Type.ShouldBe(ChatBotProblemTypes.DependencyUnavailable);
+            problem.Code.ShouldBe(ChatBotMessageCodes.DependencyDegraded);
+        }
+
+        dispatcher.DispatchCount.ShouldBe(0);
+        audit.Envelopes.ShouldBeEmpty();
+        replay.Intents.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("prepare", false)]
+    [InlineData("prepare", true)]
+    [InlineData("bind", false)]
+    [InlineData("bind", true)]
+    [InlineData("submit", false)]
+    [InlineData("submit", true)]
+    public async Task DispatchPathCancellationShouldBeATypedOutageOnlyWhileTheCallerIsLive(string stage, bool callerAborts)
+    {
+        using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        FixedClock clock = new();
+        Func<Exception> cancellation = () => CancellationFor(caller, callerAborts, "Synthetic " + stage + " dependency timeout.");
+        FaultingIdempotencyStore idempotency = new(new InMemoryCoarseIdempotencyStore(clock))
+        {
+            PrepareDispatchFailure = stage == "prepare" ? cancellation : null,
+            BindDispatchTargetFailure = stage == "bind" ? cancellation : null,
+        };
+        DurableRecoveryEventStoreClient platform = new()
+        {
+            SubmissionFailure = stage == "submit" && !callerAborts ? new OperationCanceledException("Synthetic SDK timeout.") : null,
+            CancelOnSubmission = stage == "submit" && callerAborts ? caller : null,
+        };
+        RecordingReplayIntentQueue replay = new();
+        RecordingOperatorAlertSink alerts = new();
+        CommandGateway gateway = Gateway(new AcceptedCommandDispatcher(platform, null!, null!, clock), replayQueue: replay, alertSink: alerts,
+            clock: clock, idempotencyStore: idempotency);
+        ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), new Hexalith.ChatBot.Contracts.Commands.RecordGovernedNote("01ARZ3NDEKTSV4RRFFQ69G5FAZ"));
+
+        if (callerAborts)
+        {
+            await Should.ThrowAsync<OperationCanceledException>(() => gateway.SubmitAsync(submission, caller.Token).AsTask());
+            replay.Intents.ShouldBeEmpty();
+        }
+        else
+        {
+            ProblemDetails problem = (await gateway.SubmitAsync(submission, caller.Token)).Problem.ShouldNotBeNull();
+            caller.Token.IsCancellationRequested.ShouldBeFalse();
+            problem.Status.ShouldBe(503);
+            problem.Type.ShouldBe(stage == "prepare" ? ChatBotProblemTypes.DependencyUnavailable : ChatBotProblemTypes.DispatchUnavailable);
+            if (stage == "prepare")
+            {
+                replay.Intents.ShouldBeEmpty();
+            }
+            else
+            {
+                replay.Intents.ShouldHaveSingleItem().ReasonCode.ShouldBe("dispatch_unavailable");
+                alerts.Alerts.ShouldHaveSingleItem().ReasonCode.ShouldBe("dispatch_unavailable");
+            }
+        }
+
+        // Only a dispatch that never reached EventStore is proven undispatched and releasable.
+        platform.SubmissionCount.ShouldBe(stage == "submit" ? 1 : 0);
+        idempotency.AbortUndispatchedCalls.ShouldBe(stage == "submit" ? 0 : 1);
+    }
+
+    private static OperationCanceledException CancellationFor(CancellationTokenSource caller, bool callerAborts, string dependencyMessage)
+    {
+        if (!callerAborts)
+        {
+            return new OperationCanceledException(dependencyMessage);
+        }
+
+        caller.Cancel();
+        return new OperationCanceledException(caller.Token);
+    }
+
     private static readonly TimeSpan DependentStepTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>

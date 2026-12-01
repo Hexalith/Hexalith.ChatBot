@@ -143,17 +143,18 @@ internal sealed class CommandGateway(
                 return ChatBotGatewayResult.Denied(problemDetailsFactory.CreateDependencyUnavailable(submission.CorrelationId, submission.TaskId));
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // Preparation has not returned to dispatch. Even an acknowledgement lost to
             // cancellation can be released using its exact prepared response and owner.
             await AbortUndispatchedIndependentlyAsync(idempotency, response).ConfigureAwait(false);
             throw;
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception)
         {
             // Preparation never returned to dispatch, so even a committed-then-lost preparation write is proven
             // undispatched: retry the exact-prepared release when the store's own fence could not be persisted.
+            // A dependency-owned cancellation while the caller is live is the same store outage.
             await AbortUndispatchedIndependentlyAsync(idempotency, response).ConfigureAwait(false);
             return ChatBotGatewayResult.Denied(problemDetailsFactory.CreateDependencyUnavailable(submission.CorrelationId, submission.TaskId));
         }
@@ -180,7 +181,7 @@ internal sealed class CommandGateway(
             await AbortUndispatchedIndependentlyAsync(idempotency, response).ConfigureAwait(false);
             return ChatBotGatewayResult.Denied(problemDetailsFactory.CreateValidationProblem(submission.CorrelationId, submission.TaskId));
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             if (!context.ExternalEffectAttempted)
             {
@@ -188,9 +189,12 @@ internal sealed class CommandGateway(
             }
             throw;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
-            if (ex is CommandNotSubmittedException or CommandDefinitivelyRefusedException)
+            // A dependency-owned cancellation while the caller is live is a dispatch outage, classified below by
+            // whether an external write was attempted.
+            if (ex is CommandNotSubmittedException or CommandDefinitivelyRefusedException ||
+                (ex is OperationCanceledException && !context.ExternalEffectAttempted))
             {
                 // Either no external write was attempted, or EventStore definitively refused the only one: release
                 // the exact prepared ownership so a retry can dispatch again under EventStore message-ID dedupe. The

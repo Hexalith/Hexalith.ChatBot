@@ -82,6 +82,25 @@ public sealed class AiActionApprovalGateMetricsTests
         tenantId.ShouldBe(Tenant);
     }
 
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("null")]
+    [InlineData("{\"assistanceKind\":{}}")]
+    public async Task MalformedLowRiskExecutionPayloadShouldBlockAsClassifierIndeterminateAndStillRecordLatency(string payload)
+    {
+        // An execution payload that cannot bind is terminal, never a retryable outage or an unhandled gate exception.
+        RecordingChatBotMetrics metrics = new();
+        AiActionApprovalGate gate = new(new UnusedPolicyEvaluator(), metrics);
+
+        ChatBotApprovalResult result = await gate.EvaluateAsync(Context(nameof(ExecuteLowRiskAIAssistance), payload), TestContext.Current.CancellationToken);
+
+        result.Kind.ShouldBe(ChatBotApprovalResultKind.Blocked);
+        result.ReasonCode.ShouldBe(Hexalith.ChatBot.Contracts.Messages.ChatBotMessageCodes.ClassifierIndeterminate);
+        (string operationClass, string tenantId, _) = metrics.Latencies.ShouldHaveSingleItem();
+        operationClass.ShouldBe(ChatBotOperationClasses.Approval);
+        tenantId.ShouldBe(Tenant);
+    }
+
     private static ChatBotGatewayContext Context()
         => Context(nameof(RecordGovernedNote), "{}");
 

@@ -139,7 +139,8 @@ internal sealed class AcceptedCommandDispatcher(
             return new ChatBotDispatchResult(context.PreparedAcceptedAt ?? clock.UtcNow.ToUniversalTime(), plan.AggregateId);
         }
         catch (Exception exception) when (
-            exception is not (OperationCanceledException or ChatBotAuthorityLapsedException or CommandDispatchValidationException)
+            exception is not (ChatBotAuthorityLapsedException or CommandDispatchValidationException)
+            && (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             && !context.ExternalEffectAttempted)
         {
             throw new CommandNotSubmittedException(exception);
@@ -180,26 +181,21 @@ internal sealed class AcceptedCommandDispatcher(
         if (string.Equals(commandType, nameof(GrantChatBotAuthority), StringComparison.Ordinal))
         {
             GrantChatBotAuthority grant = ReadPayload<GrantChatBotAuthority>(command);
+            RequireAggregateIdentity(context, grant.AuthorityKey, "The authority grant command has an invalid aggregate identity.");
             return new EventStoreDispatchPlan(grant.AuthorityKey, commandType, JsonSerializer.SerializeToElement(grant));
         }
 
         if (string.Equals(commandType, nameof(RevokeChatBotAuthority), StringComparison.Ordinal))
         {
             RevokeChatBotAuthority revoke = ReadPayload<RevokeChatBotAuthority>(command);
+            RequireAggregateIdentity(context, revoke.AuthorityKey, "The authority revocation command has an invalid aggregate identity.");
             return new EventStoreDispatchPlan(revoke.AuthorityKey, commandType, JsonSerializer.SerializeToElement(revoke));
         }
 
         if (string.Equals(commandType, nameof(RecordGovernedNote), StringComparison.Ordinal))
         {
             RecordGovernedNote note = ReadPayload<RecordGovernedNote>(command);
-            try
-            {
-                _ = new AggregateIdentity(context.TenantBinding.TenantId, ChatBotEventStore.DomainName, note.NoteId);
-            }
-            catch (ArgumentException invalid) when (string.Equals(invalid.ParamName, "aggregateId", StringComparison.Ordinal))
-            {
-                throw new CommandDispatchValidationException("The governed note command has an invalid aggregate identity.");
-            }
+            RequireAggregateIdentity(context, note.NoteId, "The governed note command has an invalid aggregate identity.");
 
             // PascalCase payload (default options) so the case-sensitive aggregate engine round-trips it.
             JsonElement payload = JsonSerializer.SerializeToElement(note);
@@ -1060,9 +1056,21 @@ internal sealed class AcceptedCommandDispatcher(
             return command.Deserialize<T>(ReadOptions)
                 ?? throw new CommandDispatchValidationException(message);
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or NotSupportedException or ArgumentException)
         {
             throw new CommandDispatchValidationException(message, exception);
+        }
+    }
+
+    private static void RequireAggregateIdentity(ChatBotGatewayContext context, string? aggregateId, string message)
+    {
+        try
+        {
+            _ = new AggregateIdentity(context.TenantBinding.TenantId, ChatBotEventStore.DomainName, aggregateId!);
+        }
+        catch (ArgumentException invalid) when (string.Equals(invalid.ParamName, "aggregateId", StringComparison.Ordinal))
+        {
+            throw new CommandDispatchValidationException(message);
         }
     }
 

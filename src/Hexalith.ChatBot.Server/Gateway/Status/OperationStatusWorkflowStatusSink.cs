@@ -18,7 +18,7 @@ internal sealed class OperationStatusWorkflowStatusSink(
         DateTimeOffset? retryDueAt = null)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (string.IsNullOrWhiteSpace(request.OperationId))
+        if (string.IsNullOrWhiteSpace(request.TenantId) || string.IsNullOrWhiteSpace(request.OperationId))
         {
             return;
         }
@@ -52,6 +52,7 @@ internal sealed class OperationStatusWorkflowStatusSink(
 
                 // The dispatcher attaches the prepared receipt only after SDK submission returns. The gateway
                 // will merge its final audit status into this same record when it finishes accepting the command.
+                // A skewed clock cannot record an update earlier than the prepared acceptance.
                 existing ??= OperationStatusRecord.Accepted(request.TenantId, new CommandSubmissionResponse
                 {
                     CommandId = request.OperationId,
@@ -59,7 +60,7 @@ internal sealed class OperationStatusWorkflowStatusSink(
                     CorrelationId = request.CorrelationId,
                     AcceptedAt = acceptedAt,
                     LifecycleState = LifecycleState.Proposed,
-                }, auditReconciliationRequired: true, now, request.OperationClass);
+                }, auditReconciliationRequired: true, now < acceptedAt ? acceptedAt : now, request.OperationClass);
             }
 
             if (existing is null || existing.CanonicalRevision is not null)
@@ -85,6 +86,7 @@ internal sealed class OperationStatusWorkflowStatusSink(
                 WorkflowRetryCount = workflowRetryCount,
                 WorkflowLastFailureCode = currentFailure,
                 FailureReasonCode = currentFailure,
+                TerminalReason = failed ? ChatBotMessageCodes.AssociationCorrectionPropagationFailed : null,
                 TerminalReasonCode = failed ? ChatBotMessageCodes.AssociationCorrectionPropagationFailed : null,
                 ReasonCode = reason,
                 SafeNextActions = [ChatBotMessageCatalog.Resolve(reason).NextAction],

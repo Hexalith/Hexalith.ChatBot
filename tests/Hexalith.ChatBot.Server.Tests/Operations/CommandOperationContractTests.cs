@@ -309,10 +309,65 @@ public sealed class CommandOperationContractTests
         CommandOperationState occupant = CommandOperationReducer.Receive(Identity(ChatBotIdentity.NewUlid()), Input(), 0, "decision:alpha").State!;
         CommandOperationResult blocked = CommandOperationReducer.Retry(original, retry, Input(), 0, occupant);
         blocked.Conflict.ShouldBe(CommandOperationConflict.DecisionConflict);
-        blocked.State.ShouldBeNull();
+        blocked.State.ShouldBeSameAs(original);
         CommandOperationReducer.Retry(original, retry, Input(), 0, original).Succeeded.ShouldBeTrue();
         CommandOperationReducer.Retry(original, retry, Input(), 0).Succeeded.ShouldBeTrue();
         original.RetryEligible.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void RetryShouldTreatEveryEarlierAttemptOfTheChainAsTheInheritedDecisionSlotOccupant()
+    {
+        CommandOperationState first = Advance(Advance(
+            CommandOperationReducer.Receive(Identity(), Input(), 0, "decision:alpha", maxAttempts: 3).State!,
+            CommandExecutionState.Admitted), CommandExecutionState.Failed, preEffectFailure: true);
+        string secondId = ChatBotIdentity.NewUlid();
+        CommandOperationState second = CommandOperationReducer.Retry(first, Identity(secondId,
+            createdAt: first.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: OperationId), Input(), 0, first).State.ShouldNotBeNull();
+        second = Advance(Advance(second, CommandExecutionState.Admitted), CommandExecutionState.Failed, preEffectFailure: true);
+        CommandOperationIdentity third = Identity(ChatBotIdentity.NewUlid(),
+            createdAt: second.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: secondId);
+        string retained = JsonSerializer.Serialize(second);
+
+        // The root attempt can still be recorded as the slot occupant when the third attempt is created.
+        CommandOperationResult fromRoot = CommandOperationReducer.Retry(second, third, Input(), 0, first);
+        fromRoot.Succeeded.ShouldBeTrue(fromRoot.Conflict.ToString());
+        fromRoot.State.ShouldNotBeNull().Attempt.ShouldBe(3);
+        fromRoot.State.Concurrency.DecisionSlotId.ShouldBe("decision:alpha");
+        CommandOperationReducer.Retry(second, third, Input(), 0, second).Succeeded.ShouldBeTrue();
+
+        CommandOperationState foreign = CommandOperationReducer.Receive(Identity(ChatBotIdentity.NewUlid()), Input(), 0, "decision:alpha").State!;
+        CommandOperationResult blocked = CommandOperationReducer.Retry(second, third, Input(), 0, foreign);
+        blocked.Conflict.ShouldBe(CommandOperationConflict.DecisionConflict);
+        blocked.State.ShouldBeSameAs(second);
+        JsonSerializer.Serialize(second).ShouldBe(retained);
+    }
+
+    [Fact]
+    public void MaximumRevisionShouldConflictInsteadOfWrappingToANegativeRevision()
+    {
+        static CommandOperationState AtMaximum(CommandOperationState state)
+            => state with { Transitions = Array.AsReadOnly<CommandOperationTransition>([.. state.Transitions.SkipLast(1), state.Transitions[^1] with { Revision = long.MaxValue }]) };
+
+        CommandOperationState admitted = AtMaximum(Advance(Received(), CommandExecutionState.Admitted));
+        CommandOperationState committed = AtMaximum(Advance(Advance(Received(), CommandExecutionState.Admitted), CommandExecutionState.Committed, 1));
+        DateTimeOffset later = committed.Transitions[^1].OccurredAt.AddSeconds(1);
+
+        CommandOperationResult transition = CommandOperationReducer.Transition(admitted, long.MaxValue, CommandExecutionState.Committed,
+            "actor-alpha", later, ChatBotMessageCodes.CommandAccepted, CorrelationId, committedRevision: 1);
+        transition.Conflict.ShouldBe(CommandOperationConflict.RevisionConflict);
+        transition.State.ShouldBeSameAs(admitted);
+
+        CommandOperationResult projection = CommandOperationReducer.Project(committed, long.MaxValue, CommandProjectionState.Projected,
+            "projector", later, ChatBotMessageCodes.CommandAccepted, CorrelationId);
+        projection.Conflict.ShouldBe(CommandOperationConflict.RevisionConflict);
+        projection.State.ShouldBeSameAs(committed);
+
+        CommandOperationResult wrapped = CommandOperationReducer.Apply(admitted, new CommandOperationTransition(long.MinValue,
+            CommandExecutionState.Committed, CommandProjectionState.ProjectionPending, "actor-alpha", later,
+            ChatBotMessageCodes.CommandAccepted, CorrelationId, CommittedRevision: 1));
+        wrapped.Conflict.ShouldBe(CommandOperationConflict.RevisionConflict);
+        wrapped.State.ShouldBeSameAs(admitted);
     }
 
     [Fact]

@@ -5457,6 +5457,11 @@ public sealed partial class CommandGatewayTests
 
         factory.CreateCommandNotAllowlisted(CorrelationId, TaskId)
             .Type.ShouldBe(ChatBotProblemTypes.CommandNotAllowlisted);
+
+        ProblemDetails canonicalUnavailable = factory.CreateCanonicalExecutionUnavailable(CorrelationId, TaskId);
+        canonicalUnavailable.Type.ShouldBe(ChatBotProblemTypes.CanonicalExecutionUnavailable);
+        canonicalUnavailable.Status.ShouldBe(503);
+        canonicalUnavailable.Code.ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
     }
 
     [Fact]

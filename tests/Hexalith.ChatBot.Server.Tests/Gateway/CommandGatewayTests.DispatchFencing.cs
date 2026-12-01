@@ -33,6 +33,28 @@ public sealed partial class CommandGatewayTests
         state.IdentityRecords.ShouldHaveSingleItem().DomainReservation!.PreparedOutcome!.OperationId.ShouldBe(outcome.CommandId);
     }
 
+    [Fact]
+    public async Task DurableDispatchPreparationShouldRequireTheReservedTaskIdentity()
+    {
+        // Reconciliation requires the reserved task, so preparation must never persist an outcome it would later refuse.
+        FakeCoarseIdempotencyStateClient state = new();
+        FixedClock clock = new();
+        DaprCoarseIdempotencyStore store = new(state, clock);
+        ChatBotGatewayContext context = DirectContext(new TenantScopedCommand(BoundTenant, "resource"), "01ARZ3NDEKTSV4RRFFQ69G5FAY");
+        CoarseIdempotencyDecision admission = await store.RecordAdmissionAsync(context, TestContext.Current.CancellationToken);
+        CommandSubmissionResponse outcome = PreparedOutcome(context, clock.UtcNow);
+        string? reservedTask = outcome.TaskId;
+        outcome.TaskId = "01ARZ3NDEKTSV4RRFFQ69G5FZZ";
+        outcome.TaskId.ShouldNotBe(reservedTask);
+
+        (await store.PrepareDispatchAsync(admission.Metadata, outcome, TestContext.Current.CancellationToken)).ShouldBeFalse();
+
+        state.IdentityRecords.ShouldHaveSingleItem().DomainReservation!.DispatchState.ShouldBe(CoarseDispatchState.Reserved);
+        state.DomainRecords.ShouldHaveSingleItem().PreparedOutcome.ShouldBeNull();
+        outcome.TaskId = reservedTask;
+        (await store.PrepareDispatchAsync(admission.Metadata, outcome, TestContext.Current.CancellationToken)).ShouldBeTrue();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

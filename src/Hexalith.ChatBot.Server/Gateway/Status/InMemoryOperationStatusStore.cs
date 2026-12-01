@@ -30,7 +30,8 @@ internal sealed class InMemoryOperationStatusStore : IOperationStatusStore
             cancellationToken.ThrowIfCancellationRequested();
             if (incoming is null) { return ValueTask.CompletedTask; }
             OperationStatusRecord next = OperationStatusUpdatePolicy.ApplyUpdate(tenantId, operationId, current, incoming);
-            if (current is null ? _records.TryAdd(key, next) : _records.TryUpdate(key, next, current))
+            if (ReferenceEquals(next, current) ||
+                (current is null ? _records.TryAdd(key, next) : _records.TryUpdate(key, next, current)))
             {
                 return ValueTask.CompletedTask;
             }

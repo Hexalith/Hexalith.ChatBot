@@ -74,7 +74,7 @@ internal static class CommandOperationReducer
         {
             return new(current, CommandOperationConflict.InvalidConcurrency);
         }
-        if (expectedRevision != current.Revision)
+        if (expectedRevision != current.Revision || current.Revision == long.MaxValue)
         {
             return new(current, CommandOperationConflict.RevisionConflict);
         }
@@ -89,7 +89,7 @@ internal static class CommandOperationReducer
         ArgumentNullException.ThrowIfNull(current);
         return expectedRevision is null or < 0
             ? new(current, CommandOperationConflict.InvalidConcurrency)
-            : expectedRevision != current.Revision ? new(current, CommandOperationConflict.RevisionConflict)
+            : expectedRevision != current.Revision || current.Revision == long.MaxValue ? new(current, CommandOperationConflict.RevisionConflict)
             : Apply(current, new(current.Revision + 1, current.ExecutionState, projection, actorId,
                 serverUtc.ToUniversalTime(), reasonCode, correlationId, current.CommittedRevision));
     }
@@ -112,7 +112,7 @@ internal static class CommandOperationReducer
         {
             return new(current, IsReplay: true);
         }
-        if (transition.Revision != current.Revision + 1)
+        if (current.Revision == long.MaxValue || transition.Revision != current.Revision + 1)
         {
             return new(current, CommandOperationConflict.RevisionConflict);
         }
@@ -143,7 +143,8 @@ internal static class CommandOperationReducer
     }
 
     /// <summary>Creates a distinct predecessor-linked attempt only after an eligible failure before any effect.</summary>
-    /// <remarks>The optional occupant of the inherited decision slot rejects the retry unless it is the predecessor itself.</remarks>
+    /// <remarks>The optional occupant of the inherited decision slot rejects the retry unless it is an earlier attempt of
+    /// the same retry chain.</remarks>
     public static CommandOperationResult Retry(CommandOperationState previous, CommandOperationIdentity identity,
         JsonElement input, long? expectedRevision, CommandOperationState? occupiedDecision = null)
     {
@@ -165,15 +166,15 @@ internal static class CommandOperationReducer
         {
             return new(previous, CommandOperationConflict.RetryNotEligible);
         }
-        CommandOperationState? occupant = occupiedDecision is not null && occupiedDecision.Identity.OperationId == previous.Identity.OperationId
+        string[] priorIds = CollectPriorOperationIds(previous);
+        CommandOperationState? occupant = occupiedDecision is not null && priorIds.Contains(occupiedDecision.Identity.OperationId, StringComparer.Ordinal)
             ? null
             : occupiedDecision;
         CommandOperationResult result = ReceiveCore(identity, input, expectedRevision, previous.Concurrency.DecisionSlotId, null, occupant, previous.MaxAttempts, allowPredecessor: true);
         if (!result.Succeeded)
         {
-            return result;
+            return result with { State = previous };
         }
-        string[] priorIds = CollectPriorOperationIds(previous);
         return result with
         {
             State = result.State! with

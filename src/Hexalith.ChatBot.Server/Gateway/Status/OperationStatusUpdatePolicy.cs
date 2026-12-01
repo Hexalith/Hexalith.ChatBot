@@ -163,7 +163,7 @@ internal static class OperationStatusUpdatePolicy
 
     private static void ValidateCanonical(OperationStatusRecord record)
     {
-        if (record.SafeNextActions is null)
+        if (record.SafeNextActions is null || record.DuplicateAttemptCount < 0)
         {
             throw new OperationStatusUpdateConflictException();
         }
@@ -177,6 +177,12 @@ internal static class OperationStatusUpdatePolicy
                 throw new OperationStatusUpdateConflictException();
             }
             return;
+        }
+        // Legacy workflow reconciliation never writes canonical folds, so its fields cannot appear on one.
+        if (record.WorkflowInstanceId is not null || record.WorkflowStatus is not null || record.WorkflowRetryCount != 0 ||
+            record.WorkflowLastFailureCode is not null)
+        {
+            throw new OperationStatusUpdateConflictException();
         }
         bool committed = record.ExecutionState == CommandExecutionState.Committed;
         string expectedCompletion = record.ExecutionState is CommandExecutionState.Rejected or CommandExecutionState.Failed ? OperationStatusRecord.Failed
@@ -214,7 +220,9 @@ internal static class OperationStatusUpdatePolicy
             record.ResourceIds is null || record.ResourceIds.Any(resource => !Hexalith.ChatBot.Server.Operations.CommandOperationMetadataValidation.IsValidResourceId(resource)) ||
             record.CreatedAt is null || record.CreatedAt.Value.Offset != TimeSpan.Zero || record.EquivalenceVersion != "v1" ||
             record.AcceptedAt.Offset != TimeSpan.Zero || record.AcceptedAt != record.CreatedAt || record.AcceptedAt > record.LastUpdatedAt ||
+            record.LastUpdatedAt.Offset != TimeSpan.Zero ||
             record.LastTransition is not { } transition || transition.Revision != record.CanonicalRevision ||
+            (transition.PreEffectFailure && transition.State != CommandExecutionState.Failed) ||
             transition.State != record.ExecutionState || transition.ProjectionState != record.ProjectionState ||
             transition.CommittedRevision != record.CommittedRevision || transition.OccurredAt.Offset != TimeSpan.Zero ||
             transition.OccurredAt != record.LastUpdatedAt || !Hexalith.ChatBot.Server.Operations.CommandOperationMetadataValidation.IsValidActorId(transition.ActorId) ||
@@ -225,7 +233,9 @@ internal static class OperationStatusUpdatePolicy
             !ChatBotMessageCatalog.IsKnown(record.ReasonCode) || record.ReasonCode == ChatBotMessageCodes.GenericDenial ||
             !record.SafeNextActions.SequenceEqual(new[] { ChatBotMessageCatalog.Resolve(record.ReasonCode).NextAction }) ||
             record.NextRetryAt is not null ||
-            (record.ExecutionState != CommandExecutionState.Committed && record.ReasonCode != transition.ReasonCode) ||
+            // Until projection progresses, the last transition of a committed fold is its commit outcome.
+            ((record.ExecutionState != CommandExecutionState.Committed || record.ProjectionState == CommandProjectionState.ProjectionPending) &&
+                record.ReasonCode != transition.ReasonCode) ||
             (record.ExecutionState is CommandExecutionState.Committed or CommandExecutionState.Rejected or CommandExecutionState.Failed
                 ? record.TerminalReason != record.ReasonCode || record.TerminalReasonCode != record.ReasonCode
                 : record.TerminalReason is not null || record.TerminalReasonCode is not null) ||
@@ -240,9 +250,10 @@ internal static class OperationStatusUpdatePolicy
     private static bool HasValidPriorOutcome(OperationStatusRecord record)
         => record.PriorOutcome is { } prior
             ? record.PredecessorOperationId is { } predecessor && prior.OperationId == predecessor &&
-                prior.CommandId == predecessor &&
+                prior.CommandId == predecessor && prior.TaskId is null && prior.PriorOutcome is null &&
                 ChatBotCorrelationId.TryParse(prior.CorrelationId, out ChatBotCorrelationId correlation) && correlation.Value == prior.CorrelationId &&
                 prior.LifecycleState == Hexalith.ChatBot.Client.Generated.LifecycleState.Failed &&
+                Enum.IsDefined(prior.ReasonCode) && prior.ReasonCode != Hexalith.ChatBot.Client.Generated.ChatBotMessageCode.Generic_denial &&
                 prior.AcceptedAt.Offset == TimeSpan.Zero && prior.AcceptedAt <= record.AcceptedAt && !prior.RetryEligible
             : record.PredecessorOperationId is null;
 }

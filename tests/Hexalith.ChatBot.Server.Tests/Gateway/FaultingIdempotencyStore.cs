@@ -5,10 +5,19 @@ using Hexalith.ChatBot.Server.Gateway.Stages;
 
 namespace Hexalith.ChatBot.Server.Tests.Gateway;
 
-/// <summary>Delegates to a real idempotency store, but can make the release or the receipt write fail as scripted.</summary>
+/// <summary>Delegates to a real idempotency store, but can make the reservation, preparation, target binding, release or receipt write fail as scripted.</summary>
 /// <param name="inner">The store that keeps the real reservation state.</param>
 internal sealed class FaultingIdempotencyStore(IIdempotencyStore inner) : IIdempotencyStore
 {
+    /// <summary>Gets the failure raised by every reservation, when scripted.</summary>
+    public Func<Exception>? RecordAdmissionFailure { get; init; }
+
+    /// <summary>Gets the failure raised by every dispatch preparation, when scripted.</summary>
+    public Func<Exception>? PrepareDispatchFailure { get; init; }
+
+    /// <summary>Gets the failure raised by every dispatch target binding, when scripted.</summary>
+    public Func<Exception>? BindDispatchTargetFailure { get; init; }
+
     /// <summary>Gets the failure raised by every admission release, when scripted.</summary>
     public Func<Exception>? AbortAdmissionFailure { get; init; }
 
@@ -21,18 +30,21 @@ internal sealed class FaultingIdempotencyStore(IIdempotencyStore inner) : IIdemp
     /// <summary>Gets the number of receipt writes attempted.</summary>
     public int RecordOutcomeCalls { get; private set; }
 
+    /// <summary>Gets the number of releases of a prepared, undispatched reservation attempted.</summary>
+    public int AbortUndispatchedCalls { get; private set; }
+
     /// <inheritdoc />
     public ValueTask<CoarseIdempotencyDecision> RecordAdmissionAsync(ChatBotGatewayContext context, CancellationToken cancellationToken)
-        => inner.RecordAdmissionAsync(context, cancellationToken);
+        => RecordAdmissionFailure is { } failure ? throw failure() : inner.RecordAdmissionAsync(context, cancellationToken);
 
     /// <inheritdoc />
     public ValueTask<bool> PrepareDispatchAsync(CoarseIdempotencyMetadata metadata, CommandSubmissionResponse outcome, CancellationToken cancellationToken)
-        => inner.PrepareDispatchAsync(metadata, outcome, cancellationToken);
+        => PrepareDispatchFailure is { } failure ? throw failure() : inner.PrepareDispatchAsync(metadata, outcome, cancellationToken);
 
     /// <inheritdoc />
     public ValueTask<bool> BindDispatchTargetAsync(CoarseIdempotencyMetadata metadata, CommandSubmissionResponse preparedOutcome,
         string aggregateId, CancellationToken cancellationToken)
-        => inner.BindDispatchTargetAsync(metadata, preparedOutcome, aggregateId, cancellationToken);
+        => BindDispatchTargetFailure is { } failure ? throw failure() : inner.BindDispatchTargetAsync(metadata, preparedOutcome, aggregateId, cancellationToken);
 
     /// <inheritdoc />
     public ValueTask<bool> ConfirmSdkSubmissionAcceptedAsync(CoarseIdempotencyMetadata metadata, CommandSubmissionResponse preparedOutcome,
@@ -56,5 +68,8 @@ internal sealed class FaultingIdempotencyStore(IIdempotencyStore inner) : IIdemp
     /// <inheritdoc />
     public ValueTask AbortUndispatchedAsync(CoarseIdempotencyMetadata metadata, CommandSubmissionResponse preparedOutcome,
         CancellationToken cancellationToken)
-        => inner.AbortUndispatchedAsync(metadata, preparedOutcome, cancellationToken);
+    {
+        AbortUndispatchedCalls++;
+        return inner.AbortUndispatchedAsync(metadata, preparedOutcome, cancellationToken);
+    }
 }

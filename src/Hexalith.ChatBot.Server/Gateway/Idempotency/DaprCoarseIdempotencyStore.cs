@@ -255,6 +255,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
             !string.Equals(outcome.CommandId, reservation.CommandId, StringComparison.Ordinal) ||
             !string.Equals(outcome.CorrelationId, reservation.CorrelationId, StringComparison.Ordinal) ||
             !string.Equals(outcome.OperationId, reservation.CommandId, StringComparison.Ordinal) ||
+            !string.Equals(outcome.TaskId, reservation.TaskId, StringComparison.Ordinal) ||
             outcome.AcceptedAt.Offset != TimeSpan.Zero)
         {
             return false;

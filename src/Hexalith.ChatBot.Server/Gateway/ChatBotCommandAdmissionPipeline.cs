@@ -93,7 +93,8 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         {
             CommandId = command.MessageId, CommandType = command.CommandType, Command = document.RootElement.Clone(),
         }, command.CorrelationId, null, issuer.Origin);
-        ChatBotGatewayContext context = new(submission, new(issuer.SubjectId, issuer.Principal, RequestContext: issuer), new(issuer.TenantId!));
+        ChatBotGatewayContext context = new(submission,
+            new(issuer.SubjectId, issuer.Principal, issuer.ActorClass, issuer.ServiceClientId, issuer), new(issuer.TenantId!));
         context.SelectAdmissionProfile(profile.Value);
         string? operationFailure = await _admissionEvidence.ValidateOperationAsync(context, cancellationToken).ConfigureAwait(false);
         return operationFailure ?? await _admissionEvidence.ValidateAtomicParticipationAsync(context, cancellationToken).ConfigureAwait(false);
@@ -361,14 +362,20 @@ internal sealed class ChatBotCommandAdmissionPipeline(
 
         // Read-only legacy collision protection precedes reservation and pre-commit audit. This is not
         // an atomic owner reservation and cannot enable canonical execution while A6/A13 remain open.
+        string occupiedConflictCode = CoarseIdempotencyComposer.OperationClassFor(context).ConflictCode;
+        bool canonicalOccupant;
         try
         {
             OperationStatusRecord? occupied = await operationStatusStore.TryGetAsync(binding.TenantId,
                 submission.Request.CommandId ?? string.Empty, cancellationToken).ConfigureAwait(false);
             if (occupied is not null && !string.Equals(occupied.CommandId, submission.Request.CommandId, StringComparison.Ordinal))
             {
-                return ChatBotCommandAdmissionDecision.Rejected(CoarseIdempotencyOperationClass.CommandExecution.ConflictCode, submission.CorrelationId, submission.TaskId);
+                return ChatBotCommandAdmissionDecision.Rejected(occupiedConflictCode, submission.CorrelationId, submission.TaskId);
             }
+
+            // Only legacy requests reach this point, so a canonical fold under the same CommandId still refuses any
+            // fresh reservation below; an exact legacy duplicate keeps its effect-free replay.
+            canonicalOccupant = occupied?.CanonicalRevision is not null;
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
@@ -431,6 +438,12 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         string exceptionReason = "idempotency_outcome_unavailable";
         try
         {
+            if (canonicalOccupant)
+            {
+                await AbortSafelyAsync(idempotencyDecision.Metadata, cancellationToken).ConfigureAwait(false);
+                return ChatBotCommandAdmissionDecision.Rejected(occupiedConflictCode, submission.CorrelationId, submission.TaskId);
+            }
+
             if (!authority.Principal!.IsCurrent(clock.UtcNow))
             {
                 await AbortSafelyAsync(idempotencyDecision.Metadata, cancellationToken).ConfigureAwait(false);

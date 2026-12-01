@@ -553,12 +553,14 @@ public sealed class OperationStatusWorkflowStatusSinkTests
         failed.CompletionStatus.ShouldBe(OperationStatusRecord.Failed);
         failed.ReasonCode.ShouldBe(ChatBotMessageCodes.AssociationCorrectionPropagationFailed);
         failed.TerminalReasonCode.ShouldBe(ChatBotMessageCodes.AssociationCorrectionPropagationFailed);
+        failed.TerminalReason.ShouldBe(ChatBotMessageCodes.AssociationCorrectionPropagationFailed);
         failed.FailureReasonCode.ShouldBe(CorrectionPropagationWorkflowFailureCodes.CaseResolutionUnavailable);
         failed.SafeNextActions.ShouldBe([ChatBotMessageCatalog.Resolve(ChatBotMessageCodes.AssociationCorrectionPropagationFailed).NextAction]);
         failed.NextRetryAt.ShouldBeNull();
         failed.LastUpdatedAt.ShouldBe(now.AddSeconds(1));
         JsonElement wire = OperationStatusHttpResults.ToJsonElement(failed, now.AddMinutes(1));
         wire.GetProperty("terminalReasonCode").GetString().ShouldBe(ChatBotMessageCodes.AssociationCorrectionPropagationFailed);
+        wire.GetProperty("terminalReason").GetString().ShouldBe(ChatBotMessageCodes.AssociationCorrectionPropagationFailed);
         wire.GetProperty("retryEligible").GetBoolean().ShouldBeFalse();
         store.CallbackCount.ShouldBe(3);
         if (sdk) { store.ConditionalConflicts.ShouldBe(1); }
@@ -679,6 +681,45 @@ public sealed class OperationStatusWorkflowStatusSinkTests
             OperationId: "01ARZ3NDEKTSV4RRFFQ69G5FAX");
         await sink.ReportAsync(request, CorrectionPropagationWorkflowStatuses.Completed, 0, null, TestContext.Current.CancellationToken);
         (await store.TryGetAsync(request.TenantId, request.OperationId, TestContext.Current.CancellationToken)).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("", false)]
+    [InlineData(" ", false)]
+    [InlineData("", true)]
+    [InlineData(" ", true)]
+    public async Task WorkflowReportWithoutTenantShouldBeIgnoredWithoutAStoreKeyFailure(string tenantId, bool sdk)
+    {
+        IOperationStatusStore store = sdk ? new ReadModelOperationStatusStore(new AtomicOperationStatusReadModelStore()) : new InMemoryOperationStatusStore();
+        FixedClock clock = new(new DateTimeOffset(2026, 8, 9, 10, 0, 0, TimeSpan.Zero));
+        CorrectionPropagationRequest request = new(tenantId, "actor", "association", "intake", "correction", "workflow",
+            "prior-project", "corrected-project", 1, "01ARZ3NDEKTSV4RRFFQ69G5FAW", clock.UtcNow, clock.UtcNow.AddMinutes(1),
+            OperationId: "01ARZ3NDEKTSV4RRFFQ69G5FAX", OperationAcceptedAtUtc: clock.UtcNow, OperationClass: "correction");
+
+        await Should.NotThrowAsync(() => new OperationStatusWorkflowStatusSink(store, clock)
+            .ReportAsync(request, CorrectionPropagationWorkflowStatuses.Started, 0, null, TestContext.Current.CancellationToken).AsTask());
+        (await store.TryGetAsync("tenant-alpha", request.OperationId, TestContext.Current.CancellationToken)).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReceiptBoundReportShouldNotRecordAnUpdateBeforeThePreparedAcceptanceOnClockSkew(bool sdk)
+    {
+        IOperationStatusStore store = sdk ? new ReadModelOperationStatusStore(new AtomicOperationStatusReadModelStore()) : new InMemoryOperationStatusStore();
+        DateTimeOffset acceptedAt = new(2026, 8, 9, 10, 0, 0, TimeSpan.Zero);
+        FixedClock skewed = new(acceptedAt.AddSeconds(-5));
+        CorrectionPropagationRequest request = new("tenant-alpha", "actor", "association", "intake", "correction", "workflow",
+            "prior-project", "corrected-project", 1, "01ARZ3NDEKTSV4RRFFQ69G5FAW", skewed.UtcNow, skewed.UtcNow.AddMinutes(1),
+            OperationId: "01ARZ3NDEKTSV4RRFFQ69G5FAX", OperationAcceptedAtUtc: acceptedAt, OperationClass: "correction");
+
+        await new OperationStatusWorkflowStatusSink(store, skewed)
+            .ReportAsync(request, CorrectionPropagationWorkflowStatuses.Started, 0, null, TestContext.Current.CancellationToken);
+
+        OperationStatusRecord initialized = (await store.TryGetAsync(request.TenantId, request.OperationId, TestContext.Current.CancellationToken)).ShouldNotBeNull();
+        initialized.AcceptedAt.ShouldBe(acceptedAt);
+        initialized.LastUpdatedAt.ShouldBe(acceptedAt);
+        initialized.WorkflowStatus.ShouldBe(CorrectionPropagationWorkflowStatuses.Started);
     }
 
     [Theory]

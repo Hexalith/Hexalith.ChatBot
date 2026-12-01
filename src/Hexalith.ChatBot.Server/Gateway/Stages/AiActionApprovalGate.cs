@@ -93,7 +93,7 @@ internal sealed class AiActionApprovalGate(IAiActionPolicyEvaluator policyEvalua
         {
             command = ReadExecutionCommand(context);
         }
-        catch (Exception exception) when (exception is JsonException or ArgumentException or NotSupportedException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or NotSupportedException or InvalidOperationException)
         {
             return ChatBotApprovalResult.Blocked(Contracts.Messages.ChatBotMessageCodes.ClassifierIndeterminate);
         }

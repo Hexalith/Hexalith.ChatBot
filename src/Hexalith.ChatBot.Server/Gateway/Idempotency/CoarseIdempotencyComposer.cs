@@ -24,6 +24,25 @@ internal static class CoarseIdempotencyComposer
         return record with { IdentityKeyHash = identityKey, CallerFingerprint = fingerprint };
     }
 
+    /// <summary>Resolves the operation class the reservation would use, from the command type alone.</summary>
+    public static CoarseIdempotencyOperationClass OperationClassFor(ChatBotGatewayContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return IsMailboxIntake(context) ? CoarseIdempotencyOperationClass.MessageIntake
+            : IsParticipantResolution(context) ? CoarseIdempotencyOperationClass.ParticipantResolution
+            : IsAssociationScoring(context) ? CoarseIdempotencyOperationClass.AssociationScoring
+            : IsAssociationThresholdPolicy(context) ? CoarseIdempotencyOperationClass.AssociationThresholdPolicy
+            : IsAssociationDecision(context) ? CoarseIdempotencyOperationClass.AssociationDecision
+            : IsAssociationCorrection(context) ? CoarseIdempotencyOperationClass.Correction
+            : IsRetry(context) ? CoarseIdempotencyOperationClass.Retry
+            : IsLowRiskAiAssistance(context) ? CoarseIdempotencyOperationClass.LowRiskAiAssistance
+            : IsApprovalDecision(context) || IsOutboundApprovalDecision(context) ? CoarseIdempotencyOperationClass.ApprovalDecision
+            : IsApprovedAiActionExecution(context) ? CoarseIdempotencyOperationClass.ApprovedAiActionExecution
+            : IsOutboundDraftCreation(context) ? CoarseIdempotencyOperationClass.OutboundDraftCreation
+            : IsOutboundSend(context) ? CoarseIdempotencyOperationClass.OutboundSend
+            : CoarseIdempotencyOperationClass.CommandExecution;
+    }
+
     private static CoarseIdempotencyRecord ComposeCore(
         ChatBotGatewayContext context,
         DateTimeOffset now)
