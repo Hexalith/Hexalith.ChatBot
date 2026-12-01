@@ -6,14 +6,10 @@ namespace Hexalith.ChatBot.Server.Tests.Gateway;
 internal sealed class EventStoreDaprRoutingTransport : HttpMessageHandler
 {
     /// <summary>Gets the routing details recorded for every send.</summary>
-    public List<(Uri? Destination, string[] AppIds, string[] Tokens)> Sends { get; private init; } = [];
+    public List<(Uri? Destination, string[] AppIds, string[] Tokens)> Sends { get; } = [];
 
     /// <summary>Gets or sets the response factory for the first send. Later sends return 200.</summary>
     public Func<HttpResponseMessage>? FirstResponse { get; set; }
-
-    /// <summary>Creates a separate SDK invocation handler that records to the same send list.</summary>
-    public EventStoreDaprRoutingTransport CreateInvocationTransport()
-        => new() { Sends = Sends, FirstResponse = FirstResponse };
 
     /// <inheritdoc />
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

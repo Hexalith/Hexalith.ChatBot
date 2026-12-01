@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http;
+using Microsoft.Extensions.Primitives;
 
 using Shouldly;
 
@@ -83,32 +84,53 @@ public sealed class EventStoreDaprRoutingPipelineTests
         AssertRouting(transport, expectedSends: 2, expectedAppId, expectedTokens);
     }
 
-    /// <summary>Verifies the Server's startup target survives a configuration change during an SDK retry.</summary>
+    /// <summary>Verifies that invalid EventStore app IDs fail during registration.</summary>
+    /// <param name="appId">The invalid app ID supplied at startup.</param>
+    [Theory]
+    [InlineData("")]
+    [InlineData("eventstore secondary")]
+    public void InvalidEventStoreAppIdFailsAtRegistration(string appId)
+    {
+        using var configuration = new ConfigurationManager();
+        configuration[AppIdSetting] = appId;
+        ServiceCollection services = new();
+
+        Should.Throw<ArgumentException>(() => services.AddChatBotCommandGateway(configuration))
+            .ParamName.ShouldBe("appId");
+    }
+
+    /// <summary>Verifies the Server's startup target survives a configuration reload during an SDK retry.</summary>
     [Fact]
     public async Task ServerClientsRetainStartupAppIdDuringAnAutomaticRetry()
     {
         const string updatedAppId = "eventstore-after-change";
         const string catalogPreparePath = "internal/routing/catalog/prepare";
-        var gatewayTransport = new EventStoreDaprRoutingTransport();
-        var ownerStreamTransport = new EventStoreDaprRoutingTransport();
+        var gatewayPrimary = new EventStoreDaprRoutingTransport();
+        var ownerStreamPrimary = new EventStoreDaprRoutingTransport();
+        var gatewayInvocation = new EventStoreDaprRoutingTransport();
+        var ownerStreamInvocation = new EventStoreDaprRoutingTransport();
+        var invocationTransports = new Dictionary<HttpMessageHandler, HttpMessageHandler>
+        {
+            [gatewayPrimary] = gatewayInvocation,
+            [ownerStreamPrimary] = ownerStreamInvocation,
+        };
         using WebApplicationFactory<Program> factory = new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
             {
-                UseTransport(services, nameof(IEventStoreGatewayClient), gatewayTransport);
-                UseTransport(services, nameof(ChatBotBoundOwnerStreamGateway), ownerStreamTransport);
+                UseTransport(services, nameof(IEventStoreGatewayClient), gatewayPrimary);
+                UseTransport(services, nameof(ChatBotBoundOwnerStreamGateway), ownerStreamPrimary);
                 _ = services.Configure<RouteCatalogHostOptions>(options =>
                 {
                     // Catalog control calls exercise the invocation transport without a live catalog lease.
                     options.ControlPlaneAppIds = [ConfiguredAppId, updatedAppId, "eventstore"];
-                    options.InvocationTransportFactory = static primary => primary is EventStoreDaprRoutingTransport transport
-                        ? transport.CreateInvocationTransport()
-                        : throw new InvalidOperationException("The routing test supplies only the named invocation transports.");
+                    options.InvocationTransportFactory = primary => invocationTransports[primary];
                 });
             }));
 
-        gatewayTransport.FirstResponse = () =>
+        gatewayInvocation.FirstResponse = () =>
         {
-            factory.Services.GetRequiredService<IConfiguration>()[AppIdSetting] = updatedAppId;
+            var configuration = (IConfigurationRoot)factory.Services.GetRequiredService<IConfiguration>();
+            WithRoutingEnvironment(SyntheticToken, updatedAppId, configuration.Reload);
             return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
             {
                 Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.Zero) },
@@ -118,21 +140,25 @@ public sealed class EventStoreDaprRoutingPipelineTests
         WithRoutingEnvironment(SyntheticToken, ConfiguredAppId, () => _ = factory.Services);
         var hostConfiguration = factory.Services.GetRequiredService<IConfiguration>();
         hostConfiguration[AppIdSetting].ShouldBe(ConfiguredAppId);
+        IChangeToken startupConfiguration = hostConfiguration.GetReloadToken();
         var clientFactory = factory.Services.GetRequiredService<IHttpClientFactory>();
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         using HttpClient gateway = clientFactory.CreateClient(nameof(IEventStoreGatewayClient));
         using HttpResponseMessage gatewayResponse = await gateway.PostAsync(catalogPreparePath, content: null, cancellationToken);
 
         gatewayResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        startupConfiguration.HasChanged.ShouldBeTrue();
         hostConfiguration[AppIdSetting].ShouldBe(updatedAppId);
-        AssertRouting(gatewayTransport, expectedSends: 2, ConfiguredAppId, [SyntheticToken], catalogPreparePath);
+        gatewayPrimary.Sends.ShouldBeEmpty();
+        AssertRouting(gatewayInvocation, expectedSends: 2, ConfiguredAppId, [SyntheticToken], catalogPreparePath);
 
         using HttpClient ownerStream = clientFactory.CreateClient(nameof(ChatBotBoundOwnerStreamGateway));
         using HttpResponseMessage ownerStreamResponse = await ownerStream.GetAsync(
             RouteCatalogEndpointExtensions.ReadbackMethod, cancellationToken);
 
         ownerStreamResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-        AssertRouting(ownerStreamTransport, expectedSends: 1, ConfiguredAppId, [SyntheticToken],
+        ownerStreamPrimary.Sends.ShouldBeEmpty();
+        AssertRouting(ownerStreamInvocation, expectedSends: 1, ConfiguredAppId, [SyntheticToken],
             RouteCatalogEndpointExtensions.ReadbackMethod);
     }
 
