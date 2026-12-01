@@ -26,7 +26,7 @@ decisionLog: .memlog.md
 
 # Hexalith.ChatBot — Experience Spine
 
-> **Current McpCli disposition (Story 5.11 candidate):** The module CLI and stdio MCP adapter are retained compatibility sources. ChatBot has no operation enrolled in the current shipped McpCli cohort. Eligible reads/proposals need decorated Contracts, handler/admission and enrollment proof first. Association decisions, AI-action approval, execution and confirmation-required behavior stay on confidential UI; human-delegated MCP, presence, actorType or confirm claims never grant public-agent authority.
+> **Current McpCli disposition:** The module CLI and stdio MCP adapter are retained compatibility sources. ChatBot has no operation enrolled in the current shipped McpCli cohort. Eligible reads/proposals need decorated Contracts, handler/admission and enrollment proof first. Association decisions, AI-action approval, execution and confirmation-required behavior stay on confidential UI; human-delegated MCP, presence, actorType or confirm claims never grant public-agent authority.
 
 
 **Approved McpCli experience correction (2026-09-27):** Machine-access journeys use `Hexalith.McpCli` CLI and stdio MCP heads for approved agent-eligible ChatBot operations. The old ChatBot CLI/MCP adapters are migration compatibility. Human association decisions, AI-action approvals, and other confirmation-required actions remain on confidential ChatBot UI; the shared heads show a safe refusal and UI handoff. Cross-surface parity applies only to eligible operations and their approved inventory.
@@ -329,12 +329,12 @@ An operation belongs to a surface only when every membership gate passes. Outcom
 | Membership gate | Required answer |
 |---|---|
 | Product operation catalog | This exact normalized operation is supported in this increment. |
-| Surface exposure | It is explicitly exposed on UI, CLI, and/or MCP for this actor class. |
-| MCP tool tag | The typed tool declares the exact operation and effect profile. |
+| Surface exposure | The confidential UI handles human decisions and approved execution. A generic McpCli head exposes only enrolled operations eligible and authorized for this actor class. |
+| McpCli Catalog entry | The exact operation is enrolled and explicitly eligible on both generic heads. |
 | AI allowlist | AI-originated proposal eligibility and all applicable six-effect classes are explicit. |
 | Owner executable/qualification | The target owner contract is accepted, qualified, current, and callable. |
 
-For valid members, UI/CLI/MCP preserve normalized input, authorization/redaction, state transition, stable identity, origin attribution, audit envelope, retry/conflict, and long-running outcome. Presentation may differ. Human-delegated MCP approval is candidate M1 behavior only when current user presence and `actorType=human` are recorded; it remains unavailable until the implementation proves the aligned shared-pipeline decision contract, delegated user presence, principal type, parity, and applicable qualification evidence. AI, tool, and service principals are structurally denied and cannot approve or co-sign.
+For approved shared operations, UI and both McpCli heads preserve normalized input, authorization, redaction, state transitions, identity, attribution, audit, retry/conflict and long-running outcomes. Association decisions, AI-action approval and approved execution require the confidential ChatBot UI. Both McpCli heads refuse those operations. User presence and `actorType=human` support audit and UI authorization.
 
 ### Omission parity
 
@@ -476,16 +476,16 @@ The experience combines professional conversation chronology, evidence-first aud
 
 **Failure/recovery:** Stale authority, self-approval, invalid scope, unavailable controls, or audit failure writes no version. Revoked/expired grants require successors; unqualified SLOs stay in the qualification backlog.
 
-### Journey 6: Developer Uses CLI To Inspect and Resolve Project Email Workflow
+### Journey 6: Developer inspects the workflow in CLI and resolves it in ChatBot
 
 **Source mapping:** UJ6 · FR80–FR86, FR90–FR95a · S7, S10.
 
 1. Leo selects a normalized operation in the Cross-surface attribution view.
-2. He verifies catalog membership, surface exposure, MCP tagging, AI allowlist eligibility, owner qualification, and increment before invocation.
-3. He confirms an association through an exposed surface and receives stable identity, origin, canonical transition, and audit outcome.
+2. He verifies Catalog membership, operation eligibility, applicable AI allowlist rules, owner qualification and authorization before invoking an eligible read.
+3. He follows the handoff to the confidential ChatBot UI and confirms the association there. The UI displays the stable identity, canonical transition and audit outcome.
 4. **Climax:** An authorized lookup returns the equivalent outcome through another surface while omitted resources remain omitted from data, counts, diagnostics, and timing.
 
-**Failure/recovery:** Membership or authority failure blocks invocation; parity cannot grant access. Replay returns the prior outcome, changed input conflicts, AI/tool/service MCP approval is denied, and candidate human-delegated MCP approval remains unavailable until shared-pipeline decision enforcement, delegated user presence/`actorType=human`, parity, and applicable qualification evidence are implemented and proven.
+**Failure/recovery:** Membership or authority failure blocks invocation. Replay returns the prior outcome, and changed input conflicts. CLI and MCP refuse human decisions, approval and approved execution. The handoff directs Leo to the confidential ChatBot UI without exposing restricted evidence.
 
 ### Journey 7: Compliance or Support Reviewer Investigates a Risky Action
 

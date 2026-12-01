@@ -138,9 +138,9 @@ This document provides the complete epic and story breakdown for chatbot, decomp
 - FR80: UI, CLI, and MCP users can retrieve long-running status with operation identity, state, retry count, partial outputs, safe next actions, terminal reason, and correlation.
 - FR81: Authorized UI users can perform the core governed email-to-project workflow operations.
 - FR81a: Every mutation from every origin passes through one command spine with universal authentication, tenant binding, authorization, stable operation identity, expected revision or accepted owner guard, and canonical-envelope construction; the gateway selects a closed effect-specific admission profile, adapters cannot select or duplicate stages, and event, idempotency, policy/approval references, and canonical audit commit atomically or not at all.
-- FR82: Authorized CLI users can perform the singular M1 parity set for intake/candidates/association, attachments, task intent, AI approval/execution, retry, status, and audit.
-- FR83: A current human-delegated MCP client may access the delegating human’s authorized M1 parity set only with current presence and `actorType=human` for human decisions; an AI/tool MCP client is restricted to its closed query/proposal/eligible-low-risk set and is structurally denied association, approval/revision, execution, outbound, policy, permission, and admin mutations. MCP exposure never extends the AI allowlist.
-- FR84: UI, CLI, and MCP must return equivalent authorization outcomes and state transitions as a verification consequence of FR81a.
+- FR82: Authorized users can perform the approved agent-eligible M1 machine-access set through `Hexalith.McpCli` CLI and MCP heads after ChatBot Contracts and gateway enrollment. Intake/status reads, task-intent proposals, retry, and audit lookup retain their governing authorization; confirmation, AI-action approval, and other human-decision mutations remain on confidential ChatBot UI under Platform AD-14. Each legacy CLI operation has an approved replace, withdraw, or defer inventory row before adapter retirement.
+- FR83: `Hexalith.McpCli` is one public agent-capable calling surface for both its CLI and MCP heads. It exposes only the approved actor-visible query, proposal, and eligible-low-risk set and is structurally denied association decisions, `ApproveAIAction`, `RejectAIAction`, `RequestAIActionRevision`, approved execution, outbound, policy, permission, and admin mutations. Human-decision operations require a confidential interactive UI client; a caller claim of user presence or `actorType=human` cannot elevate McpCli. MCP exposure never extends the AI-invocable allowlist.
+- FR84: For operations approved on more than one surface, the system returns equivalent authorization outcomes and state transitions across UI and both `Hexalith.McpCli` heads. UI-only and confirmation-required operations have the expected McpCli refusal, not a parity-success claim. This verifies FR81a; the shared command pipeline remains the enforcement mechanism.
 - FR85: The system can immutably identify UI/API, CLI, MCP, worker, mailbox-event, or AI origin from the adapter boundary through audit.
 - FR86: Contract tests must prove equivalent inputs from every surface produce the same canonically normalized Command record; any divergence is an FR81a invariant violation.
 - FR87: The system can define canonical family-specific lifecycle states for intake, participant resolution, attachments, approvals, AI actions, commands, and audit projection.
@@ -233,7 +233,7 @@ This document provides the complete epic and story breakdown for chatbot, decomp
 - NFR65: Increment/release gates must prove isolation, authorization/redaction, idempotency, executable transitions, non-downgradable approval, authenticity, duplicate suppression, atomic audit, accessibility, evidence ownership, and disable conditions; only M2 may claim production/release-candidate readiness.
 - NFR65a: Recovery completion accepts one exact-candidate current-run producer under approved policy and fails on any planning, execution, restoration, cleanup, projection, attestation, independent-validation, or publication gap; inactive/pre-activation and retained operational evidence cannot claim completion authority.
 - NFR66: Performance validation must prove mailbox backlog, queue usability, retry, audit lag, and throttled Graph behavior against the approved baseline.
-- NFR67: Security validation must include negative authorization for UI/API, CLI, human-delegated MCP, AI/tool MCP, workers, mailbox events, service clients, and AI actors, including proof that AI/tool/service credentials cannot approve, reject, request revision, or self-approve an AI-originated proposal.
+- NFR67: Security validation must include negative authorization tests for UI/API, both McpCli heads, AI/tool MCP, background workers, mailbox events, service clients, and AI actors. Verify that both McpCli heads refuse association decisions, approval, rejection, revision requests, and approved execution. Verify that AI/tool/service credentials cannot approve, reject, request revision, or self-approve an AI-originated proposal.
 - NFR68: Evaluation data/fixtures must be consented, redacted, or synthetic and versioned/reproducible with redaction checks, expected outcomes, and regression history across association, authorization, duplicate, retry, approval, refusal, and audit.
 - NFR69: Replay/simulation must exclude production resources by construction, replace every effectful adapter, deny egress, label and tenant-scope artifacts, and prove production-store/external-ledger invariance.
 - NFR70: Every externally visible operation must define transition, audit event, user response, redaction, and retry/idempotency outcome.
@@ -557,9 +557,9 @@ FR81: Epic 1 — Deliver the first governed UI operation.
 
 FR81a: Epic 1 — Establish one atomic command spine whose closed effect-specific profiles are gateway-selected and cannot be selected or duplicated by adapters.
 
-FR82: Epic 5 — Deliver CLI parity for the singular M1 set.
+FR82: Epic 5 — Deliver parity for the approved agent-eligible M1 set on both McpCli heads after Contracts and Gateway enrollment.
 
-FR83: Epic 5 — Distinguish human-delegated MCP with current human presence from structurally restricted AI/tool MCP, without extending the AI allowlist.
+FR83: Epic 5 — Prove both McpCli heads refuse human decisions and approved execution. Prove the approved actor-visible query, proposal, and eligible-low-risk set without extending the AI allowlist.
 
 FR84: Epic 5 — Prove equivalent cross-surface authorization and transitions.
 

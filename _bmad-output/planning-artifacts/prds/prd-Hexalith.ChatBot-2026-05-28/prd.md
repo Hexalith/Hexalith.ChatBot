@@ -66,7 +66,7 @@ editHistory:
 
 # Product Requirements Document - Hexalith.ChatBot
 
-> **Current McpCli disposition (Story 5.11 candidate):** The module CLI and stdio MCP adapter are retained compatibility sources. ChatBot has no operation enrolled in the current shipped McpCli cohort. Eligible reads/proposals need decorated Contracts, handler/admission and enrollment proof first. Association decisions, AI-action approval, execution and confirmation-required behavior stay on confidential UI; human-delegated MCP, presence, actorType or confirm claims never grant public-agent authority.
+> **Current McpCli disposition:** The module CLI and stdio MCP adapter are retained compatibility sources. ChatBot has no operation enrolled in the current shipped McpCli cohort. Eligible reads/proposals need decorated Contracts, handler/admission and enrollment proof first. Association decisions, AI-action approval, execution and confirmation-required behavior stay on confidential UI; human-delegated MCP, presence, actorType or confirm claims never grant public-agent authority.
 
 
 **Approved McpCli course correction (2026-09-27):** `Hexalith.McpCli` is the target for Hexalith-owned CLI/MCP access to eligible ChatBot operations. `Hexalith.ChatBot.Cli` and `.Mcp` are obsolete migration sources, not target adapters. ChatBot keeps domain governance, audit, and UI confirmation; McpCli must refuse UI-only or human-confirmation operations under Platform AD-14. Machine-parity claims below apply only to the approved replacement inventory and must not imply unsupported v1 McpCli capability.
@@ -207,11 +207,11 @@ The gate outcome also requires deterministic auto-association only with required
 
 #### Cross-surface parity outcomes
 
-M1 parity means UI, CLI, and MCP share backend state transitions for intake-status inspection, candidate review, association confirm/reject/defer/correct, attachment storage/status, task-intent capture/status, AI-action approval, approved-command execution, retry, operation status, and audit lookup. Presentation and event-driven initiation may differ, but candidate order/evidence, authorization, records, reason codes, redaction, idempotency, and audit outcomes are equivalent and contract-tested. Human decisions over MCP require a current human-delegated session, recorded presence, and `actorType=human`; AI/tool/service principals receive structural denial.
+M1 uses a shared backend command pipeline. Both McpCli heads must match the confidential UI on operations approved for both surfaces, including eligible intake/status reads, candidate review, task-intent proposals, retries and audit lookups. Verify equivalent authorization, records, reason codes, redaction, idempotency and audit outcomes. Association decisions, AI-action approval and approved-command execution require the confidential ChatBot UI. Test refusal for those operations on both McpCli heads.
 
 #### Validation outcomes
 
-Validation uses a labeled corpus and a representative pilot mailbox sample covering deterministic and ambiguous matches, no match, unauthorized and cross-tenant references, duplicates, retries, attachments, external parties, and risky AI approval paths. Passing evidence includes correct association decisions, complete evidence display, and complete audit records across UI, CLI, and MCP.
+Validation uses a labeled corpus and a representative pilot mailbox sample covering deterministic and ambiguous matches, no match, unauthorized and cross-tenant references, duplicates, retries, attachments, external parties, and risky AI approval paths. Passing evidence includes correct decisions and complete evidence display in the confidential UI, plus complete audit records and safe refusal or parity evidence for both McpCli heads.
 
 The **Test Architect** owns association-quality measurement, and the **Product Lead** owns pilot-adoption measurement. Both report results before each increment release.
 
@@ -232,13 +232,13 @@ The MVP proves the full email-to-project collaboration loop:
 - Capture task intent from conversation actors.
 - Classify AI actions by risk.
 - Allow low-risk AI assistance according to tenant policy and project authorization.
-- Require approval for state-changing, externally visible, file-exposing, task-creating, tool-invoking, or participant-representing AI actions.
-- Execute approved actions through Hexalith service commands.
+- Require approval in the confidential ChatBot UI for state-changing, externally visible, file-exposing, task-creating, tool-invoking, or participant-representing AI actions.
+- Initiate approved execution through the confidential ChatBot UI. Execute the resulting action through its governed Hexalith service command.
 - Record outcomes as auditable events and projections.
 - Handle duplicate mailbox delivery, retries, and partial ingestion failures without corrupting project state.
-- Expose core email-to-project project, conversation, file, task, approval, audit, and status operations through chatbot UI, CLI, and MCP.
+- Provide the core email-to-project workflow in ChatBot UI. Enroll approved agent-eligible reads and proposals for the two McpCli heads when their decorated Contracts and authorization are qualified.
 
-MVP scope is intentionally limited to governed email-to-project context creation and approved project collaboration commands. Task intent is limited to detecting candidate action requests from associated project email and surfacing them for governed review; it does not include full task lifecycle management unless explicitly approved through service commands. Conversation context is limited to email-derived project context, association evidence, attachments, decisions, detected risks, and approved actions. Service-command execution is limited to a fixed allowlist of project collaboration commands with authorization, approval where required, and audit logging across UI, CLI, and MCP.
+MVP scope covers governed email-to-project context creation and approved project collaboration commands. Capture task intent as evidence for governed review. Conversation context covers associated email activity, evidence, attachments, decisions, risk and approved actions. The confidential UI initiates approved execution against a fixed command allowlist with authorization, required approval and audit logging.
 
 Generic email support is not a separate MVP channel. Non-Microsoft 365 / Exchange mailbox sources may be included only when they satisfy the same controlled mailbox contract: stable message identity, tenant-scoped mailbox authority, attachment capture, sender/recipient identity evidence, idempotent delivery handling, audit metadata, and fail-closed authorization behavior. This depends on A1.
 
@@ -285,7 +285,7 @@ M0 is not shippable without every item listed above for Increment M0. Outbound c
 
 M1 extends the M0 loop across surfaces and completes the governance model that the parity bet depends on.
 
-- CLI and MCP parity for the singular exit set: intake-status inspection, candidate review, confirm/reject/defer/correct association, attachment storage/status inspection, task-intent capture/status, AI-action approval, approved-command execution, retry, operation status, and audit lookup. Human-decision operations require a human-delegated session with current authentication and recorded user presence; AI/tool/service MCP principals are structurally denied those mutations.
+- Verify the M1 exit set in §Cross-surface parity outcomes. Run eligible operations through both McpCli heads after Contracts enrollment. Run association decisions, approvals and approved execution through the confidential UI and verify refusal on CLI and MCP.
 - Cross-surface parity enforced by a single shared command pipeline at the architectural layer (see FR81a and `addendum.md` §Shared Command Pipeline). Contract tests verify the invariant; they do not enforce it.
 - Service-client permissions and Keycloak service-account flows.
 - One outbound draft-and-send path that preserves sender authority (per FR48 + `addendum.md` §Authority class mapping), recipients, approved content, and audit history.
@@ -428,13 +428,13 @@ Nora reviews operational views for unresolved parties, ambiguous project matches
 The value moment is operational confidence. Nora sees that mailbox ingestion, party resolution, authorization, approval, and audit records are tenant-scoped and policy-driven. When a message cannot be safely resolved, it enters a visible review or failure state instead of being silently attached, discarded, or executed.
 
 
-### Journey 6: Developer Uses CLI To Inspect and Resolve Project Email Workflow
+### Journey 6: Developer inspects the workflow in CLI and resolves it in ChatBot
 
-Leo is a developer and automation builder supporting project operations. He uses the CLI to inspect unmatched or ambiguous project emails, view candidate projects and evidence, resolve an association, check attachment storage status, trigger an approved command, and verify audit output.
+Leo supports project operations. When the eligible reads are enrolled and authorized, he uses the McpCli CLI to inspect unmatched emails, candidate project evidence, attachment status and audit outcomes. He opens the confidential ChatBot UI to resolve the association or start approved execution.
 
-Leo does not expect the CLI to mimic the chatbot UI. He expects operation parity: the same command model, authorization rules, candidate list, evidence fields, resolve/reject/defer/correct actions, permission failures, state transitions, and audit results as the UI and MCP.
+Leo expects the CLI and UI to return equivalent authorization, evidence, state and audit outcomes for shared operations. A confirmation-required action through the CLI produces a safe refusal that directs him to the confidential UI.
 
-He runs a CLI command to list unresolved associations, inspects the candidate project evidence, selects the correct project, confirms attachment status, and checks the resulting audit record. When a retry is needed, the CLI exposes retry status without creating duplicate conversations, files, or task requests. If a CLI command succeeds but an audit projection is delayed, the CLI returns a clear partial-success state rather than implying the system is fully reconciled.
+Leo lists unresolved associations and checks the evidence he is authorized to see. He selects and confirms the project in the confidential UI. He checks attachment and audit status through an eligible read once it is enrolled. Retry and delayed projection status remain distinguishable from confirmed state.
 
 The value moment is repeatability. Leo can script governed operational tasks without bypassing authorization, approval, and audit requirements. The CLI becomes a trusted automation surface because it shares the same backend behavior as the user-facing experience.
 
@@ -572,7 +572,7 @@ Hexalith.ChatBot must integrate with existing Hexalith bounded contexts rather t
 
 The product must use stable identifiers across these contexts so email-derived decisions, attachment links, AI actions, approval records, CLI operations, MCP calls, and audit views can be correlated without copying source-of-truth records into ChatBot-owned storage.
 
-CLI and MCP integration must expose the same governed operations as the UI for the email-to-project workflow. These surfaces must not provide bypass paths around UI-enforced permissions, approvals, tenant isolation, or audit recording.
+Both McpCli heads expose only approved agent-eligible operations that have decorated Contracts, Gateway authorization and enrollment. Association decisions, AI-action approval, approved execution and confirmation-required behavior route to the confidential ChatBot UI. All surfaces enforce tenant isolation, permissions and audit recording.
 
 
 ## B2B Governance and Tenant Requirements
@@ -627,8 +627,8 @@ The MVP permission model uses role-based defaults plus tenant policy constraints
 | Auditor / Compliance Reviewer | Authorized audit records, failure states, redacted support context | Investigate association decisions, approvals, command outcomes, risky AI actions, and failure states | Mutating project state or broadening access by audit role alone |
 | Compliance Admin | Tenant-scoped data-rights requests, legal holds, retention dispositions, owner acknowledgements, and redacted/authorized result packages | Initiate and track export/erasure, place or release holds, authorize retention actions, deliver expiring redacted results, retry eligible partial/failed work | Direct mutation of Projects/Conversations/Folders/Parties/EventStore-owned data; acting without validated request authority or required independent TenantOwner approval; bypassing a hold |
 | ServiceClient | Explicitly granted tenant/project/service scopes | Execute granted command/query operations with correlation, expiry, and audit metadata | Inheriting human roles; operating outside granted scope; silent privilege escalation |
-| CLI Client | Same backend resources as the authenticated actor or service client | Inspect, associate, reject, defer, retry, approve, execute, status, and audit operations where authorized | Bypassing UI/API authorization, audit logging, validation, or tenant filters |
-| Human-delegated MCP Client | Public agent surface; no elevation from delegation or presence | Approved eligible read/proposal set only after Gateway authorization | Human decisions, confirmation, approved execution, restricted/admin/outbound mutation and cross-tenant access; hand off to confidential UI |
+| McpCli CLI Client | Public agent surface scoped to the caller and the enrolled operation | Approved eligible reads and proposals after Gateway authorization | Association decisions, confirmation, AI-action approval, approved execution, restricted/admin/outbound mutations and cross-tenant access. Route human decisions to the confidential ChatBot UI. |
+| McpCli stdio MCP Client | Public agent surface using the configured Gateway credential and session actor | Approved eligible read/proposal set only after Gateway authorization | Refuses human decisions, confirmation, approved execution, restricted/admin/outbound mutation and cross-tenant access. Human decisions use the confidential UI. |
 | AI/tool MCP Client | Explicit read/proposal/low-risk scopes of the governed AI or tool actor | Inspect authorized status/evidence, create proposals, and invoke eligible low-risk assistance where policy permits | Association decisions; `ApproveAIAction`, `RejectAIAction`, `RequestAIActionRevision`, or equivalent human decisions; approved execution; outbound/admin mutations; restricted or cross-tenant access |
 | AI Actor | Explicitly packaged project context, authorized files, allowlisted commands | Produce proposals, perform low-risk assistance, execute approved actions through governed commands | Acting as a privileged system user; using unapproved files, tools, commands, or recipients |
 | Background Worker | Assigned workflow items, mailbox events, retries, projections | Process idempotent work, retries, duplicate suppression, projections, and notifications | Mutating state without command validation, tenant scope, idempotency, and audit behavior |
@@ -660,12 +660,12 @@ Service-client classes and their enumerated scopes:
 | `audit-projection-client` | M0 | per-tenant; read source events, write projection state | `Event.Read`, `Projection.Append`, `Projection.Rebuild` (admin-triggered only) | 90 days, auto-rotated |
 | `background-retry-client` | M0 | per-tenant; retry-only access to failed operations | `Operation.Retry`, `Operation.Status.Read` | 30 days, auto-rotated |
 | `ai-action-mediator-client` | M0 | per-tenant + per-AI-actor; bound to requester, Project, proposal, approval, and one allowlisted command | submits exactly one approved `Project.AppendConversationMessage`; AI actor never authenticates directly | short-lived delegated grant; expires on use, revocation, or 5 minutes |
-| `cli-automation-client` | M1 | per-tenant; configured per CLI installation; user-delegated via OAuth device flow | the MVP parity set (per §Cross-surface parity outcomes) | 7 days, refresh required |
-| `mcp-human-delegated-client` | M1 | per-tenant + current authenticated human; records source user, user presence, `actorType=human`, scope, and delegation expiry | the actor-authorized MVP parity set; human-decision mutations require current presence at submission | 1 hour maximum; terminates on logout, revocation, or lost presence |
+| `cli-automation-client` | M1 | Both McpCli heads use the profile's Gateway credential and session actor (`--actor`). The EventStore Gateway authorizes the credential, tenant and operation. The session actor provides attribution. | Both heads list enrolled operations in the shared agent-eligible set. The Gateway authorizes each submission. Approval and approved execution require the confidential ChatBot UI. | Credential expiry and renewal follow the issuer. The stdio session ends when its process exits. |
+| `mcp-human-delegated-client` | Withdrawn for M1 | No credential issued | No operation access | No session |
 | `mcp-tool-client` | M1 | per-tenant + per-AI/tool actor; MCP-tool-scoped grants | only actor-visible status/evidence queries plus `ProposeAIAction` and eligible `ExecuteLowRiskAssistance`; explicitly excludes association decisions, approval/revision decisions, approved execution, outbound, policy, permission, and admin mutations | 24 hours maximum; refresh required |
 | `ai-action-execution-client` | M1 | per-tenant + per-AI-actor; bound to a specific approved AI-action proposal | exactly one command from the current allowlist version, exactly once | bound to approval record; expires on use or 5 minutes |
 
-Service-client authorization never inherits UI roles. Delegated flows (for example `cli-automation-client` or `mcp-human-delegated-client`) record source user, tenant, scope, expiry, OAuth grant evidence, human-presence evidence, and actor type in audit. No AI-, tool-, mediator-, execution-, or generic service-client credential can approve, reject, or request revision of an AI proposal, including one it originated or will execute. Every service-client action carries tenant, client identity, operation, resource type, triggering integration event where applicable, result, and audit metadata in its audit envelope per NFR50.
+Service-client authorization never inherits UI roles. Delegated flows record source user, tenant, scope, expiry, OAuth grant evidence, human-presence evidence, and actor type in audit. No AI-, tool-, mediator-, execution-, or generic service-client credential can approve, reject, or request revision of an AI proposal, including one it originated or will execute. Every service-client action carries tenant, client identity, operation, resource type, triggering integration event where applicable, result, and audit metadata in its audit envelope per NFR50.
 
 Expired, revoked, over-scoped, and under-scoped service-client credentials must fail closed and be covered by acceptance tests.
 
@@ -811,13 +811,13 @@ Each association must have a confidence state such as automatic, suggested, reje
 
 Hexalith.ChatBot must define explicit trust boundaries between authenticated human users, external parties, service clients, AI actors, mailbox integrations, CLI clients, MCP clients, and Hexalith bounded contexts. A request crossing any boundary must carry tenant scope, caller identity, authorization context, command/query intent, and audit metadata.
 
-CLI and MCP are first-class MVP surfaces for the email-to-project workflow. They are clients over the same command/query surface, not privileged backdoors. They must use public application/service APIs only and must not connect directly to databases, message queues, internal indexes, mailbox stores, or tenant-scoped storage.
+M1 includes both McpCli heads for the approved agent-eligible scope. They invoke enrolled Commands and Queries through the EventStore Gateway. The confidential ChatBot UI owns the human review and execution flow.
 
 AI actors must be treated as governed service actors with delegated authority, not as privileged system users. An AI actor can only use the project scope, files, commands, and tools granted by policy and by the requester’s authorized context.
 
 ### CLI and MCP Parity Boundary
 
-CLI and MCP must expose only the same governed MVP operations available through approved application services. They must not bypass tenant isolation, role checks, audit logging, association confidence rules, validation, or human-review requirements.
+Both McpCli heads share the approved agent-eligible operation set and enforce tenant isolation, role checks, audit, association confidence and validation. Refuse confirmation-required operations and direct the caller to the confidential ChatBot UI.
 
 Parity means equivalent authorization and outcomes, not identical UX or full UI feature equivalence. CLI/MCP error responses may be adapted for the surface but must preserve equivalent security semantics. Audit records must identify whether an action came from UI/API, CLI, MCP, background worker, mailbox event, or AI actor.
 
@@ -994,7 +994,7 @@ High-risk FR groups require explicit acceptance scenario matrices before impleme
 | FR47-FR54 - Outbound, authenticity, and administration | Every authority class, M0 provider/header/delegation/external evidence, strict/paranoid routing, membership revocation, content freeze, unauthorized admin, policy invariants, idempotent send, redaction, and audit. |
 | FR55-FR63 - Audit and governance | Required audit field presence, redacted audit view for restricted actors, policy snapshot retrieval, source evidence retention, superseded human decision, support investigation, export/delete operational support, and audit-store unavailable fail-closed behavior. This depends on A6. |
 | FR64-FR80 - Reliability and operations | Retryable/terminal failures, queue ownership, claim concurrency, duplicate suppression, degraded/stale states, notification routing, policy limits, safe message codes, filtering/pagination, long-running status, isolation, and audit. |
-| FR81-FR89 - Cross-surface parity and state model | UI/API, CLI, and MCP association/status/audit parity; invalid transition rejection; equivalent redaction and error codes; command-surface attribution; long-running status retrieval; and replay of the same scenario across at least one machine surface. This depends on A3. |
+| FR81-FR89 - Cross-surface parity and state model | Confidential UI evidence for association decisions, approvals and approved execution; safe refusal on both McpCli heads; authorized status and audit parity for enrolled operations; invalid transition rejection; equivalent redaction and error codes; command-surface attribution; long-running status retrieval; and replay of an eligible scenario on a machine surface after enrollment. This depends on A3. |
 | FR90-FR96 - Idempotency, correction, evaluation, replay | Stable operation/decision identities, semantic conflicts, expected revisions, correction propagation, dataset isolation, replay-safe composition, egress denial, production invariance, evidence freshness, and M2 stop-ship behavior. |
 
 ### Project Email Intake and Association
@@ -1312,7 +1312,7 @@ The following non-functional requirements define the quality bar for the same ca
 - NFR65: Increment and production releases must meet the gate table in §Minimum Release Slice, including tenant isolation at store introduction, authorization/redaction, stable idempotency, executable transitions, non-downgradable approvals, authenticity, duplicate suppression, atomic audit, accessibility, evidence ownership, and explicit disable conditions. M0/M1 permit only their stated pilot claims; M2 is the first production/release-candidate claim.
 - NFR65a — **Recovery completion evidence integrity.** A transition-declared completion check must bind to the exact candidate revision and approved evidence policy and accept exactly one current-run recovery producer. It must fail if planning, production, timeout/no-test, restoration, cleanup-receipt finalization, evidence projection, attestation, independent validation, or publication fails. Diagnostic, completion-authority, and retained operational artifacts use disjoint channels. The accepted Epic 12 contract remains inactive until its stated activation preconditions are independently verified; no artifact produced before activation may claim its authority, and retained operational evidence cannot satisfy the story-completion gate.
 - NFR66: Performance validation must prove mailbox backlog processing, queue usability, retry behavior, audit projection lag, and throttled Microsoft Graph behavior against documented tenant or deployment baselines.
-- NFR67: Security validation must include negative authorization tests for UI/API, CLI, human-delegated MCP, AI/tool MCP, background workers, mailbox events, service clients, and AI actors, including proof that AI/tool/service credentials cannot approve, reject, request revision, or self-approve an AI-originated proposal.
+- NFR67: Security validation must include negative authorization tests for UI/API, both McpCli heads, AI/tool MCP, background workers, mailbox events, service clients, and AI actors. Verify that both McpCli heads refuse association decisions, approval, rejection, revision requests, and approved execution. Verify that AI/tool/service credentials cannot approve, reject, request revision, or self-approve an AI-originated proposal.
 - NFR68: Evaluation datasets and test fixtures must use consented, redacted, or synthetic examples with versioning, reproducibility, redaction verification, expected outcomes, and regression result history for association, authorization, duplicate handling, retry, approval, refusal, and audit behavior.
 - NFR69: Replay/simulation must exclude production credentials/resources by construction, replace every effectful adapter, enforce default-deny egress, label and tenant-scope artifacts, and prove before/after invariance for production stores and external-resource ledgers.
 - NFR70: Every externally visible operation must define expected state transition, audit event, user-visible response, redaction behavior, and retry/idempotency result.
