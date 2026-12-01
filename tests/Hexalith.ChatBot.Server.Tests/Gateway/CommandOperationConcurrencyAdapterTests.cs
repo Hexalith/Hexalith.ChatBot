@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 
 using Hexalith.ChatBot.Server.Gateway;
+using Hexalith.ChatBot.Server.Tests.Authentication;
 
 using Microsoft.AspNetCore.Http;
 
@@ -87,6 +88,20 @@ public sealed class CommandOperationConcurrencyAdapterTests
 
         await Should.ThrowAsync<ObjectDisposedException>(
             () => CommandSubmissionContractAdapter.ReadAsync(context, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task RequestBodyReadFailureShouldPropagateInsteadOfReturningContractValidationFailure()
+    {
+        InvalidOperationException failure = new("The request body transport failed.");
+        using BoundaryRequestBodyStream body = new(_ => Task.FromException<int>(failure));
+        DefaultHttpContext context = new();
+        context.Request.ContentType = "application/json";
+        context.Request.Body = body;
+
+        InvalidOperationException thrown = await Should.ThrowAsync<InvalidOperationException>(
+            () => CommandSubmissionContractAdapter.ReadAsync(context, TestContext.Current.CancellationToken));
+        thrown.ShouldBeSameAs(failure);
     }
 
     private static DefaultHttpContext Context(string? concurrency)

@@ -714,6 +714,7 @@ public sealed class TrivialGovernedCommandAspireE2eTests
                     {
                         commandId = grantCommandId, commandType = nameof(GrantChatBotAuthority), command = grant,
                         origin = "ui", requestSchemaVersion = "v1",
+                        concurrency = new { expectedRevision = 0 },
                     }),
                 };
                 grantRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);

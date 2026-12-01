@@ -2519,3 +2519,32 @@ archived: 2026-11-24
 - source_spec: `spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md`
   summary: Bind SDK-backed operation status values to the addressed tenant and operation key on read.
   evidence: The baseline read returns the deserialized record under the requested key without checking its identity. The Server read-model owner can close this with coverage that seeds mismatched tenant or operation metadata and proves status and audit reads return the existence-neutral outcome.
+
+## Deferred from Story 1.5 build review round 48 (2026-12-01)
+
+- source_spec: `spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md`
+  summary: Bind historical replay bookkeeping to the entire immutable receipt identity.
+  evidence: The baseline could append an outcome whose acceptance time or correlation differs from the status under the same command identity. The Server gateway owner can close this with a receipt-binding rule and persisted end-state coverage for historical recovery and both status stores.
+- source_spec: `spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md`
+  summary: Resolve legacy replay receipt availability during status-store failure.
+  evidence: Both baseline and current pipelines record replay side effects before returning the durable receipt. The Server gateway and audit owners can close this by documenting the retry outcome and proving it preserves suppression, required audit, and zero redispatch under store failure.
+- source_spec: `spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md`
+  summary: Align shared ULID schemas with the parser's upper digit bound.
+  evidence: Baseline command and task ID schemas accept overflow spellings. The Contracts owner can close this with shared-schema compatibility review and conformance coverage at the valid maximum and first overflowing value on the status and audit routes.
+- source_spec: `spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md`
+  summary: Define duplicate-property handling for the complete command envelope.
+  evidence: The pre-existing adapter applies last-wins behavior for repeated root properties outside the concurrency guard. The Contracts and Server gateway owners can close this with a documented compatibility decision and hosted identity, origin, and payload duplicate tests.
+- source_spec: `spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md`
+  summary: Define a polling outcome for historical task-key identities shared by multiple receipts.
+  evidence: Legacy receipts can expose an operation ID whose status belongs to a different command. The Server gateway and Contracts owners can close this with a compatibility decision and a hosted replay-and-poll regression that preserves historical identity and avoids returning unrelated status.
+
+- source_spec: `spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md`
+  summary: Stabilize exhausted AI execution cursor test seeding with the hosted coordinator active.
+  evidence: The full round 48 Server run intermittently observed MarkExhaustedAsync return false in AuthenticatedExhaustedOperationsShouldTraverseProtectedCursorBeyondOneHundredAndRecoverRow. The baseline, earlier patch run, and isolated retry passed. The Server AI execution test owner can close this by making setup deterministic while retaining the hosted cursor and recovery assertions, then passing repeated full Server runs.
+
+## Deferred from: code review of spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md (2026-12-01)
+
+- **R49-W1 (`medium`, `blind-hunter`) — `RevalidateMarkedCommitAsync` profile validation and envelope-payload binding (`src/Hexalith.ChatBot.Server/Gateway/ChatBotCommandAdmissionPipeline.cs:65-164`):** `RevalidateMarkedCommitAsync` skips `ValidateProfileAsync` (and drops `Concurrency`/`TaskId`) for non-executor marked commands, and `ValidateExecutorTerminalPayload` does not re-check `command.AggregateId`/`command.CorrelationId` against payload fields beyond the signed admission marker. Deferred to Story 13.2 / A13 commit-revalidation scope (skipping atomic participation for `Complete*` executor terminals is intentional per `MarkedExecutorTerminalCommandsShouldCommitThroughCatalogRevalidationWithoutAtomicParticipation`, and non-executor marked commands currently fail closed at `ValidateAtomicParticipationAsync`).
+- **R49-W2 (`medium`, `blind-hunter`) — Story 13.2 admission-stage rejections bypassing `DenyAsync` and collapsing approval-gate blocks (`src/Hexalith.ChatBot.Server/Gateway/ChatBotCommandAdmissionPipeline.cs:268-353`):** Rejections from `ValidateOperationAsync`, `approvalGate.EvaluateAsync`, and `ValidateProfileAsync` return `Rejected(...)` directly without recording `ChatBotAuthorizationFailureAuditFact` or NFR43 failure counts, and non-contract/non-indeterminate `Blocked` dispositions map to `CommandNotAllowlisted` (pinned for `"insufficient-authority"` by `ApprovalDispositionsShouldFailClosedWithTypedOutcomes`). Deferred to Story 13.2 / Story 1.7 admission-policy scope.
+- **R49-W3 (`medium`, `blind-hunter`) — `ChatBotApplicationBoundaryResultHandler` route scope, allowlist DI resolution, and non-human 403 principal identity (`src/Hexalith.ChatBot.Server/Authentication/ChatBotApplicationBoundaryResultHandler.cs:25,60-112`):** Denial auditing and NFR43 spike counting run only for `POST /api/v1/commands`, `ReadDeniedCommandNameAsync` instantiates a static `ChatBotSpineCommandAllowlist` instead of resolving `ISpineCommandAllowlist` from DI, and `ChatBotRequestContextResolver.TryResolve` returns `false` on 403 Forbid for authenticated non-human credentials lacking `service_client_id` (recording them as `"anonymous"` / `"unavailable"`). Deferred as cross-route boundary/security policy outside Story 1.5 scope.
+- Carried without new entry: **R49-W4 (`low`, `blind-hunter`)** — duplicate-property handling for root command-envelope properties outside `"concurrency"` (`src/Hexalith.ChatBot.Server/Gateway/CommandSubmissionContractAdapter.cs:117-166`), already recorded under Round 48 above.

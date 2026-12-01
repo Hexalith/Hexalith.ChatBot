@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 
 using Hexalith.ChatBot.Contracts.Enums;
@@ -31,11 +32,10 @@ internal static class CommandOperationReducer
         {
             return new(current, CommandOperationConflict.InvalidConcurrency);
         }
-        if (input.ValueKind != JsonValueKind.Object)
+        if (!TryHashInput(input, out string? hash))
         {
             return new(current, CommandOperationConflict.OperationConflict);
         }
-        string hash = CoarseIdempotencyCanonicalizer.HashCanonicalJson(input);
         if (current is not null)
         {
             bool equivalent = current.Identity.TenantId == identity.TenantId &&
@@ -155,7 +155,7 @@ internal static class CommandOperationReducer
         }
         if (!previous.RetryEligible || identity.CommandType != previous.Identity.CommandType ||
             identity.EquivalenceVersion != previous.Identity.EquivalenceVersion ||
-            input.ValueKind != JsonValueKind.Object || CoarseIdempotencyCanonicalizer.HashCanonicalJson(input) != previous.CanonicalInputHash || identity.OperationId == previous.Identity.OperationId ||
+            !TryHashInput(input, out string? hash) || hash != previous.CanonicalInputHash || identity.OperationId == previous.Identity.OperationId ||
             identity.OperationId == previous.OriginalOperationId ||
             identity.OperationId == previous.Identity.PredecessorOperationId ||
             (previous.PriorOperationIds is not null && previous.PriorOperationIds.Contains(identity.OperationId, StringComparer.Ordinal)) ||
@@ -185,6 +185,26 @@ internal static class CommandOperationReducer
                     previous.ExecutionState, previous.Transitions[^1].ReasonCode, previous.CommittedRevision),
             },
         };
+    }
+
+    private static bool TryHashInput(JsonElement input, [NotNullWhen(true)] out string? hash)
+    {
+        hash = null;
+        if (input.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        try
+        {
+            hash = CoarseIdempotencyCanonicalizer.HashCanonicalJson(input);
+            return true;
+        }
+        catch (InvalidOperationException exception) when (exception is not ObjectDisposedException)
+        {
+            // JSON strings and property names can fail Unicode decoding after the document has parsed.
+            return false;
+        }
     }
 
     private static string[] CollectPriorOperationIds(CommandOperationState previous)

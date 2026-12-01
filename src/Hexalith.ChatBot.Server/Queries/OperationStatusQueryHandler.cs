@@ -44,7 +44,7 @@ internal sealed class OperationStatusQueryHandler(
             .TryGetAsync(query.TenantId, request.OperationId, cancellationToken)
             .ConfigureAwait(false);
 
-        if (record?.NextRetryAt is not null && record.WorkflowInstanceId is { } instanceId)
+        if (record is { CanonicalRevision: null, NextRetryAt: not null, WorkflowInstanceId: { } instanceId })
         {
             RequireCurrentAuthority(principal);
             CorrectionPropagationWorkflowProgress? progress = workflowRuntime is { IsAvailable: true, HasAuthoritativeProgress: true }

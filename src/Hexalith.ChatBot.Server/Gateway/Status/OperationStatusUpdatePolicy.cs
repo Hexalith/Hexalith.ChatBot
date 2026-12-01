@@ -204,8 +204,7 @@ internal static class OperationStatusUpdatePolicy
             !ChatBotCorrelationId.TryParse(record.CorrelationId, out ChatBotCorrelationId correlationId) || correlationId.Value != record.CorrelationId ||
             (record.PredecessorOperationId is { } predecessor &&
                 (!ChatBotOperationId.TryParse(predecessor, out ChatBotOperationId previousId) || previousId.Value != predecessor || predecessor == record.OperationId)) ||
-            (record.PredecessorOperationId is null) != (record.PriorOutcome is null) ||
-            (record.PredecessorOperationId is { } predecessorId && record.PriorOutcome!.OperationId != predecessorId) ||
+            !HasValidPriorOutcome(record) ||
             (record.RetryCount == 0
                 ? originalId.Value != record.OperationId
                 : originalId.Value == record.OperationId || (record.RetryCount == 1 ? originalId.Value != record.PredecessorOperationId : originalId.Value == record.PredecessorOperationId)) ||
@@ -214,6 +213,7 @@ internal static class OperationStatusUpdatePolicy
             record.Origin is null || ChatBotSurfaceOrigins.ToWireValue(ChatBotSurfaceOrigins.FromWireValueOrDefault(record.Origin)) != record.Origin ||
             record.ResourceIds is null || record.ResourceIds.Any(resource => !Hexalith.ChatBot.Server.Operations.CommandOperationMetadataValidation.IsValidResourceId(resource)) ||
             record.CreatedAt is null || record.CreatedAt.Value.Offset != TimeSpan.Zero || record.EquivalenceVersion != "v1" ||
+            record.AcceptedAt.Offset != TimeSpan.Zero || record.AcceptedAt != record.CreatedAt || record.AcceptedAt > record.LastUpdatedAt ||
             record.LastTransition is not { } transition || transition.Revision != record.CanonicalRevision ||
             transition.State != record.ExecutionState || transition.ProjectionState != record.ProjectionState ||
             transition.CommittedRevision != record.CommittedRevision || transition.OccurredAt.Offset != TimeSpan.Zero ||
@@ -236,4 +236,13 @@ internal static class OperationStatusUpdatePolicy
             throw new OperationStatusUpdateConflictException();
         }
     }
+
+    private static bool HasValidPriorOutcome(OperationStatusRecord record)
+        => record.PriorOutcome is { } prior
+            ? record.PredecessorOperationId is { } predecessor && prior.OperationId == predecessor &&
+                prior.CommandId == predecessor &&
+                ChatBotCorrelationId.TryParse(prior.CorrelationId, out ChatBotCorrelationId correlation) && correlation.Value == prior.CorrelationId &&
+                prior.LifecycleState == Hexalith.ChatBot.Client.Generated.LifecycleState.Failed &&
+                prior.AcceptedAt.Offset == TimeSpan.Zero && prior.AcceptedAt <= record.AcceptedAt && !prior.RetryEligible
+            : record.PredecessorOperationId is null;
 }

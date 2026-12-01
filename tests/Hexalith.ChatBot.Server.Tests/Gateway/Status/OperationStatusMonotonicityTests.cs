@@ -201,12 +201,22 @@ public sealed class OperationStatusMonotonicityTests
         OperationStatusUpdatePolicy.HasValidMetadata(canonical).ShouldBeTrue();
         OperationStatusUpdatePolicy.HasValidMetadata(retry).ShouldBeTrue();
         OperationStatusUpdatePolicy.HasValidMetadata(third).ShouldBeTrue();
+        OperationStatusRecord mismatchedPriorCommand = OperationStatusUpdatePolicy.Snapshot(retry);
+        mismatchedPriorCommand.PriorOutcome!.CommandId = "not-a-ulid";
+        OperationStatusRecord mismatchedPriorCorrelation = OperationStatusUpdatePolicy.Snapshot(retry);
+        mismatchedPriorCorrelation.PriorOutcome!.CorrelationId = "not-a-ulid";
+        OperationStatusRecord retryablePrior = OperationStatusUpdatePolicy.Snapshot(retry);
+        retryablePrior.PriorOutcome!.ReasonCode = Hexalith.ChatBot.Client.Generated.ChatBotMessageCode.Audit_unavailable;
+        retryablePrior.PriorOutcome.RetryEligible = true;
+        DateTimeOffset futureCreation = canonical.LastUpdatedAt.AddSeconds(1);
         foreach (OperationStatusRecord invalid in new[]
         {
             legacy with { Origin = "api" }, legacy with { ResourceIds = ["private resource"] },
             legacy with { CreatedAt = legacy.AcceptedAt }, legacy with { EquivalenceVersion = "v1" },
             legacy with { PredecessorOperationId = "private predecessor" },
             canonical with { EquivalenceVersion = "v2" },
+            canonical with { CreatedAt = futureCreation, AcceptedAt = futureCreation },
+            canonical with { CreatedAt = canonical.AcceptedAt.AddSeconds(-1) },
             canonical with { OperationId = canonical.OperationId.ToLowerInvariant(), CommandId = canonical.CommandId.ToLowerInvariant() },
             canonical with { CommandId = "01ARZ3NDEKTSV4RRFFQ69G5FAX" },
             canonical with { MaxAttempts = 2, RetryCount = 1 },
@@ -228,6 +238,9 @@ public sealed class OperationStatusMonotonicityTests
             third with { PredecessorOperationId = third.OperationId, PriorOutcome = new() { OperationId = third.OperationId } },
             retry with { PriorOutcome = null },
             retry with { PriorOutcome = new() { OperationId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ" } },
+            mismatchedPriorCommand,
+            mismatchedPriorCorrelation,
+            retryablePrior,
             canonical with { PriorOutcome = new() },
             canonical with { ReasonCode = ChatBotMessageCodes.AuditUnavailable },
             canonical with { SafeNextActions = [ChatBotMessageNextActions.RetryLater] },
@@ -241,6 +254,7 @@ public sealed class OperationStatusMonotonicityTests
             wire.GetProperty("safeNextActions").EnumerateArray().Single().GetString().ShouldBe(ChatBotMessageNextActions.Dismiss);
             wire.TryGetProperty("resourceIds", out _).ShouldBeFalse();
             wire.TryGetProperty("predecessorOperationId", out _).ShouldBeFalse();
+            wire.TryGetProperty("priorOutcome", out _).ShouldBeFalse();
             wire.TryGetProperty("equivalenceVersion", out _).ShouldBeFalse();
             wire.TryGetProperty("originalOperationId", out _).ShouldBeFalse();
         }
@@ -794,11 +808,12 @@ public sealed class OperationStatusMonotonicityTests
         OperationStatusRecord next = OperationStatusRecord.FromCanonical(CommandOperationContractTests.Advance(received, CommandExecutionState.Admitted));
         await store.UpsertAsync(original, Token);
         string retained = JsonSerializer.Serialize(original);
+        DateTimeOffset shiftedCreation = original.AcceptedAt.AddTicks(1);
         OperationStatusRecord[] candidates =
         [
             next with { Origin = "ui" },
             next with { ResourceIds = ["resource-beta"] },
-            next with { CreatedAt = original.CreatedAt!.Value.AddSeconds(1) },
+            next with { CreatedAt = shiftedCreation, AcceptedAt = shiftedCreation },
             next with { CorrelationId = "01ARZ3NDEKTSV4RRFFQ69G5FAX" },
             next with { OperationClass = "other" },
             next with { ExpectedRevision = 1 },
@@ -1206,6 +1221,38 @@ public sealed class OperationStatusMonotonicityTests
             payload.GetRawText().ShouldBe(first.GetPayload().GetRawText());
         }
         JsonSerializer.Serialize(await store.TryGetAsync(record.TenantId, record.OperationId, Token)).ShouldBe(JsonSerializer.Serialize(record));
+    }
+
+    [Fact]
+    public async Task CanonicalPollingShouldRejectPersistedLegacyRetrySchedulingMetadata()
+    {
+        AtomicOperationStatusReadModelStore backing = new();
+        IOperationStatusStore store = new ReadModelOperationStatusStore(backing);
+        OperationStatusRecord canonical = OperationStatusRecord.FromCanonical(CommandOperationContractTests.Received());
+        OperationStatusRecord corrupt = canonical with
+        {
+            NextRetryAt = canonical.LastUpdatedAt,
+            WorkflowInstanceId = canonical.OperationId,
+        };
+        string key = ReadModelOperationStatusStore.KeyFor(corrupt.TenantId, corrupt.OperationId);
+        (await backing.TrySaveAsync(ChatBotReadModelStoreNames.StateStoreName, key, corrupt, string.Empty, Token)).ShouldBeTrue();
+        string persisted = backing.StoredJson(key);
+
+        TrustedAuthorityClock clock = new();
+        var principal = TrustedAuthorityFixture.Principal();
+        var authorizer = TrustedAuthorityFixture.Authorizer(clock, new SyntheticOwnerAuthorityProvider(clock));
+        OperationStatusQueryHandler handler = new(TrustedAuthorityFixture.Resolver(principal), authorizer, store, clock);
+        QueryEnvelope query = new(corrupt.TenantId, ChatBotReadQueryTypes.Domain, corrupt.OperationId, ChatBotReadQueryTypes.OperationStatus,
+            JsonSerializer.SerializeToUtf8Bytes(new OperationStatusQuery(corrupt.OperationId, null), JsonSerializerOptions.Web),
+            corrupt.CorrelationId, "actor-alpha");
+
+        QueryResult poll = await handler.ExecuteAsync(query, Token);
+        poll.Success.ShouldBeTrue();
+        JsonElement payload = poll.GetPayload();
+        payload.GetProperty("reasonCode").GetString().ShouldBe(ChatBotMessageCodes.GenericDenial);
+        payload.TryGetProperty("nextRetryAt", out _).ShouldBeFalse();
+        payload.TryGetProperty("canonicalRevision", out _).ShouldBeFalse();
+        backing.StoredJson(key).ShouldBe(persisted);
     }
 
     private static void AssertCanonicalPendingStatus(JsonElement wire)

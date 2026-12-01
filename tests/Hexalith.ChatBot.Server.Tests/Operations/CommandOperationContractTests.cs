@@ -41,6 +41,27 @@ public sealed class CommandOperationContractTests
     }
 
     [Theory]
+    [InlineData("""{"value":"\uD800"}""")]
+    [InlineData("""{"\uDC00":1}""")]
+    public void UndecodableInputShouldReturnTypedConflictsWithoutChangingTheFold(string json)
+    {
+        JsonElement undecodable = Input(json);
+        CommandOperationState received = Received(maxAttempts: 2);
+        CommandOperationState failed = Advance(Advance(received, CommandExecutionState.Admitted),
+            CommandExecutionState.Failed, preEffectFailure: true);
+        var retryIdentity = Identity("01ARZ3NDEKTSV4RRFFQ69G5FAX",
+            createdAt: failed.Transitions[^1].OccurredAt.AddSeconds(1), predecessor: failed.Identity.OperationId);
+
+        CommandOperationResult replay = CommandOperationReducer.Receive(Identity(), undecodable, 0, current: received);
+        replay.Conflict.ShouldBe(CommandOperationConflict.OperationConflict);
+        replay.State.ShouldBeSameAs(received);
+
+        CommandOperationResult retry = CommandOperationReducer.Retry(failed, retryIdentity, undecodable, 0);
+        retry.Conflict.ShouldBe(CommandOperationConflict.RetryNotEligible);
+        retry.State.ShouldBeSameAs(failed);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void ImmutableContractsShouldRoundTripWithoutDefaultingMissingOrNegativeRevision(bool webDefaults)

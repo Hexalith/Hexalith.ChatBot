@@ -188,6 +188,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
     [InlineData("{\"expectedRevision\":0,\"decisionSlotId\":\"\\uD800\"}")]
     [InlineData("{\"expectedRevision\":0,\"decisionSlotId\":\"\\uDC00\"}")]
     [InlineData("{\"expectedRevision\":0,\"decisionSlotId\":\" decision:alpha \"}")]
+    [InlineData("{\"expectedRevision\":0,\"decisionSlotId\":\"decision:alpha\\n\"}")]
     public async Task MalformedConcurrencyGuardShouldReturnTypedContractFailureWithoutAdmissionEffects(string guard)
     {
         RecordingDispatcher dispatcher = new();
@@ -199,6 +200,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             idempotencyStore: idempotency, admissionEvidence: evidence);
         using HttpClient client = factory.CreateClient();
         using HttpRequestMessage request = CommandSubmissionRequest("tenant-alpha", "resource");
+        request.Headers.Remove("X-Correlation-Id").ShouldBeTrue();
         using HttpContent originalContent = request.Content!;
         string body = await originalContent.ReadAsStringAsync(TestContext.Current.CancellationToken);
         // Keep malformed escapes in the request so the hosted adapter handles their decoding.
@@ -210,6 +212,9 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         string responseBody = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         using JsonDocument problem = JsonDocument.Parse(responseBody);
         problem.RootElement.GetProperty("code").GetString().ShouldBe(ChatBotMessageCodes.CommandContractInvalid);
+        const string commandId = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        problem.RootElement.GetProperty("correlationId").GetString().ShouldBe(commandId);
+        response.Headers.GetValues("X-Correlation-Id").Single().ShouldBe(commandId);
         problem.RootElement.GetProperty("retryable").GetBoolean().ShouldBeFalse();
         problem.RootElement.GetProperty("details").GetProperty("visibility").GetString().ShouldBe("metadata_only");
         responseBody.ShouldNotContain("decision slot");
@@ -220,7 +225,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         audit.Envelopes.ShouldBeEmpty();
         audit.AuthorizationFailures.ShouldBeEmpty();
         dispatcher.DispatchCount.ShouldBe(0);
-        (await statuses.TryGetAsync("tenant-alpha", "01ARZ3NDEKTSV4RRFFQ69G5FAY", TestContext.Current.CancellationToken)).ShouldBeNull();
+        (await statuses.TryGetAsync("tenant-alpha", commandId, TestContext.Current.CancellationToken)).ShouldBeNull();
     }
 
     [Fact]

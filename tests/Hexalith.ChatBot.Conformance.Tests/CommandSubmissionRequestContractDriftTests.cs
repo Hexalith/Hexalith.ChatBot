@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
@@ -142,6 +143,8 @@ public static class CommandSubmissionRequestContractDriftTests
         Scalar(expectedRevision, "type").ShouldBe("integer");
         Scalar(expectedRevision, "format").ShouldBe("int64");
         long minRevision = long.Parse(Scalar(expectedRevision, "minimum"), CultureInfo.InvariantCulture);
+        long maxRevision = long.Parse(Scalar(expectedRevision, "maximum"), CultureInfo.InvariantCulture);
+        maxRevision.ShouldBe(long.MaxValue);
 
         YamlMappingNode decisionSlot = Mapping(properties, "decisionSlotId");
         Scalar(decisionSlot, "type").ShouldBe("string");
@@ -183,12 +186,12 @@ public static class CommandSubmissionRequestContractDriftTests
         (await ReadAsync(belowMinRevisionBody).ConfigureAwait(true)).Request.ShouldBeNull();
 
         JsonObject maxRevisionBody = CloneBody();
-        maxRevisionBody["concurrency"]!.AsObject()["expectedRevision"] = long.MaxValue;
+        maxRevisionBody["concurrency"]!.AsObject()["expectedRevision"] = maxRevision;
         (await ReadAsync(maxRevisionBody).ConfigureAwait(true)).Request.ShouldNotBeNull()
-            .Concurrency.ShouldNotBeNull().ExpectedRevision.ShouldBe(long.MaxValue);
+            .Concurrency.ShouldNotBeNull().ExpectedRevision.ShouldBe(maxRevision);
 
         JsonObject aboveMaxRevisionBody = CloneBody();
-        aboveMaxRevisionBody["concurrency"]!.AsObject()["expectedRevision"] = JsonValue.Create((ulong)long.MaxValue + 1);
+        aboveMaxRevisionBody["concurrency"]!.AsObject()["expectedRevision"] = JsonValue.Create((ulong)maxRevision + 1);
         (await ReadAsync(aboveMaxRevisionBody).ConfigureAwait(true)).Request.ShouldBeNull();
 
         // Decision slot length bounds match schema minLength and maxLength.
@@ -209,15 +212,15 @@ public static class CommandSubmissionRequestContractDriftTests
         (await ReadAsync(aboveMaxSlotBody).ConfigureAwait(true)).Request.ShouldBeNull();
 
         // Printable ASCII, control characters, and non-ASCII letters/digits match the OpenAPI decisionSlotId pattern identically in the adapter.
-        foreach (char character in Enumerable.Range(' ', '~' - ' ' + 1).Select(static code => (char)code)
-            .Concat(['\0', '\t', '\n', '\r', '\u007F', 'é', '٠', 'Ａ']))
+        foreach (string candidate in Enumerable.Range(' ', '~' - ' ' + 1).Select(static code => ((char)code).ToString())
+            .Concat(["\0", "\t", "\n", "\r", "\u007F", "é", "٠", "Ａ", "decision:alpha", "decision:alpha\n"]))
         {
-            string candidate = character.ToString();
-            bool schemaAllows = slotPattern.IsMatch(candidate);
-            JsonObject charBody = CloneBody();
-            charBody["concurrency"]!.AsObject()["decisionSlotId"] = candidate;
-            bool adapterAllows = (await ReadAsync(charBody).ConfigureAwait(true)).Request is not null;
-            adapterAllows.ShouldBe(schemaAllows, $"Adapter decisionSlotId disagreed with OpenAPI pattern for character '{character}' (U+{(int)character:X4}).");
+            Match match = slotPattern.Match(candidate);
+            bool schemaAllows = match.Success && match.Index == 0 && match.Length == candidate.Length;
+            JsonObject candidateBody = CloneBody();
+            candidateBody["concurrency"]!.AsObject()["decisionSlotId"] = candidate;
+            bool adapterAllows = (await ReadAsync(candidateBody).ConfigureAwait(true)).Request is not null;
+            adapterAllows.ShouldBe(schemaAllows, $"Adapter decisionSlotId disagreed with OpenAPI pattern for {JsonSerializer.Serialize(candidate)}.");
         }
     }
 
