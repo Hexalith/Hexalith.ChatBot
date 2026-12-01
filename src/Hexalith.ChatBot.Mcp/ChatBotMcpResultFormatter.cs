@@ -34,7 +34,7 @@ public static class ChatBotMcpResultFormatter
             operationId,
             commandId = response.CommandId,
             correlationId = response.CorrelationId,
-            taskId = response.TaskId,
+            taskId = string.IsNullOrWhiteSpace(response.TaskId) ? null : response.TaskId,
             lifecycleState = WireName(response.LifecycleState),
             acceptedAt = response.AcceptedAt,
             completionStatus = "accepted-projection-pending",

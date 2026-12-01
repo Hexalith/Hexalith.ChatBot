@@ -75,7 +75,9 @@ internal static class OperationStatusHttpResults
             {
                 CommandId = previous.CommandId,
                 CorrelationId = previous.CorrelationId,
-                OperationId = string.IsNullOrWhiteSpace(previous.OperationId) ? previous.TaskId ?? previous.CommandId : previous.OperationId,
+                OperationId = string.IsNullOrWhiteSpace(previous.OperationId)
+                    ? string.IsNullOrWhiteSpace(previous.TaskId) ? previous.CommandId : previous.TaskId
+                    : previous.OperationId,
                 TaskId = previous.TaskId,
                 LifecycleState = previous.LifecycleState,
                 AcceptedAt = previous.AcceptedAt.ToUniversalTime(),

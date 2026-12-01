@@ -564,7 +564,16 @@ public static class ChatBotMcpServiceTests
     public static void AcceptedFormatterShouldPreserveHistoricalFallbackOnlyWithoutOperationId(string? operationId, string? taskId, string expected)
     {
         CommandSubmissionResponse receipt = new() { OperationId = operationId!, CommandId = "caller-command", TaskId = taskId };
-        ChatBotMcpResultFormatter.FormatCommandAccepted(receipt).GetProperty("operationId").GetString().ShouldBe(expected);
+        JsonElement formatted = ChatBotMcpResultFormatter.FormatCommandAccepted(receipt);
+        formatted.GetProperty("operationId").GetString().ShouldBe(expected);
+        if (string.IsNullOrWhiteSpace(taskId))
+        {
+            formatted.TryGetProperty("taskId", out _).ShouldBeFalse();
+        }
+        else
+        {
+            formatted.GetProperty("taskId").GetString().ShouldBe(taskId);
+        }
     }
 
     [Fact]

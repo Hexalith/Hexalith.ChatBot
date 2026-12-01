@@ -275,6 +275,35 @@ public sealed class OperationStatusWorkflowStatusSinkTests
         wire.GetProperty("reasonCode").GetString().ShouldBe(ChatBotMessageCodes.AuditUnavailable);
     }
 
+    /// <summary>Historical prior-outcome serialization falls back past blank operation and task identities to command identity.</summary>
+    /// <param name="operationId">The stored prior operation identity.</param>
+    /// <param name="taskId">The stored prior task identity.</param>
+    /// <param name="expected">The expected serialized prior operation identity.</param>
+    [Theory]
+    [InlineData("accepted-operation", "historical-task", "accepted-operation")]
+    [InlineData(null, "historical-task", "historical-task")]
+    [InlineData("", "historical-task", "historical-task")]
+    [InlineData(" ", null, "previous-command")]
+    [InlineData(null, "", "previous-command")]
+    [InlineData(null, " ", "previous-command")]
+    [InlineData(" ", " ", "previous-command")]
+    public void PriorOutcomeWireShouldSkipBlankTaskIdWhenResolvingHistoricalOperationId(string? operationId, string? taskId, string expected)
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        CommandSubmissionResponse previous = new()
+        {
+            CommandId = "previous-command",
+            OperationId = operationId!,
+            CorrelationId = "previous-correlation",
+            TaskId = taskId,
+            ReasonCode = ChatBotMessageCode.Command_accepted,
+            LifecycleState = LifecycleState.Proposed,
+            AcceptedAt = now,
+        };
+        JsonElement wire = OperationStatusHttpResults.ToJsonElement(RetryableRecord(now) with { PriorOutcome = previous }, now);
+        wire.GetProperty("priorOutcome").GetProperty("operationId").GetString().ShouldBe(expected);
+    }
+
     private static OperationStatusRecord RetryableRecord(DateTimeOffset now)
         => OperationStatusRecord.Accepted("tenant", new CommandSubmissionResponse
         {
