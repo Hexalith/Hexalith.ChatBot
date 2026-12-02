@@ -764,7 +764,7 @@ public sealed partial class CommandGatewayTests
         if (!preparedReceipt)
         {
             // Without a prepared receipt to compare, only the reservation's own task identity can reject the forgery.
-            state.ReplaceStoredReservation("synthetic-unprepared-reservation");
+            state.UpdateStoredPreparation(static _ => null);
         }
 
         DaprCoarseIdempotencyStore restartedStore = new(state, new FixedClock());

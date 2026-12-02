@@ -230,6 +230,8 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         audit.AuthorizationFailures.ShouldBeEmpty();
         dispatcher.DispatchCount.ShouldBe(0);
         (await statuses.TryGetAsync("tenant-alpha", commandId, TestContext.Current.CancellationToken)).ShouldBeNull();
+        string taskId = request.Headers.GetValues("X-Hexalith-Task-Id").Single();
+        (await statuses.TryGetAsync("tenant-alpha", taskId, TestContext.Current.CancellationToken)).ShouldBeNull();
     }
 
     [Fact]

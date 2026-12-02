@@ -1034,7 +1034,7 @@ public sealed partial class CommandGatewayTests
         if (historicalTaskIdentity)
         {
             // Reproduce the retained preparation and audit intent written by the historical gateway.
-            state.RestoreHistoricalTaskBasedPreparation();
+            state.UpdateStoredPreparation(HistoricalTaskBasedOutcome);
             intent = intent with { AcceptedOutcome = HistoricalTaskBasedOutcome(intent.AcceptedOutcome!) };
         }
         CommandSubmissionResponse expected = intent.AcceptedOutcome.ShouldNotBeNull();
@@ -1064,6 +1064,7 @@ public sealed partial class CommandGatewayTests
     [InlineData(true, false, true)]
     [InlineData(true, true, true)]
     [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
     public async Task RetainedPostCommitAuditEnvelopeShouldReconstructOutcomeAfterStoreRestart(
         bool legacyOffsetSpelling, bool historicalTaskIdentity, bool preparedReceipt)
     {
@@ -1086,7 +1087,7 @@ public sealed partial class CommandGatewayTests
         if (historicalTaskIdentity)
         {
             // The historical post-commit envelope identifies the operation by its distinct task identity.
-            state.RestoreHistoricalTaskBasedPreparation();
+            state.UpdateStoredPreparation(HistoricalTaskBasedOutcome);
             expected = HistoricalTaskBasedOutcome(expected);
             retained = retained with
             {
@@ -1116,7 +1117,7 @@ public sealed partial class CommandGatewayTests
         DaprCoarseIdempotencyStore restartedStore = new(state, new FixedClock());
         if (!preparedReceipt)
         {
-            state.ReplaceStoredReservation("synthetic-unprepared-reservation");
+            state.UpdateStoredPreparation(static _ => null);
             state.IdentityRecords.ShouldHaveSingleItem().DomainReservation!.PreparedOutcome.ShouldBeNull();
         }
 
@@ -1452,7 +1453,7 @@ public sealed partial class CommandGatewayTests
             envelope.SourceEvidenceRefs.ShouldContain(reference);
         }
 
-        AssertMetadataOnlyAudit(envelope, "audit envelope", "project name", "mailbox body", "message subject", "provider payload", "prompt", "raw claim", "secret");
+        AssertMetadataOnlyAudit(envelope, nameof(ContractRetentionWindow.WindowDays), "audit envelope", "project name", "mailbox body", "message subject", "provider payload", "prompt", "raw claim", "secret");
     }
 
     [Fact]
@@ -1533,18 +1534,23 @@ public sealed partial class CommandGatewayTests
             nameof(SubmitNotificationRoutingChange) => (NotificationRoutingChangeCommand(), "policy-admin",
             [
                 "admin-role:policy-admin", "admin-operation:notification-routing-edit", "admin-scope:policy",
-                "notification-state-class:approval-pending", "notification-channel:email", "recipient-role:policy-admin",
+                "notification-state-class:review-needed", "notification-scope:see-only", "notification-channel:in-app", "recipient-role:operations-admin",
+                "notification-state-class:approval-pending", "notification-scope:policy", "notification-channel:email", "recipient-role:policy-admin",
+                "notification-state-class:failure", "notification-scope:operate", "notification-channel:operator-alert",
                 "policy-snapshot:routing-snapshot-current", "policy-snapshot:routing-snapshot-proposed",
                 "routing-old-fingerprint:sha256:routingold", "routing-new-fingerprint:sha256:routingnew",
-            ], ["secret", "address"]),
+            ], ["stateClass", "recipientRole", "secret", "address"]),
             nameof(SubmitEscalationPolicyChange) => (EscalationPolicyChangeCommand(), "policy-admin",
             [
                 "admin-role:policy-admin", "admin-operation:escalation-policy-edit", "admin-scope:policy",
-                "escalation-state-class:approval-pending", "escalation-channel:email", "escalation-target-role:policy-admin",
+                "escalation-state-class:review-needed", "escalation-scope:see-only", "escalation-channel:in-app", "escalation-target-role:operations-admin",
+                "escalation-age-threshold-seconds:86400", "escalation-severity:high",
+                "escalation-state-class:failure", "escalation-scope:operate", "escalation-channel:operator-alert", "escalation-age-threshold-seconds:3600",
+                "escalation-state-class:approval-pending", "escalation-scope:policy", "escalation-channel:email", "escalation-target-role:policy-admin",
                 "escalation-severity:medium", "escalation-age-threshold-seconds:43200",
                 "escalation-snapshot:escalation-snapshot-current", "escalation-snapshot:escalation-snapshot-proposed",
                 "escalation-old-fingerprint:sha256:escalationold", "escalation-new-fingerprint:sha256:escalationnew",
-            ], ["secret", "address"]),
+            ], ["stateClass", "ageThresholdSeconds", "secret", "address"]),
             nameof(Hexalith.ChatBot.Contracts.Commands.SubmitTenantPolicyChange) => (TenantPolicyChangeCommand(), "policy-admin",
             [
                 "admin-role:policy-admin", "admin-operation:submit-policy-change", "admin-scope:policy",
@@ -1560,7 +1566,7 @@ public sealed partial class CommandGatewayTests
                 "provider-connection:provider-connection-001", "permission-status:permission-status-001",
                 "mailbox-old-fingerprint:sha256:oldfingerprint001", "mailbox-new-fingerprint:sha256:newfingerprint001",
                 "reason:mailbox-admin-update",
-            ], ["mailbox body", "message subject", "provider payload", "raw claim", "bearer", "refresh token"]),
+            ], ["Mail.Read", "sha256:credentialfingerprint001", "route-project-intake", "mailbox body", "message subject", "provider payload", "raw claim", "bearer", "refresh token"]),
             _ => throw new ArgumentOutOfRangeException(nameof(commandType), commandType, null),
         };
         AuditCommitPhase phase = postCommit ? AuditCommitPhase.PostCommit : AuditCommitPhase.PreCommit;
@@ -6209,7 +6215,8 @@ public sealed partial class CommandGatewayTests
             }
         }
 
-        public void RestoreHistoricalTaskBasedPreparation()
+        /// <summary>Changes prepared receipts in place while preserving reservation ownership and dispatch state.</summary>
+        public void UpdateStoredPreparation(Func<CommandSubmissionResponse, CommandSubmissionResponse?> update)
         {
             lock (_sync)
             {
@@ -6218,13 +6225,13 @@ public sealed partial class CommandGatewayTests
                     (object record, int version) = _records[key];
                     if (record is CoarseIdempotencyRecord domain && domain.PreparedOutcome is { } prepared)
                     {
-                        _records[key] = (domain with { PreparedOutcome = HistoricalTaskBasedOutcome(prepared) }, version + 1);
+                        _records[key] = (domain with { PreparedOutcome = update(prepared) }, version + 1);
                     }
                     else if (record is CoarseCommandIdentityRecord identity && identity.DomainReservation is { PreparedOutcome: { } outcome } reservation)
                     {
                         _records[key] = (identity with
                         {
-                            DomainReservation = reservation with { PreparedOutcome = HistoricalTaskBasedOutcome(outcome) },
+                            DomainReservation = reservation with { PreparedOutcome = update(outcome) },
                         }, version + 1);
                     }
                 }

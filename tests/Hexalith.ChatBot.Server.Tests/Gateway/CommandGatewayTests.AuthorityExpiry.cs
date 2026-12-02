@@ -135,6 +135,7 @@ public sealed partial class CommandGatewayTests
         ChatBotGatewayResult first = await gateway.SubmitAsync(submission, TestContext.Current.CancellationToken);
         first.IsAccepted.ShouldBeTrue();
         OperationStatusRecord beforeStatus = (await realStatus.TryGetAsync("tenant-alpha", OperationStatusRecord.OperationIdFor(first.Accepted!), TestContext.Current.CancellationToken))!;
+        string? storedBeforeReplay = durable ? state.SnapshotStoredRecords() : null;
         CoarseIdempotencyRecord before = durable ? state.DomainRecords.Single() : ((InMemoryCoarseIdempotencyStore)real).Records.Single();
         ((TrustedAuthorityBoundaryProxy)(object)status).Calls.Clear();
         idempotency.Boundaries.Clear();
@@ -150,7 +151,11 @@ public sealed partial class CommandGatewayTests
         idempotency.Boundaries.ShouldBe(boundary == "status" ? [] : ["admission"]);
         CoarseIdempotencyRecord after = durable ? state.DomainRecords.Single() : ((InMemoryCoarseIdempotencyStore)real).Records.Single();
         after.ShouldBe(before);
-        if (durable) { AssertPreparedOutcome(state.IdentityRecords.ShouldHaveSingleItem().PriorOutcome!, first.Accepted!); }
+        if (durable)
+        {
+            state.SnapshotStoredRecords().ShouldBe(storedBeforeReplay);
+            AssertPreparedOutcome(state.IdentityRecords.ShouldHaveSingleItem().PriorOutcome!, first.Accepted!);
+        }
         System.Text.Json.JsonSerializer.Serialize(await realStatus.TryGetAsync("tenant-alpha", beforeStatus.OperationId, TestContext.Current.CancellationToken))
             .ShouldBe(System.Text.Json.JsonSerializer.Serialize(beforeStatus));
     }

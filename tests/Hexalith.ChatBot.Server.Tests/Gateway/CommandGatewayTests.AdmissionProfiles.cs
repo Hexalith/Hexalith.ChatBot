@@ -386,12 +386,14 @@ public sealed partial class CommandGatewayTests
     /// Only marked executor terminal commands can take the catalog revalidation path that bypasses A9a and atomic admission.
     /// </summary>
     [Theory]
-    [InlineData(nameof(CompleteLowRiskAiAssistance), true)]
-    [InlineData(nameof(CompleteLowRiskAiAssistance), false)]
-    [InlineData(nameof(CompleteAiResponseGenerationCancellation), true)]
-    [InlineData(nameof(CompleteAiResponseGenerationCancellation), false)]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "valid")]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "absent")]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "other-payload")]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "valid")]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "absent")]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "other-payload")]
     public async Task OnlyMarkedExecutorTerminalCommandsShouldPassCatalogRevalidationWithoutAtomicParticipation(
-        string commandType, bool signed)
+        string commandType, string markerCase)
     {
         new ChatBotCommandAdmissionCatalog().Find(commandType).ShouldBe(ChatBotAdmissionProfile.CommandExecution);
         ChatBotCommandAdmissionCatalog.IsExecutorTerminalCommand(commandType).ShouldBeTrue();
@@ -430,14 +432,21 @@ public sealed partial class CommandGatewayTests
             command,
             new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
         Dictionary<string, string> extensions = new() { ["actorId"] = ActorId, ["surfaceOrigin"] = "ai-execution-coordinator" };
-        if (signed)
+        System.Text.Json.JsonElement? markerPayload = markerCase switch
+        {
+            "valid" => payload,
+            "absent" => null,
+            "other-payload" => System.Text.Json.JsonSerializer.SerializeToElement(new { }),
+            _ => throw new ArgumentOutOfRangeException(nameof(markerCase), markerCase, null),
+        };
+        if (markerPayload is { } signedPayload)
         {
             extensions[DataProtectionChatBotAdmissionMarker.ExtensionKey] = marker.Create(
                 operation,
                 BoundTenant,
                 conversation,
                 commandType,
-                payload,
+                signedPayload,
                 CorrelationId,
                 ActorId,
                 "ai-execution-coordinator",
@@ -454,15 +463,16 @@ public sealed partial class CommandGatewayTests
             null,
             ActorId,
             extensions);
-        marker.IsValid(envelope).ShouldBe(signed);
+        bool validMarker = markerCase == "valid";
+        marker.IsValid(envelope).ShouldBe(validMarker);
         ChatBotDomainServiceAdmissionStage stage = new(pipeline, identities, marker, new(accessor));
 
         Hexalith.EventStore.DomainService.DomainServiceAdmissionResult result = await stage.EvaluateAsync(
             new(new Hexalith.EventStore.Contracts.Commands.DomainServiceRequest(envelope, null)),
             TestContext.Current.CancellationToken);
 
-        result.IsAccepted.ShouldBe(signed);
-        if (signed)
+        result.IsAccepted.ShouldBe(validMarker);
+        if (validMarker)
         {
             audit.AuthorizationFailures.ShouldBeEmpty();
         }
@@ -698,6 +708,7 @@ public sealed partial class CommandGatewayTests
         audit.AuthorizationFailures.ShouldBeEmpty();
         replay.Intents.ShouldBeEmpty();
         (await statuses.TryGetAsync(BoundTenant, submission.Request.CommandId, TestContext.Current.CancellationToken)).ShouldBeNull();
+        (await statuses.TryGetAsync(BoundTenant, submission.TaskId.ShouldNotBeNull(), TestContext.Current.CancellationToken)).ShouldBeNull();
     }
 
     /// <summary>An absent or undeclared approval disposition fails closed, and a blocked unclassifiable command keeps its terminal outcome.</summary>
@@ -833,6 +844,7 @@ public sealed partial class CommandGatewayTests
         audit.Envelopes.ShouldBeEmpty();
         audit.AuthorizationFailures.ShouldBeEmpty();
         (await statuses.TryGetAsync(BoundTenant, submission.Request.CommandId, TestContext.Current.CancellationToken)).ShouldBeNull();
+        (await statuses.TryGetAsync(BoundTenant, submission.TaskId.ShouldNotBeNull(), TestContext.Current.CancellationToken)).ShouldBeNull();
     }
 
     /// <summary>Profile evidence failures retain typed, metadata-only catalog outcomes.</summary>
