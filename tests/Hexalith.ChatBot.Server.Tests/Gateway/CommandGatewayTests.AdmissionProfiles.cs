@@ -8,7 +8,10 @@ using Hexalith.ChatBot.Server.Gateway.Idempotency;
 using Hexalith.ChatBot.Server.Gateway.Stages;
 using Hexalith.ChatBot.Server.Gateway.Status;
 using Hexalith.ChatBot.Server.Lifecycle.StateModel;
+using Hexalith.ChatBot.Server.Lifecycle.Workflows;
 using Hexalith.ChatBot.Server.Operations;
+using Hexalith.ChatBot.Server.Projections;
+using Hexalith.EventStore.Contracts.Commands;
 
 using Shouldly;
 
@@ -52,6 +55,37 @@ public sealed partial class CommandGatewayTests
         dispatcher.DispatchCount.ShouldBe(0);
         identities.RecordCount.ShouldBe(0);
         audit.Envelopes.ShouldBeEmpty();
+        (await statuses.TryGetAsync(BoundTenant, submission.Request.CommandId, TestContext.Current.CancellationToken)).ShouldBeNull();
+    }
+
+    /// <summary>Missing, stale, wrong-scope, or merely current profile evidence cannot stand in for an accepted owner transaction.</summary>
+    [Theory]
+    [InlineData("absent", 0)]
+    [InlineData("stale", 0)]
+    [InlineData("mismatched", 0)]
+    [InlineData("current-profile-only", 1)]
+    public async Task ProfileEvidenceCannotSupplyMissingOwnerAtomicity(string candidate, int atomicCalls)
+    {
+        FixedClock clock = new();
+        SyntheticObservedAtomicAdmissionValidator evidence = SyntheticBookkeepingEvidence(clock, candidate);
+        RecordingDispatcher dispatcher = new();
+        RecordingAuditWriter audit = new();
+        InMemoryCoarseIdempotencyStore identities = new(clock);
+        InMemoryOperationStatusStore statuses = new();
+        CommandGateway gateway = Gateway(dispatcher, auditWriter: audit, idempotencyStore: identities,
+            operationStatusStore: statuses, admissionEvidence: evidence);
+        ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "resource"));
+
+        ChatBotGatewayResult result = await gateway.SubmitAsync(submission, TestContext.Current.CancellationToken);
+
+        result.IsAccepted.ShouldBeFalse();
+        result.Problem.ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+        evidence.OperationCalls.ShouldBe(1);
+        evidence.AtomicCalls.ShouldBe(atomicCalls);
+        dispatcher.DispatchCount.ShouldBe(0);
+        identities.Records.ShouldBeEmpty();
+        audit.Envelopes.ShouldBeEmpty();
+        audit.AuthorizationFailures.ShouldBeEmpty();
         (await statuses.TryGetAsync(BoundTenant, submission.Request.CommandId, TestContext.Current.CancellationToken)).ShouldBeNull();
     }
 
@@ -209,6 +243,7 @@ public sealed partial class CommandGatewayTests
         evidence.AtomicContext!.AdmissionEvidence.ShouldNotBeNull();
         identities.RecordCount.ShouldBe(0);
         audit.Envelopes.ShouldBeEmpty();
+        audit.AuthorizationFailures.ShouldBeEmpty();
         replay.Intents.ShouldBeEmpty();
         alerts.Alerts.ShouldBeEmpty();
         (await statuses.TryGetAsync(BoundTenant, operation, TestContext.Current.CancellationToken)).ShouldBeNull();
@@ -382,9 +417,7 @@ public sealed partial class CommandGatewayTests
         audit.Envelopes.ShouldBeEmpty();
     }
 
-    /// <summary>
-    /// Only marked executor terminal commands can take the catalog revalidation path that bypasses A9a and atomic admission.
-    /// </summary>
+    /// <summary>Valid signatures cannot admit either executor terminal or any alternative result under the same identity.</summary>
     [Theory]
     [InlineData(nameof(CompleteLowRiskAiAssistance), "valid", false)]
     [InlineData(nameof(CompleteLowRiskAiAssistance), "absent", false)]
@@ -396,8 +429,12 @@ public sealed partial class CommandGatewayTests
     [InlineData(nameof(CompleteAiResponseGenerationCancellation), "other-completion-id", false)]
     [InlineData(nameof(CompleteAiResponseGenerationCancellation), "valid", true)]
     [InlineData(nameof(CompleteAiResponseGenerationCancellation), "other-result", true)]
-    public async Task OnlyMarkedExecutorTerminalCommandsShouldPassCatalogRevalidationWithoutAtomicParticipation(
-        string commandType, string markerCase, bool alternateResult)
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "valid", false, true)]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "valid", false, true)]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "absent", false, true)]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "absent", false, true)]
+    public async Task ExecutorTerminalsShouldRefuseWithoutAtomicParticipation(
+        string commandType, string markerCase, bool alternateResult, bool workload = false)
     {
         new ChatBotCommandAdmissionCatalog().Find(commandType).ShouldBe(ChatBotAdmissionProfile.CommandExecution);
         ChatBotCommandAdmissionCatalog.IsExecutorTerminalCommand(commandType).ShouldBeTrue();
@@ -422,9 +459,10 @@ public sealed partial class CommandGatewayTests
             new PermissiveSpineCommandAllowlist(),
             Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.Authorizer(clock),
             admissionEvidence: evidence);
+        string actor = workload ? "ai-execution-coordinator" : ActorId;
         Microsoft.AspNetCore.Http.HttpContextAccessor accessor = new()
         {
-            HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext { User = Principal(BoundTenant) },
+            HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext { User = workload ? ProcessRelayPrincipal() : Principal(BoundTenant) },
         };
         DataProtectionChatBotAdmissionMarker marker = new(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
         const string operation = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
@@ -453,7 +491,9 @@ public sealed partial class CommandGatewayTests
             : original;
         System.Text.Json.JsonSerializerOptions payloadOptions = new(System.Text.Json.JsonSerializerDefaults.Web);
         System.Text.Json.JsonElement payload = System.Text.Json.JsonSerializer.SerializeToElement(command, payloadOptions);
-        Dictionary<string, string> extensions = new() { ["actorId"] = ActorId, ["surfaceOrigin"] = "ai-execution-coordinator" };
+        Dictionary<string, string> extensions = workload
+            ? SignedSystemExtensions(actor, "ai-execution-coordinator")
+            : new() { ["actorId"] = actor, ["surfaceOrigin"] = "ai-execution-coordinator" };
         System.Text.Json.JsonElement? markerPayload = markerCase switch
         {
             "valid" => payload,
@@ -476,7 +516,7 @@ public sealed partial class CommandGatewayTests
                 commandType,
                 signedPayload,
                 CorrelationId,
-                ActorId,
+                actor,
                 "ai-execution-coordinator",
                 null);
         }
@@ -489,7 +529,7 @@ public sealed partial class CommandGatewayTests
             System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(payload),
             CorrelationId,
             null,
-            ActorId,
+            actor,
             extensions);
         bool validMarker = markerCase == "valid";
         marker.IsValid(envelope).ShouldBe(validMarker);
@@ -499,16 +539,18 @@ public sealed partial class CommandGatewayTests
             new(new Hexalith.EventStore.Contracts.Commands.DomainServiceRequest(envelope, null)),
             TestContext.Current.CancellationToken);
 
-        result.IsAccepted.ShouldBe(validMarker);
+        result.IsAccepted.ShouldBeFalse();
+        string failure = validMarker ? ChatBotMessageCodes.CanonicalExecutionUnavailable
+            : workload ? ChatBotAuthorizationReasonCodes.AuthenticationDenied
+            : ChatBotAuthorizationReasonCodes.AuthorizationDenied;
+        result.RejectionEvents.ShouldHaveSingleItem().ShouldBeOfType<ChatBotDomainServiceAdmissionRejected>().ReasonCode.ShouldBe(failure);
         if (validMarker)
         {
             audit.AuthorizationFailures.ShouldBeEmpty();
         }
         else
         {
-            result.RejectionEvents.ShouldHaveSingleItem().ShouldBeOfType<ChatBotDomainServiceAdmissionRejected>().ReasonCode
-                .ShouldBe(ChatBotAuthorizationReasonCodes.AuthorizationDenied);
-            audit.AuthorizationFailures.ShouldHaveSingleItem().ReasonCode.ShouldBe(ChatBotAuthorizationReasonCodes.AuthorizationDenied);
+            audit.AuthorizationFailures.ShouldHaveSingleItem().ReasonCode.ShouldBe(failure);
         }
 
         evidence.OperationCalls.ShouldBe(0);
@@ -517,6 +559,85 @@ public sealed partial class CommandGatewayTests
         audit.Envelopes.ShouldBeEmpty();
         (await statuses.TryGetAsync(BoundTenant, operation, TestContext.Current.CancellationToken)).ShouldBeNull();
     }
+
+    /// <summary>Even the exact signed EventStore workflow transport cannot admit a review transition.</summary>
+    [Theory]
+    [InlineData("valid", ChatBotMessageCodes.CanonicalExecutionUnavailable)]
+    [InlineData("unsigned", ChatBotAuthorizationReasonCodes.AuthorizationDenied)]
+    [InlineData("other-tenant", ChatBotAuthorizationReasonCodes.AuthorizationDenied)]
+    [InlineData("different-actor", ChatBotAuthorizationReasonCodes.AuthorizationDenied)]
+    public async Task WorkflowReviewShouldNeverAdmitThroughTheSdk(string binding, string reason)
+    {
+        FixedClock clock = new();
+        RecordingAuditWriter audit = new();
+        InMemoryCoarseIdempotencyStore identities = new(clock);
+        InMemoryOperationStatusStore statuses = new();
+        RecordingReplayIntentQueue replay = new();
+        RecordingOperatorAlertSink alerts = new();
+        ChatBotCommandAdmissionPipeline pipeline = new(new ClaimsAuthenticationStage(), new ClaimsTenantBindingStage(), new PassThroughAuthorizationStage(),
+            new PassThroughRiskClassifier(), new PassThroughApprovalGate(), identities, audit, replay, alerts, statuses, clock,
+            new CommandSubmissionLifecycleTransitionGuard(), new PermissiveSpineCommandAllowlist(),
+            Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.Authorizer(clock),
+            admissionEvidence: new Hexalith.ChatBot.Server.Acceptance.Story132AcceptanceAdmissionEvidenceValidator());
+        Microsoft.AspNetCore.Http.HttpContextAccessor accessor = new()
+        {
+            HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext { User = ProcessRelayPrincipal() },
+        };
+        DataProtectionChatBotAdmissionMarker marker = new(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
+        const string operation = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        const string commandType = nameof(RecordWorkflowReviewTransition);
+        const string actor = WorkflowReviewCommandWriter.Actor;
+        RecordWorkflowReviewTransition command = new(OperationalQueueFamily.FailedIngestion, "subject-alpha", "project-alpha", 1, 0,
+            "failed", "owner-unavailable");
+        string stream = command.StreamId(BoundTenant);
+        System.Text.Json.JsonElement payload = System.Text.Json.JsonSerializer.SerializeToElement(command);
+        Dictionary<string, string> extensions = SignedSystemExtensions(actor, "workflow");
+        if (binding != "unsigned")
+        {
+            string signedTenant = binding == "other-tenant" ? "another-tenant" : BoundTenant;
+            extensions[DataProtectionChatBotAdmissionMarker.ExtensionKey] = marker.Create(operation, signedTenant, stream, commandType,
+                payload, CorrelationId, actor, "workflow", null);
+        }
+
+        CommandEnvelope envelope = new(operation, BoundTenant, "chatbot", stream, commandType,
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(payload), CorrelationId, null,
+            binding == "different-actor" ? "actor-other" : actor, extensions);
+        marker.IsValid(envelope).ShouldBe(binding is "valid" or "different-actor");
+        ChatBotDomainServiceAdmissionStage stage = new(pipeline, identities, marker, new(accessor));
+
+        var result = await stage.EvaluateAsync(new(new DomainServiceRequest(envelope, null)), TestContext.Current.CancellationToken);
+
+        result.IsAccepted.ShouldBeFalse();
+        result.RejectionEvents.ShouldHaveSingleItem().ShouldBeOfType<ChatBotDomainServiceAdmissionRejected>().ReasonCode.ShouldBe(reason);
+        identities.Records.ShouldBeEmpty();
+        audit.Envelopes.ShouldBeEmpty();
+        replay.Intents.ShouldBeEmpty();
+        alerts.Alerts.ShouldBeEmpty();
+        if (binding == "valid")
+        {
+            audit.AuthorizationFailures.ShouldBeEmpty();
+        }
+
+        (await statuses.TryGetAsync(BoundTenant, operation, TestContext.Current.CancellationToken)).ShouldBeNull();
+    }
+
+    private static System.Security.Claims.ClaimsPrincipal ProcessRelayPrincipal()
+        => new(new System.Security.Claims.ClaimsIdentity(
+        [
+            new("sub", "workload:eventstore"),
+            new("eventstore:workload", "eventstore"),
+            new("eventstore:operation", "domain-service:process"),
+        ], "EventStoreWorkload"));
+
+    private static Dictionary<string, string> SignedSystemExtensions(string actor, string origin)
+        => new(StringComparer.Ordinal)
+        {
+            ["actorId"] = actor,
+            ["actorType"] = "system",
+            ["surfaceOrigin"] = origin,
+            [EventStoreGatewayVerifiedOrigin.ExtensionKey] = "chatbot",
+            [EventStoreGatewayVerifiedOrigin.ActorExtensionKey] = actor,
+        };
 
     /// <summary>Marked executor terminal snapshots that are empty, unparseable or contradictory fail as contract-invalid without bookkeeping.</summary>
     [Theory]
@@ -831,13 +952,21 @@ public sealed partial class CommandGatewayTests
             null,
             "01ARZ3NDEKTSV4RRFFQ69G5FAZ");
 
-    private static SyntheticObservedAtomicAdmissionValidator SyntheticBookkeepingEvidence(FixedClock clock)
+    private static SyntheticObservedAtomicAdmissionValidator SyntheticBookkeepingEvidence(FixedClock clock, string candidate = "current-profile-only")
     {
         SyntheticAdmissionEvidenceSource source = new() { UtcNow = clock.UtcNow };
         source.ProfileEvidence = new(BoundTenant, ActorId, nameof(Contracts.Commands.RecordGovernedNote), "01ARZ3NDEKTSV4RRFFQ69G5FAY",
             ChatBotAdmissionProfile.CommandExecution, 0, "synthetic:owner-concurrency",
             ChatBotCommandAdmissionCatalog.RequiredStages(ChatBotAdmissionProfile.CommandExecution).ToDictionary(stage => stage, stage => "synthetic:" + stage),
             clock.UtcNow.AddSeconds(-1), clock.UtcNow.AddMinutes(1));
+        source.ProfileEvidence = candidate switch
+        {
+            "absent" => null,
+            "stale" => source.ProfileEvidence with { ExpiresAt = clock.UtcNow },
+            "mismatched" => source.ProfileEvidence with { TenantId = "other-tenant" },
+            "current-profile-only" => source.ProfileEvidence,
+            _ => throw new ArgumentOutOfRangeException(nameof(candidate), candidate, null),
+        };
         return new(new ChatBotAdmissionEvidenceValidator(source, clock));
     }
 

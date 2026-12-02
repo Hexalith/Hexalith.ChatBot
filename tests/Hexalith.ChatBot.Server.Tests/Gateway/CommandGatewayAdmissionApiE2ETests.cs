@@ -131,6 +131,42 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         replay.RootElement.GetProperty("priorOutcome").GetRawText().ShouldBe(first.RootElement.GetRawText());
     }
 
+    [Fact]
+    public async Task BrowserAcceptanceEvidenceCannotCommitAnUnguardedHttpMutation()
+    {
+        RecordingDispatcher dispatcher = new();
+        RecordingAuditWriter audit = new();
+        InMemoryAuditReplayIntentQueue replay = new();
+        InMemoryOperatorAlertSink alerts = new();
+        InMemoryOperationStatusStore statuses = new();
+        InMemoryCoarseIdempotencyStore identities = new(new SystemClock());
+        RecordingEventStoreGatewayClient eventStore = new();
+        using WebApplicationFactory<Program> factory = GatewayFactory("tenant-alpha", dispatcher, audit, replay, alerts, statuses,
+            identities, admissionEvidence: new Hexalith.ChatBot.Server.Acceptance.Story132AcceptanceAdmissionEvidenceValidator())
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services => services.AddSingleton<IEventStoreGatewayClient>(eventStore)));
+        using HttpClient client = factory.CreateClient();
+        using HttpRequestMessage request = CommandSubmissionRequest("tenant-alpha", "synthetic-resource");
+
+        using HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+        string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        using JsonDocument problem = JsonDocument.Parse(body);
+        problem.RootElement.GetProperty("type").GetString().ShouldBe(ChatBotProblemTypes.CanonicalExecutionUnavailable);
+        problem.RootElement.GetProperty("code").GetString().ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+        problem.RootElement.GetProperty("retryable").GetBoolean().ShouldBeFalse();
+        body.ShouldNotContain("tenant-alpha", Case.Insensitive);
+        body.ShouldNotContain("synthetic-resource", Case.Insensitive);
+        identities.Records.ShouldBeEmpty();
+        audit.Envelopes.ShouldBeEmpty();
+        audit.AuthorizationFailures.ShouldBeEmpty();
+        replay.Intents.ShouldBeEmpty();
+        alerts.Alerts.ShouldBeEmpty();
+        dispatcher.DispatchCount.ShouldBe(0);
+        eventStore.Submitted.ShouldBeEmpty();
+        (await statuses.TryGetAsync("tenant-alpha", "01ARZ3NDEKTSV4RRFFQ69G5FAY", TestContext.Current.CancellationToken)).ShouldBeNull();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

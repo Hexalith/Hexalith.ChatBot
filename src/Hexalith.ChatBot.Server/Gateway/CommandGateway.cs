@@ -89,21 +89,30 @@ internal sealed class CommandGateway(
         if (admissionDecision.Kind == ChatBotCommandAdmissionDecisionKind.ReplayPriorOutcome)
         {
             CommandSubmissionResponse stored = admissionDecision.PriorOutcome!;
-            stored.OperationId = OperationStatusRecord.OperationIdFor(stored);
-            stored.TaskId = string.IsNullOrWhiteSpace(stored.TaskId) ? null : stored.TaskId;
-            stored.AcceptedAt = stored.AcceptedAt.ToUniversalTime();
-            stored.PriorOutcome = new PriorCommandOutcome
+            // Normalize only the wire view. Replaying a historical receipt does not rewrite it or dispatch.
+            CommandSubmissionResponse replay = new()
             {
                 CommandId = stored.CommandId,
                 CorrelationId = stored.CorrelationId,
-                OperationId = stored.OperationId,
-                TaskId = stored.TaskId,
+                OperationId = OperationStatusRecord.OperationIdFor(stored),
+                TaskId = string.IsNullOrWhiteSpace(stored.TaskId) ? null : stored.TaskId,
                 LifecycleState = stored.LifecycleState,
-                AcceptedAt = stored.AcceptedAt,
+                AcceptedAt = stored.AcceptedAt.ToUniversalTime(),
                 ReasonCode = stored.ReasonCode,
                 RetryEligible = stored.RetryEligible,
             };
-            return ChatBotGatewayResult.AcceptedResult(stored);
+            replay.PriorOutcome = new PriorCommandOutcome
+            {
+                CommandId = replay.CommandId,
+                CorrelationId = replay.CorrelationId,
+                OperationId = replay.OperationId,
+                TaskId = replay.TaskId,
+                LifecycleState = replay.LifecycleState,
+                AcceptedAt = replay.AcceptedAt,
+                ReasonCode = replay.ReasonCode,
+                RetryEligible = replay.RetryEligible,
+            };
+            return ChatBotGatewayResult.AcceptedResult(replay);
         }
 
         if (!admissionDecision.IsAccepted)
@@ -111,6 +120,8 @@ internal sealed class CommandGateway(
             return Denied(admissionDecision);
         }
 
+        // The shipped admission validators refuse before this legacy flow while the owner transaction is unavailable.
+        // A legacy dispatch receipt, reserved identity, or audit write is not a canonical commit.
         ChatBotGatewayContext context = admissionDecision.Context!;
         CoarseIdempotencyMetadata idempotency = admissionDecision.Idempotency!;
         LifecycleTransitionDefinition transition = admissionDecision.LifecycleTransition!;

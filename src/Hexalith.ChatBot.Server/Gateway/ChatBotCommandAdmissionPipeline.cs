@@ -41,6 +41,13 @@ internal sealed class ChatBotCommandAdmissionPipeline(
     /// <summary>Revalidates retained owner bounds immediately before SDK admission effects.</summary>
     public bool IsCurrent(ChatBotAuthorityPrincipal principal) => requestAuthorizer.IsCurrent(principal);
 
+    /// <summary>The mounted SDK admission hook cannot co-commit owner state and canonical evidence.</summary>
+    internal static string RefuseUnavailableOwnerTransaction(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ChatBotMessageCodes.CanonicalExecutionUnavailable;
+    }
+
     /// <summary>Records the same safe authorization denial after admission as before admission.</summary>
     public ValueTask<ChatBotCommandAdmissionDecision> RejectAuthorityLapseAsync(ChatBotGatewayContext context, CancellationToken cancellationToken)
         => DenyAsync(context.Submission, context.TenantBinding.TenantId, context.Actor.ActorId, ChatBotAuthorizationReasonCodes.AuthorizationDenied, cancellationToken);
@@ -66,6 +73,11 @@ internal sealed class ChatBotCommandAdmissionPipeline(
     {
         ChatBotAdmissionProfile? profile = _admissionCatalog.Find(command.CommandType);
         if (profile is null) { return ChatBotAuthorizationReasonCodes.CommandNotAllowlisted; }
+        if (ChatBotCommandAdmissionCatalog.IsExecutorTerminalCommand(command.CommandType))
+        {
+            return RefuseMarkedExecutorTerminal(command, cancellationToken);
+        }
+
         // A marked envelope proves transport integrity only; an absent or unparseable payload is a contract failure,
         // never an unhandled exception escaping the SDK /process boundary.
         if (command.Payload is not { Length: > 0 })
@@ -84,11 +96,6 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         }
 
         using JsonDocument parsed = document;
-        if (ChatBotCommandAdmissionCatalog.IsExecutorTerminalCommand(command.CommandType))
-        {
-            return ValidateExecutorTerminalSnapshot(command.CommandType, document.RootElement);
-        }
-
         ChatBotCommandSubmission submission = new(issuer.Principal, new CommandSubmissionRequest
         {
             CommandId = command.MessageId, CommandType = command.CommandType, Command = document.RootElement.Clone(),
@@ -98,6 +105,27 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         context.SelectAdmissionProfile(profile.Value);
         string? operationFailure = await _admissionEvidence.ValidateOperationAsync(context, cancellationToken).ConfigureAwait(false);
         return operationFailure ?? await _admissionEvidence.ValidateAtomicParticipationAsync(context, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Validates an integrity-protected executor snapshot for safe refusal, never for owner admission.</summary>
+    internal static string RefuseMarkedExecutorTerminal(CommandEnvelope command, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (command.Payload is not { Length: > 0 })
+        {
+            return ChatBotMessageCodes.CommandContractInvalid;
+        }
+
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(command.Payload);
+            return ValidateExecutorTerminalSnapshot(command.CommandType, document.RootElement)
+                ?? RefuseUnavailableOwnerTransaction(cancellationToken);
+        }
+        catch (JsonException)
+        {
+            return ChatBotMessageCodes.CommandContractInvalid;
+        }
     }
 
     private static string? ValidateExecutorTerminalSnapshot(string commandType, JsonElement payload)

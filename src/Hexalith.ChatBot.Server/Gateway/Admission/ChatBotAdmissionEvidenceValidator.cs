@@ -371,10 +371,9 @@ internal sealed class ChatBotAdmissionEvidenceValidator(
     /// <inheritdoc />
     public ValueTask<string?> ValidateAtomicParticipationAsync(ChatBotGatewayContext context, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         // The current SDK admission hook evaluates commands but cannot commit the domain event, lifetime
         // identity, policy/approval references and canonical envelope in one accepted owner transaction.
         // This restriction applies to every profile, including read-only request/result bookkeeping.
-        return ValueTask.FromResult<string?>(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+        return ValueTask.FromResult<string?>(ChatBotCommandAdmissionPipeline.RefuseUnavailableOwnerTransaction(cancellationToken));
     }
 }

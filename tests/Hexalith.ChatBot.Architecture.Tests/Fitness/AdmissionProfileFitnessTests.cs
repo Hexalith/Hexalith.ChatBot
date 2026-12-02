@@ -1,5 +1,9 @@
+using System.Security.Claims;
 using System.Text.RegularExpressions;
+using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Contracts.Commands;
+using Hexalith.ChatBot.Server.Acceptance;
+using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Admission;
 using Hexalith.ChatBot.Server.Operations;
 using Shouldly;
@@ -188,6 +192,30 @@ public sealed class AdmissionProfileFitnessTests
         Should.Throw<InvalidOperationException>(() => new ChatBotCommandAdmissionCatalog(rows.Skip(1).Append(new(rows[0].Key, (ChatBotAdmissionProfile)900))));
     }
 
+    /// <summary>No shipped validator, including the browser harness override, can authorize an atomic write.</summary>
+    [Fact]
+    public async Task EveryShippedAdmissionValidatorShouldRefuseUnavailableOwnerAtomicity()
+    {
+        IChatBotAdmissionEvidenceValidator[] validators =
+        [
+            new ChatBotAdmissionEvidenceValidator(),
+            new Story132AcceptanceAdmissionEvidenceValidator(),
+        ];
+        typeof(IChatBotAdmissionEvidenceValidator).Assembly.GetTypes()
+            .Where(type => !type.IsAbstract && type.IsAssignableTo(typeof(IChatBotAdmissionEvidenceValidator)))
+            .ShouldBe(validators.Select(validator => validator.GetType()), ignoreOrder: true);
+
+        ClaimsPrincipal principal = new();
+        ChatBotGatewayContext context = new(new(principal, new() { CommandType = nameof(RecordGovernedNote) },
+            "correlation-alpha", null), new("actor-alpha", principal), new("tenant-alpha"));
+        context.SelectAdmissionProfile(ChatBotAdmissionProfile.CommandExecution);
+        foreach (IChatBotAdmissionEvidenceValidator validator in validators)
+        {
+            (await validator.ValidateAtomicParticipationAsync(context, TestContext.Current.CancellationToken))
+                .ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+        }
+    }
+
     /// <summary>Verifies negative Fixtures Should Reject Competing Spines Stages Dispatch And Selectors.</summary>
     [Theory]
     [InlineData("src/Hexalith.ChatBot.Server/Other.cs", "internal class SecondaryAdmissionPipeline {}")]
@@ -208,6 +236,10 @@ public sealed class AdmissionProfileFitnessTests
     [InlineData("src/Hexalith.ChatBot.UI/Composer.razor", "@code { private Task Admit() => pipeline.AdmitAsync(command); }")]
     [InlineData("src/Hexalith.ChatBot.Server/Other.cs", "public interface IChatBotAdmissionEvidenceValidator {}")]
     [InlineData("src/Hexalith.ChatBot.Server/Other.cs", "await processor.ProcessAsync(command);")]
+    [InlineData("src/Hexalith.ChatBot.Server/Other.cs", "await eventStore.SubmitCommandAsync(command);")]
+    [InlineData("src/Hexalith.ChatBot.Server/Other.cs", "services.AddSingleton(new SyntheticAtomicMutationFixture());")]
+    [InlineData("src/Hexalith.ChatBot.Server/Hexalith.ChatBot.Server.csproj", "<ProjectReference Include=\"../../tests/Hexalith.ChatBot.Conformance.Tests/Hexalith.ChatBot.Conformance.Tests.csproj\"/>")]
+    [InlineData("src/Hexalith.ChatBot.Server/Other.cs", "private const string SyntheticCommand = \"synthetic-atomic-conformance-only\";")]
     [InlineData("src/Hexalith.ChatBot.Cli/Adapter.cs", "await authorization.AuthorizeAsync(command);")]
     [InlineData("src/Hexalith.ChatBot.Mcp/Adapter.cs", "await risk.ClassifyAsync(command);")]
     [InlineData("src/Hexalith.ChatBot.Contracts/Command.cs", "public string AdmissionProfile { get; init; }")]
@@ -224,11 +256,13 @@ public sealed class AdmissionProfileFitnessTests
     {
         string root = Root();
         string[] violations = Directory.EnumerateFiles(Path.Combine(root, "src"), "*", SearchOption.AllDirectories)
-            .Where(file => Path.GetExtension(file) is ".cs" or ".razor")
+            .Where(file => Path.GetExtension(file) is ".cs" or ".razor" or ".csproj")
             .Where(file => !file.Replace('\\', '/').Contains("/obj/", StringComparison.Ordinal) && !file.Replace('\\', '/').Contains("/bin/", StringComparison.Ordinal))
             .Where(file => Violates(Path.GetRelativePath(root, file).Replace('\\', '/'), File.ReadAllText(file))).ToArray();
         violations.ShouldBeEmpty();
         Violates("src/Hexalith.ChatBot.Cli/Adapter.cs", "return client.SubmitAsync(command);").ShouldBeFalse();
+        Violates("src/Hexalith.ChatBot.Server/Gateway/Stages/AcceptedCommandDispatcher.cs",
+            "return eventStore.SubmitCommandAsync(command);").ShouldBeFalse();
     }
 
     private static bool Violates(string path, string source)
@@ -236,7 +270,17 @@ public sealed class AdmissionProfileFitnessTests
         if (!path.EndsWith("Gateway/ChatBotCommandAdmissionPipeline.cs", StringComparison.Ordinal) &&
             Regex.IsMatch(source, @"(?:class|record|struct)\s+(?:(?:class|struct)\s+)?\w*AdmissionPipeline\b")) { return true; }
         if (Regex.IsMatch(source, @"public\s+(?:(?:sealed|abstract|partial|readonly|ref)\s+)*(?:class|interface|record|struct)\s+(?:(?:class|struct)\s+)?(?:IChatBotAdmissionEvidenceValidator|IChatBotAdmissionEvidenceSource|ChatBotDomainServiceAdmissionStage)\b")) { return true; }
+        if (Regex.IsMatch(source, @"\b(?:SyntheticAtomicMutationFixture|synthetic-atomic-conformance-only)\b") ||
+            Regex.IsMatch(source, @"<(?:ProjectReference|PackageReference|Reference)\b[^>]*\bHexalith\.ChatBot\.Conformance\.Tests\b")) { return true; }
         if (Regex.IsMatch(source, @"\.\s*ProcessAsync\s*\(")) { return true; }
+        // Existing SDK submitters still reach the single mounted admission stage. Freeze their inventory
+        // while A13 is unavailable so adding a new owner-write caller fails the fitness check.
+        if (path.StartsWith("src/Hexalith.ChatBot.Server/", StringComparison.Ordinal) &&
+            Regex.IsMatch(source, @"\.\s*SubmitCommandAsync\s*\(") &&
+            path["src/Hexalith.ChatBot.Server/".Length..] is not
+                ("Gateway/Stages/AcceptedCommandDispatcher.cs" or "Lifecycle/AiExecution/AiExecutionCoordinator.cs" or
+                "Lifecycle/Workflows/WorkflowReviewCommandWriter.cs" or "Lifecycle/Workflows/EventStoreCorrectionPropagationCommandWriter.cs" or
+                "Projections/AiActionProposalInvalidationCoordinator.cs")) { return true; }
         bool adapter = path.Contains(".Client/", StringComparison.Ordinal) || path.Contains("/Adapters/", StringComparison.Ordinal) || path.Contains(".Cli/", StringComparison.Ordinal) || path.Contains(".Mcp/", StringComparison.Ordinal) || path.Contains(".UI/", StringComparison.Ordinal) || path.Contains(".Workers/", StringComparison.Ordinal);
         if (adapter && (Regex.IsMatch(source, @"\bnew\s+(?:[\w]+\.)*AiActionRiskClassificationRecord\s*\(") ||
             Regex.IsMatch(source, @"\bAiActionRiskClassificationRecord\??\s+\w+\s*(?:=\s*|\([^)]*\)\s*=>\s*)new\s*\("))) { return true; }

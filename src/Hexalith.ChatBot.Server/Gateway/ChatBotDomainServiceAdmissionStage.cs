@@ -7,6 +7,7 @@ using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Server.Authentication;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Authorization;
+using Hexalith.ChatBot.Server.Gateway.Admission;
 using Hexalith.ChatBot.Server.Gateway.Idempotency;
 using Hexalith.ChatBot.Server.Gateway.Stages;
 using Hexalith.ChatBot.Server.Governance.Policy;
@@ -51,12 +52,20 @@ internal sealed class ChatBotDomainServiceAdmissionStage(
         if (context.Command.CommandType == nameof(Operations.RecordWorkflowReviewTransition))
         {
             return admissionMarker.IsValid(context.Command) && requestContextResolver.IsReviewWorkflow(context.Command)
-                ? DomainServiceAdmissionResult.Accepted()
+                ? Rejected(context.Command, ChatBotCommandAdmissionPipeline.RefuseUnavailableOwnerTransaction(cancellationToken))
                 : await RejectTransportAsync(context.Command, null, ChatBotAuthorizationReasonCodes.AuthorizationDenied, cancellationToken).ConfigureAwait(false);
         }
 
         if (admissionMarker.IsValid(context.Command))
         {
+            // Recognize the signed system workload solely to refuse its terminal write. It must not
+            // obtain a principal usable by the marked admission path below.
+            if (ChatBotCommandAdmissionCatalog.IsExecutorTerminalCommand(context.Command.CommandType) &&
+                requestContextResolver.IsAiExecutionCoordinator(context.Command))
+            {
+                return Rejected(context.Command, ChatBotCommandAdmissionPipeline.RefuseMarkedExecutorTerminal(context.Command, cancellationToken));
+            }
+
             if (context.Command.CommandType is nameof(GrantChatBotAuthority) or nameof(RevokeChatBotAuthority))
             {
                 ChatBotRequestContext? issuer = requestContextResolver.ResolveBoundGrantIssuer(context.Command);
@@ -174,7 +183,11 @@ internal sealed class ChatBotDomainServiceAdmissionStage(
 
     private async Task<DomainServiceAdmissionResult> RejectTransportAsync(CommandEnvelope command, ChatBotRequestContext? context, string reasonCode, CancellationToken cancellationToken)
     {
-        await admission.RejectTransportAsync(command, context, reasonCode, cancellationToken).ConfigureAwait(false);
+        if (reasonCode != ChatBotMessageCodes.CanonicalExecutionUnavailable)
+        {
+            await admission.RejectTransportAsync(command, context, reasonCode, cancellationToken).ConfigureAwait(false);
+        }
+
         return Rejected(command, reasonCode);
     }
 
@@ -237,6 +250,8 @@ internal sealed class ChatBotDomainServiceAdmissionStage(
         return AuditMetadata.SafeOptionalToken(value);
     }
 
+    // This stops the ChatBot handler, but the SDK can persist the rejection result in the owner stream.
+    // It does not establish zero-write owner refusal or satisfy A13.
     private static DomainServiceAdmissionResult Rejected(CommandEnvelope command, string reasonCode)
         => DomainServiceAdmissionResult.Rejected([CreateRejection(command, reasonCode)]);
 

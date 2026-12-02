@@ -4,8 +4,8 @@ using Hexalith.ChatBot.Server.Gateway.Admission;
 namespace Hexalith.ChatBot.Server.Acceptance;
 
 /// <summary>
-/// Development/Testing-only evidence validator that lets Story 13.2 Message/Ask-AI/Stop admit through CommandGateway
-/// without claiming production A9a/A13 atomic participation. Production must never register this type.
+/// Development/Testing-only pre-commit evidence for the Story 13.2 browser harness.
+/// Like production evidence, it cannot admit an owner mutation while A13 remains open.
 /// </summary>
 internal sealed class Story132AcceptanceAdmissionEvidenceValidator : IChatBotAdmissionEvidenceValidator
 {
@@ -33,7 +33,6 @@ internal sealed class Story132AcceptanceAdmissionEvidenceValidator : IChatBotAdm
     public ValueTask<string?> ValidateAtomicParticipationAsync(ChatBotGatewayContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
-        cancellationToken.ThrowIfCancellationRequested();
-        return ValueTask.FromResult<string?>(null);
+        return ValueTask.FromResult<string?>(ChatBotCommandAdmissionPipeline.RefuseUnavailableOwnerTransaction(cancellationToken));
     }
 }

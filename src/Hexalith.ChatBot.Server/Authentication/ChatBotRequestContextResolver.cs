@@ -111,13 +111,21 @@ internal sealed class ChatBotRequestContextResolver(IHttpContextAccessor httpCon
         => httpContextAccessor.HttpContext?.User.Identities.Any(static identity => identity.IsAuthenticated && identity.AuthenticationType == "EventStoreWorkload") == true;
 
     internal bool IsReviewWorkflow(CommandEnvelope command)
+        => IsBoundSystemProducer(command, Lifecycle.Workflows.WorkflowReviewCommandWriter.Actor, "workflow");
+
+    /// <summary>Recognizes the executor transport for terminal refusal only. Does not resolve actor authority.</summary>
+    internal bool IsAiExecutionCoordinator(CommandEnvelope command)
+        => IsBoundSystemProducer(command, "ai-execution-coordinator", "ai-execution-coordinator");
+
+    private bool IsBoundSystemProducer(CommandEnvelope command, string subject, string surface)
         => IsEventStoreRelay("domain-service:process") &&
-            command.UserId == Lifecycle.Workflows.WorkflowReviewCommandWriter.Actor &&
+            command.UserId == subject &&
             TryRelayExtension(command, EventStoreGatewayVerifiedOrigin.ExtensionKey, out string? gateway) && gateway == "chatbot" &&
             TryRelayExtension(command, EventStoreGatewayVerifiedOrigin.ActorExtensionKey, out string? boundActor) && boundActor == command.UserId &&
             TryRelayExtension(command, "actorId", out string? actor) && actor == command.UserId &&
             TryRelayExtension(command, "actorType", out string? kind) && kind == "system" &&
-            TryRelayExtension(command, "surfaceOrigin", out string? origin) && origin == "workflow";
+            TryRelayExtension(command, "surfaceOrigin", out string? origin) && origin == surface &&
+            TryRelayExtension(command, "serviceClientId", out string? client) && client is null;
 
     private bool IsEventStoreRelay(string operation)
     {

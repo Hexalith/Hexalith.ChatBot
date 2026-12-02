@@ -10,6 +10,23 @@ namespace Hexalith.ChatBot.Server.Tests.Gateway;
 /// <summary>Verifies ordered common admission stages and failure containment without accepted commit authority.</summary>
 public sealed class ChatBotCommandAdmissionSequenceTests
 {
+    /// <summary>A refused first attempt never creates a historical receipt that a repeat can replay.</summary>
+    [Fact]
+    public async Task RepeatedRefusalShouldNotReserveIdentityOrCreateAPriorOutcome()
+    {
+        SyntheticAdmissionSequenceFixture fixture = new(nameof(RecordGovernedNote), ChatBotAdmissionProfile.CommandExecution);
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            fixture.Calls.Clear();
+            ChatBotGatewayResult result = await fixture.Gateway.SubmitAsync(fixture.Submission, TestContext.Current.CancellationToken);
+
+            result.IsAccepted.ShouldBeFalse();
+            result.Problem.ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+            fixture.Calls.ShouldBe(["operation", "profile", "envelope", "atomic"]);
+            fixture.AssertNoEffects();
+        }
+    }
+
     /// <summary>Proves applicable stage order, single invocation and envelope construction before atomic denial.</summary>
     [Theory]
     [InlineData(nameof(ExecuteLowRiskAIAssistance), (int)ChatBotAdmissionProfile.AiRead, "operation,classify,qualification,approval,profile,envelope,atomic")]

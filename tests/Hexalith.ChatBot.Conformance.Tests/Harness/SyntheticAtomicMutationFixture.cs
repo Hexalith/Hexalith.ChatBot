@@ -1,0 +1,174 @@
+using System.Text.Json;
+
+namespace Hexalith.ChatBot.Conformance.Tests.Harness;
+
+/// <summary>
+/// Non-production owner model. A same-directory replacement publishes all prepared records at once.
+/// This demonstrates the invariant only, not the EventStore transaction, ACLs, crash durability or A13.
+/// </summary>
+internal sealed class SyntheticAtomicMutationFixture(DirectoryInfo directory, Func<DateTimeOffset> utcNow)
+{
+    internal const string CommandName = "synthetic-atomic-conformance-only";
+    internal const string Genesis = "genesis";
+    internal const string Committed = "committed";
+    internal const string AuditUnavailable = "audit_unavailable";
+    internal const string OutcomeUnavailable = "outcome-unavailable";
+    internal const string Conflict = "atomic-conflict";
+
+    private string CommittedPath => Path.Combine(directory.FullName, "committed.json");
+
+    private string StagedPath => Path.Combine(directory.FullName, "uncommitted.json");
+
+    /// <summary>Reads all committed collections through the single visibility point, never the staging file.</summary>
+    internal SyntheticAtomicSnapshot ReadCommitted()
+    {
+        try
+        {
+            using FileStream stream = new(CommittedPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            return JsonSerializer.Deserialize<SyntheticAtomicSnapshot>(stream)
+                ?? throw new InvalidDataException("Null fixture state.");
+        }
+        catch (FileNotFoundException)
+        {
+            return new([], [], new(StringComparer.Ordinal), new(StringComparer.Ordinal), []);
+        }
+    }
+
+    /// <summary>Rebuilds a consumer checkpoint from committed records for the exact tenant and resource.</summary>
+    internal SyntheticAtomicEvent[] ReadAfter(string tenant, string resource, long checkpoint)
+        => ReadCommitted().Events.Where(e => e.Tenant == tenant && e.Resource == resource && e.Sequence > checkpoint).ToArray();
+
+    /// <summary>Attempts to commit one mutation. Fault observation occurs before the visibility point.</summary>
+    internal SyntheticAtomicTerminalOutcome Commit(
+        SyntheticAtomicMutation mutation,
+        SyntheticAtomicFault fault = SyntheticAtomicFault.None,
+        Action? observeStaged = null)
+    {
+        // Separate fixture instances and concurrent first/ETag writers contend for the same owner fence.
+        using Mutex fence = new(false, "chatbot-atomic-conformance-" + directory.Name);
+        bool acquired = false;
+        try
+        {
+            try
+            {
+                acquired = fence.WaitOne(TimeSpan.FromSeconds(10));
+            }
+            catch (AbandonedMutexException)
+            {
+                // An interrupted owner may leave a staging file, which is not read as committed state.
+                acquired = true;
+            }
+
+            return acquired ? CommitFenced(mutation, fault, observeStaged) : Refuse(mutation, AuditUnavailable);
+        }
+        finally
+        {
+            if (acquired)
+            {
+                fence.ReleaseMutex();
+            }
+        }
+    }
+
+    private SyntheticAtomicTerminalOutcome CommitFenced(SyntheticAtomicMutation mutation, SyntheticAtomicFault fault, Action? observeStaged)
+    {
+        if (!IsComplete(mutation))
+        {
+            return Refuse(mutation, AuditUnavailable);
+        }
+
+        SyntheticAtomicSnapshot snapshot = ReadCommitted();
+        SyntheticAtomicEnvelope? prior = snapshot.Audits.SingleOrDefault(audit => audit.Admitted.Tenant == mutation.Tenant &&
+            audit.Admitted.Operation == mutation.Operation);
+        if (prior is not null)
+        {
+            return prior.Admitted == mutation ? prior.Outcome : Refuse(mutation, Conflict);
+        }
+
+        if (snapshot.Outcomes.Any(outcome => outcome.Tenant == mutation.Tenant && outcome.IdempotencyKey == mutation.IdempotencyKey))
+        {
+            return Refuse(mutation, Conflict);
+        }
+
+        SyntheticAtomicEvent? tail = snapshot.Events.LastOrDefault(e => e.Tenant == mutation.Tenant && e.Resource == mutation.Resource);
+        long revision = tail?.Sequence ?? 0;
+        string predecessor = tail?.Operation ?? Genesis;
+        if (mutation.ExpectedRevision != revision || mutation.ExpectedPredecessor != predecessor || mutation.From != (tail?.To ?? "initial"))
+        {
+            return Refuse(mutation, Conflict);
+        }
+
+        DateTimeOffset now = utcNow();
+        if (now == default || now.Offset != TimeSpan.Zero)
+        {
+            return Refuse(mutation, AuditUnavailable);
+        }
+
+        long sequence = revision + 1;
+        string key = $"{mutation.Tenant}/{mutation.Operation}";
+        try
+        {
+            RequireComponent(SyntheticAtomicFault.Event, fault);
+            SyntheticAtomicEvent evt = new(mutation.Tenant, mutation.Resource, mutation.Operation, mutation.From, mutation.To, sequence, predecessor);
+            RequireComponent(SyntheticAtomicFault.Outcome, fault);
+            SyntheticAtomicTerminalOutcome outcome = new(mutation.Tenant, mutation.Operation, mutation.IdempotencyKey, mutation.Correlation, Committed, sequence, now);
+            RequireComponent(SyntheticAtomicFault.Policy, fault);
+            snapshot.Policies.Add(key, mutation.Policy);
+            RequireComponent(SyntheticAtomicFault.Approval, fault);
+            snapshot.Approvals.Add(key, mutation.Approval!);
+            RequireComponent(SyntheticAtomicFault.Audit, fault);
+            SyntheticAtomicEnvelope envelope = new(mutation, sequence, predecessor, now, outcome);
+
+            // Writer changes above exist only in the draft snapshot. Readers can observe the old
+            // committed image while the entire new image is staged, but may never consume the draft.
+            SyntheticAtomicSnapshot draft = snapshot with
+            {
+                Events = [.. snapshot.Events, evt],
+                Outcomes = [.. snapshot.Outcomes, outcome],
+                Audits = [.. snapshot.Audits, envelope],
+            };
+            using (FileStream staging = new(StagedPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(staging, draft);
+                staging.Flush(flushToDisk: true);
+            }
+
+            observeStaged?.Invoke();
+            RequireComponent(SyntheticAtomicFault.InterruptedCommit, fault);
+            File.Move(StagedPath, CommittedPath, overwrite: true);
+            return fault == SyntheticAtomicFault.LostAcknowledgement ? Refuse(mutation, OutcomeUnavailable) : outcome;
+        }
+        catch (IOException)
+        {
+            return Refuse(mutation, AuditUnavailable);
+        }
+    }
+
+    private static void RequireComponent(SyntheticAtomicFault component, SyntheticAtomicFault fault)
+    {
+        if (component == fault)
+        {
+            throw new IOException("Synthetic transaction interruption.");
+        }
+    }
+
+    private static SyntheticAtomicTerminalOutcome Refuse(SyntheticAtomicMutation mutation, string reason)
+        => new(mutation.Tenant, mutation.Operation, mutation.IdempotencyKey, mutation.Correlation, reason);
+
+    private static bool IsComplete(SyntheticAtomicMutation mutation)
+        => Safe(mutation.Tenant) && Safe(mutation.Actor) && mutation.ActorType is "human" or "system" &&
+            mutation.Origin is "api" or "workflow" && mutation.Command == CommandName && Safe(mutation.Resource) &&
+            mutation.Decision == "allow" && Safe(mutation.Reason) && Safe(mutation.Correlation) && Safe(mutation.Policy) &&
+            IsExplicit(mutation.Approval, "no-independent-approval-required") && IsExplicit(mutation.Source, "no-external-source") &&
+            Safe(mutation.Operation) && mutation.Operation != Genesis && Safe(mutation.From) && Safe(mutation.To) &&
+            mutation.From != mutation.To && mutation.Redaction == "metadata_only" && mutation.ExpectedRevision >= 0 &&
+            Safe(mutation.ExpectedPredecessor) && Safe(mutation.IdempotencyKey);
+
+    private static bool IsExplicit(SyntheticAtomicEvidence? evidence, string notApplicableReason)
+        => evidence is not null && (evidence.NotApplicableReason is null
+            ? Safe(evidence.Reference)
+            : evidence.Reference is null && evidence.NotApplicableReason == notApplicableReason);
+
+    private static bool Safe(string? value)
+        => value is { Length: > 0 and <= 128 } && value.All(static c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or ':');
+}
