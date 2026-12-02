@@ -428,15 +428,19 @@ public sealed partial class CommandGatewayTests
         object command = commandType == nameof(CompleteLowRiskAiAssistance)
             ? MarkedCompleteLowRisk(conversation)
             : MarkedCompleteCancellation(conversation);
-        System.Text.Json.JsonElement payload = System.Text.Json.JsonSerializer.SerializeToElement(
-            command,
-            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        System.Text.Json.JsonSerializerOptions payloadOptions = new(System.Text.Json.JsonSerializerDefaults.Web);
+        System.Text.Json.JsonElement payload = System.Text.Json.JsonSerializer.SerializeToElement(command, payloadOptions);
         Dictionary<string, string> extensions = new() { ["actorId"] = ActorId, ["surfaceOrigin"] = "ai-execution-coordinator" };
         System.Text.Json.JsonElement? markerPayload = markerCase switch
         {
             "valid" => payload,
             "absent" => null,
-            "other-payload" => System.Text.Json.JsonSerializer.SerializeToElement(new { }),
+            "other-payload" => System.Text.Json.JsonSerializer.SerializeToElement<object>(command switch
+            {
+                CompleteLowRiskAiAssistance completion => completion with { CompletionId = "01ARZ3NDEKTSV4RRFFQ69G5FBA" },
+                CompleteAiResponseGenerationCancellation cancellation => cancellation with { CompletionId = "01ARZ3NDEKTSV4RRFFQ69G5FBA" },
+                _ => throw new InvalidOperationException("Expected an executor terminal command."),
+            }, payloadOptions),
             _ => throw new ArgumentOutOfRangeException(nameof(markerCase), markerCase, null),
         };
         if (markerPayload is { } signedPayload)

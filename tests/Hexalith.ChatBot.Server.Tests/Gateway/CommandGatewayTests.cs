@@ -68,6 +68,7 @@ public sealed partial class CommandGatewayTests
     private const string OtherTenant = "tenant-beta";
     private const string CorrelationId = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
     private const string TaskId = "01ARZ3NDEKTSV4RRFFQ69G5FAX";
+    private const string ConfigurationAuditCommandId = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
 
     [Fact]
     public async Task GatewayShouldExecuteAdmissionStagesBeforeDispatch()
@@ -1089,11 +1090,7 @@ public sealed partial class CommandGatewayTests
             // The historical post-commit envelope identifies the operation by its distinct task identity.
             state.UpdateStoredPreparation(HistoricalTaskBasedOutcome);
             expected = HistoricalTaskBasedOutcome(expected);
-            retained = retained with
-            {
-                SourceEvidenceRefs = [.. retained.SourceEvidenceRefs.Select(reference =>
-                    reference.StartsWith("operation:", StringComparison.Ordinal) ? $"operation:{expected.OperationId}" : reference)],
-            };
+            retained = HistoricalTaskBasedEnvelope(retained, expected.OperationId);
         }
         expected.OperationId.ShouldBe(historicalTaskIdentity ? request.TaskId : request.Request.CommandId);
         expected.TaskId.ShouldNotBe(expected.CommandId);
@@ -1134,9 +1131,12 @@ public sealed partial class CommandGatewayTests
         dispatcher.DispatchCount.ShouldBe(1);
     }
 
-    [Fact]
-    public async Task PendingSameIdRetryShouldAutomaticallyReconcileRetainedAuditAfterStoreReplacement()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PendingSameIdRetryShouldAutomaticallyReconcileRetainedAuditAfterStoreReplacement(bool historicalUnpreparedReceipt)
     {
+        CancellationToken token = TestContext.Current.CancellationToken;
         FakeCoarseIdempotencyStateClient state = new();
         RecordingAuditWriter audit = new();
         RecordingDispatcher dispatcher = new(onDispatch: () =>
@@ -1150,22 +1150,43 @@ public sealed partial class CommandGatewayTests
             idempotencyStore: new DaprCoarseIdempotencyStore(state, new FixedClock()),
             auditWriter: audit, commandAllowlist: new ChatBotSpineCommandAllowlist());
 
-        (await firstGateway.SubmitAsync(request, TestContext.Current.CancellationToken)).Problem.ShouldNotBeNull().Status.ShouldBe(503);
-        audit.GetPostCommitEnvelopes(BoundTenant, request.Request.CommandId).ShouldHaveSingleItem();
-        DaprCoarseIdempotencyStore restartedStore = new(state, new FixedClock(), audit);
+        (await firstGateway.SubmitAsync(request, token)).Problem.ShouldNotBeNull().Status.ShouldBe(503);
+        AuditEnvelope retained = audit.GetPostCommitEnvelopes(BoundTenant, request.Request.CommandId).ShouldHaveSingleItem();
+        CommandSubmissionResponse expected = state.IdentityRecords.ShouldHaveSingleItem().DomainReservation!.PreparedOutcome.ShouldNotBeNull();
+        RecordingAuditWriter recoveryHistory = audit;
+        if (historicalUnpreparedReceipt)
+        {
+            expected = HistoricalTaskBasedOutcome(expected);
+            recoveryHistory = new();
+            await recoveryHistory.RecordPostCommitAsync(HistoricalTaskBasedEnvelope(retained, expected.OperationId), token);
+            state.UpdateStoredPreparation(static _ => null);
+            state.IdentityRecords.ShouldHaveSingleItem().DomainReservation!.PreparedOutcome.ShouldBeNull();
+        }
+
+        expected.OperationId.ShouldBe(historicalUnpreparedReceipt ? request.TaskId : request.Request.CommandId);
+        DaprCoarseIdempotencyStore restartedStore = new(state, new FixedClock(), recoveryHistory);
         CommandGateway restartedGateway = Gateway(dispatcher, idempotencyStore: restartedStore,
             auditWriter: audit, commandAllowlist: new ChatBotSpineCommandAllowlist());
 
-        ChatBotGatewayResult unavailable = await restartedGateway.SubmitAsync(request, TestContext.Current.CancellationToken);
-        unavailable.Problem.ShouldNotBeNull().Status.ShouldBe(503);
+        if (!historicalUnpreparedReceipt)
+        {
+            ChatBotGatewayResult unavailable = await restartedGateway.SubmitAsync(request, token);
+            unavailable.Problem.ShouldNotBeNull().Status.ShouldBe(503);
+        }
+
         state.RejectIdentityOutcomeSaves = 0;
         state.RejectReceiptOutcomeSaves = 0;
         state.RejectPrimaryOutcomeSaves = 0;
-        ChatBotGatewayResult replay = await restartedGateway.SubmitAsync(request, TestContext.Current.CancellationToken);
+        // The historical row has not used the replacement store yet, so it must recover from audit rather than its cache.
+        ChatBotGatewayResult replay = await restartedGateway.SubmitAsync(request, token);
 
         replay.IsAccepted.ShouldBeTrue();
-        replay.Accepted.ShouldNotBeNull().PriorOutcome.ShouldNotBeNull();
-        state.ReceiptRecords.ShouldHaveSingleItem().PriorOutcome.ShouldNotBeNull();
+        CommandSubmissionResponse accepted = replay.Accepted.ShouldNotBeNull();
+        AssertPreparedOutcome(accepted, expected);
+        AssertPreparedOutcome(accepted.PriorOutcome.ShouldNotBeNull(), expected);
+        AssertPreparedOutcome(state.ReceiptRecords.ShouldHaveSingleItem().PriorOutcome.ShouldNotBeNull(), expected);
+        AssertPreparedOutcome(state.IdentityRecords.ShouldHaveSingleItem().PriorOutcome.ShouldNotBeNull(), expected);
+        AssertPreparedOutcome(state.DomainRecords.ShouldHaveSingleItem().PriorOutcome.ShouldNotBeNull(), expected);
         dispatcher.DispatchCount.ShouldBe(1);
     }
 
@@ -1440,18 +1461,15 @@ public sealed partial class CommandGatewayTests
         AuditEnvelope envelope = ConfigurationChangeEnvelope(RetentionConfigurationChangeCommand(), phase, "compliance-admin");
 
         envelope.Phase.ShouldBe(phase);
-        foreach (string reference in new[]
-        {
+        AssertOnlyApprovedConfigurationEvidence(envelope,
+        [
             "admin-operation:submit-retention-change", "admin-scope:compliance", "retention-change:retention-change-001",
             "retention-snapshot:retention-snapshot-current", "retention-snapshot:retention-snapshot-proposed",
             "retention-old-fingerprint:sha256:oldretentionfingerprint001", "retention-new-fingerprint:sha256:newretentionfingerprint001",
             $"retention-class:{ComplianceRetentionClassIds.SourceEmailMetadata}", $"retention-class:{ComplianceRetentionClassIds.AuditRecords}",
             "retention-window:source-email-metadata-window", "retention-window:audit-records-window",
             "admin-role:compliance-admin", "policy-snapshot:policy-snapshot-admin-v1", "reason:compliance-retention-update",
-        })
-        {
-            envelope.SourceEvidenceRefs.ShouldContain(reference);
-        }
+        ]);
 
         AssertMetadataOnlyAudit(envelope, nameof(ContractRetentionWindow.WindowDays), "audit envelope", "project name", "mailbox body", "message subject", "provider payload", "prompt", "raw claim", "secret");
     }
@@ -1529,27 +1547,32 @@ public sealed partial class CommandGatewayTests
     [InlineData(nameof(ContractSubmitMailboxConfigurationChange), true)]
     public void ConfigurationChangeAuditIncludesSafeEvidenceWithoutRawContent(string commandType, bool postCommit)
     {
-        (object Command, string AdminRole, string[] References, string[] Excluded) fixture = commandType switch
+        (object Command, string AdminRole, string[] References, string[] RuleReferences, string[] Excluded) fixture = commandType switch
         {
             nameof(SubmitNotificationRoutingChange) => (NotificationRoutingChangeCommand(), "policy-admin",
             [
                 "admin-role:policy-admin", "admin-operation:notification-routing-edit", "admin-scope:policy",
-                "notification-state-class:review-needed", "notification-scope:see-only", "notification-channel:in-app", "recipient-role:operations-admin",
-                "notification-state-class:approval-pending", "notification-scope:policy", "notification-channel:email", "recipient-role:policy-admin",
-                "notification-state-class:failure", "notification-scope:operate", "notification-channel:operator-alert",
                 "policy-snapshot:routing-snapshot-current", "policy-snapshot:routing-snapshot-proposed",
                 "routing-old-fingerprint:sha256:routingold", "routing-new-fingerprint:sha256:routingnew",
+            ],
+            [
+                "notification-state-class:review-needed", "notification-scope:see-only", "recipient-role:operations-admin", "notification-channel:in-app",
+                "notification-state-class:approval-pending", "notification-scope:policy", "recipient-role:policy-admin", "notification-channel:email",
+                "notification-state-class:failure", "notification-scope:operate", "recipient-role:operations-admin", "notification-channel:operator-alert",
             ], ["stateClass", "recipientRole", "secret", "address"]),
             nameof(SubmitEscalationPolicyChange) => (EscalationPolicyChangeCommand(), "policy-admin",
             [
                 "admin-role:policy-admin", "admin-operation:escalation-policy-edit", "admin-scope:policy",
-                "escalation-state-class:review-needed", "escalation-scope:see-only", "escalation-channel:in-app", "escalation-target-role:operations-admin",
-                "escalation-age-threshold-seconds:86400", "escalation-severity:high",
-                "escalation-state-class:failure", "escalation-scope:operate", "escalation-channel:operator-alert", "escalation-age-threshold-seconds:3600",
-                "escalation-state-class:approval-pending", "escalation-scope:policy", "escalation-channel:email", "escalation-target-role:policy-admin",
-                "escalation-severity:medium", "escalation-age-threshold-seconds:43200",
                 "escalation-snapshot:escalation-snapshot-current", "escalation-snapshot:escalation-snapshot-proposed",
                 "escalation-old-fingerprint:sha256:escalationold", "escalation-new-fingerprint:sha256:escalationnew",
+            ],
+            [
+                "escalation-state-class:review-needed", "escalation-scope:see-only", "escalation-severity:high",
+                "escalation-target-role:operations-admin", "escalation-channel:in-app", "escalation-age-threshold-seconds:86400",
+                "escalation-state-class:approval-pending", "escalation-scope:policy", "escalation-severity:medium",
+                "escalation-target-role:policy-admin", "escalation-channel:email", "escalation-age-threshold-seconds:43200",
+                "escalation-state-class:failure", "escalation-scope:operate", "escalation-severity:high",
+                "escalation-target-role:operations-admin", "escalation-channel:operator-alert", "escalation-age-threshold-seconds:3600",
             ], ["stateClass", "ageThresholdSeconds", "secret", "address"]),
             nameof(Hexalith.ChatBot.Contracts.Commands.SubmitTenantPolicyChange) => (TenantPolicyChangeCommand(), "policy-admin",
             [
@@ -1557,16 +1580,17 @@ public sealed partial class CommandGatewayTests
                 "policy-snapshot:policy-snapshot-current", "policy-snapshot:policy-snapshot-proposed",
                 "policy-old-fingerprint:old-fingerprint-001", "policy-new-fingerprint:new-fingerprint-001",
                 "policy-knob:association.t-high", "reason:security-owner-request",
-            ], [JsonSerializer.Serialize(ProposedTenantPolicyThreshold), "project-alpha", "mailbox body", "provider payload", "raw claim", "bearer"]),
+            ], [], [JsonSerializer.Serialize(ProposedTenantPolicyThreshold), "project-alpha", "mailbox body", "provider payload", "raw claim", "bearer"]),
             nameof(ContractSubmitMailboxConfigurationChange) => (MailboxConfigurationChangeCommand(), "mailbox-admin",
             [
                 "admin-role:mailbox-admin", "admin-operation:mailbox-config-change", "admin-scope:mailbox",
-                "mailbox-config:mailbox-config-current", "mailbox-config:mailbox-config-proposed",
+                "mailbox-change:mailbox-change-001", "mailbox-config:mailbox-config-current", "mailbox-config:mailbox-config-proposed",
+                "mailbox-config-source-version:8", "mailbox-config:mailbox-pattern-001",
                 "mailbox-source:controlled-mailbox-001", "mailbox-routing-rule:routing-rule-001",
-                "provider-connection:provider-connection-001", "permission-status:permission-status-001",
+                "provider-connection:provider-connection-001", "permission-status:permission-status-001", "permission-evidence:graph-permission-evidence-001",
                 "mailbox-old-fingerprint:sha256:oldfingerprint001", "mailbox-new-fingerprint:sha256:newfingerprint001",
                 "reason:mailbox-admin-update",
-            ], ["Mail.Read", "sha256:credentialfingerprint001", "route-project-intake", "mailbox body", "message subject", "provider payload", "raw claim", "bearer", "refresh token"]),
+            ], [], ["Mail.Read", "sha256:credentialfingerprint001", "route-project-intake", "mailbox body", "message subject", "provider payload", "raw claim", "bearer", "refresh token"]),
             _ => throw new ArgumentOutOfRangeException(nameof(commandType), commandType, null),
         };
         AuditCommitPhase phase = postCommit ? AuditCommitPhase.PostCommit : AuditCommitPhase.PreCommit;
@@ -1574,12 +1598,46 @@ public sealed partial class CommandGatewayTests
 
         envelope.Phase.ShouldBe(phase);
         envelope.CommandName.ShouldBe(fixture.Command.GetType().Name);
-        foreach (string reference in fixture.References)
+        if (fixture.Command is ContractSubmitMailboxConfigurationChange)
         {
-            envelope.SourceEvidenceRefs.ShouldContain(reference);
+            AssertOnlyApprovedConfigurationEvidence(envelope, fixture.References);
+        }
+        else
+        {
+            foreach (string reference in fixture.References)
+            {
+                envelope.SourceEvidenceRefs.ShouldContain(reference);
+            }
+        }
+
+        if (fixture.RuleReferences.Length > 0)
+        {
+            HashSet<string> ruleKinds = fixture.RuleReferences.Select(EvidenceKind).ToHashSet(StringComparer.Ordinal);
+            envelope.SourceEvidenceRefs.Where(reference => ruleKinds.Contains(EvidenceKind(reference)))
+                .ShouldBe(fixture.RuleReferences, ignoreOrder: false);
         }
 
         AssertMetadataOnlyAudit(envelope, fixture.Excluded);
+
+        static string EvidenceKind(string reference)
+        {
+            int separator = reference.IndexOf(':', StringComparison.Ordinal);
+            return separator < 0 ? reference : reference[..separator];
+        }
+    }
+
+    private static void AssertOnlyApprovedConfigurationEvidence(AuditEnvelope envelope, IReadOnlyList<string> configurationReferences)
+    {
+        bool postCommit = envelope.Phase == AuditCommitPhase.PostCommit;
+        string phase = postCommit ? "post-commit" : "pre-commit";
+        List<string> expected = [$"command:{ConfigurationAuditCommandId}", $"correlation:{CorrelationId}", $"phase:{phase}", .. configurationReferences];
+        if (postCommit)
+        {
+            expected.Add($"operation:{ConfigurationAuditCommandId}");
+            expected.Add($"accepted-at:{FixedClock.FixedUtcNow.UtcDateTime:O}");
+        }
+
+        envelope.SourceEvidenceRefs.Order(StringComparer.Ordinal).ShouldBe(expected.Order(StringComparer.Ordinal), ignoreOrder: false);
     }
 
     private static void AssertMetadataOnlyAudit(AuditEnvelope envelope, params string[] excluded)
@@ -1596,7 +1654,7 @@ public sealed partial class CommandGatewayTests
     private static AuditEnvelope ConfigurationChangeEnvelope(object command, AuditCommitPhase phase, string adminRole)
     {
         ClaimsPrincipal principal = AdminPrincipal(adminRole);
-        ChatBotGatewayContext context = new(Submission(principal, command),
+        ChatBotGatewayContext context = new(Submission(principal, command, commandId: ConfigurationAuditCommandId),
             new ChatBotAuthenticatedActor(ActorId, principal), new ChatBotTenantBinding(BoundTenant));
         DateTimeOffset now = new FixedClock().UtcNow;
         LifecycleTransitionDefinition transition = new(LifecycleStates.Received, LifecycleStates.Proposed);
@@ -6099,6 +6157,13 @@ public sealed partial class CommandGatewayTests
         historical.OperationId.ShouldNotBe(historical.CommandId);
         return historical;
     }
+
+    private static AuditEnvelope HistoricalTaskBasedEnvelope(AuditEnvelope envelope, string operationId)
+        => envelope with
+        {
+            SourceEvidenceRefs = [.. envelope.SourceEvidenceRefs.Select(reference =>
+                reference.StartsWith("operation:", StringComparison.Ordinal) ? $"operation:{operationId}" : reference)],
+        };
 
     private sealed class FakeCoarseIdempotencyStateClient : ICoarseIdempotencyStateClient
     {
