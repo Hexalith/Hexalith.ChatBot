@@ -1139,20 +1139,27 @@ public sealed partial class CommandGatewayTests
         CancellationToken token = TestContext.Current.CancellationToken;
         FakeCoarseIdempotencyStateClient state = new();
         RecordingAuditWriter audit = new();
+        DateTimeOffset acceptedAt = FixedClock.FixedUtcNow;
+        DateTimeOffset auditAt = acceptedAt.AddSeconds(1);
+        MutableClock firstClock = new(acceptedAt);
         RecordingDispatcher dispatcher = new(onDispatch: () =>
         {
+            firstClock.UtcNow = auditAt;
             state.RejectIdentityOutcomeSaves = 100;
             state.RejectReceiptOutcomeSaves = 100;
             state.RejectPrimaryOutcomeSaves = 100;
         });
         ChatBotCommandSubmission request = Submission(Principal(BoundTenant), RetryCommand(), origin: ChatBotSurfaceOrigin.Ui);
-        CommandGateway firstGateway = Gateway(dispatcher,
-            idempotencyStore: new DaprCoarseIdempotencyStore(state, new FixedClock()),
+        CommandGateway firstGateway = Gateway(dispatcher, clock: firstClock,
+            idempotencyStore: new DaprCoarseIdempotencyStore(state, firstClock),
             auditWriter: audit, commandAllowlist: new ChatBotSpineCommandAllowlist());
 
         (await firstGateway.SubmitAsync(request, token)).Problem.ShouldNotBeNull().Status.ShouldBe(503);
         AuditEnvelope retained = audit.GetPostCommitEnvelopes(BoundTenant, request.Request.CommandId).ShouldHaveSingleItem();
         CommandSubmissionResponse expected = state.IdentityRecords.ShouldHaveSingleItem().DomainReservation!.PreparedOutcome.ShouldNotBeNull();
+        expected.AcceptedAt.ShouldBe(acceptedAt);
+        retained.Timestamp.ShouldBe(auditAt);
+        retained.SourceEvidenceRefs.ShouldContain($"accepted-at:{acceptedAt.UtcDateTime:O}");
         RecordingAuditWriter recoveryHistory = audit;
         if (historicalUnpreparedReceipt)
         {
@@ -1161,12 +1168,16 @@ public sealed partial class CommandGatewayTests
             await recoveryHistory.RecordPostCommitAsync(HistoricalTaskBasedEnvelope(retained, expected.OperationId), token);
             state.UpdateStoredPreparation(static _ => null);
             state.IdentityRecords.ShouldHaveSingleItem().DomainReservation!.PreparedOutcome.ShouldBeNull();
+            state.DomainRecords.ShouldHaveSingleItem().PreparedOutcome.ShouldBeNull();
         }
 
         expected.OperationId.ShouldBe(historicalUnpreparedReceipt ? request.TaskId : request.Request.CommandId);
-        DaprCoarseIdempotencyStore restartedStore = new(state, new FixedClock(), recoveryHistory);
-        CommandGateway restartedGateway = Gateway(dispatcher, idempotencyStore: restartedStore,
-            auditWriter: audit, commandAllowlist: new ChatBotSpineCommandAllowlist());
+        MutableClock recoveryClock = new(auditAt.AddSeconds(1));
+        InMemoryOperationStatusStore statuses = new();
+        DaprCoarseIdempotencyStore restartedStore = new(state, recoveryClock, recoveryHistory,
+            eventStore: historicalUnpreparedReceipt ? new DurableRecoveryEventStoreClient() : null);
+        CommandGateway restartedGateway = Gateway(dispatcher, clock: recoveryClock, idempotencyStore: restartedStore,
+            auditWriter: audit, operationStatusStore: statuses, commandAllowlist: new ChatBotSpineCommandAllowlist());
 
         if (!historicalUnpreparedReceipt)
         {
@@ -1187,12 +1198,24 @@ public sealed partial class CommandGatewayTests
         AssertPreparedOutcome(state.ReceiptRecords.ShouldHaveSingleItem().PriorOutcome.ShouldNotBeNull(), expected);
         AssertPreparedOutcome(state.IdentityRecords.ShouldHaveSingleItem().PriorOutcome.ShouldNotBeNull(), expected);
         AssertPreparedOutcome(state.DomainRecords.ShouldHaveSingleItem().PriorOutcome.ShouldNotBeNull(), expected);
+        OperationStatusRecord status = (await statuses.TryGetAsync(BoundTenant, expected.OperationId, token)).ShouldNotBeNull();
+        status.OperationId.ShouldBe(expected.OperationId);
+        status.CommandId.ShouldBe(expected.CommandId);
+        AssertPreparedOutcome(status.PriorOutcome.ShouldNotBeNull(), expected);
+        if (historicalUnpreparedReceipt)
+        {
+            (await statuses.TryGetAsync(BoundTenant, expected.CommandId, token)).ShouldBeNull();
+        }
+
         dispatcher.DispatchCount.ShouldBe(1);
     }
 
-    [Fact]
-    public async Task PendingSameIdRetryWithoutRetainedAuditShouldRemainRetryableAfterStoreReplacement()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PendingSameIdRetryWithoutRetainedAuditShouldRemainRetryableAfterStoreReplacement(bool preparedReceipt)
     {
+        CancellationToken token = TestContext.Current.CancellationToken;
         FakeCoarseIdempotencyStateClient state = new();
         RecordingDispatcher dispatcher = new(onDispatch: () =>
         {
@@ -1204,17 +1227,34 @@ public sealed partial class CommandGatewayTests
         CommandGateway firstGateway = Gateway(dispatcher,
             idempotencyStore: new DaprCoarseIdempotencyStore(state, new FixedClock()),
             commandAllowlist: new ChatBotSpineCommandAllowlist());
-        (await firstGateway.SubmitAsync(request, TestContext.Current.CancellationToken)).Problem.ShouldNotBeNull().Status.ShouldBe(503);
+        (await firstGateway.SubmitAsync(request, token)).Problem.ShouldNotBeNull().Status.ShouldBe(503);
 
+        state.IdentityRecords.ShouldHaveSingleItem().DomainReservation!.PreparedOutcome.ShouldNotBeNull();
+        if (!preparedReceipt)
+        {
+            state.UpdateStoredPreparation(static _ => null);
+            state.IdentityRecords.ShouldHaveSingleItem().DomainReservation!.PreparedOutcome.ShouldBeNull();
+            state.DomainRecords.ShouldHaveSingleItem().PreparedOutcome.ShouldBeNull();
+        }
+
+        string beforeRetry = state.SnapshotStoredRecords();
         state.RejectIdentityOutcomeSaves = 0;
         state.RejectReceiptOutcomeSaves = 0;
         state.RejectPrimaryOutcomeSaves = 0;
         CommandGateway restartedGateway = Gateway(dispatcher,
-            idempotencyStore: new DaprCoarseIdempotencyStore(state, new FixedClock(), new RecordingAuditWriter()),
+            idempotencyStore: new DaprCoarseIdempotencyStore(state, new FixedClock(), new RecordingAuditWriter(),
+                eventStore: preparedReceipt ? null : new DurableRecoveryEventStoreClient()),
             commandAllowlist: new ChatBotSpineCommandAllowlist());
-        ChatBotGatewayResult retry = await restartedGateway.SubmitAsync(request, TestContext.Current.CancellationToken);
+        ChatBotGatewayResult retry = await restartedGateway.SubmitAsync(request, token);
 
-        retry.Problem.ShouldNotBeNull().Status.ShouldBe(503);
+        retry.IsAccepted.ShouldBeFalse();
+        ProblemDetails problem = retry.Problem.ShouldNotBeNull();
+        problem.Status.ShouldBe(503);
+        problem.Type.ShouldBe(ChatBotProblemTypes.DependencyUnavailable);
+        problem.Code.ShouldBe(ChatBotMessageCodes.DependencyDegraded);
+        problem.Retryable.ShouldBeTrue();
+        problem.ClientAction.ShouldBe(ProblemDetailsClientAction.RetryLater);
+        state.SnapshotStoredRecords().ShouldBe(beforeRetry);
         dispatcher.DispatchCount.ShouldBe(1);
     }
 
@@ -1458,7 +1498,8 @@ public sealed partial class CommandGatewayTests
     public void RetentionConfigurationChangeAuditIncludesSnapshotAndWindowEvidence(bool postCommit)
     {
         AuditCommitPhase phase = postCommit ? AuditCommitPhase.PostCommit : AuditCommitPhase.PreCommit;
-        AuditEnvelope envelope = ConfigurationChangeEnvelope(RetentionConfigurationChangeCommand(), phase, "compliance-admin");
+        ContractSubmitRetentionConfigurationChange command = RetentionConfigurationChangeCommand();
+        AuditEnvelope envelope = ConfigurationChangeEnvelope(command, phase, "compliance-admin");
 
         envelope.Phase.ShouldBe(phase);
         AssertOnlyApprovedConfigurationEvidence(envelope,
@@ -1471,7 +1512,12 @@ public sealed partial class CommandGatewayTests
             "admin-role:compliance-admin", "policy-snapshot:policy-snapshot-admin-v1", "reason:compliance-retention-update",
         ]);
 
-        AssertMetadataOnlyAudit(envelope, nameof(ContractRetentionWindow.WindowDays), "audit envelope", "project name", "mailbox body", "message subject", "provider payload", "prompt", "raw claim", "secret");
+        AssertMetadataOnlyAudit(envelope,
+        [
+            nameof(ContractRetentionWindow.WindowDays), "audit envelope", "project name", "mailbox body", "message subject",
+            "provider payload", "prompt", "raw claim", "secret",
+            .. command.ChangeSet.Windows.Select(window => JsonSerializer.Serialize(window.WindowDays)),
+        ]);
     }
 
     [Fact]
@@ -1552,8 +1598,10 @@ public sealed partial class CommandGatewayTests
             nameof(SubmitNotificationRoutingChange) => (NotificationRoutingChangeCommand(), "policy-admin",
             [
                 "admin-role:policy-admin", "admin-operation:notification-routing-edit", "admin-scope:policy",
+                "notification-routing-change:routing-change-001", "notification-routing-source-version:4",
+                "routing-snapshot:routing-snapshot-current", "routing-snapshot:routing-snapshot-proposed",
                 "policy-snapshot:routing-snapshot-current", "policy-snapshot:routing-snapshot-proposed",
-                "routing-old-fingerprint:sha256:routingold", "routing-new-fingerprint:sha256:routingnew",
+                "routing-old-fingerprint:sha256:routingold", "routing-new-fingerprint:sha256:routingnew", "reason:routing-update",
             ],
             [
                 "notification-state-class:review-needed", "notification-scope:see-only", "recipient-role:operations-admin", "notification-channel:in-app",
@@ -1563,8 +1611,9 @@ public sealed partial class CommandGatewayTests
             nameof(SubmitEscalationPolicyChange) => (EscalationPolicyChangeCommand(), "policy-admin",
             [
                 "admin-role:policy-admin", "admin-operation:escalation-policy-edit", "admin-scope:policy",
+                "escalation-policy-change:escalation-change-001", "escalation-policy-source-version:4",
                 "escalation-snapshot:escalation-snapshot-current", "escalation-snapshot:escalation-snapshot-proposed",
-                "escalation-old-fingerprint:sha256:escalationold", "escalation-new-fingerprint:sha256:escalationnew",
+                "escalation-old-fingerprint:sha256:escalationold", "escalation-new-fingerprint:sha256:escalationnew", "reason:escalation-update",
             ],
             [
                 "escalation-state-class:review-needed", "escalation-scope:see-only", "escalation-severity:high",
@@ -1598,16 +1647,16 @@ public sealed partial class CommandGatewayTests
 
         envelope.Phase.ShouldBe(phase);
         envelope.CommandName.ShouldBe(fixture.Command.GetType().Name);
-        if (fixture.Command is ContractSubmitMailboxConfigurationChange)
-        {
-            AssertOnlyApprovedConfigurationEvidence(envelope, fixture.References);
-        }
-        else
+        if (fixture.Command is Hexalith.ChatBot.Contracts.Commands.SubmitTenantPolicyChange)
         {
             foreach (string reference in fixture.References)
             {
                 envelope.SourceEvidenceRefs.ShouldContain(reference);
             }
+        }
+        else
+        {
+            AssertOnlyApprovedConfigurationEvidence(envelope, [.. fixture.References, .. fixture.RuleReferences]);
         }
 
         if (fixture.RuleReferences.Length > 0)
@@ -1617,7 +1666,10 @@ public sealed partial class CommandGatewayTests
                 .ShouldBe(fixture.RuleReferences, ignoreOrder: false);
         }
 
-        AssertMetadataOnlyAudit(envelope, fixture.Excluded);
+        string[] excluded = fixture.Command is ContractSubmitMailboxConfigurationChange mailbox
+            ? [.. fixture.Excluded, .. mailbox.ChangeSet.MonitoredPatterns.Select(pattern => pattern.SourceContext)]
+            : fixture.Excluded;
+        AssertMetadataOnlyAudit(envelope, excluded);
 
         static string EvidenceKind(string reference)
         {

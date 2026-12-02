@@ -386,14 +386,18 @@ public sealed partial class CommandGatewayTests
     /// Only marked executor terminal commands can take the catalog revalidation path that bypasses A9a and atomic admission.
     /// </summary>
     [Theory]
-    [InlineData(nameof(CompleteLowRiskAiAssistance), "valid")]
-    [InlineData(nameof(CompleteLowRiskAiAssistance), "absent")]
-    [InlineData(nameof(CompleteLowRiskAiAssistance), "other-payload")]
-    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "valid")]
-    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "absent")]
-    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "other-payload")]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "valid", false)]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "absent", false)]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "other-completion-id", false)]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "valid", true)]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "other-result", true)]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "valid", false)]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "absent", false)]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "other-completion-id", false)]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "valid", true)]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "other-result", true)]
     public async Task OnlyMarkedExecutorTerminalCommandsShouldPassCatalogRevalidationWithoutAtomicParticipation(
-        string commandType, string markerCase)
+        string commandType, string markerCase, bool alternateResult)
     {
         new ChatBotCommandAdmissionCatalog().Find(commandType).ShouldBe(ChatBotAdmissionProfile.CommandExecution);
         ChatBotCommandAdmissionCatalog.IsExecutorTerminalCommand(commandType).ShouldBeTrue();
@@ -425,9 +429,28 @@ public sealed partial class CommandGatewayTests
         DataProtectionChatBotAdmissionMarker marker = new(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
         const string operation = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
         const string conversation = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
-        object command = commandType == nameof(CompleteLowRiskAiAssistance)
+        object original = commandType == nameof(CompleteLowRiskAiAssistance)
             ? MarkedCompleteLowRisk(conversation)
             : MarkedCompleteCancellation(conversation);
+        // Keep the completion identity while changing a substantive value in the submitted result.
+        object command = alternateResult
+            ? original switch
+            {
+                CompleteLowRiskAiAssistance completion => completion with
+                {
+                    Execution = completion.Execution with
+                    {
+                        ExpectedProposalSourceVersion = completion.Execution.ExpectedProposalSourceVersion + 1,
+                    },
+                },
+                CompleteAiResponseGenerationCancellation cancellation => cancellation with
+                {
+                    Confirmed = false,
+                    FailureReasonCode = "cancellation_not_confirmed",
+                },
+                _ => throw new InvalidOperationException("Expected an executor terminal command."),
+            }
+            : original;
         System.Text.Json.JsonSerializerOptions payloadOptions = new(System.Text.Json.JsonSerializerDefaults.Web);
         System.Text.Json.JsonElement payload = System.Text.Json.JsonSerializer.SerializeToElement(command, payloadOptions);
         Dictionary<string, string> extensions = new() { ["actorId"] = ActorId, ["surfaceOrigin"] = "ai-execution-coordinator" };
@@ -435,7 +458,8 @@ public sealed partial class CommandGatewayTests
         {
             "valid" => payload,
             "absent" => null,
-            "other-payload" => System.Text.Json.JsonSerializer.SerializeToElement<object>(command switch
+            "other-result" => System.Text.Json.JsonSerializer.SerializeToElement(original, payloadOptions),
+            "other-completion-id" => System.Text.Json.JsonSerializer.SerializeToElement<object>(command switch
             {
                 CompleteLowRiskAiAssistance completion => completion with { CompletionId = "01ARZ3NDEKTSV4RRFFQ69G5FBA" },
                 CompleteAiResponseGenerationCancellation cancellation => cancellation with { CompletionId = "01ARZ3NDEKTSV4RRFFQ69G5FBA" },
