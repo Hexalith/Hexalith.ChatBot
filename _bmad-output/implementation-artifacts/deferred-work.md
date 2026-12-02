@@ -2560,6 +2560,7 @@ archived: 2026-11-24
 - source_spec: `_bmad-output/implementation-artifacts/spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md`
   summary: Blocks Story 1.5 completion. `RootDeclaredSiblingPackageWrappersShouldDelegateVersionsToSharedBuildsCatalog` fails because FrontComposer pins `Hexalith.Conversations` 2.2.1 against Builds catalog 2.2.2.
   evidence: `5486396b` moved the FrontComposer gitlink to `29e72417` (its `origin/main`), which fixed the earlier `Hexalith.Commons` 3.0.4 mismatch; UI (658) and Server (4,027) Release suites pass (`TestResults/fc-bump-20261201151233/`). No FrontComposer branch pins Conversations 2.2.2. The FrontComposer owner closes this by aligning its wrapper pin; ChatBot then moves the gitlink and reruns the Architecture suite.
+  local_verification: 2026-12-02. Architecture passed 126/126 with the local FrontComposer umbrella catalog fix and Projects 2.1.1 assertions. Upstream publication and the ChatBot gitlink update are pending. See TestResults/story-1-5-pins/Architecture.trx.
 
 ## Deferred from: code review of spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md (2026-12-01, round 51, Group B)
 

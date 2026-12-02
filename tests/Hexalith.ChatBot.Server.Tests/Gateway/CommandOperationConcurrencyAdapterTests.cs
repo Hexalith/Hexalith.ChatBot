@@ -14,6 +14,9 @@ public sealed class CommandOperationConcurrencyAdapterTests
 {
     [Theory]
     [InlineData("{}")]
+    [InlineData("[]")]
+    [InlineData("123")]
+    [InlineData("{\"expectedRevision\":9223372036854775808}")]
     [InlineData("null")]
     [InlineData("{\"expectedRevision\":null}")]
     [InlineData("{\"expectedRevision\":-1}")]
@@ -25,8 +28,9 @@ public sealed class CommandOperationConcurrencyAdapterTests
     public async Task MissingMalformedOrNegativeCanonicalGuardShouldRejectBeforeAdmission(string guard)
     {
         DefaultHttpContext context = Context(guard);
-        (Hexalith.ChatBot.Client.Generated.CommandSubmissionRequest? request, _) = await CommandSubmissionContractAdapter.ReadAsync(context, TestContext.Current.CancellationToken);
-        request.ShouldBeNull();
+        var parsed = await CommandSubmissionContractAdapter.ReadAsync(context, TestContext.Current.CancellationToken);
+        parsed.Request.ShouldBeNull();
+        parsed.Origin.ShouldBeNull();
     }
 
     [Theory]
@@ -41,6 +45,7 @@ public sealed class CommandOperationConcurrencyAdapterTests
         DefaultHttpContext context = Context(first + ",\"concurrency\":" + second);
         var parsed = await CommandSubmissionContractAdapter.ReadAsync(context, TestContext.Current.CancellationToken);
         parsed.Request.ShouldBeNull();
+        parsed.Origin.ShouldBeNull();
     }
 
     [Theory]
@@ -54,6 +59,7 @@ public sealed class CommandOperationConcurrencyAdapterTests
         string token = slot == "241-characters" ? JsonSerializer.Serialize(new string('x', 241)) : slot;
         var parsed = await CommandSubmissionContractAdapter.ReadAsync(Context("{\"expectedRevision\":0,\"decisionSlotId\":" + token + "}"), TestContext.Current.CancellationToken);
         parsed.Request.ShouldBeNull();
+        parsed.Origin.ShouldBeNull();
     }
 
     [Fact]
@@ -64,6 +70,21 @@ public sealed class CommandOperationConcurrencyAdapterTests
         canonical.Request!.Concurrency!.DecisionSlotId.ShouldBe("decision:alpha");
         var legacy = await CommandSubmissionContractAdapter.ReadAsync(Context(null), TestContext.Current.CancellationToken);
         legacy.Request.ShouldNotBeNull().Concurrency.ShouldBeNull();
+    }
+
+    /// <summary>A decision slot is optional across the published nonnegative Int64 range.</summary>
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(long.MaxValue)]
+    public async Task CanonicalRevisionShouldParseWithoutADecisionSlot(long revision)
+    {
+        var parsed = await CommandSubmissionContractAdapter.ReadAsync(
+            Context(JsonSerializer.Serialize(new { expectedRevision = revision })), TestContext.Current.CancellationToken);
+
+        var concurrency = parsed.Request.ShouldNotBeNull().Concurrency.ShouldNotBeNull();
+        concurrency.ExpectedRevision.ShouldBe(revision);
+        concurrency.DecisionSlotId.ShouldBeNull();
+        parsed.Origin.ShouldBe("ui");
     }
 
     [Fact]
@@ -106,7 +127,7 @@ public sealed class CommandOperationConcurrencyAdapterTests
 
     private static DefaultHttpContext Context(string? concurrency)
     {
-        string body = "{\"commandId\":\"01ARZ3NDEKTSV4RRFFQ69G5FAV\",\"commandType\":\"RecordGovernedNote\",\"command\":{\"noteId\":\"01ARZ3NDEKTSV4RRFFQ69G5FAX\"},\"requestSchemaVersion\":\"v1\"" +
+        string body = "{\"commandId\":\"01ARZ3NDEKTSV4RRFFQ69G5FAV\",\"commandType\":\"RecordGovernedNote\",\"command\":{\"noteId\":\"01ARZ3NDEKTSV4RRFFQ69G5FAX\"},\"origin\":\"ui\",\"requestSchemaVersion\":\"v1\"" +
             (concurrency is null ? "}" : ",\"concurrency\":" + concurrency + "}");
         DefaultHttpContext context = new();
         context.Request.ContentType = "application/json";

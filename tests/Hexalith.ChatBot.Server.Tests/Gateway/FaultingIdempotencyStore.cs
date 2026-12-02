@@ -35,16 +35,16 @@ internal sealed class FaultingIdempotencyStore(IIdempotencyStore inner) : IIdemp
 
     /// <inheritdoc />
     public ValueTask<CoarseIdempotencyDecision> RecordAdmissionAsync(ChatBotGatewayContext context, CancellationToken cancellationToken)
-        => RecordAdmissionFailure is { } failure ? throw failure() : inner.RecordAdmissionAsync(context, cancellationToken);
+        => RecordAdmissionFailure is { } failure ? ValueTask.FromException<CoarseIdempotencyDecision>(failure()) : inner.RecordAdmissionAsync(context, cancellationToken);
 
     /// <inheritdoc />
     public ValueTask<bool> PrepareDispatchAsync(CoarseIdempotencyMetadata metadata, CommandSubmissionResponse outcome, CancellationToken cancellationToken)
-        => PrepareDispatchFailure is { } failure ? throw failure() : inner.PrepareDispatchAsync(metadata, outcome, cancellationToken);
+        => PrepareDispatchFailure is { } failure ? ValueTask.FromException<bool>(failure()) : inner.PrepareDispatchAsync(metadata, outcome, cancellationToken);
 
     /// <inheritdoc />
     public ValueTask<bool> BindDispatchTargetAsync(CoarseIdempotencyMetadata metadata, CommandSubmissionResponse preparedOutcome,
         string aggregateId, CancellationToken cancellationToken)
-        => BindDispatchTargetFailure is { } failure ? throw failure() : inner.BindDispatchTargetAsync(metadata, preparedOutcome, aggregateId, cancellationToken);
+        => BindDispatchTargetFailure is { } failure ? ValueTask.FromException<bool>(failure()) : inner.BindDispatchTargetAsync(metadata, preparedOutcome, aggregateId, cancellationToken);
 
     /// <inheritdoc />
     public ValueTask<bool> ConfirmSdkSubmissionAcceptedAsync(CoarseIdempotencyMetadata metadata, CommandSubmissionResponse preparedOutcome,
@@ -55,14 +55,14 @@ internal sealed class FaultingIdempotencyStore(IIdempotencyStore inner) : IIdemp
     public ValueTask RecordOutcomeAsync(CoarseIdempotencyMetadata metadata, CommandSubmissionResponse outcome, CancellationToken cancellationToken)
     {
         RecordOutcomeCalls++;
-        return RecordOutcomeFailure is { } failure ? throw failure() : inner.RecordOutcomeAsync(metadata, outcome, cancellationToken);
+        return RecordOutcomeFailure is { } failure ? ValueTask.FromException(failure()) : inner.RecordOutcomeAsync(metadata, outcome, cancellationToken);
     }
 
     /// <inheritdoc />
     public ValueTask AbortAdmissionAsync(CoarseIdempotencyMetadata metadata, CancellationToken cancellationToken)
     {
         AbortAdmissionCalls++;
-        return AbortAdmissionFailure is { } failure ? throw failure() : inner.AbortAdmissionAsync(metadata, cancellationToken);
+        return AbortAdmissionFailure is { } failure ? ValueTask.FromException(failure()) : inner.AbortAdmissionAsync(metadata, cancellationToken);
     }
 
     /// <inheritdoc />

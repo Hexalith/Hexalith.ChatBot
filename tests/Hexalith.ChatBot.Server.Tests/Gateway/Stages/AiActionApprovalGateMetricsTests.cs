@@ -92,7 +92,15 @@ public sealed class AiActionApprovalGateMetricsTests
         RecordingChatBotMetrics metrics = new();
         AiActionApprovalGate gate = new(new UnusedPolicyEvaluator(), metrics);
 
-        ChatBotApprovalResult result = await gate.EvaluateAsync(Context(nameof(ExecuteLowRiskAIAssistance), payload), TestContext.Current.CancellationToken);
+        ChatBotGatewayContext context = Context(nameof(ExecuteLowRiskAIAssistance), payload);
+        context.SetRiskClassification(ChatBotRiskClassification.Classified(
+            ChatBotAdmissionEvidenceValidatorTests.ReadContext().RiskClassification!.Record! with
+            {
+                RiskClass = AiActionRiskClass.LowRisk,
+                RiskActionClasses = [],
+            }));
+
+        ChatBotApprovalResult result = await gate.EvaluateAsync(context, TestContext.Current.CancellationToken);
 
         result.Kind.ShouldBe(ChatBotApprovalResultKind.Blocked);
         result.ReasonCode.ShouldBe(Hexalith.ChatBot.Contracts.Messages.ChatBotMessageCodes.ClassifierIndeterminate);

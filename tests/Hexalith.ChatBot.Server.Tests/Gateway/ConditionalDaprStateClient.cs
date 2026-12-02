@@ -19,12 +19,43 @@ internal sealed class ConditionalDaprStateClient(JsonSerializerOptions? jsonOpti
     private readonly Dictionary<string, (byte[] Bytes, int Version)> _records = new(StringComparer.Ordinal);
     private readonly List<IdentitySave> _identitySaves = [];
 
-    private int _racingSaves;
     private static readonly TimeSpan PairRendezvousTimeout = TimeSpan.FromSeconds(10);
-    private readonly TaskCompletionSource _pairReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _racingSaves;
+    private int _conditionalConflicts;
+    private TaskCompletionSource? _pairReady;
 
-    public bool RaceNextPair { get; set; }
-    public int ConditionalConflicts { get; private set; }
+    /// <summary>Gets or sets whether to rendezvous the next pair of saves.</summary>
+    public bool RaceNextPair
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _pairReady is not null;
+            }
+        }
+
+        set
+        {
+            lock (_sync)
+            {
+                _racingSaves = 0;
+                _pairReady = value ? new(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+            }
+        }
+    }
+
+    /// <summary>Gets the number of failed conditional saves.</summary>
+    public int ConditionalConflicts
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _conditionalConflicts;
+            }
+        }
+    }
 
     public string? BlockNextWriteKind { get; set; }
     public ManualResetEventSlim? OwnershipWriteEntered { get; set; }
@@ -102,13 +133,23 @@ internal sealed class ConditionalDaprStateClient(JsonSerializerOptions? jsonOpti
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (RaceNextPair)
+        Task? rendezvous = null;
+        lock (_sync)
         {
-            int attempt = Interlocked.Increment(ref _racingSaves);
-            if (attempt == 2) { _pairReady.TrySetResult(); }
-            // An independent rendezvous deadline turns a contender that never reaches the client into a test failure
-            // instead of a wait bounded only by whole-run cancellation.
-            if (attempt <= 2) { await _pairReady.Task.WaitAsync(PairRendezvousTimeout, cancellationToken).ConfigureAwait(false); }
+            if (_pairReady is { } pair && _racingSaves < 2)
+            {
+                rendezvous = pair.Task;
+                if (++_racingSaves == 2)
+                {
+                    pair.TrySetResult();
+                }
+            }
+        }
+
+        // Bound the rendezvous independently in case the other contender never reaches the client.
+        if (rendezvous is not null)
+        {
+            await rendezvous.WaitAsync(PairRendezvousTimeout, cancellationToken).ConfigureAwait(false);
         }
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(value, JsonSerializerOptions);
         if (value is CoarseCommandIdentityRecord { Released: true })
@@ -146,7 +187,7 @@ internal sealed class ConditionalDaprStateClient(JsonSerializerOptions? jsonOpti
                 string currentEtag = current.Version.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 if (firstWrite && etag != currentEtag)
                 {
-                    ConditionalConflicts++;
+                    _conditionalConflicts++;
                     saved = false;
                 }
                 else
@@ -157,6 +198,7 @@ internal sealed class ConditionalDaprStateClient(JsonSerializerOptions? jsonOpti
             }
             else if (firstWrite && !string.IsNullOrEmpty(etag))
             {
+                _conditionalConflicts++;
                 saved = false;
             }
             else
@@ -225,7 +267,11 @@ internal sealed class ConditionalDaprStateClient(JsonSerializerOptions? jsonOpti
 
     public override Task<(ReadOnlyMemory<byte>, string etag)> GetByteStateAndETagAsync(string storeName, string key, ConsistencyMode? consistencyMode = null, IReadOnlyDictionary<string, string>? metadata = null, CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Task.FromCanceled<(ReadOnlyMemory<byte>, string)>(cancellationToken);
+        }
+
         lock (_sync)
         {
             return Task.FromResult(_records.TryGetValue(key, out var current)

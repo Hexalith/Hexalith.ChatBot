@@ -1,14 +1,15 @@
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
-using Hexalith.ChatBot.Contracts.Queries;
-using Hexalith.ChatBot.Server.Lifecycle.StateModel;
 using Hexalith.ChatBot.Contracts.Messages;
+using Hexalith.ChatBot.Contracts.Queries;
 using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Admission;
 using Hexalith.ChatBot.Server.Gateway.Idempotency;
-using Hexalith.ChatBot.Server.Gateway.Status;
 using Hexalith.ChatBot.Server.Gateway.Stages;
+using Hexalith.ChatBot.Server.Gateway.Status;
+using Hexalith.ChatBot.Server.Lifecycle.StateModel;
 using Hexalith.ChatBot.Server.Operations;
+
 using Shouldly;
 
 namespace Hexalith.ChatBot.Server.Tests.Gateway;
@@ -16,7 +17,7 @@ namespace Hexalith.ChatBot.Server.Tests.Gateway;
 /// <summary>Verifies command admission containment across origins and transports.</summary>
 public sealed partial class CommandGatewayTests
 {
-    /// <summary>Verifies production Admission Should Reject Bookkeeping Without Atomic Participation For Every Origin.</summary>
+    /// <summary>Admission cannot create bookkeeping without atomic participation regardless of origin.</summary>
     [Theory]
     [InlineData(ChatBotSurfaceOrigin.Api)]
     [InlineData(ChatBotSurfaceOrigin.Ui)]
@@ -54,7 +55,7 @@ public sealed partial class CommandGatewayTests
         (await statuses.TryGetAsync(BoundTenant, submission.Request.CommandId, TestContext.Current.CancellationToken)).ShouldBeNull();
     }
 
-    /// <summary>Verifies caller Admission Selectors Should Fail Before Reservation.</summary>
+    /// <summary>Caller-selected admission profiles and execution metadata fail before reservation.</summary>
     [Theory]
     [InlineData("profile")]
     [InlineData("admissionProfile")]
@@ -80,7 +81,7 @@ public sealed partial class CommandGatewayTests
         audit.Envelopes.ShouldBeEmpty();
     }
 
-    /// <summary>Verifies production Ai Admission Should Terminate Without Current Qualification And Never Create Proposal.</summary>
+    /// <summary>Production AI admission cannot create a proposal without current qualification.</summary>
     [Fact]
     public async Task ProductionAiAdmissionShouldTerminateWithoutCurrentQualificationAndNeverCreateProposal()
     {
@@ -100,7 +101,8 @@ public sealed partial class CommandGatewayTests
         audit.Envelopes.ShouldBeEmpty();
         ChatBotMessageCatalog.Resolve(ChatBotMessageCodes.ClassifierIndeterminate).IsTerminal.ShouldBeTrue();
     }
-    /// <summary>Verifies required Classification Should Contain Literal Null Recordless Failed And Indeterminate Outputs.</summary>
+
+    /// <summary>Missing, recordless, failed and indeterminate classifications fail closed.</summary>
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
@@ -160,7 +162,7 @@ public sealed partial class CommandGatewayTests
         (await statuses.TryGetAsync(BoundTenant, submission.Request.CommandId, TestContext.Current.CancellationToken)).ShouldBeNull();
     }
 
-    /// <summary>Verifies sdk Admission Should Reject Signed And Unsigned Bookkeeping Without Commit Participation.</summary>
+    /// <summary>SDK admission rejects signed and unsigned bookkeeping without commit participation.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -260,8 +262,14 @@ public sealed partial class CommandGatewayTests
         if (failure is "selector" or "subtype" or "execution-record")
         {
             Dictionary<string, object?> fields = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object?>>(payload.GetRawText())!;
-            fields[failure switch { "selector" => "admissionProfile", "execution-record" => "executionRecord", _ => "assistanceKind" }]
-                = failure switch { "selector" => "ai-read-v1", "execution-record" => new { outcome = "forged" }, _ => (object)"undeclared-subtype" };
+            (string Field, object Value) metadata = failure switch
+            {
+                "selector" => ("admissionProfile", "ai-read-v1"),
+                "execution-record" => ("executionRecord", new { outcome = "forged" }),
+                "subtype" => ("assistanceKind", "undeclared-subtype"),
+                _ => throw new ArgumentOutOfRangeException(nameof(failure), failure, null),
+            };
+            fields[metadata.Field] = metadata.Value;
             payload = System.Text.Json.JsonSerializer.SerializeToElement(fields);
         }
         const string operation = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
@@ -324,10 +332,22 @@ public sealed partial class CommandGatewayTests
         RecordingAuditWriter audit = new();
         InMemoryCoarseIdempotencyStore identities = new(clock);
         List<System.Security.Claims.Claim> claims = [new("sub", ActorId), new("eventstore:tenant", BoundTenant)];
-        if (binding == "missing-tenant") { claims.RemoveAll(claim => claim.Type == "eventstore:tenant"); }
-        if (binding == "conflicting-tenant") { claims.Add(new("eventstore:tenant", "synthetic-foreign")); }
-        if (binding == "missing-subject") { claims.RemoveAll(claim => claim.Type == "sub"); }
-        if (binding == "conflicting-subject") { claims.Add(new("sub", "synthetic-other")); }
+        if (binding == "missing-tenant")
+        {
+            claims.RemoveAll(claim => claim.Type == "eventstore:tenant");
+        }
+        if (binding == "conflicting-tenant")
+        {
+            claims.Add(new("eventstore:tenant", "synthetic-foreign"));
+        }
+        if (binding == "missing-subject")
+        {
+            claims.RemoveAll(claim => claim.Type == "sub");
+        }
+        if (binding == "conflicting-subject")
+        {
+            claims.Add(new("sub", "synthetic-other"));
+        }
         System.Security.Claims.ClaimsPrincipal principal = new(new System.Security.Claims.ClaimsIdentity(claims, "synthetic-authenticated"));
         string tenant = binding == "mismatched-tenant" ? "synthetic-foreign" : BoundTenant;
         string user = binding == "mismatched-user" ? "synthetic-other" : ActorId;
@@ -363,14 +383,15 @@ public sealed partial class CommandGatewayTests
     }
 
     /// <summary>
-    /// Marked Complete* executor terminals must be catalog-findable and skip A9a/atomic so EventStore revalidation
-    /// commits instead of returning command-not-allowlisted. [Story 13.2]
+    /// Only marked executor terminal commands can take the catalog revalidation path that bypasses A9a and atomic admission.
     /// </summary>
     [Theory]
-    [InlineData(nameof(CompleteLowRiskAiAssistance))]
-    [InlineData(nameof(CompleteAiResponseGenerationCancellation))]
-    public async Task MarkedExecutorTerminalCommandsShouldCommitThroughCatalogRevalidationWithoutAtomicParticipation(
-        string commandType)
+    [InlineData(nameof(CompleteLowRiskAiAssistance), true)]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), false)]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), true)]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), false)]
+    public async Task OnlyMarkedExecutorTerminalCommandsShouldPassCatalogRevalidationWithoutAtomicParticipation(
+        string commandType, bool signed)
     {
         new ChatBotCommandAdmissionCatalog().Find(commandType).ShouldBe(ChatBotAdmissionProfile.CommandExecution);
         ChatBotCommandAdmissionCatalog.IsExecutorTerminalCommand(commandType).ShouldBeTrue();
@@ -409,16 +430,19 @@ public sealed partial class CommandGatewayTests
             command,
             new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
         Dictionary<string, string> extensions = new() { ["actorId"] = ActorId, ["surfaceOrigin"] = "ai-execution-coordinator" };
-        extensions[DataProtectionChatBotAdmissionMarker.ExtensionKey] = marker.Create(
-            operation,
-            BoundTenant,
-            conversation,
-            commandType,
-            payload,
-            CorrelationId,
-            ActorId,
-            "ai-execution-coordinator",
-            null);
+        if (signed)
+        {
+            extensions[DataProtectionChatBotAdmissionMarker.ExtensionKey] = marker.Create(
+                operation,
+                BoundTenant,
+                conversation,
+                commandType,
+                payload,
+                CorrelationId,
+                ActorId,
+                "ai-execution-coordinator",
+                null);
+        }
         Hexalith.EventStore.Contracts.Commands.CommandEnvelope envelope = new(
             operation,
             BoundTenant,
@@ -430,14 +454,25 @@ public sealed partial class CommandGatewayTests
             null,
             ActorId,
             extensions);
-        marker.IsValid(envelope).ShouldBeTrue();
+        marker.IsValid(envelope).ShouldBe(signed);
         ChatBotDomainServiceAdmissionStage stage = new(pipeline, identities, marker, new(accessor));
 
         Hexalith.EventStore.DomainService.DomainServiceAdmissionResult result = await stage.EvaluateAsync(
             new(new Hexalith.EventStore.Contracts.Commands.DomainServiceRequest(envelope, null)),
             TestContext.Current.CancellationToken);
 
-        result.IsAccepted.ShouldBeTrue();
+        result.IsAccepted.ShouldBe(signed);
+        if (signed)
+        {
+            audit.AuthorizationFailures.ShouldBeEmpty();
+        }
+        else
+        {
+            result.RejectionEvents.ShouldHaveSingleItem().ShouldBeOfType<ChatBotDomainServiceAdmissionRejected>().ReasonCode
+                .ShouldBe(ChatBotAuthorizationReasonCodes.AuthorizationDenied);
+            audit.AuthorizationFailures.ShouldHaveSingleItem().ReasonCode.ShouldBe(ChatBotAuthorizationReasonCodes.AuthorizationDenied);
+        }
+
         evidence.OperationCalls.ShouldBe(0);
         evidence.AtomicCalls.ShouldBe(0);
         identities.RecordCount.ShouldBe(0);
@@ -451,6 +486,10 @@ public sealed partial class CommandGatewayTests
     [InlineData(nameof(CompleteLowRiskAiAssistance), "malformed")]
     [InlineData(nameof(CompleteLowRiskAiAssistance), "array")]
     [InlineData(nameof(CompleteLowRiskAiAssistance), "type-mismatch")]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "missing-execution")]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "non-positive-source-version")]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "proposal-mismatch")]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "correlation-mismatch")]
     [InlineData(nameof(CompleteLowRiskAiAssistance), "missing-record")]
     [InlineData(nameof(CompleteLowRiskAiAssistance), "record-mismatch")]
     [InlineData(nameof(CompleteLowRiskAiAssistance), "unsafe-identifier")]
@@ -486,9 +525,14 @@ public sealed partial class CommandGatewayTests
             "malformed" => "{\"conversationId\":"u8.ToArray(),
             "array" => "[]"u8.ToArray(),
             "type-mismatch" => Mutate(json, node => node[lowRisk ? "execution" : "projectId"] = new System.Text.Json.Nodes.JsonArray()),
+            "missing-execution" => Mutate(json, node => node.Remove("execution")),
+            "non-positive-source-version" => Mutate(json, node => node["execution"]!["expectedProposalSourceVersion"] = 0),
+            "proposal-mismatch" => Mutate(json, node => node["record"]!["proposalId"] = "01ARZ3NDEKTSV4RRFFQ69G5FAB"),
+            "correlation-mismatch" => Mutate(json, node => node["record"]!["correlationId"] = "01ARZ3NDEKTSV4RRFFQ69G5FAB"),
             "missing-record" => Mutate(json, node => node.Remove("record")),
             "record-mismatch" => Mutate(json, node => node["record"]!["executionId"] = "01ARZ3NDEKTSV4RRFFQ69G5FAB"),
-            _ => Mutate(json, node => node[lowRisk ? "completionId" : "generationId"] = "unsafe identifier"),
+            "unsafe-identifier" => Mutate(json, node => node[lowRisk ? "completionId" : "generationId"] = "unsafe identifier"),
+            _ => throw new ArgumentOutOfRangeException(nameof(defect), defect, null),
         };
         Dictionary<string, string> extensions = new() { ["actorId"] = ActorId, ["surfaceOrigin"] = "ai-execution-coordinator" };
         Hexalith.EventStore.Contracts.Commands.CommandEnvelope envelope = new(operation, BoundTenant, "chatbot", conversation, commandType,
@@ -518,6 +562,7 @@ public sealed partial class CommandGatewayTests
     /// <summary>Profile evidence failures keep their distinct gateway outcome instead of falling through to authorization denial.</summary>
     [Theory]
     [InlineData(ChatBotRefusalReasonCodes.ApprovalStateInvalid, 409, ChatBotMessageCodes.InvalidLifecycleTransition, false)]
+    [InlineData(ChatBotRefusalReasonCodes.ApprovedCommandScopeExceeded, 403, ChatBotMessageCodes.RefusalBlockedAction, false)]
     [InlineData(ChatBotMessageCodes.ProjectAiContextPackageUnavailable, 503, ChatBotMessageCodes.ProjectAiContextPackageUnavailable, true)]
     public async Task ProfileEvidenceFailuresShouldRouteToTheirTypedGatewayStatus(string reason, int status, string code, bool retryable)
     {
@@ -534,12 +579,20 @@ public sealed partial class CommandGatewayTests
         problem.Status.ShouldBe(status);
         problem.Code.ShouldBe(code);
         problem.Retryable.ShouldBe(retryable);
-        problem.Category.ShouldBe(status == 409
-            ? Hexalith.ChatBot.Client.Generated.ProblemDetailsCategory.Conflict
-            : Hexalith.ChatBot.Client.Generated.ProblemDetailsCategory.Internal_error);
-        problem.ClientAction.ShouldBe(retryable
-            ? Hexalith.ChatBot.Client.Generated.ProblemDetailsClientAction.RetryLater
-            : DefaultProblemDetailsFactory().CreateInvalidLifecycleTransition(CorrelationId, TaskId).ClientAction);
+        problem.Category.ShouldBe(status switch
+        {
+            403 => Hexalith.ChatBot.Client.Generated.ProblemDetailsCategory.Authorization_denied,
+            409 => Hexalith.ChatBot.Client.Generated.ProblemDetailsCategory.Conflict,
+            503 => Hexalith.ChatBot.Client.Generated.ProblemDetailsCategory.Internal_error,
+            _ => throw new ArgumentOutOfRangeException(nameof(status), status, null),
+        });
+        problem.ClientAction.ShouldBe(status switch
+        {
+            403 => Hexalith.ChatBot.Client.Generated.ProblemDetailsClientAction.Escalate,
+            409 => DefaultProblemDetailsFactory().CreateInvalidLifecycleTransition(CorrelationId, TaskId).ClientAction,
+            503 => Hexalith.ChatBot.Client.Generated.ProblemDetailsClientAction.RetryLater,
+            _ => throw new ArgumentOutOfRangeException(nameof(status), status, null),
+        });
         problem.Details.Visibility.ShouldBe(Hexalith.ChatBot.Client.Generated.ProblemDetailsDetailsVisibility.Metadata_only);
         evidence.ProfileCalls.ShouldBe(1);
         evidence.AtomicCalls.ShouldBe(0);
@@ -560,11 +613,17 @@ public sealed partial class CommandGatewayTests
     [InlineData("rejected-indeterminate", ChatBotAuthorizationReasonCodes.CommandNotAllowlisted)]
     [InlineData("rejected-determinate", ChatBotAuthorizationReasonCodes.CommandNotAllowlisted)]
     [InlineData("indeterminate", ChatBotMessageCodes.ClassifierIndeterminate)]
+    [InlineData("rejected-missing-action-classes", ChatBotMessageCodes.ClassifierIndeterminate)]
+    [InlineData("indeterminate-outer-reason-only", ChatBotMessageCodes.ClassifierIndeterminate)]
+    [InlineData("indeterminate-record-reason-only", ChatBotMessageCodes.ClassifierIndeterminate)]
+    [InlineData("rejected-outer-only", ChatBotAuthorizationReasonCodes.CommandNotAllowlisted)]
     public async Task ClassifierMalformationShouldBeCheckedBeforeRejection(string output, string reason)
     {
         RecordingDispatcher dispatcher = new();
         RecordingAuditWriter audit = new();
         InMemoryCoarseIdempotencyStore identities = new(new FixedClock());
+        RecordingReplayIntentQueue replay = new();
+        InMemoryOperationStatusStore statuses = new();
         MutatingRiskClassifier classifier = new(new Hexalith.ChatBot.Tests.TrustedAuthority.SyntheticLegacyRiskClassifier(), classification => output switch
         {
             "rejected-indeterminate" => classification with
@@ -597,11 +656,38 @@ public sealed partial class CommandGatewayTests
                 Rejected = true,
                 RejectionReasonCode = ChatBotMessageCodes.ClassifierIndeterminate,
             },
-            _ => classification with { Record = classification.Record! with { Rejected = true }, Rejected = false, RejectionReasonCode = null },
+            "rejected-missing-action-classes" => classification with
+            {
+                Record = classification.Record! with { Rejected = true, RiskActionClasses = null! },
+                Rejected = true,
+                RejectionReasonCode = null,
+            },
+            "indeterminate-outer-reason-only" => classification with
+            {
+                Record = classification.Record! with { Rejected = false, IndeterminateReason = null },
+                Rejected = false,
+                RejectionReasonCode = ChatBotMessageCodes.ClassifierIndeterminate,
+            },
+            "indeterminate-record-reason-only" => classification with
+            {
+                Record = classification.Record! with { Rejected = false, IndeterminateReason = "synthetic-indeterminate" },
+                Rejected = false,
+                RejectionReasonCode = null,
+            },
+            "rejected-outer-only" => classification with
+            {
+                Record = classification.Record! with { Rejected = false, IndeterminateReason = null },
+                Rejected = true,
+                RejectionReasonCode = null,
+            },
+            "rejected-determinate" => classification with { Record = classification.Record! with { Rejected = true }, Rejected = false, RejectionReasonCode = null },
+            _ => throw new ArgumentOutOfRangeException(nameof(output), output, null),
         });
-        CommandGateway gateway = Gateway(dispatcher, auditWriter: audit, idempotencyStore: identities, riskClassifier: classifier);
+        CommandGateway gateway = Gateway(dispatcher, auditWriter: audit, replayQueue: replay, idempotencyStore: identities,
+            operationStatusStore: statuses, riskClassifier: classifier);
+        ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), AiProposalCommand());
 
-        ChatBotGatewayResult result = await gateway.SubmitAsync(Submission(Principal(BoundTenant), AiProposalCommand()), TestContext.Current.CancellationToken);
+        ChatBotGatewayResult result = await gateway.SubmitAsync(submission, TestContext.Current.CancellationToken);
 
         result.Problem.ShouldNotBeNull().Code.ShouldBe(reason == ChatBotMessageCodes.ClassifierIndeterminate
             ? ChatBotMessageCodes.ClassifierIndeterminate
@@ -609,6 +695,9 @@ public sealed partial class CommandGatewayTests
         dispatcher.DispatchCount.ShouldBe(0);
         identities.RecordCount.ShouldBe(0);
         audit.Envelopes.ShouldBeEmpty();
+        audit.AuthorizationFailures.ShouldBeEmpty();
+        replay.Intents.ShouldBeEmpty();
+        (await statuses.TryGetAsync(BoundTenant, submission.Request.CommandId, TestContext.Current.CancellationToken)).ShouldBeNull();
     }
 
     /// <summary>An absent or undeclared approval disposition fails closed, and a blocked unclassifiable command keeps its terminal outcome.</summary>
@@ -629,7 +718,8 @@ public sealed partial class CommandGatewayTests
             "undeclared" => new ChatBotApprovalResult((ChatBotApprovalResultKind)int.MaxValue, "synthetic", "none"),
             "blocked-indeterminate" => ChatBotApprovalResult.Blocked(ChatBotMessageCodes.ClassifierIndeterminate),
             "blocked-contract" => ChatBotApprovalResult.Blocked(ChatBotMessageCodes.CommandContractInvalid),
-            _ => ChatBotApprovalResult.Blocked("insufficient-authority"),
+            "blocked-authority" => ChatBotApprovalResult.Blocked("insufficient-authority"),
+            _ => throw new ArgumentOutOfRangeException(nameof(disposition), disposition, null),
         });
         CommandGateway gateway = Gateway(dispatcher, auditWriter: audit, idempotencyStore: identities, approvalGate: gate);
 
@@ -711,7 +801,8 @@ public sealed partial class CommandGatewayTests
             clock.UtcNow.AddSeconds(-1), clock.UtcNow.AddMinutes(1));
         return new(new ChatBotAdmissionEvidenceValidator(source, clock));
     }
-    /// <summary>Verifies caller Cannot Forge Trusted Command Risk Or Effect Metadata.</summary>
+
+    /// <summary>Caller-supplied risk and effect metadata cannot replace trusted classification inputs.</summary>
     [Theory]
     [InlineData("risk")]
     [InlineData("effect")]
@@ -721,21 +812,30 @@ public sealed partial class CommandGatewayTests
     {
         RecordingDispatcher dispatcher = new();
         InMemoryCoarseIdempotencyStore identities = new(new FixedClock());
+        RecordingAuditWriter audit = new();
+        InMemoryOperationStatusStore statuses = new();
         Contracts.Commands.ProposeAIAction proposal = AiProposalCommand();
         proposal = field switch
         {
             "risk" => proposal with { CommandDefaultRisk = AiActionRiskClass.LowRisk },
             "effect" => proposal with { EffectSurface = "read-only" },
             "metadata-supported" => proposal with { CommandMetadataSupported = false },
-            _ => proposal with { TenantPolicyClassification = "low-risk" },
+            "policy" => proposal with { TenantPolicyClassification = "low-risk" },
+            _ => throw new ArgumentOutOfRangeException(nameof(field), field, null),
         };
-        ChatBotGatewayResult result = await Gateway(dispatcher, idempotencyStore: identities, admissionEvidence: new ChatBotAdmissionEvidenceValidator())
-            .SubmitAsync(Submission(Principal(BoundTenant), proposal), TestContext.Current.CancellationToken);
+        ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), proposal);
+        ChatBotGatewayResult result = await Gateway(dispatcher, auditWriter: audit, idempotencyStore: identities,
+            operationStatusStore: statuses, admissionEvidence: new ChatBotAdmissionEvidenceValidator())
+            .SubmitAsync(submission, TestContext.Current.CancellationToken);
         result.Problem!.Code.ShouldBe(ChatBotMessageCodes.CommandContractInvalid);
         dispatcher.DispatchCount.ShouldBe(0);
         identities.RecordCount.ShouldBe(0);
+        audit.Envelopes.ShouldBeEmpty();
+        audit.AuthorizationFailures.ShouldBeEmpty();
+        (await statuses.TryGetAsync(BoundTenant, submission.Request.CommandId, TestContext.Current.CancellationToken)).ShouldBeNull();
     }
-    /// <summary>Verifies profile Evidence Failures Should Keep Typed Safe Catalog Outcomes.</summary>
+
+    /// <summary>Profile evidence failures retain typed, metadata-only catalog outcomes.</summary>
     [Theory]
     [InlineData(ChatBotRefusalReasonCodes.ApprovalStateInvalid, ChatBotMessageCodes.InvalidLifecycleTransition)]
     [InlineData(ChatBotRefusalReasonCodes.ApprovedCommandScopeExceeded, ChatBotMessageCodes.RefusalBlockedAction)]

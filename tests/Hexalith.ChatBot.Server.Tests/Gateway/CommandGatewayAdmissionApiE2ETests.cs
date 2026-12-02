@@ -145,9 +145,10 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         using HttpRequestMessage request = CommandSubmissionRequest("tenant-alpha", "resource");
         if (withConcurrency)
         {
+            using HttpContent originalContent = request.Content!;
             // Build the guarded body structurally, so the guard cannot be lost to a formatting-sensitive text edit.
             System.Text.Json.Nodes.JsonObject body = System.Text.Json.Nodes.JsonNode.Parse(
-                await request.Content!.ReadAsStringAsync(TestContext.Current.CancellationToken))!.AsObject();
+                await originalContent.ReadAsStringAsync(TestContext.Current.CancellationToken))!.AsObject();
             body["concurrency"] = new System.Text.Json.Nodes.JsonObject { ["expectedRevision"] = 7, ["decisionSlotId"] = "decision:alpha" };
             request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
         }
@@ -212,6 +213,8 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         string responseBody = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         using JsonDocument problem = JsonDocument.Parse(responseBody);
+        problem.RootElement.GetProperty("type").GetString().ShouldBe(ChatBotProblemTypes.ValidationFailure);
+        problem.RootElement.GetProperty("clientAction").GetString().ShouldBe("correct-request");
         problem.RootElement.GetProperty("code").GetString().ShouldBe(ChatBotMessageCodes.CommandContractInvalid);
         const string commandId = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
         problem.RootElement.GetProperty("correlationId").GetString().ShouldBe(commandId);
@@ -308,12 +311,14 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             Failure = malformed ? null : new JsonException("Synthetic malformed directory response."),
         };
         InMemoryCoarseIdempotencyStore idempotencyStore = new(new SystemClock());
+        InMemoryOperationStatusStore statuses = new();
         InMemoryAuditReplayIntentQueue replay = new();
         InMemoryOperatorAlertSink alerts = new();
         using WebApplicationFactory<Program> factory = ParticipantResolutionGatewayFactory(
             "tenant-alpha", eventStore, auditWriter, directory, idempotencyStore)
             .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
             {
+                services.AddSingleton<IOperationStatusStore>(statuses);
                 services.AddSingleton<IAuditReplayIntentQueue>(replay);
                 services.AddSingleton<IOperatorAlertSink>(alerts);
             }));
@@ -338,9 +343,13 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             body.ShouldNotContain("not-an-intake-ulid");
             body.ShouldNotContain("Synthetic malformed directory response.");
             idempotencyStore.Records.ShouldBeEmpty();
+            (await statuses.TryGetAsync("tenant-alpha", "01ARZ3NDEKTSV4RRFFQ69G5FAY", cancellationToken)).ShouldBeNull();
+            string taskId = request.Headers.GetValues("X-Hexalith-Task-Id").Single();
+            (await statuses.TryGetAsync("tenant-alpha", taskId, cancellationToken)).ShouldBeNull();
         }
 
         eventStore.Submitted.ShouldBeEmpty();
+        auditWriter.AuthorizationFailures.ShouldBeEmpty();
         auditWriter.Envelopes.Select(static envelope => envelope.Phase).ShouldBe([AuditCommitPhase.PreCommit, AuditCommitPhase.PreCommit]);
         int failureCount = malformed ? 0 : 2;
         directory.Lookups.Count.ShouldBe(failureCount);
@@ -696,12 +705,14 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         response.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
         eventStore.Submitted.ShouldBeEmpty();
         auditWriter.Envelopes.ShouldBeEmpty();
+        auditWriter.AuthorizationFailures.ShouldBeEmpty();
         idempotencyStore.RecordCount.ShouldBe(0);
         string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         using JsonDocument problem = JsonDocument.Parse(body);
         problem.RootElement.GetProperty("type").GetString().ShouldBe(ChatBotProblemTypes.ClassifierIndeterminate);
         problem.RootElement.GetProperty("code").GetString().ShouldBe(ChatBotMessageCodes.ClassifierIndeterminate);
         problem.RootElement.GetProperty("retryable").GetBoolean().ShouldBeFalse();
+        problem.RootElement.GetProperty("details").GetProperty("visibility").GetString().ShouldBe("metadata_only");
         body.ShouldNotContain("tenant-alpha", Case.Insensitive);
         body.ShouldNotContain("project-001", Case.Insensitive);
     }
@@ -730,12 +741,14 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         provider.ExecuteCount.ShouldBe(0);
         eventStore.Submitted.ShouldBeEmpty();
         auditWriter.Envelopes.ShouldBeEmpty();
+        auditWriter.AuthorizationFailures.ShouldBeEmpty();
         idempotencyStore.RecordCount.ShouldBe(0);
         string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         using JsonDocument problem = JsonDocument.Parse(body);
         problem.RootElement.GetProperty("type").GetString().ShouldBe(ChatBotProblemTypes.ClassifierIndeterminate);
         problem.RootElement.GetProperty("code").GetString().ShouldBe(ChatBotMessageCodes.ClassifierIndeterminate);
         problem.RootElement.GetProperty("retryable").GetBoolean().ShouldBeFalse();
+        problem.RootElement.GetProperty("details").GetProperty("visibility").GetString().ShouldBe("metadata_only");
         body.ShouldNotContain("tenant-alpha", Case.Insensitive);
         body.ShouldNotContain("project-001", Case.Insensitive);
     }
@@ -766,12 +779,14 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         provider.ExecuteCount.ShouldBe(0);
         eventStore.Submitted.ShouldBeEmpty();
         auditWriter.Envelopes.ShouldBeEmpty();
+        auditWriter.AuthorizationFailures.ShouldBeEmpty();
         idempotencyStore.RecordCount.ShouldBe(0);
         string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         using JsonDocument problem = JsonDocument.Parse(body);
         problem.RootElement.GetProperty("type").GetString().ShouldBe(ChatBotProblemTypes.ClassifierIndeterminate);
         problem.RootElement.GetProperty("code").GetString().ShouldBe(ChatBotMessageCodes.ClassifierIndeterminate);
         problem.RootElement.GetProperty("retryable").GetBoolean().ShouldBeFalse();
+        problem.RootElement.GetProperty("details").GetProperty("visibility").GetString().ShouldBe("metadata_only");
         body.ShouldNotContain("tenant-alpha", Case.Insensitive);
         body.ShouldNotContain("project-001", Case.Insensitive);
     }
@@ -2749,6 +2764,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
     [InlineData("unsafe", "invalid")]
     [InlineData("duplicate", null)]
     [InlineData("large", null)]
+    [InlineData("normal", null)]
     [InlineData("normal", "invalid-signature")]
     [InlineData("normal", "workload")]
     public async Task CommandGatewayApi_ShouldAuditBoundaryDenialWithoutPayloadAuthorityOrValidationDisclosure(string metadata, string? credential)
@@ -2771,7 +2787,8 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             "unsafe" => "{\"commandType\":\"/tmp/raw-secret.txt\",\"actorType\":\"system\",\"origin\":\"worker\"}",
             "duplicate" => "{\"commandType\":\"RecordGovernedNote\",\"CommandType\":\"payload-secret\"}",
             "large" => "{\"commandType\":\"RecordGovernedNote\",\"command\":\"" + new string('x', 20 * 1024) + "\"}",
-            _ => "{\"commandType\":\"RecordGovernedNote\",\"command\":{\"tenantId\":\"payload-tenant\",\"actorId\":\"payload-actor\",\"resourceId\":\"restricted-project-sentinel\"}}",
+            "normal" => "{\"commandType\":\"RecordGovernedNote\",\"command\":{\"tenantId\":\"payload-tenant\",\"actorId\":\"payload-actor\",\"resourceId\":\"restricted-project-sentinel\"}}",
+            _ => throw new ArgumentOutOfRangeException(nameof(metadata), metadata, null),
         };
         using HttpRequestMessage request = new(HttpMethod.Post, "/api/v1/commands")
         {
@@ -2785,7 +2802,8 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             {
                 "invalid-signature" => ChatBotSignedBearerFixture.CreateToken("credential-tenant", invalidSignature: true),
                 "workload" => ChatBotSignedBearerFixture.CreateToken("credential-tenant", workload: true),
-                _ => "invalid-bearer-token",
+                "invalid" => "invalid-bearer-token",
+                _ => throw new ArgumentOutOfRangeException(nameof(credential), credential, null),
             });
         }
 
@@ -2803,7 +2821,11 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         response.Headers.GetValues("X-Correlation-Id").Single().ShouldBe(fact.CorrelationId);
         string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         using JsonDocument problem = JsonDocument.Parse(body);
+        problem.RootElement.GetProperty("type").GetString().ShouldBe(ChatBotProblemTypes.AuthorizationDenied);
         problem.RootElement.GetProperty("code").GetString().ShouldBe(fact.ReasonCode);
+        problem.RootElement.GetProperty("category").GetString().ShouldBe(forbidden ? "authorization_denied" : "authentication_failure");
+        problem.RootElement.GetProperty("retryable").GetBoolean().ShouldBeFalse();
+        problem.RootElement.GetProperty("clientAction").GetString().ShouldBe(forbidden ? "request-access" : "authenticate");
         problem.RootElement.GetProperty("correlationId").GetString().ShouldBe(fact.CorrelationId);
         problem.RootElement.GetProperty("details").GetProperty("visibility").GetString().ShouldBe("metadata_only");
         string safeOutput = body + JsonSerializer.Serialize(fact);
@@ -3134,7 +3156,10 @@ public sealed class CommandGatewayAdmissionApiE2ETests
                     {
                         Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.AddOwners(services);
                         Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.AddSyntheticAdmission(services);
-                        if (admissionEvidence is not null) { services.AddSingleton(admissionEvidence); }
+                        if (admissionEvidence is not null)
+                        {
+                            services.AddSingleton(admissionEvidence);
+                        }
                         if (tenantId is not null)
                         {
                             services.AddFixturePrincipalAuthentication().AddSingleton<IStartupFilter>(
@@ -4108,7 +4133,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
               "origin": "mailbox",
               "command": {
                 "resolutionId": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
-                "intakeId": "{{intakeId}}",
+                "intakeId": {{JsonSerializer.Serialize(intakeId)}},
                 "sourceMailboxId": "controlled-mailbox-001",
                 "sourceParticipants": [
                   {

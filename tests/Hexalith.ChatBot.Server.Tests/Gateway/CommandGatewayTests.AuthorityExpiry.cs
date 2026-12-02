@@ -101,7 +101,9 @@ public sealed partial class CommandGatewayTests
     [InlineData(true, "admission")]
     [InlineData(false, "status")]
     [InlineData(true, "status")]
-    public async Task ReplayRetainsAuthorityAcrossAdmissionAndStatusLookup(bool durable, string boundary)
+    [InlineData(false, "status-update")]
+    [InlineData(true, "status-update")]
+    public async Task ReplayRetainsAuthorityAcrossAdmissionAndStatusLookupAndUpdate(bool durable, string boundary)
     {
         TrustedAuthorityClock clock = new();
         SyntheticOwnerAuthorityProvider owner = new(clock) { Transform = evidence => evidence with { ExpiresAt = clock.UtcNow.AddSeconds(1) } };
@@ -112,7 +114,17 @@ public sealed partial class CommandGatewayTests
         InMemoryOperationStatusStore realStatus = new();
         IOperationStatusStore status = TrustedAuthorityBoundaryProxy.Create<IOperationStatusStore>(realStatus, method =>
         {
-            if (inject && boundary == "status" && method == "TryGetAsync") { clock.UtcNow += TimeSpan.FromSeconds(2); }
+            if (inject && boundary == "status" && method == "TryGetAsync")
+            {
+                clock.UtcNow += TimeSpan.FromSeconds(2);
+            }
+        },
+        before: method =>
+        {
+            if (inject && boundary == "status-update" && method == "UpdateAsync")
+            {
+                clock.UtcNow += TimeSpan.FromSeconds(2);
+            }
         });
         RecordingDispatcher dispatcher = new();
         RecordingAuditWriter audit = new();
@@ -125,6 +137,7 @@ public sealed partial class CommandGatewayTests
         OperationStatusRecord beforeStatus = (await realStatus.TryGetAsync("tenant-alpha", OperationStatusRecord.OperationIdFor(first.Accepted!), TestContext.Current.CancellationToken))!;
         CoarseIdempotencyRecord before = durable ? state.DomainRecords.Single() : ((InMemoryCoarseIdempotencyStore)real).Records.Single();
         ((TrustedAuthorityBoundaryProxy)(object)status).Calls.Clear();
+        idempotency.Boundaries.Clear();
         inject = true;
         ChatBotGatewayResult replay = await gateway.SubmitAsync(submission, TestContext.Current.CancellationToken);
         replay.IsAccepted.ShouldBeFalse();
@@ -132,12 +145,56 @@ public sealed partial class CommandGatewayTests
         dispatcher.DispatchCount.ShouldBe(1);
         audit.AuthorizationFailures.ShouldHaveSingleItem().ReasonCode.ShouldBe(ChatBotAuthorizationReasonCodes.AuthorizationDenied);
         counter.ReadAndReset().ShouldHaveSingleItem().FailureCount.ShouldBe(1);
-        ((TrustedAuthorityBoundaryProxy)(object)status).Calls.ShouldBe(["TryGetAsync"]);
+        ((TrustedAuthorityBoundaryProxy)(object)status).Calls.ShouldBe(
+            boundary == "status-update" ? ["TryGetAsync", "UpdateAsync"] : ["TryGetAsync"]);
+        idempotency.Boundaries.ShouldBe(boundary == "status" ? [] : ["admission"]);
         CoarseIdempotencyRecord after = durable ? state.DomainRecords.Single() : ((InMemoryCoarseIdempotencyStore)real).Records.Single();
         after.ShouldBe(before);
         if (durable) { AssertPreparedOutcome(state.IdentityRecords.ShouldHaveSingleItem().PriorOutcome!, first.Accepted!); }
         System.Text.Json.JsonSerializer.Serialize(await realStatus.TryGetAsync("tenant-alpha", beforeStatus.OperationId, TestContext.Current.CancellationToken))
             .ShouldBe(System.Text.Json.JsonSerializer.Serialize(beforeStatus));
+    }
+
+    /// <summary>A fresh submission that loses authority during the collision lookup never attempts a reservation.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FreshSubmissionAuthorityLapseDuringStatusLookupShouldNotCreateAReservation(bool durable)
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        TrustedAuthorityClock clock = new();
+        SyntheticOwnerAuthorityProvider owner = new(clock) { Transform = evidence => evidence with { ExpiresAt = clock.UtcNow.AddSeconds(1) } };
+        FakeCoarseIdempotencyStateClient state = new();
+        InMemoryCoarseIdempotencyStore memory = new(clock);
+        IIdempotencyStore real = durable ? new DaprCoarseIdempotencyStore(state, clock) : memory;
+        TrustedAuthorityAdvancingIdempotencyStore idempotency = new(real, _ => { });
+        InMemoryOperationStatusStore realStatus = new();
+        IOperationStatusStore status = TrustedAuthorityBoundaryProxy.Create<IOperationStatusStore>(realStatus, method =>
+        {
+            if (method == "TryGetAsync")
+            {
+                clock.UtcNow += TimeSpan.FromSeconds(2);
+            }
+        });
+        RecordingDispatcher dispatcher = new();
+        RecordingAuditWriter audit = new();
+        CommandGateway gateway = Gateway(dispatcher, clock: clock, idempotencyStore: idempotency, operationStatusStore: status,
+            auditWriter: audit, requestAuthorizer: TrustedAuthorityFixture.Authorizer(clock, owner));
+        ChatBotCommandSubmission submission = Submission(TrustedAuthorityFixture.Principal(), new RecordGovernedNote("01ARZ3NDEKTSV4RRFFQ69G5FAZ"));
+
+        ChatBotGatewayResult result = await gateway.SubmitAsync(submission, token);
+
+        result.IsAccepted.ShouldBeFalse();
+        result.Problem.ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.AuthorizationDenied);
+        ((TrustedAuthorityBoundaryProxy)(object)status).Calls.ShouldBe(["TryGetAsync"]);
+        idempotency.Boundaries.ShouldBeEmpty();
+        memory.Records.ShouldBeEmpty();
+        state.DomainRecords.ShouldBeEmpty();
+        state.IdentityRecords.ShouldBeEmpty();
+        dispatcher.DispatchCount.ShouldBe(0);
+        audit.Envelopes.ShouldBeEmpty();
+        audit.AuthorizationFailures.ShouldHaveSingleItem().ReasonCode.ShouldBe(ChatBotAuthorizationReasonCodes.AuthorizationDenied);
+        (await realStatus.TryGetAsync(BoundTenant, submission.Request.CommandId, token)).ShouldBeNull();
     }
 
     /// <summary>

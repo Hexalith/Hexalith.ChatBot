@@ -26,7 +26,7 @@ public sealed partial class CommandGatewayTests
     {
         CancellationToken token = TestContext.Current.CancellationToken;
         MutableClock clock = new(FixedClock.FixedUtcNow);
-        DelayedInitialOperationStatusStore status = new(failInitialWrite: false, sdk);
+        DelayedInitialOperationStatusStore status = new(failInitialWrite: false, releaseTimeout: DependentStepTimeout * 3, sdk: sdk);
         RecordingDispatcher dispatcher = new();
         CommandGateway gateway = Gateway(dispatcher, clock: clock, operationStatusStore: status,
             commandAllowlist: new ChatBotSpineCommandAllowlist());
@@ -132,10 +132,22 @@ public sealed partial class CommandGatewayTests
         Task workflow = Task.Run(async () => await sink.ReportAsync(WorkflowRequest(receipt),
             failed ? CorrectionPropagationWorkflowStatuses.Failed : CorrectionPropagationWorkflowStatuses.Completed,
             3, failed ? ChatBotMessageCodes.AssociationCorrectionStoreUnavailable : null, TestContext.Current.CancellationToken).ConfigureAwait(false), TestContext.Current.CancellationToken);
-        await status.FirstSnapshotRead.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        clock.UtcNow += TimeSpan.FromSeconds(1);
-        Task replay = Task.Run(async () => (await gateway.SubmitAsync(submission, TestContext.Current.CancellationToken).ConfigureAwait(false)).IsAccepted.ShouldBeTrue(), TestContext.Current.CancellationToken);
-        await Task.WhenAll(replay, workflow);
+        Task<ChatBotGatewayResult>? replay = null;
+        try
+        {
+            await status.FirstSnapshotRead.WaitAsync(DependentStepTimeout, TestContext.Current.CancellationToken);
+            clock.UtcNow += TimeSpan.FromSeconds(1);
+            replay = Task.Run(async () => await gateway.SubmitAsync(submission, TestContext.Current.CancellationToken).ConfigureAwait(false),
+                TestContext.Current.CancellationToken);
+            await Task.WhenAll(workflow, replay);
+            CommandSubmissionResponse replayedReceipt = (await replay.ConfigureAwait(true)).Accepted.ShouldNotBeNull();
+            AssertPreparedOutcome(replayedReceipt, receipt);
+        }
+        finally
+        {
+            await DrainRacingStatusUpdatesAsync(workflow, replay);
+        }
+
         OperationStatusRecord stored = (await status.TryGetAsync(BoundTenant, receipt.OperationId, TestContext.Current.CancellationToken))!;
         stored.OperationId.ShouldBe(receipt.OperationId);
         stored.CommandId.ShouldBe(receipt.CommandId);
@@ -179,20 +191,30 @@ public sealed partial class CommandGatewayTests
         status.BeforeRetry = () => { if (cancel) { caller.Cancel(); } else { clock.UtcNow += TimeSpan.FromSeconds(2); } };
         status.Arm();
         Task<ChatBotGatewayResult> replay = Task.Run(async () => await gateway.SubmitAsync(submission, caller.Token).ConfigureAwait(false), TestContext.Current.CancellationToken);
-        await status.FirstSnapshotRead.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await Task.Run(async () => await status.UpdateAsync(BoundTenant, receipt.OperationId,
-            current => current! with { DuplicateAttemptCount = 1 }, TestContext.Current.CancellationToken).ConfigureAwait(false), TestContext.Current.CancellationToken);
-        if (cancel)
+        Task? competingWrite = null;
+        try
         {
-            (await Should.ThrowAsync<OperationCanceledException>(() => replay)).CancellationToken.ShouldBe(caller.Token);
-            audit.AuthorizationFailures.ShouldBeEmpty();
+            await status.FirstSnapshotRead.WaitAsync(DependentStepTimeout, TestContext.Current.CancellationToken);
+            competingWrite = Task.Run(async () => await status.UpdateAsync(BoundTenant, receipt.OperationId,
+                current => current! with { DuplicateAttemptCount = 1 }, TestContext.Current.CancellationToken).ConfigureAwait(false), TestContext.Current.CancellationToken);
+            await competingWrite.ConfigureAwait(true);
+            if (cancel)
+            {
+                (await Should.ThrowAsync<OperationCanceledException>(() => replay)).CancellationToken.ShouldBe(caller.Token);
+                audit.AuthorizationFailures.ShouldBeEmpty();
+            }
+            else
+            {
+                (await replay.ConfigureAwait(true)).Problem.ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.AuthorizationDenied);
+                audit.AuthorizationFailures.ShouldHaveSingleItem().ReasonCode.ShouldBe(ChatBotAuthorizationReasonCodes.AuthorizationDenied);
+                counter.ReadAndReset().ShouldHaveSingleItem().FailureCount.ShouldBe(1);
+            }
         }
-        else
+        finally
         {
-            (await replay.ConfigureAwait(true)).Problem.ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.AuthorizationDenied);
-            audit.AuthorizationFailures.ShouldHaveSingleItem().ReasonCode.ShouldBe(ChatBotAuthorizationReasonCodes.AuthorizationDenied);
-            counter.ReadAndReset().ShouldHaveSingleItem().FailureCount.ShouldBe(1);
+            await DrainRacingStatusUpdatesAsync(replay, competingWrite);
         }
+
         OperationStatusRecord stored = (await status.TryGetAsync(BoundTenant, receipt.OperationId, TestContext.Current.CancellationToken))!;
         stored.DuplicateAttemptCount.ShouldBe(1);
         stored.PriorOutcome.ShouldBeNull();
@@ -200,6 +222,19 @@ public sealed partial class CommandGatewayTests
         dispatcher.DispatchCount.ShouldBe(1);
         status.CallbackCount.ShouldBe(3);
         if (sdk) { status.ConditionalConflicts.ShouldBe(1); }
+    }
+
+    /// <summary>Observes both bounded workers before their shared status store can be disposed.</summary>
+    private static async Task DrainRacingStatusUpdatesAsync(Task first, Task? second)
+    {
+        try
+        {
+            await Task.WhenAll(first, second ?? Task.CompletedTask).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Cleanup observes worker faults without replacing the failure from the test body.
+        }
     }
 
     private static CorrectionPropagationRequest WorkflowRequest(CommandSubmissionResponse receipt)
@@ -288,7 +323,7 @@ public sealed partial class CommandGatewayTests
         RecordingDispatcher dispatcher = new();
         MutableClock clock = new(FixedClock.FixedUtcNow);
         InMemoryCoarseIdempotencyStore idempotency = new(clock);
-        DelayedInitialOperationStatusStore status = new(failInitialWrite);
+        DelayedInitialOperationStatusStore status = new(failInitialWrite, releaseTimeout: DependentStepTimeout * 2);
         CommandGateway gateway = Gateway(dispatcher, clock: clock, idempotencyStore: idempotency, operationStatusStore: status);
         ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "resource"));
         Task<ChatBotGatewayResult> initial = gateway.SubmitAsync(submission, TestContext.Current.CancellationToken).AsTask();
@@ -692,6 +727,7 @@ public sealed partial class CommandGatewayTests
     {
         FakeCoarseIdempotencyStateClient state = new();
         RecordingReplayIntentQueue queue = new();
+        RecordingAuditWriter audit = new();
         RecordingDispatcher dispatcher = new(onDispatch: () =>
         {
             state.RejectIdentityOutcomeSaves = 100;
@@ -699,7 +735,7 @@ public sealed partial class CommandGatewayTests
             state.RejectPrimaryOutcomeSaves = 100;
         });
         CommandGateway gateway = Gateway(dispatcher, idempotencyStore: new DaprCoarseIdempotencyStore(state, new FixedClock()),
-            replayQueue: queue, commandAllowlist: new ChatBotSpineCommandAllowlist());
+            auditWriter: audit, replayQueue: queue, commandAllowlist: new ChatBotSpineCommandAllowlist());
         ChatBotCommandSubmission request = Submission(Principal(BoundTenant), RetryCommand(), origin: Hexalith.ChatBot.Contracts.Enums.ChatBotSurfaceOrigin.Ui);
         (await gateway.SubmitAsync(request, TestContext.Current.CancellationToken)).Problem.ShouldNotBeNull().Status.ShouldBe(503);
         AuditReplayIntent intent = queue.Intents.ShouldHaveSingleItem();
@@ -713,7 +749,13 @@ public sealed partial class CommandGatewayTests
             LifecycleState = genuine.LifecycleState,
             ReasonCode = genuine.ReasonCode,
             RetryEligible = genuine.RetryEligible,
-            TaskId = forgery == "removed-task" ? null : foreignTask,
+            TaskId = forgery switch
+            {
+                "removed-task" => null,
+                "changed-task" => foreignTask,
+                "foreign-task-operation" => genuine.TaskId,
+                _ => throw new ArgumentOutOfRangeException(nameof(forgery), forgery, null),
+            },
             OperationId = forgery == "foreign-task-operation" ? foreignTask : genuine.OperationId,
         };
         state.RejectIdentityOutcomeSaves = 0;
@@ -727,14 +769,23 @@ public sealed partial class CommandGatewayTests
 
         DaprCoarseIdempotencyStore restartedStore = new(state, new FixedClock());
 
+        string beforeForgery = state.SnapshotStoredRecords();
         // Only the task identity the reservation holds can authorize the queued outcome's task-valued identity.
         (await restartedStore.ReconcileOutcomeAsync(intent with { AcceptedOutcome = forged }, TestContext.Current.CancellationToken)).ShouldBeFalse();
-        state.IdentityRecords.ShouldHaveSingleItem().PriorOutcome.ShouldBeNull();
-        if (preparedReceipt)
+        state.SnapshotStoredRecords().ShouldBe(beforeForgery);
+        AuditEnvelope retained = audit.Envelopes.Single(envelope => envelope.Phase == AuditCommitPhase.PostCommit);
+        retained.SourceEvidenceRefs.ShouldContain($"operation:{genuine.OperationId}");
+        AuditEnvelope forgedEnvelope = retained with
         {
-            (await restartedStore.ReconcileOutcomeAsync(intent, TestContext.Current.CancellationToken)).ShouldBeTrue();
-        }
+            SourceEvidenceRefs = retained.SourceEvidenceRefs
+                .Select(reference => reference == $"operation:{genuine.OperationId}" ? $"operation:{foreignTask}" : reference)
+                .ToArray(),
+        };
+        (await restartedStore.ReconcileOutcomeFromAuditAsync(forgedEnvelope, TestContext.Current.CancellationToken)).ShouldBeFalse();
+        state.SnapshotStoredRecords().ShouldBe(beforeForgery);
 
+        (await restartedStore.ReconcileOutcomeAsync(intent, TestContext.Current.CancellationToken)).ShouldBeTrue();
+        AssertPreparedOutcome(state.IdentityRecords.ShouldHaveSingleItem().PriorOutcome.ShouldNotBeNull(), genuine);
         dispatcher.DispatchCount.ShouldBe(1);
     }
 
@@ -892,8 +943,11 @@ public sealed partial class CommandGatewayTests
 
         if (callerAborts)
         {
-            await Should.ThrowAsync<OperationCanceledException>(() => gateway.SubmitAsync(submission, caller.Token).AsTask());
+            OperationCanceledException exception = await Should.ThrowAsync<OperationCanceledException>(
+                () => gateway.SubmitAsync(submission, caller.Token).AsTask());
+            exception.CancellationToken.ShouldBe(caller.Token);
             replay.Intents.ShouldBeEmpty();
+            alerts.Alerts.ShouldBeEmpty();
         }
         else
         {
@@ -904,6 +958,7 @@ public sealed partial class CommandGatewayTests
             if (stage == "prepare")
             {
                 replay.Intents.ShouldBeEmpty();
+                alerts.Alerts.ShouldBeEmpty();
             }
             else
             {
@@ -915,6 +970,7 @@ public sealed partial class CommandGatewayTests
         // Only a dispatch that never reached EventStore is proven undispatched and releasable.
         platform.SubmissionCount.ShouldBe(stage == "submit" ? 1 : 0);
         idempotency.AbortUndispatchedCalls.ShouldBe(stage == "submit" ? 0 : 1);
+        idempotency.AbortAdmissionCalls.ShouldBe(stage == "submit" && !callerAborts ? 1 : 0);
     }
 
     private static OperationCanceledException CancellationFor(CancellationTokenSource caller, bool callerAborts, string dependencyMessage)
@@ -931,12 +987,25 @@ public sealed partial class CommandGatewayTests
     private static readonly TimeSpan DependentStepTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>
-    /// Waits a bounded time for a paused original submission after its release and marks any fault observed, so a failed
-    /// dependent step never leaves the original running or its exception unobserved.
+    /// Waits a bounded time for a released submission and observes any fault, including one after the deadline.
     /// </summary>
     private static async Task ObservePausedSubmissionAsync(Task original)
     {
         _ = await Task.WhenAny(original, Task.Delay(DependentStepTimeout, CancellationToken.None)).ConfigureAwait(false);
-        _ = original.Exception;
+        if (original.IsCompleted)
+        {
+            _ = original.Exception;
+        }
+        else
+        {
+            _ = original.ContinueWith(
+                static task =>
+                {
+                    _ = task.Exception;
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
     }
 }

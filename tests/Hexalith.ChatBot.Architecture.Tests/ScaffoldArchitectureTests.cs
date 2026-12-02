@@ -1081,8 +1081,8 @@ public static class ScaffoldArchitectureTests
 
         PackageCatalogTestHelper.Version("Hexalith.Folders.Client").ShouldBe("2.3.2");
         PackageCatalogTestHelper.Version("Hexalith.Folders.Contracts").ShouldBe("2.3.2");
-        PackageCatalogTestHelper.Version("Hexalith.Projects.Client").ShouldBe("2.1.0");
-        PackageCatalogTestHelper.Version("Hexalith.Projects.Contracts").ShouldBe("2.1.0");
+        PackageCatalogTestHelper.Version("Hexalith.Projects.Client").ShouldBe("2.1.1");
+        PackageCatalogTestHelper.Version("Hexalith.Projects.Contracts").ShouldBe("2.1.1");
         PackageCatalogTestHelper.Version("LibGit2Sharp").ShouldBe("0.32.0");
         PackageCatalogTestHelper.AssertExclusiveAuthority();
     }

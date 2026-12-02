@@ -674,28 +674,36 @@ public sealed partial class AcceptedCommandDispatcherTests
         dispatched.RiskClassification!.InputTuple.IntendedCommandName.ShouldBe(dispatched.IntendedCommandName);
     }
 
-    /// <summary>Caller-declared proposal effects widen the server metadata classes and reach the owner in the classification.</summary>
-    [Fact]
-    public async Task DispatchShouldCarryCallerDeclaredProposalEffectsUnionedWithServerMetadata()
+    /// <summary>Caller-declared proposal effects can widen the server classification sent to the owner, but cannot narrow it.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DispatchShouldCarryCallerDeclaredProposalEffectsUnionedWithServerMetadata(bool declaresExternalEffect)
     {
         RecordingEventStoreGatewayClient gateway = new();
         AcceptedCommandDispatcher dispatcher = new(gateway, new NoOpParticipantResolutionOrchestrator(), new NoOpAssociationScoringOrchestrator(), new FixedClock());
         System.Text.Json.Nodes.JsonObject wire = System.Text.Json.Nodes.JsonNode.Parse(WireAiActionProposalCommand().GetRawText())!.AsObject();
-        wire["proposedActionClasses"] = new System.Text.Json.Nodes.JsonArray("sends-external");
+        wire["proposedActionClasses"] = declaresExternalEffect
+            ? new System.Text.Json.Nodes.JsonArray("sends-external")
+            : new System.Text.Json.Nodes.JsonArray();
         ChatBotGatewayContext context = Context(JsonSerializer.SerializeToElement(wire), commandType: nameof(Hexalith.ChatBot.Contracts.Commands.ProposeAIAction));
         ((ClaimsIdentity)context.Actor.Principal.Identity!).AddClaim(new("requester_authority_class", "project-contributor"));
 
         ChatBotRiskClassification classification = await new DeterministicAiActionRiskClassifier().ClassifyAsync(context, TestContext.Current.CancellationToken);
         classification.Rejected.ShouldBeFalse();
-        await dispatcher.DispatchAsync(context, TestContext.Current.CancellationToken);
+        ChatBotDispatchResult result = await dispatcher.DispatchAsync(context, TestContext.Current.CancellationToken);
 
         SubmitCommandRequest request = gateway.Submitted.ShouldHaveSingleItem();
+        result.ResourceId.ShouldBe("project-001");
+        request.CommandType.ShouldBe(nameof(Hexalith.ChatBot.Contracts.Commands.ProposeAIAction));
+        request.AggregateId.ShouldBe("project-001");
         ShouldCarryAdmissionClassification(request.Payload, classification.Record!);
+        string[] expected = declaresExternalEffect ? ["modifies-state", "sends-external"] : ["modifies-state"];
         JsonElement risk = request.Payload.GetProperty("RiskClassification");
         risk.GetProperty("RiskActionClasses").EnumerateArray().Select(static value => value.GetString())
-            .ShouldBe(["modifies-state", "sends-external"], ignoreOrder: false);
+            .ShouldBe(expected, ignoreOrder: false);
         risk.GetProperty("InputTuple").GetProperty("ActionClasses").EnumerateArray().Select(static value => value.GetString())
-            .ShouldBe(["modifies-state", "sends-external"], ignoreOrder: false);
+            .ShouldBe(expected, ignoreOrder: false);
     }
 
     /// <summary>Approval routing terminates at admission and cannot create a downstream execution record.</summary>
@@ -718,6 +726,7 @@ public sealed partial class AcceptedCommandDispatcherTests
 
         await Should.ThrowAsync<InvalidOperationException>(() => dispatcher.DispatchAsync(context, TestContext.Current.CancellationToken).AsTask());
 
+        context.ExternalEffectAttempted.ShouldBeFalse();
         provider.ExecuteCount.ShouldBe(0);
         provider.LastRequest.ShouldBeNull();
         gateway.Submitted.ShouldBeEmpty();
