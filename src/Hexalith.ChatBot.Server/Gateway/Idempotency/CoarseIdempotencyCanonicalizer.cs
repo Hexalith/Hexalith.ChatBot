@@ -6,12 +6,12 @@ namespace Hexalith.ChatBot.Server.Gateway.Idempotency;
 
 internal static class CoarseIdempotencyCanonicalizer
 {
-    public static string HashCanonicalJson(JsonElement element)
+    public static string HashCanonicalJson(JsonElement element, bool normalizePropertyNames = true)
     {
         using MemoryStream stream = new();
         using (Utf8JsonWriter writer = new(stream, new JsonWriterOptions { Indented = false }))
         {
-            WriteCanonicalJson(writer, element);
+            WriteCanonicalJson(writer, element, normalizePropertyNames);
         }
 
         return Convert.ToHexString(SHA256.HashData(stream.ToArray())).ToLowerInvariant();
@@ -20,7 +20,7 @@ internal static class CoarseIdempotencyCanonicalizer
     public static string HashUtf8(string value)
         => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
 
-    private static void WriteCanonicalJson(Utf8JsonWriter writer, JsonElement element)
+    private static void WriteCanonicalJson(Utf8JsonWriter writer, JsonElement element, bool normalizePropertyNames)
     {
         switch (element.ValueKind)
         {
@@ -28,10 +28,10 @@ internal static class CoarseIdempotencyCanonicalizer
                 writer.WriteStartObject();
                 foreach (JsonProperty property in element
                     .EnumerateObject()
-                    .OrderBy(static property => property.Name.Normalize(NormalizationForm.FormC), StringComparer.Ordinal))
+                    .OrderBy(property => CanonicalName(property.Name), StringComparer.Ordinal))
                 {
-                    writer.WritePropertyName(property.Name.Normalize(NormalizationForm.FormC));
-                    WriteCanonicalJson(writer, property.Value);
+                    writer.WritePropertyName(CanonicalName(property.Name));
+                    WriteCanonicalJson(writer, property.Value, normalizePropertyNames);
                 }
 
                 writer.WriteEndObject();
@@ -40,7 +40,7 @@ internal static class CoarseIdempotencyCanonicalizer
                 writer.WriteStartArray();
                 foreach (JsonElement item in element.EnumerateArray())
                 {
-                    WriteCanonicalJson(writer, item);
+                    WriteCanonicalJson(writer, item, normalizePropertyNames);
                 }
 
                 writer.WriteEndArray();
@@ -64,5 +64,6 @@ internal static class CoarseIdempotencyCanonicalizer
             default:
                 throw new ArgumentOutOfRangeException(nameof(element), element.ValueKind, "Unsupported JSON value kind.");
         }
+        string CanonicalName(string name) => normalizePropertyNames ? name.Normalize(NormalizationForm.FormC) : name;
     }
 }

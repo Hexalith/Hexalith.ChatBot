@@ -1,12 +1,15 @@
 using System.Text.Json;
 
+using Hexalith.ChatBot.Server.Audit;
+
 namespace Hexalith.ChatBot.Conformance.Tests.Harness;
 
 /// <summary>
 /// Non-production owner model. A same-directory replacement publishes all prepared records at once.
 /// This demonstrates the invariant only, not the EventStore transaction, ACLs, crash durability or A13.
 /// </summary>
-internal sealed class SyntheticAtomicMutationFixture(DirectoryInfo directory, Func<DateTimeOffset> utcNow)
+internal sealed class SyntheticAtomicMutationFixture(DirectoryInfo directory, Func<DateTimeOffset> utcNow,
+    Func<string, string, string, bool>? currentAuthority = null) : IChatBotAttemptSink
 {
     internal const string CommandName = "synthetic-atomic-conformance-only";
     internal const string Genesis = "genesis";
@@ -16,6 +19,116 @@ internal sealed class SyntheticAtomicMutationFixture(DirectoryInfo directory, Fu
     internal const string Conflict = "atomic-conflict";
 
     private string CommittedPath => Path.Combine(directory.FullName, "committed.json");
+
+    private string AttemptsPath => Path.Combine(directory.FullName, "attempts");
+
+    /// <summary>Reads separately acknowledged attempts after reopening the fixture.</summary>
+    internal ChatBotAttemptRecord[] ReadAttempts()
+        => Directory.Exists(AttemptsPath)
+            ? Directory.EnumerateFiles(AttemptsPath, "*.json").Order(StringComparer.Ordinal)
+                .Select(path => JsonSerializer.Deserialize<ChatBotAttemptRecord>(File.ReadAllBytes(path))!).ToArray()
+            : [];
+
+    /// <inheritdoc />
+    public ValueTask<bool> RecordAsync(ChatBotAttemptRecord attempt, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Directory.CreateDirectory(AttemptsPath);
+        string staged = Path.Combine(AttemptsPath, Path.GetRandomFileName());
+        try
+        {
+            using (FileStream stream = new(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, attempt);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(staged, staged + ".json");
+            return ValueTask.FromResult(true);
+        }
+        finally
+        {
+            File.Delete(staged);
+        }
+    }
+
+    /// <summary>Reads a verified terminal receipt without entering the write fence, authorizing both scopes.</summary>
+    internal SyntheticAtomicTerminalOutcome Resolve(SyntheticAtomicMutation attempt)
+    {
+        if (!IsComplete(attempt) || !IsAuthorized(attempt, attempt.Resource)) { return Refuse(attempt, OutcomeUnavailable); }
+        try
+        {
+            return Resolve(ReadCommitted(), attempt) ?? Refuse(attempt, OutcomeUnavailable);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        {
+            return Refuse(attempt, OutcomeUnavailable);
+        }
+    }
+
+    private SyntheticAtomicTerminalOutcome? Resolve(SyntheticAtomicSnapshot snapshot, SyntheticAtomicMutation requested)
+    {
+        SyntheticAtomicEnvelope[] priorReceipts = snapshot.Audits.Where(audit => audit.Admitted.Tenant == requested.Tenant &&
+            audit.Admitted.Operation == requested.Operation).Take(2).ToArray();
+        if (priorReceipts.Length > 1) { return Refuse(requested, AuditUnavailable); }
+        if (priorReceipts is [var prior])
+        {
+            if (prior.Admitted.Actor != requested.Actor || !IsAuthorized(requested, prior.Admitted.Resource)) { return Refuse(requested, OutcomeUnavailable); }
+            if (!VerifyReceipt(snapshot, prior)) { return Refuse(requested, AuditUnavailable); }
+            return prior.Admitted == requested with { Correlation = prior.Admitted.Correlation } ? prior.Outcome : Refuse(requested, Conflict);
+        }
+
+        // A missing envelope is not authoritative absence when any component in the tenant has no owner receipt.
+        if (HasOrphanedComponents(snapshot, requested.Tenant))
+        {
+            return Refuse(requested, AuditUnavailable);
+        }
+
+        if (requested.DecisionSlot is not null)
+        {
+            SyntheticAtomicEnvelope[] dispositions = snapshot.Audits.Where(audit => audit.Admitted.Tenant == requested.Tenant &&
+                audit.Admitted.DecisionSlot == requested.DecisionSlot).Take(2).ToArray();
+            if (dispositions.Length > 1) { return Refuse(requested, AuditUnavailable); }
+            if (dispositions is [var disposition])
+            {
+                if (!IsAuthorized(requested, disposition.Admitted.Resource)) { return Refuse(requested, OutcomeUnavailable); }
+                return VerifyReceipt(snapshot, disposition) ? disposition.Outcome : Refuse(requested, AuditUnavailable);
+            }
+        }
+
+        return null;
+    }
+
+    private static bool HasOrphanedComponents(SyntheticAtomicSnapshot snapshot, string tenant)
+    {
+        HashSet<string> operations = snapshot.Audits.Where(audit => audit.Admitted.Tenant == tenant)
+            .Select(audit => audit.Admitted.Operation).ToHashSet(StringComparer.Ordinal);
+        string prefix = tenant + "/";
+        return snapshot.Events.Any(item => item.Tenant == tenant && !snapshot.Audits.Any(audit =>
+                audit.Admitted.Tenant == tenant && audit.Admitted.Operation == item.Operation && audit.Admitted.Resource == item.Resource)) ||
+            snapshot.Outcomes.Any(item => item.Tenant == tenant && !operations.Contains(item.Operation)) ||
+            snapshot.Policies.Keys.Concat(snapshot.Approvals.Keys).Any(key =>
+                key.StartsWith(prefix, StringComparison.Ordinal) && !operations.Contains(key[prefix.Length..]));
+    }
+
+    private static bool VerifyReceipt(SyntheticAtomicSnapshot snapshot, SyntheticAtomicEnvelope receipt)
+    {
+        SyntheticAtomicMutation mutation = receipt.Admitted;
+        string key = $"{mutation.Tenant}/{mutation.Operation}";
+        SyntheticAtomicTerminalOutcome[] outcomes = snapshot.Outcomes.Where(outcome => outcome.Tenant == mutation.Tenant &&
+            outcome.Operation == mutation.Operation).Take(2).ToArray();
+        SyntheticAtomicEvent[] events = snapshot.Events.Where(evt => evt.Tenant == mutation.Tenant &&
+            evt.Operation == mutation.Operation).Take(2).ToArray();
+        return receipt.HasValidDigest() &&
+            receipt.Outcome.Code == Committed && receipt.Outcome.Sequence == receipt.Sequence &&
+            outcomes is [var committed] && committed == receipt.Outcome &&
+            events is [var effected] && effected == new SyntheticAtomicEvent(mutation.Tenant, mutation.Resource,
+                mutation.Operation, mutation.From, mutation.To, receipt.Sequence, receipt.Predecessor) &&
+            snapshot.Policies.TryGetValue(key, out string? policy) && policy == mutation.Policy &&
+            snapshot.Approvals.TryGetValue(key, out SyntheticAtomicEvidence? approval) && approval == mutation.Approval;
+    }
+
+    private bool IsAuthorized(SyntheticAtomicMutation mutation, string resource)
+        => currentAuthority?.Invoke(mutation.Tenant, mutation.Actor, resource) ?? true;
 
     private string StagedPath => Path.Combine(directory.FullName, "uncommitted.json");
 
@@ -87,6 +200,10 @@ internal sealed class SyntheticAtomicMutationFixture(DirectoryInfo directory, Fu
         {
             return Refuse(mutation, AuditUnavailable);
         }
+        if (!IsAuthorized(mutation, mutation.Resource))
+        {
+            return Refuse(mutation, OutcomeUnavailable);
+        }
 
         SyntheticAtomicSnapshot snapshot;
         try
@@ -98,17 +215,8 @@ internal sealed class SyntheticAtomicMutationFixture(DirectoryInfo directory, Fu
             return Refuse(mutation, AuditUnavailable);
         }
 
-        SyntheticAtomicEnvelope? prior = snapshot.Audits.SingleOrDefault(audit => audit.Admitted.Tenant == mutation.Tenant &&
-            audit.Admitted.Operation == mutation.Operation);
-        if (prior is not null)
-        {
-            if (!prior.HasValidDigest())
-            {
-                return Refuse(mutation, AuditUnavailable);
-            }
-
-            return prior.Admitted == mutation ? prior.Outcome : Refuse(mutation, Conflict);
-        }
+        SyntheticAtomicTerminalOutcome? prior = Resolve(snapshot, mutation);
+        if (prior is not null) { return prior; }
 
         if (snapshot.Outcomes.Any(outcome => outcome.Tenant == mutation.Tenant && outcome.IdempotencyKey == mutation.IdempotencyKey))
         {
@@ -187,7 +295,9 @@ internal sealed class SyntheticAtomicMutationFixture(DirectoryInfo directory, Fu
     }
 
     private static SyntheticAtomicTerminalOutcome Refuse(SyntheticAtomicMutation mutation, string reason)
-        => new(mutation.Tenant, mutation.Operation, mutation.IdempotencyKey, mutation.Correlation, reason);
+        => new(SafePart(mutation.Tenant), SafePart(mutation.Operation), SafePart(mutation.IdempotencyKey), SafePart(mutation.Correlation), reason);
+
+    private static string SafePart(string? value) => Safe(value) ? value! : "unavailable";
 
     private static bool IsComplete(SyntheticAtomicMutation mutation)
         => Safe(mutation.Tenant) && Safe(mutation.Actor) && mutation.ActorType is "human" or "system" &&
@@ -196,7 +306,8 @@ internal sealed class SyntheticAtomicMutationFixture(DirectoryInfo directory, Fu
             IsExplicit(mutation.Approval, "no-independent-approval-required") && IsExplicit(mutation.Source, "no-external-source") &&
             Safe(mutation.Operation) && mutation.Operation != Genesis && Safe(mutation.From) && Safe(mutation.To) &&
             mutation.From != mutation.To && mutation.Redaction == "metadata_only" && mutation.ExpectedRevision >= 0 &&
-            Safe(mutation.ExpectedPredecessor) && Safe(mutation.IdempotencyKey);
+            Safe(mutation.ExpectedPredecessor) && Safe(mutation.IdempotencyKey) &&
+            (mutation.DecisionSlot is null || mutation.ActorType == "human" && Safe(mutation.DecisionSlot));
 
     private static bool IsExplicit(SyntheticAtomicEvidence? evidence, string notApplicableReason)
         => evidence is not null && (evidence.NotApplicableReason is null

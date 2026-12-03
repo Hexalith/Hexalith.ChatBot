@@ -10,7 +10,7 @@ using Hexalith.EventStore.Contracts.Queries;
 namespace Hexalith.ChatBot.Server.Queries;
 
 internal sealed class ReviewQueueDetailQueryHandler(ChatBotRequestContextResolver resolver, ChatBotRequestAuthorizer authorizer,
-    ISystemClock clock, ReviewQueueStore? queues = null) : ChatBotReadQueryHandler<GetOperationalQueueItemDetail>(resolver, authorizer)
+    ISystemClock clock, ReviewQueueStore? queues = null, ChatBotAttemptRecorder? attempts = null) : ChatBotReadQueryHandler<GetOperationalQueueItemDetail>(resolver, authorizer, attempts)
 {
     public static Hexalith.EventStore.Contracts.Routing.RouteContractDeclaration CatalogDeclaration { get; } =
         Routing.ChatBotCatalogDeclarations.Query(ChatBotReadQueryTypes.QueueItemDetail, typeof(ReviewQueueDetailQueryHandler));

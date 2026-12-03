@@ -110,7 +110,7 @@ internal sealed class ChatBotDomainServiceAdmissionStage(
 
         if (!TryCreateSubmission(context.Command, requestContext, out ChatBotCommandSubmission? submission, out string reasonCode))
         {
-            return Rejected(context.Command, reasonCode);
+            return await RejectTransportAsync(context.Command, requestContext, reasonCode, cancellationToken).ConfigureAwait(false);
         }
 
         if (!ChatBotCanonicalDispatchTarget.TryResolve(context.Command.CommandType, (JsonElement)submission!.Request.Command!, out string? canonicalTarget) ||
@@ -120,7 +120,7 @@ internal sealed class ChatBotDomainServiceAdmissionStage(
         }
 
         ChatBotCommandAdmissionDecision decision = await admission
-            .AdmitAsync(submission!, cancellationToken)
+            .AdmitSdkAsync(submission!, cancellationToken)
             .ConfigureAwait(false);
 
         if (decision.IsAccepted)
@@ -141,12 +141,8 @@ internal sealed class ChatBotDomainServiceAdmissionStage(
             return DomainServiceAdmissionResult.Accepted();
         }
 
-        // Duplicate-replay posture divergence (intended, permitted by AC3's "typed no-op/rejection posture"): the
-        // HTTP gateway returns AcceptedResult(priorOutcome) (idempotent success), while this SDK /process path
-        // surfaces a typed rejection (IsRejection == true) carrying DuplicateReplayPriorOutcome. The duplicate's
-        // side effects (operation-status upsert, suppressed-intake audit) are still recorded once inside the shared
-        // pipeline; only the wire shape differs. Production currently refuses atomic participation before
-        // replay, and marked envelopes also revalidate that boundary, so neither replay surface is reachable.
+        // A replay must not re-enter the owner handler. The legacy SDK admission result has no read-only
+        // success response shape, so this path preserves its typed no-op refusal.
         if (decision.Kind == ChatBotCommandAdmissionDecisionKind.ReplayPriorOutcome)
         {
             return Rejected(context.Command, ChatBotAuthorizationReasonCodes.DuplicateReplayPriorOutcome);

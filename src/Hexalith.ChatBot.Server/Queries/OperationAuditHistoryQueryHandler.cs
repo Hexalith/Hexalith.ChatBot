@@ -22,8 +22,8 @@ internal sealed class OperationAuditHistoryQueryHandler(
     ChatBotRequestContextResolver requestContextResolver,
     ChatBotRequestAuthorizer requestAuthorizer,
     IOperationStatusStore statusStore,
-    IAuditHistoryReader auditHistoryReader)
-    : ChatBotReadQueryHandler<OperationAuditHistoryQuery>(requestContextResolver, requestAuthorizer)
+    IAuditHistoryReader auditHistoryReader, ChatBotAttemptRecorder? attempts = null)
+    : ChatBotReadQueryHandler<OperationAuditHistoryQuery>(requestContextResolver, requestAuthorizer, attempts)
 {
     /// <summary>Declares this actual protected query handler and its existing output.</summary>
     public static Hexalith.EventStore.Contracts.Routing.RouteContractDeclaration CatalogDeclaration { get; } =

@@ -20,6 +20,7 @@ namespace Hexalith.ChatBot.Conformance.Tests.Harness;
 /// <param name="ExpectedRevision">The expected owner revision or zero for a fresh stream.</param>
 /// <param name="ExpectedPredecessor">The expected preceding envelope digest or the explicit genesis sentinel.</param>
 /// <param name="IdempotencyKey">The tenant-scoped lifetime retry identity.</param>
+/// <param name="DecisionSlot">Tenant-scoped human decision fence, when applicable.</param>
 internal sealed record SyntheticAtomicMutation(
     string Tenant,
     string Actor,
@@ -39,4 +40,5 @@ internal sealed record SyntheticAtomicMutation(
     string Redaction,
     long ExpectedRevision,
     string ExpectedPredecessor,
-    string IdempotencyKey);
+    string IdempotencyKey,
+    string? DecisionSlot = null);

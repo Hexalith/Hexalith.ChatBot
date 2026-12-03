@@ -21,8 +21,8 @@ namespace Hexalith.ChatBot.Server.Queries;
 internal sealed class AssociationRoutingStatusQueryHandler(
     ChatBotRequestContextResolver requestContextResolver,
     ChatBotRequestAuthorizer requestAuthorizer,
-    IAssociationProjectionStore projectionStore)
-    : ChatBotReadQueryHandler<AssociationRoutingStatusQuery>(requestContextResolver, requestAuthorizer)
+    IAssociationProjectionStore projectionStore, ChatBotAttemptRecorder? attempts = null)
+    : ChatBotReadQueryHandler<AssociationRoutingStatusQuery>(requestContextResolver, requestAuthorizer, attempts)
 {
     /// <summary>Declares this actual protected query handler and its existing output.</summary>
     public static Hexalith.EventStore.Contracts.Routing.RouteContractDeclaration CatalogDeclaration { get; } =

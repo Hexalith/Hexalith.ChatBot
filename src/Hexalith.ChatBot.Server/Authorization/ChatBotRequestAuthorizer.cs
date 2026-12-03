@@ -20,6 +20,64 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
     /// <summary>Checks retained authority immediately before protected effects or disclosure.</summary>
     public bool IsCurrent(ChatBotAuthorityPrincipal principal) => principal.IsCurrent(clock.UtcNow);
 
+    /// <summary>Revalidates the stored, owner-verified scope before revealing either a receipt or a conflict.</summary>
+    internal async ValueTask<bool> AuthorizeReceiptScopeAsync(ChatBotAuthorityPrincipal submitted, string operation,
+        IReadOnlyList<ChatBotOwnerAuthorityRequest> scope, CancellationToken cancellationToken)
+    {
+        ChatBotRequestContext context = submitted.Context;
+        ChatBotAuthorityRequirement? row = catalog.Find(operation, false);
+        if (!IsCurrent(submitted) || row is null || scope.Count is 0 or > 100 ||
+            scope.Any(request => request is null || request.TenantId != context.TenantId ||
+                request.PrincipalId != context.SubjectId || request.Operation != operation || request.ActorClass != context.ActorClass ||
+                !Enum.IsDefined(request.Origin) || !request.RequireCurrent || !AuditMetadata.IsSafeStableIdentifier(request.ResourceId) ||
+                request.ResourceId == "*" || !IsExpectedReceiptAuthority(request, row, context)) ||
+            operation is not (nameof(GrantChatBotAuthority) or nameof(RevokeChatBotAuthority)) &&
+                !scope.Any(static request => request is { Owner: "ChatBot" } && request.Authority != "service-grant") ||
+            row.RequiresProject && !scope.Any(static request => request.Owner == "Projects") ||
+            (!context.IsMachine || row.RequiresParties) && !scope.Any(request => request.Owner == "Parties" && request.ResourceId == context.SubjectId) ||
+            row.AdminScope is not null && (context.IsMachine || !scope.Any(request => request.Owner == "ChatBot" && request.Authority == $"admin:{row.AdminScope}") ||
+                !scope.Any(static request => request.Owner == "Tenants")) ||
+            operation is (nameof(GrantChatBotAuthority) or nameof(RevokeChatBotAuthority)) && !scope.Any(static request => request.Owner == "Tenants"))
+        {
+            return false;
+        }
+
+        DateTimeOffset started = clock.UtcNow;
+        List<(ChatBotOwnerAuthorityEvidence Evidence, DateTimeOffset Started)> validated = [];
+        foreach (ChatBotOwnerAuthorityRequest stored in scope.Distinct())
+        {
+            if (!IsCurrent(submitted)) { return false; }
+            if (stored.Authority == "service-grant") { continue; }
+            ChatBotOwnerAuthorityRequest request = stored with { Origin = context.Origin };
+            ChatBotOwnerAuthorityEvidence? evidence = await GetEvidenceAsync(request, started, cancellationToken).ConfigureAwait(false);
+            if (evidence is null)
+            {
+                return false;
+            }
+            validated.Add((evidence, started));
+        }
+
+        if (context.IsMachine && !(await ResolveServiceGrantResolutionCoreAsync(
+            context, operation, false, true, cancellationToken, validated).ConfigureAwait(false)).IsResolved)
+        {
+            return false;
+        }
+        submitted.RetainValidatedEvidence(validated);
+        return IsCurrent(submitted);
+    }
+
+
+    private static bool IsExpectedReceiptAuthority(ChatBotOwnerAuthorityRequest request, ChatBotAuthorityRequirement row, ChatBotRequestContext context)
+        => request.Owner switch
+        {
+            "ChatBot" when request.Authority == "service-grant" => context.IsMachine && request.ResourceId == context.ServiceClientId,
+            "ChatBot" => request.Authority == "operation" || row.AdminScope is not null && request.Authority == $"admin:{row.AdminScope}",
+            "Parties" => request.Authority == "identity",
+            "Projects" => request.Authority == "project",
+            "Tenants" => request.Authority == "TenantOwner" && request.ResourceId == context.TenantId,
+            _ => false,
+        };
+
     /// <summary>Collects current project evidence and jointly validates its complete set before disclosure.</summary>
     public async ValueTask<bool> HasProjectAuthoritiesAsync(ChatBotRequestContext context, IEnumerable<string> projects, string operation, CancellationToken cancellationToken, ChatBotAuthorityPrincipal? principal = null)
     {

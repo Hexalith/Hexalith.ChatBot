@@ -105,9 +105,9 @@ public sealed partial class CommandGatewayTests
                 "auth",
                 "tenant-bind",
                 "authorize",
+                "lifecycle-validation",
                 "operation-status-collision",
                 "coarse-idempotency",
-                "lifecycle-validation",
                 "pre-commit-audit",
                 "dispatch",
                 "post-commit-audit",
@@ -184,83 +184,53 @@ public sealed partial class CommandGatewayTests
         Serialized(result.Problem).ShouldNotContain("payload-sentinel", Case.Insensitive);
     }
 
-    [Fact]
-    public async Task InvalidLifecycleTransitionShouldBeAuditedAndFailBeforeDispatch()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InvalidLifecycleTransitionRecordsOnlyAnAttemptAndDoesNotReserveOrDispatch(bool attemptAvailable)
     {
         RecordingDispatcher dispatcher = new();
         RecordingAuditWriter auditWriter = new();
         RecordingReplayIntentQueue replayQueue = new();
         RecordingOperatorAlertSink alertSink = new();
-        AbortTrackingIdempotencyStore idempotencyStore = new();
+        InMemoryCoarseIdempotencyStore idempotency = new(new FixedClock());
+        var attempts = new Hexalith.ChatBot.Server.Tests.Audit.RecordingAttemptSink(attemptAvailable);
         CommandGateway gateway = Gateway(
             dispatcher,
             auditWriter: auditWriter,
             replayQueue: replayQueue,
             alertSink: alertSink,
-            idempotencyStore: idempotencyStore,
+            idempotencyStore: idempotency,
             lifecycleTransitionGuard: new FixedLifecycleTransitionGuard(
-                LifecycleTransitionValidation.Invalid(new LifecycleTransitionDefinition("Received", "Associated"))));
+                LifecycleTransitionValidation.Invalid(new LifecycleTransitionDefinition("Received", "Associated"))),
+            attempts: new(new FixedClock(), attempts));
 
         ChatBotGatewayResult result = await gateway.SubmitAsync(
             Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "payload-sentinel")),
             TestContext.Current.CancellationToken);
 
         result.IsAccepted.ShouldBeFalse();
-        result.Problem.ShouldNotBeNull();
-        result.Problem.Status.ShouldBe(409);
-        result.Problem.Category.ShouldBe(ProblemDetailsCategory.Conflict);
+        result.Problem.ShouldNotBeNull().Status.ShouldBe(409);
         result.Problem.Code.ShouldBe(LifecycleTransitionReasonCodes.InvalidTransition);
         dispatcher.DispatchCount.ShouldBe(0);
-        idempotencyStore.AbortCount.ShouldBe(1);
-        auditWriter.Envelopes.Count.ShouldBe(1);
-        auditWriter.Envelopes[0].ActorId.ShouldBe(ActorId);
-        auditWriter.Envelopes[0].ActorType.ShouldBe("human");
-        auditWriter.Envelopes[0].CorrelationId.ShouldBe(CorrelationId);
-        auditWriter.Envelopes[0].Decision.ShouldBe("reject");
-        auditWriter.Envelopes[0].ReasonCode.ShouldBe(LifecycleTransitionReasonCodes.InvalidTransition);
-        auditWriter.Envelopes[0].StateTransition.ShouldBe("Received->Associated");
+        idempotency.Records.ShouldBeEmpty();
+        auditWriter.Envelopes.ShouldBeEmpty();
         replayQueue.Intents.ShouldBeEmpty();
         alertSink.Alerts.ShouldBeEmpty();
-        Serialized(result.Problem).ShouldNotContain(BoundTenant, Case.Insensitive);
         Serialized(result.Problem).ShouldNotContain("payload-sentinel", Case.Insensitive);
-    }
-
-    [Fact]
-    public async Task InvalidLifecycleTransitionAuditUnavailableShouldQueueReplayAlertAndSkipDispatch()
-    {
-        RecordingDispatcher dispatcher = new();
-        RecordingAuditWriter auditWriter = new() { PreCommitResult = AuditWriteResult.Unavailable() };
-        RecordingReplayIntentQueue replayQueue = new();
-        RecordingOperatorAlertSink alertSink = new();
-        AbortTrackingIdempotencyStore idempotencyStore = new();
-        CommandGateway gateway = Gateway(
-            dispatcher,
-            auditWriter: auditWriter,
-            replayQueue: replayQueue,
-            alertSink: alertSink,
-            idempotencyStore: idempotencyStore,
-            lifecycleTransitionGuard: new FixedLifecycleTransitionGuard(
-                LifecycleTransitionValidation.Invalid(new LifecycleTransitionDefinition("Received", "Associated"))));
-
-        ChatBotGatewayResult result = await gateway.SubmitAsync(
-            Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "payload-sentinel")),
-            TestContext.Current.CancellationToken);
-
-        result.IsAccepted.ShouldBeFalse();
-        result.Problem.ShouldNotBeNull();
-        result.Problem.Status.ShouldBe(503);
-        result.Problem.Code.ShouldBe(AuditFailureReasonCodes.AuditUnavailable);
-        dispatcher.DispatchCount.ShouldBe(0);
-        idempotencyStore.AbortCount.ShouldBe(1);
-        auditWriter.Envelopes.Count.ShouldBe(1);
-        auditWriter.Envelopes[0].ActorId.ShouldBe(ActorId);
-        auditWriter.Envelopes[0].ActorType.ShouldBe("human");
-        auditWriter.Envelopes[0].CorrelationId.ShouldBe(CorrelationId);
-        replayQueue.Intents.Count.ShouldBe(1);
-        replayQueue.Intents[0].Kind.ShouldBe(AuditReplayIntentKind.PreCommitOperationReplay);
-        alertSink.Alerts.Count.ShouldBe(1);
-        alertSink.Alerts[0].Kind.ShouldBe(OperatorAlertKind.AuditUnavailable);
-        Serialized(result.Problem).ShouldNotContain("payload-sentinel", Case.Insensitive);
+        if (attemptAvailable)
+        {
+            ChatBotAttemptRecord attempt = attempts.Records.ShouldHaveSingleItem();
+            attempt.ActorId.ShouldBe(ActorId);
+            attempt.ActorType.ShouldBe("human");
+            attempt.CorrelationId.ShouldBe(CorrelationId);
+            attempt.Decision.ShouldBe(ChatBotAttemptKind.InvalidTransition);
+            attempt.ReasonCode.ShouldBe(LifecycleTransitionReasonCodes.InvalidTransition);
+        }
+        else
+        {
+            attempts.Records.ShouldBeEmpty();
+        }
     }
 
     [Fact]
@@ -1140,6 +1110,7 @@ public sealed partial class CommandGatewayTests
         FakeCoarseIdempotencyStateClient state = new();
         RecordingAuditWriter audit = new();
         DateTimeOffset acceptedAt = FixedClock.FixedUtcNow;
+        DateTimeOffset reservedAt = acceptedAt.AddSeconds(-1);
         DateTimeOffset auditAt = acceptedAt.AddSeconds(1);
         MutableClock firstClock = new(acceptedAt);
         RecordingDispatcher dispatcher = new(onDispatch: () =>
@@ -1151,12 +1122,14 @@ public sealed partial class CommandGatewayTests
         });
         ChatBotCommandSubmission request = Submission(Principal(BoundTenant), RetryCommand(), origin: ChatBotSurfaceOrigin.Ui);
         CommandGateway firstGateway = Gateway(dispatcher, clock: firstClock,
-            idempotencyStore: new DaprCoarseIdempotencyStore(state, firstClock),
+            idempotencyStore: new DaprCoarseIdempotencyStore(state, new MutableClock(reservedAt)),
             auditWriter: audit, commandAllowlist: new ChatBotSpineCommandAllowlist());
 
         (await firstGateway.SubmitAsync(request, token)).Problem.ShouldNotBeNull().Status.ShouldBe(503);
         AuditEnvelope retained = audit.GetPostCommitEnvelopes(BoundTenant, request.Request.CommandId).ShouldHaveSingleItem();
-        CommandSubmissionResponse expected = state.IdentityRecords.ShouldHaveSingleItem().DomainReservation!.PreparedOutcome.ShouldNotBeNull();
+        CoarseIdempotencyRecord reservation = state.IdentityRecords.ShouldHaveSingleItem().DomainReservation.ShouldNotBeNull();
+        reservation.CreatedAt.ShouldBe(reservedAt);
+        CommandSubmissionResponse expected = reservation.PreparedOutcome.ShouldNotBeNull();
         expected.AcceptedAt.ShouldBe(acceptedAt);
         retained.Timestamp.ShouldBe(auditAt);
         retained.SourceEvidenceRefs.ShouldContain($"accepted-at:{acceptedAt.UtcDateTime:O}");
@@ -1201,22 +1174,27 @@ public sealed partial class CommandGatewayTests
         OperationStatusRecord status = (await statuses.TryGetAsync(BoundTenant, expected.OperationId, token)).ShouldNotBeNull();
         status.OperationId.ShouldBe(expected.OperationId);
         status.CommandId.ShouldBe(expected.CommandId);
+        status.AcceptedAt.ShouldBe(acceptedAt);
+        status.OriginalOperationId.ShouldBe(expected.OperationId);
         AssertPreparedOutcome(status.PriorOutcome.ShouldNotBeNull(), expected);
-        if (historicalUnpreparedReceipt)
-        {
-            (await statuses.TryGetAsync(BoundTenant, expected.CommandId, token)).ShouldBeNull();
-        }
+        string unusedKey = historicalUnpreparedReceipt ? expected.CommandId : request.TaskId.ShouldNotBeNull();
+        unusedKey.ShouldNotBe(expected.OperationId);
+        (await statuses.TryGetAsync(BoundTenant, unusedKey, token)).ShouldBeNull();
 
         dispatcher.DispatchCount.ShouldBe(1);
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task PendingSameIdRetryWithoutRetainedAuditShouldRemainRetryableAfterStoreReplacement(bool preparedReceipt)
+    [InlineData(true, null)]
+    [InlineData(false, null)]
+    [InlineData(false, "missing")]
+    [InlineData(false, "duplicate")]
+    public async Task PendingSameIdRetryWithoutUsableRetainedAuditShouldRemainRetryableAfterStoreReplacement(
+        bool preparedReceipt, string? acceptanceEvidenceDefect)
     {
         CancellationToken token = TestContext.Current.CancellationToken;
         FakeCoarseIdempotencyStateClient state = new();
+        RecordingAuditWriter audit = new();
         RecordingDispatcher dispatcher = new(onDispatch: () =>
         {
             state.RejectIdentityOutcomeSaves = 100;
@@ -1226,10 +1204,14 @@ public sealed partial class CommandGatewayTests
         ChatBotCommandSubmission request = Submission(Principal(BoundTenant), RetryCommand(), origin: ChatBotSurfaceOrigin.Ui);
         CommandGateway firstGateway = Gateway(dispatcher,
             idempotencyStore: new DaprCoarseIdempotencyStore(state, new FixedClock()),
-            commandAllowlist: new ChatBotSpineCommandAllowlist());
+            auditWriter: audit, commandAllowlist: new ChatBotSpineCommandAllowlist());
         (await firstGateway.SubmitAsync(request, token)).Problem.ShouldNotBeNull().Status.ShouldBe(503);
 
-        state.IdentityRecords.ShouldHaveSingleItem().DomainReservation!.PreparedOutcome.ShouldNotBeNull();
+        string taskId = request.TaskId.ShouldNotBeNull();
+        taskId.ShouldNotBe(request.Request.CommandId);
+        CoarseIdempotencyRecord reservation = state.IdentityRecords.ShouldHaveSingleItem().DomainReservation.ShouldNotBeNull();
+        reservation.DispatchState.ShouldBe(CoarseDispatchState.Dispatching);
+        reservation.PreparedOutcome.ShouldNotBeNull();
         if (!preparedReceipt)
         {
             state.UpdateStoredPreparation(static _ => null);
@@ -1237,14 +1219,31 @@ public sealed partial class CommandGatewayTests
             state.DomainRecords.ShouldHaveSingleItem().PreparedOutcome.ShouldBeNull();
         }
 
+        RecordingAuditWriter recoveryHistory = new();
+        if (acceptanceEvidenceDefect is not null)
+        {
+            AuditEnvelope retained = HistoricalTaskBasedEnvelope(
+                audit.GetPostCommitEnvelopes(BoundTenant, request.Request.CommandId).ShouldHaveSingleItem(), taskId);
+            string acceptanceReference = retained.SourceEvidenceRefs
+                .Single(static reference => reference.StartsWith("accepted-at:", StringComparison.Ordinal));
+            string[] references = acceptanceEvidenceDefect switch
+            {
+                "missing" => [.. retained.SourceEvidenceRefs.Where(reference => reference != acceptanceReference)],
+                "duplicate" => [.. retained.SourceEvidenceRefs, $"accepted-at:{retained.Timestamp.AddSeconds(1).UtcDateTime:O}"],
+                _ => throw new ArgumentOutOfRangeException(nameof(acceptanceEvidenceDefect), acceptanceEvidenceDefect, null),
+            };
+            await recoveryHistory.RecordPostCommitAsync(retained with { SourceEvidenceRefs = references }, token);
+        }
+
         string beforeRetry = state.SnapshotStoredRecords();
         state.RejectIdentityOutcomeSaves = 0;
         state.RejectReceiptOutcomeSaves = 0;
         state.RejectPrimaryOutcomeSaves = 0;
+        InMemoryOperationStatusStore statuses = new();
         CommandGateway restartedGateway = Gateway(dispatcher,
-            idempotencyStore: new DaprCoarseIdempotencyStore(state, new FixedClock(), new RecordingAuditWriter(),
+            idempotencyStore: new DaprCoarseIdempotencyStore(state, new FixedClock(), recoveryHistory,
                 eventStore: preparedReceipt ? null : new DurableRecoveryEventStoreClient()),
-            commandAllowlist: new ChatBotSpineCommandAllowlist());
+            operationStatusStore: statuses, commandAllowlist: new ChatBotSpineCommandAllowlist());
         ChatBotGatewayResult retry = await restartedGateway.SubmitAsync(request, token);
 
         retry.IsAccepted.ShouldBeFalse();
@@ -1255,6 +1254,8 @@ public sealed partial class CommandGatewayTests
         problem.Retryable.ShouldBeTrue();
         problem.ClientAction.ShouldBe(ProblemDetailsClientAction.RetryLater);
         state.SnapshotStoredRecords().ShouldBe(beforeRetry);
+        (await statuses.TryGetAsync(BoundTenant, request.Request.CommandId, token)).ShouldBeNull();
+        (await statuses.TryGetAsync(BoundTenant, taskId, token)).ShouldBeNull();
         dispatcher.DispatchCount.ShouldBe(1);
     }
 
@@ -1626,6 +1627,7 @@ public sealed partial class CommandGatewayTests
             nameof(Hexalith.ChatBot.Contracts.Commands.SubmitTenantPolicyChange) => (TenantPolicyChangeCommand(), "policy-admin",
             [
                 "admin-role:policy-admin", "admin-operation:submit-policy-change", "admin-scope:policy",
+                "policy-change:policy-change-001", "policy-source-version:8",
                 "policy-snapshot:policy-snapshot-current", "policy-snapshot:policy-snapshot-proposed",
                 "policy-old-fingerprint:old-fingerprint-001", "policy-new-fingerprint:new-fingerprint-001",
                 "policy-knob:association.t-high", "reason:security-owner-request",
@@ -1647,17 +1649,7 @@ public sealed partial class CommandGatewayTests
 
         envelope.Phase.ShouldBe(phase);
         envelope.CommandName.ShouldBe(fixture.Command.GetType().Name);
-        if (fixture.Command is Hexalith.ChatBot.Contracts.Commands.SubmitTenantPolicyChange)
-        {
-            foreach (string reference in fixture.References)
-            {
-                envelope.SourceEvidenceRefs.ShouldContain(reference);
-            }
-        }
-        else
-        {
-            AssertOnlyApprovedConfigurationEvidence(envelope, [.. fixture.References, .. fixture.RuleReferences]);
-        }
+        AssertOnlyApprovedConfigurationEvidence(envelope, [.. fixture.References, .. fixture.RuleReferences]);
 
         if (fixture.RuleReferences.Length > 0)
         {
@@ -6610,7 +6602,8 @@ public sealed partial class CommandGatewayTests
         IChatBotMetrics? metrics = null,
         IAuthorizationFailureCounter? authorizationFailureCounter = null,
         Hexalith.ChatBot.Server.Authorization.ChatBotRequestAuthorizer? requestAuthorizer = null,
-        Hexalith.ChatBot.Server.Gateway.Admission.IChatBotAdmissionEvidenceValidator? admissionEvidence = null)
+        Hexalith.ChatBot.Server.Gateway.Admission.IChatBotAdmissionEvidenceValidator? admissionEvidence = null,
+        ChatBotAttemptRecorder? attempts = null)
         => new(
             new ClaimsAuthenticationStage(),
             new ClaimsTenantBindingStage(),
@@ -6630,7 +6623,8 @@ public sealed partial class CommandGatewayTests
             metrics,
             authorizationFailureCounter,
             requestAuthorizer: requestAuthorizer ?? Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.Authorizer(clock ?? new FixedClock()),
-            admissionEvidence: admissionEvidence ?? new Hexalith.ChatBot.Tests.TrustedAuthority.SyntheticLegacyAdmissionEvidenceValidator());
+            admissionEvidence: admissionEvidence ?? new Hexalith.ChatBot.Tests.TrustedAuthority.SyntheticLegacyAdmissionEvidenceValidator(),
+            attempts: attempts);
 
     private static IChatBotProblemDetailsFactory DefaultProblemDetailsFactory()
         => new ChatBotProblemDetailsFactory(new CoarseUserFacingRedactionStage(), new InMemoryUserFacingMessageTelemetry());

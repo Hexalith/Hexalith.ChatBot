@@ -4,7 +4,9 @@ internal sealed record ChatBotApprovalResult(
     ChatBotApprovalResultKind Kind,
     string ReasonCode,
     string SafeNextAction,
-    string? PolicySnapshotId = null)
+    string? PolicySnapshotId = null,
+    string? ResolvedPolicyTenantId = null,
+    long? ResolvedPolicyVersion = null)
 {
     public static ChatBotApprovalResult Approved { get; } = new(
         ChatBotApprovalResultKind.Approved,

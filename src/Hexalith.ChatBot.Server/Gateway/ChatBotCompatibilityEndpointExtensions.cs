@@ -234,15 +234,6 @@ internal static class ChatBotCompatibilityEndpointExtensions
                             correlationContext.TaskId)));
                 }
 
-                if (!ChatBotReadAuthorization.TryResolveTenant(httpContext.User, out _, out _, out string tenantReasonCode))
-                {
-                    return CommandGatewayHttpResults.ToHttpResult(ChatBotGatewayResult.Denied(
-                        problemDetailsFactory.CreateAuthorizationProblem(
-                            ChatBotReadAuthorization.ReadDenialReason(tenantReasonCode),
-                            correlationContext.CorrelationId,
-                            correlationContext.TaskId)));
-                }
-
                 return await ExecuteProjectConversationQueryAsync(
                     projectId,
                     new ProjectConversationQuery(projectId, cursor, Math.Clamp(pageSize ?? 25, 1, 100), correlationContext.TaskId),
@@ -268,15 +259,6 @@ internal static class ChatBotCompatibilityEndpointExtensions
                     return CommandGatewayHttpResults.ToHttpResult(ChatBotGatewayResult.Denied(
                         problemDetailsFactory.CreateAuthorizationProblem(
                             ChatBotAuthorizationReasonCodes.SafeNotFound,
-                            correlationContext.CorrelationId,
-                            correlationContext.TaskId)));
-                }
-
-                if (!ChatBotReadAuthorization.TryResolveTenant(httpContext.User, out _, out _, out string tenantReasonCode))
-                {
-                    return CommandGatewayHttpResults.ToHttpResult(ChatBotGatewayResult.Denied(
-                        problemDetailsFactory.CreateAuthorizationProblem(
-                            ChatBotReadAuthorization.ReadDenialReason(tenantReasonCode),
                             correlationContext.CorrelationId,
                             correlationContext.TaskId)));
                 }
@@ -485,6 +467,13 @@ internal static class ChatBotCompatibilityEndpointExtensions
         ChatBotCorrelationContext correlationContext = httpContext.GetCorrelationContext();
         if (!ChatBotReadAuthorization.TryResolveTenant(httpContext.User, out string? tenantId, out string? userId, out string reasonCode))
         {
+            if (serviceProvider.GetService<ChatBotAttemptRecorder>() is { } attempts)
+            {
+                _ = ChatBotRequestContextResolver.TryResolve(httpContext.User, ChatBotSurfaceOrigin.Api, out ChatBotRequestContext? actor, out _);
+                _ = await attempts.RecordAsync(actor?.IsMachine == true ? ChatBotAttemptKind.ServiceClientFailure :
+                    ChatBotAttemptKind.RestrictedReadDenied, actor, queryType, reasonCode,
+                    correlationContext.CorrelationId, cancellationToken).ConfigureAwait(false);
+            }
             return QueryResult.Failure(ChatBotReadAuthorization.ReadDenialReason(reasonCode));
         }
 
@@ -504,10 +493,9 @@ internal static class ChatBotCompatibilityEndpointExtensions
         IChatBotProblemDetailsFactory problemDetailsFactory,
         string reasonCode)
         => CommandGatewayHttpResults.ToHttpResult(ChatBotGatewayResult.Denied(
-            problemDetailsFactory.CreateAuthorizationProblem(
-                reasonCode,
-                correlationContext.CorrelationId,
-                correlationContext.TaskId)));
+            reasonCode == AuditFailureReasonCodes.AuditUnavailable
+                ? problemDetailsFactory.CreateAuditUnavailable(correlationContext.CorrelationId, correlationContext.TaskId)
+                : problemDetailsFactory.CreateAuthorizationProblem(reasonCode, correlationContext.CorrelationId, correlationContext.TaskId)));
 
     private static ChatBotSurfaceOrigin ResolveSurfaceOrigin(string? declaredOrigin, HttpContext httpContext)
     {

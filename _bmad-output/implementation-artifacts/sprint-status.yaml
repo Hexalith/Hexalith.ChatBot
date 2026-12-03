@@ -46,7 +46,7 @@ development_status:
   1-6-persist-the-first-isolated-policy-snapshot: review
   1-7-admit-commands-through-the-single-commandgateway: done
   1-8-commit-a-governed-mutation-and-canonical-audit-atomically: review
-  1-9-handle-duplicate-conflicting-and-sensitive-non-mutating-atte: backlog
+  1-9-handle-duplicate-conflicting-and-sensitive-non-mutating-atte: review
   1-10-complete-the-first-governed-ui-action: backlog
   1-11-create-reproducible-safety-evaluation-assets: backlog
   1-12-accept-live-canonical-operation-execution: backlog

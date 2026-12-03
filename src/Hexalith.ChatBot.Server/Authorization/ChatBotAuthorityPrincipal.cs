@@ -76,6 +76,16 @@ internal sealed class ChatBotAuthorityPrincipal : ClaimsPrincipal
         while (!ReferenceEquals(Interlocked.CompareExchange(ref _supplementalEvidence, [.. before, .. additional], before), before));
     }
 
+    /// <summary>Exact owner scopes bound during authorization, excluding supplemental query reads.</summary>
+    internal IReadOnlyList<ChatBotOwnerAuthorityRequest> ReceiptScope => _evidence.Select(static item => item.Evidence.Request).ToArray();
+
+    /// <summary>Validated owner evidence for structured receipt equivalence, separate from audit display references.</summary>
+    internal IEnumerable<ChatBotOwnerAuthorityEvidence> ReceiptAuthorityEvidence => _evidence.Select(static item => item.Evidence);
+
+    /// <summary>Versioned references from validated owner evidence, without claims or evidence content.</summary>
+    internal IReadOnlyList<string> AttemptEvidenceReferences => _evidence.Select(static item =>
+        $"{item.Evidence.Request.Owner}:{item.Evidence.EvidenceId}:{item.Evidence.Version}").Distinct(StringComparer.Ordinal).ToArray();
+
     /// <summary>The immutable authenticated binding.</summary>
     public ChatBotRequestContext Context { get; }
     /// <summary>The exact current scoped ChatBot administration grant.</summary>

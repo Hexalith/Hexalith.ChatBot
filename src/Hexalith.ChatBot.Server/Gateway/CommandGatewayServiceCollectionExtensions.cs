@@ -84,6 +84,7 @@ internal static class CommandGatewayServiceCollectionExtensions
         services.TryAddScoped<ChatBotRequestContextResolver>();
         services.TryAddScoped<IChatBotOwnerAuthorityProvider, CurrentChatBotOwnerAuthorityProvider>();
         services.TryAddScoped<ChatBotRequestAuthorizer>();
+        services.TryAddSingleton<ChatBotAttemptRecorder>();
         services.TryAddScoped<ChatBotStreamReadProofSource>();
 
 

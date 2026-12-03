@@ -14,8 +14,8 @@ using Hexalith.EventStore.Client.Streams;
 namespace Hexalith.ChatBot.Server.Queries;
 
 internal sealed class AdminQueueSummaryQueryHandler(ChatBotRequestContextResolver resolver, ChatBotRequestAuthorizer authorizer,
-    ReviewQueueAggregateReader reader, IAuditWriter audit, ISystemClock clock)
-    : ChatBotReadQueryHandler<GetAdminQueueSummary>(resolver, authorizer)
+    ReviewQueueAggregateReader reader, ISystemClock clock, ChatBotAttemptRecorder attempts)
+    : ChatBotReadQueryHandler<GetAdminQueueSummary>(resolver, authorizer, attempts)
 {
     public static Hexalith.EventStore.Contracts.Routing.RouteContractDeclaration CatalogDeclaration { get; } =
         Routing.ChatBotCatalogDeclarations.Query(ChatBotReadQueryTypes.AdminQueueSummary, typeof(AdminQueueSummaryQueryHandler));
@@ -32,12 +32,15 @@ internal sealed class AdminQueueSummaryQueryHandler(ChatBotRequestContextResolve
 
         string scope = request.QueueRef;
         DateTimeOffset now = clock.UtcNow;
-        var auditFact = new AuditEnvelope(query.TenantId, principal.Context.SubjectId, principal.Context.ActorClass,
-            QueryType, scope, "allow", "queue_summary_read", query.CorrelationId, now, "queue-summary", [],
-            null, "read", "metadata_only", "requested", AuditCommitPhase.PreCommit, "chatbot.audit-envelope.v1", null, "api");
-        if (!(await audit.RecordPreCommitAsync(auditFact, cancellationToken).ConfigureAwait(false)).Succeeded)
-        { return QueryResult.Failure("audit_unavailable"); }
+        if (AttemptRecorder is not { } recorder || !await recorder.RecordAsync(ChatBotAttemptKind.RestrictedReadRequested, principal.Context, QueryType,
+                "queue_summary_read", query.CorrelationId, cancellationToken, scope,
+                trustedEvidence: principal.AttemptEvidenceReferences).ConfigureAwait(false))
+        {
+            return QueryResult.Failure(AuditFailureReasonCodes.AuditUnavailable);
+        }
 
+        cancellationToken.ThrowIfCancellationRequested();
+        RequireCurrentAuthority(principal);
         var observation = await reader.ReadAsync(query.TenantId, family, cancellationToken).ConfigureAwait(false);
         var auditRef = new AdminOperationReference(principal.Context.SubjectId, principal.Context.ActorClass, request.ScopeUsed,
             scope, [], 0, "queue_summary_read", observation.Policy?.Snapshot ?? "unavailable", now, 0, "metadata_only");

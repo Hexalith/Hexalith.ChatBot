@@ -419,22 +419,26 @@ public sealed partial class CommandGatewayTests
 
     /// <summary>Valid signatures cannot admit either executor terminal or any alternative result under the same identity.</summary>
     [Theory]
-    [InlineData(nameof(CompleteLowRiskAiAssistance), "valid", false)]
-    [InlineData(nameof(CompleteLowRiskAiAssistance), "absent", false)]
-    [InlineData(nameof(CompleteLowRiskAiAssistance), "other-completion-id", false)]
-    [InlineData(nameof(CompleteLowRiskAiAssistance), "valid", true)]
-    [InlineData(nameof(CompleteLowRiskAiAssistance), "other-result", true)]
-    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "valid", false)]
-    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "absent", false)]
-    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "other-completion-id", false)]
-    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "valid", true)]
-    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "other-result", true)]
-    [InlineData(nameof(CompleteLowRiskAiAssistance), "valid", false, true)]
-    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "valid", false, true)]
-    [InlineData(nameof(CompleteLowRiskAiAssistance), "absent", false, true)]
-    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "absent", false, true)]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "valid", "original")]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "absent", "original")]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "other-completion-id", "original")]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "valid", "source-version")]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "other-result", "source-version")]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "valid", "model-version")]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "other-result", "model-version")]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "valid", "original")]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "absent", "original")]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "other-completion-id", "original")]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "valid", "unconfirmed")]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "other-result", "unconfirmed")]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "valid", "failure-reason")]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "other-result", "failure-reason")]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "valid", "original", true)]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "valid", "original", true)]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "absent", "original", true)]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "absent", "original", true)]
     public async Task ExecutorTerminalsShouldRefuseWithoutAtomicParticipation(
-        string commandType, string markerCase, bool alternateResult, bool workload = false)
+        string commandType, string markerCase, string payloadVariant, bool workload = false)
     {
         new ChatBotCommandAdmissionCatalog().Find(commandType).ShouldBe(ChatBotAdmissionProfile.CommandExecution);
         ChatBotCommandAdmissionCatalog.IsExecutorTerminalCommand(commandType).ShouldBeTrue();
@@ -470,25 +474,37 @@ public sealed partial class CommandGatewayTests
         object original = commandType == nameof(CompleteLowRiskAiAssistance)
             ? MarkedCompleteLowRisk(conversation)
             : MarkedCompleteCancellation(conversation);
-        // Keep the completion identity while changing a substantive value in the submitted result.
-        object command = alternateResult
-            ? original switch
+        // Compare failure reasons between two unconfirmed results, keeping confirmation and completion identity fixed.
+        if (payloadVariant == "failure-reason" && original is CompleteAiResponseGenerationCancellation cancellationBaseline)
+        {
+            original = cancellationBaseline with { Confirmed = false, FailureReasonCode = "cancellation_not_confirmed" };
+        }
+
+        object command = (payloadVariant, original) switch
+        {
+            ("original", _) => original,
+            ("source-version", CompleteLowRiskAiAssistance completion) => completion with
             {
-                CompleteLowRiskAiAssistance completion => completion with
+                Execution = completion.Execution with
                 {
-                    Execution = completion.Execution with
-                    {
-                        ExpectedProposalSourceVersion = completion.Execution.ExpectedProposalSourceVersion + 1,
-                    },
+                    ExpectedProposalSourceVersion = completion.Execution.ExpectedProposalSourceVersion + 1,
                 },
-                CompleteAiResponseGenerationCancellation cancellation => cancellation with
-                {
-                    Confirmed = false,
-                    FailureReasonCode = "cancellation_not_confirmed",
-                },
-                _ => throw new InvalidOperationException("Expected an executor terminal command."),
-            }
-            : original;
+            },
+            ("model-version", CompleteLowRiskAiAssistance completion) => completion with
+            {
+                Record = completion.Record with { ModelVersion = "test-model-v2" },
+            },
+            ("unconfirmed", CompleteAiResponseGenerationCancellation cancellation) => cancellation with
+            {
+                Confirmed = false,
+                FailureReasonCode = "cancellation_not_confirmed",
+            },
+            ("failure-reason", CompleteAiResponseGenerationCancellation cancellation) => cancellation with
+            {
+                FailureReasonCode = "provider-cancellation-unobserved",
+            },
+            _ => throw new ArgumentOutOfRangeException(nameof(payloadVariant), payloadVariant, null),
+        };
         System.Text.Json.JsonSerializerOptions payloadOptions = new(System.Text.Json.JsonSerializerDefaults.Web);
         System.Text.Json.JsonElement payload = System.Text.Json.JsonSerializer.SerializeToElement(command, payloadOptions);
         Dictionary<string, string> extensions = workload

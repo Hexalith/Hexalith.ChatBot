@@ -9,6 +9,8 @@ using Hexalith.ChatBot.Client.Generated;
 using Hexalith.ChatBot.Contracts;
 using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.Contracts.Messages;
+using Hexalith.ChatBot.Server.Tests.Audit;
+using Hexalith.ChatBot.Server.Tests.Gateway;
 using Hexalith.ChatBot.Server.Adapters.AiProvider;
 using Hexalith.ChatBot.Server.Adapters.Projects;
 using Hexalith.ChatBot.Server.Association;
@@ -17,6 +19,8 @@ using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Authentication;
 using Hexalith.ChatBot.Server.Authorization;
 using Hexalith.ChatBot.Server.Gateway;
+using Hexalith.ChatBot.Server.Gateway.Admission;
+using Hexalith.ChatBot.Server.Gateway.Receipts;
 using Hexalith.ChatBot.Server.Gateway.Idempotency;
 using Hexalith.ChatBot.Server.Gateway.Status;
 using Hexalith.ChatBot.Server.Gateway.Stages;
@@ -543,6 +547,27 @@ public sealed class ServerBootstrapApiTests
     }
 
     [Fact]
+    public async Task ProcessEndpointDoesNotConsultAnHttpCommittedReceiptReader()
+    {
+        SyntheticCommittedReceiptReader receipts = new(null);
+        using WebApplicationFactory<Program> factory = DomainServiceAuthenticatedFactory("tenant-alpha", services =>
+        {
+            services.AddSingleton<IChatBotCommittedReceiptReader>(receipts);
+            services.AddSingleton<IChatBotAdmissionEvidenceValidator, ChatBotAdmissionEvidenceValidator>();
+        });
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.PostAsJsonAsync("/process",
+            DomainServiceRequest("RecordGovernedNote"), TestContext.Current.CancellationToken);
+
+        DomainServiceWireResult result = await ReadDomainServiceResultAsync(response);
+        result.IsRejection.ShouldBeTrue();
+        AdmissionReason(result).ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+        receipts.Reads.ShouldBeEmpty();
+        factory.Services.GetRequiredService<InMemoryAuditWriter>().Envelopes.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task ProcessEndpointShouldRejectUnauthenticatedEnvelopeBeforeSdkProcessor()
     {
         InMemoryAuditWriter auditWriter = new();
@@ -692,15 +717,17 @@ public sealed class ServerBootstrapApiTests
     }
 
     [Fact]
-    public async Task ProcessEndpointShouldRejectInvalidLifecycleAndAbortAdmissionBeforeSdkProcessor()
+    public async Task ProcessEndpointShouldRecordInvalidLifecycleAttemptWithoutReservingOrCallingSdkProcessor()
     {
         InMemoryAuditWriter auditWriter = new();
+        RecordingAttemptSink attempts = new();
         InMemoryCoarseIdempotencyStore idempotencyStore = new(new SystemClock());
         using WebApplicationFactory<Program> factory = DomainServiceAuthenticatedFactory(
             "tenant-alpha",
             services =>
             {
                 services.AddSingleton<IAuditWriter>(auditWriter);
+                services.AddSingleton<IChatBotAttemptSink>(attempts);
                 services.AddSingleton<IIdempotencyStore>(idempotencyStore);
                 services.AddSingleton<ILifecycleTransitionGuard>(
                     new FixedLifecycleTransitionGuard(
@@ -717,7 +744,8 @@ public sealed class ServerBootstrapApiTests
         result.IsRejection.ShouldBeTrue();
         AdmissionReason(result).ShouldBe(LifecycleTransitionReasonCodes.InvalidTransition);
         result.Events.ShouldNotContain(static item => item.EventTypeName.EndsWith("GovernedNoteRecorded", StringComparison.Ordinal));
-        auditWriter.Envelopes.ShouldHaveSingleItem().Decision.ShouldBe("reject");
+        auditWriter.Envelopes.ShouldBeEmpty();
+        attempts.Records.ShouldHaveSingleItem().Decision.ShouldBe(ChatBotAttemptKind.InvalidTransition);
         idempotencyStore.RecordCount.ShouldBe(0);
     }
 
@@ -1325,17 +1353,21 @@ public sealed class ServerBootstrapApiTests
         status.RootElement.GetProperty("operationId").GetString().ShouldBe(commandId);
     }
 
-    [Fact]
-    public async Task CommandEndpointShouldRejectInvalidLifecycleTransitionBeforeDispatch()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CommandEndpointShouldRejectInvalidLifecycleBeforeDispatchRegardlessOfAttemptStoreAvailability(bool available)
     {
         RecordingDispatcher dispatcher = new();
         InMemoryAuditWriter auditWriter = new();
+        RecordingAttemptSink attempts = new(available);
         using WebApplicationFactory<Program> factory = AuthenticatedFactory(
             "tenant-alpha",
             services =>
             {
                 services.AddSingleton<ICommandDispatcher>(dispatcher);
                 services.AddSingleton<IAuditWriter>(auditWriter);
+                services.AddSingleton<IChatBotAttemptSink>(attempts);
                 services.AddSingleton<ILifecycleTransitionGuard>(
                     new FixedLifecycleTransitionGuard(
                         LifecycleTransitionValidation.Invalid(new LifecycleTransitionDefinition("Received", "Associated"))));
@@ -1348,10 +1380,17 @@ public sealed class ServerBootstrapApiTests
 
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         dispatcher.DispatchCount.ShouldBe(0);
-        auditWriter.Envelopes.Count.ShouldBe(1);
-        auditWriter.Envelopes[0].Decision.ShouldBe("reject");
-        auditWriter.Envelopes[0].ReasonCode.ShouldBe(LifecycleTransitionReasonCodes.InvalidTransition);
-        auditWriter.Envelopes[0].StateTransition.ShouldBe("Received->Associated");
+        auditWriter.Envelopes.ShouldBeEmpty();
+        if (available)
+        {
+            ChatBotAttemptRecord attempt = attempts.Records.ShouldHaveSingleItem();
+            attempt.Decision.ShouldBe(ChatBotAttemptKind.InvalidTransition);
+            attempt.ReasonCode.ShouldBe(LifecycleTransitionReasonCodes.InvalidTransition);
+        }
+        else
+        {
+            attempts.Records.ShouldBeEmpty();
+        }
 
         string body = await response.Content
             .ReadAsStringAsync(TestContext.Current.CancellationToken)
@@ -1365,51 +1404,6 @@ public sealed class ServerBootstrapApiTests
         body.ShouldNotContain("payload-sentinel", Case.Insensitive);
     }
 
-    [Fact]
-    public async Task CommandEndpointShouldReturnAuditUnavailableWhenInvalidLifecycleAuditCannotBeWritten()
-    {
-        RecordingDispatcher dispatcher = new();
-        UnavailableAuditWriter auditWriter = new();
-        InMemoryAuditReplayIntentQueue replayQueue = new();
-        InMemoryOperatorAlertSink alertSink = new();
-        using WebApplicationFactory<Program> factory = AuthenticatedFactory(
-            "tenant-alpha",
-            services =>
-            {
-                services.AddSingleton<ICommandDispatcher>(dispatcher);
-                services.AddSingleton<IAuditWriter>(auditWriter);
-                services.AddSingleton<IAuditReplayIntentQueue>(replayQueue);
-                services.AddSingleton<IOperatorAlertSink>(alertSink);
-                services.AddSingleton<ILifecycleTransitionGuard>(
-                    new FixedLifecycleTransitionGuard(
-                        LifecycleTransitionValidation.Invalid(new LifecycleTransitionDefinition("Received", "Associated"))));
-            });
-        using HttpClient client = factory.CreateClient();
-
-        using HttpResponseMessage response = await client
-            .SendAsync(CommandSubmissionRequest("tenant-alpha", "payload-sentinel"), TestContext.Current.CancellationToken)
-            .ConfigureAwait(true);
-
-        response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
-        dispatcher.DispatchCount.ShouldBe(0);
-        auditWriter.Envelopes.Count.ShouldBe(1);
-        replayQueue.Intents.Count.ShouldBe(1);
-        replayQueue.Intents[0].Kind.ShouldBe(AuditReplayIntentKind.PreCommitOperationReplay);
-        alertSink.Alerts.Count.ShouldBe(1);
-        alertSink.Alerts[0].Kind.ShouldBe(OperatorAlertKind.AuditUnavailable);
-
-        string body = await response.Content
-            .ReadAsStringAsync(TestContext.Current.CancellationToken)
-            .ConfigureAwait(true);
-        using JsonDocument problem = JsonDocument.Parse(body);
-        JsonElement root = problem.RootElement;
-        root.GetProperty("category").GetString().ShouldBe("internal_error");
-        root.GetProperty("code").GetString().ShouldBe(AuditFailureReasonCodes.AuditUnavailable);
-        root.GetProperty("retryable").GetBoolean().ShouldBeTrue();
-        root.GetProperty("details").GetProperty("visibility").GetString().ShouldBe("metadata_only");
-        body.ShouldNotContain("tenant-alpha", Case.Insensitive);
-        body.ShouldNotContain("payload-sentinel", Case.Insensitive);
-    }
 
     [Fact]
     public async Task CommandEndpointShouldReplayEquivalentDuplicateWithoutSecondDispatch()

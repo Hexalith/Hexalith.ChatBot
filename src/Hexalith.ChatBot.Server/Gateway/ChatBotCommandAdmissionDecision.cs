@@ -57,6 +57,10 @@ internal sealed record ChatBotCommandAdmissionDecision(
             taskId);
     }
 
+    /// <summary>Returns verified owner evidence on a distinct no-write path from legacy mailbox suppression.</summary>
+    internal static ChatBotCommandAdmissionDecision ReplayCommittedOutcome(CommandSubmissionResponse outcome)
+        => ReplayPriorOutcome(outcome) with { Kind = ChatBotCommandAdmissionDecisionKind.ReplayCommittedOutcome };
+
     public static ChatBotCommandAdmissionDecision ReplayPriorOutcome(CommandSubmissionResponse priorOutcome)
     {
         ArgumentNullException.ThrowIfNull(priorOutcome);

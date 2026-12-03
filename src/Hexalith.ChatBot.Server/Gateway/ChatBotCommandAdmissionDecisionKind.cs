@@ -14,4 +14,5 @@ internal enum ChatBotCommandAdmissionDecisionKind
     Accepted,
     Rejected,
     ReplayPriorOutcome,
+    ReplayCommittedOutcome,
 }

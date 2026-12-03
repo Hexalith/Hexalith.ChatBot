@@ -40,7 +40,8 @@ internal sealed class CommandGateway(
         IChatBotMetrics? metrics = null,
         IAuthorizationFailureCounter? authorizationFailureCounter = null,
         ChatBotRequestAuthorizer? requestAuthorizer = null,
-        IChatBotAdmissionEvidenceValidator? admissionEvidence = null)
+        IChatBotAdmissionEvidenceValidator? admissionEvidence = null,
+        ChatBotAttemptRecorder? attempts = null)
         : this(
             new ChatBotCommandAdmissionPipeline(
                 authentication,
@@ -59,7 +60,8 @@ internal sealed class CommandGateway(
                 requestAuthorizer ?? new ChatBotRequestAuthorizer(new ChatBotAuthorityCatalog(), new UnavailableChatBotOwnerAuthorityProvider(), clock, new ServiceClientGrantProjectionCache(clock)),
                 metrics,
                 authorizationFailureCounter,
-                admissionEvidence),
+                admissionEvidence,
+                attempts: attempts),
             idempotencyStore,
             auditWriter,
             replayIntentQueue,
@@ -86,7 +88,7 @@ internal sealed class CommandGateway(
             return ChatBotGatewayResult.Denied(problemDetailsFactory.CreateDependencyUnavailable(submission.CorrelationId, submission.TaskId));
         }
 
-        if (admissionDecision.Kind == ChatBotCommandAdmissionDecisionKind.ReplayPriorOutcome)
+        if (admissionDecision.Kind is ChatBotCommandAdmissionDecisionKind.ReplayCommittedOutcome or ChatBotCommandAdmissionDecisionKind.ReplayPriorOutcome)
         {
             CommandSubmissionResponse stored = admissionDecision.PriorOutcome!;
             // Normalize only the wire view. Replaying a historical receipt does not rewrite it or dispatch.

@@ -111,7 +111,7 @@ internal sealed class AiActionApprovalGate(IAiActionPolicyEvaluator policyEvalua
         // decision. Policy never evaluates, approves or downgrades these six effect classes.
         if (risk.RiskClass != AiActionRiskClass.LowRisk || risk.RiskActionClasses.Count > 0)
         {
-            return ChatBotApprovalResult.RoutedToApproval(command.PolicySnapshotId ?? "unavailable", ChatBotMessageCodes.ApprovalRequired);
+            return ChatBotApprovalResult.RoutedToApproval("unavailable", ChatBotMessageCodes.ApprovalRequired);
         }
 
         AiActionPolicyDecision policyDecision = await _policyEvaluator
@@ -131,12 +131,22 @@ internal sealed class AiActionApprovalGate(IAiActionPolicyEvaluator policyEvalua
                 cancellationToken)
             .ConfigureAwait(false);
 
-        return policyDecision.Kind switch
+        bool resolved = policyDecision.TenantId == context.TenantBinding.TenantId && policyDecision.PolicyVersion is > 0 &&
+            TenantPolicySchema.IsSafePolicyToken(policyDecision.PolicySnapshotId) &&
+            string.Equals(policyDecision.PolicySnapshotId, command.PolicySnapshotId, StringComparison.Ordinal);
+        string snapshot = resolved ? policyDecision.PolicySnapshotId : "unavailable";
+        ChatBotApprovalResult result = policyDecision.Kind switch
         {
-            AiActionPolicyDecisionKind.LowRiskExecuteAllowed => ChatBotApprovalResult.AllowedLowRiskExecution(policyDecision.PolicySnapshotId, policyDecision.ReasonCode),
-            AiActionPolicyDecisionKind.LowRiskRoutedToApproval => ChatBotApprovalResult.RoutedToApproval(policyDecision.PolicySnapshotId, policyDecision.ReasonCode),
+            AiActionPolicyDecisionKind.LowRiskExecuteAllowed => ChatBotApprovalResult.AllowedLowRiskExecution(snapshot, policyDecision.ReasonCode),
+            AiActionPolicyDecisionKind.LowRiskRoutedToApproval => ChatBotApprovalResult.RoutedToApproval(snapshot, policyDecision.ReasonCode),
             _ => ChatBotApprovalResult.Blocked(policyDecision.ReasonCode),
         };
+        return resolved ? result with
+        {
+            PolicySnapshotId = snapshot,
+            ResolvedPolicyTenantId = policyDecision.TenantId,
+            ResolvedPolicyVersion = policyDecision.PolicyVersion,
+        } : result;
     }
 
     internal static string AssistanceKindToken(LowRiskAiAssistanceKind kind)

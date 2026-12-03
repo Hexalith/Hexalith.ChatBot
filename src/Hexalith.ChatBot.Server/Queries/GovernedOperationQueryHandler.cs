@@ -21,8 +21,8 @@ namespace Hexalith.ChatBot.Server.Queries;
 internal sealed class GovernedOperationQueryHandler(
     ChatBotRequestContextResolver requestContextResolver,
     ChatBotRequestAuthorizer requestAuthorizer,
-    IGovernedOperationProjectionStore projectionStore)
-    : ChatBotReadQueryHandler<GovernedOperationQuery>(requestContextResolver, requestAuthorizer)
+    IGovernedOperationProjectionStore projectionStore, ChatBotAttemptRecorder? attempts = null)
+    : ChatBotReadQueryHandler<GovernedOperationQuery>(requestContextResolver, requestAuthorizer, attempts)
 {
     /// <summary>Declares this actual protected query handler and its existing output.</summary>
     public static Hexalith.EventStore.Contracts.Routing.RouteContractDeclaration CatalogDeclaration { get; } =

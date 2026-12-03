@@ -9,7 +9,7 @@ using Hexalith.EventStore.Contracts.Queries;
 namespace Hexalith.ChatBot.Server.Queries;
 
 internal sealed class ProjectReviewQueueQueryHandler(ChatBotRequestContextResolver resolver, ChatBotRequestAuthorizer authorizer,
-    ISystemClock clock, [FromKeyedServices("review-queue-native")] Hexalith.EventStore.Client.Streams.IAuthoritativeEventStreamReader source, ReviewQueueStore? queues = null) : ChatBotReadQueryHandler<GetProjectReviewQueue>(resolver, authorizer)
+    ISystemClock clock, [FromKeyedServices("review-queue-native")] Hexalith.EventStore.Client.Streams.IAuthoritativeEventStreamReader source, ReviewQueueStore? queues = null, ChatBotAttemptRecorder? attempts = null) : ChatBotReadQueryHandler<GetProjectReviewQueue>(resolver, authorizer, attempts)
 {
     public static Hexalith.EventStore.Contracts.Routing.RouteContractDeclaration CatalogDeclaration { get; } =
         Routing.ChatBotCatalogDeclarations.Query(ChatBotReadQueryTypes.QueueItems, typeof(ProjectReviewQueueQueryHandler));

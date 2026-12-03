@@ -21,8 +21,8 @@ namespace Hexalith.ChatBot.Server.Queries;
 internal sealed class ComplianceAuditSearchQueryHandler(
     ChatBotRequestContextResolver requestContextResolver,
     ChatBotRequestAuthorizer requestAuthorizer,
-    IWormAuditStore wormAuditStore)
-    : ChatBotReadQueryHandler<ComplianceAuditSearchQuery>(requestContextResolver, requestAuthorizer)
+    IWormAuditStore wormAuditStore, ChatBotAttemptRecorder? attempts = null)
+    : ChatBotReadQueryHandler<ComplianceAuditSearchQuery>(requestContextResolver, requestAuthorizer, attempts)
 {
     /// <summary>Declares this actual protected query handler and its existing output.</summary>
     public static Hexalith.EventStore.Contracts.Routing.RouteContractDeclaration CatalogDeclaration { get; } =

@@ -1,5 +1,6 @@
 using System.Text.Json;
 
+using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Authentication;
 using Hexalith.ChatBot.Server.Authorization;
 using Hexalith.ChatBot.Server.Gateway;
@@ -10,12 +11,14 @@ using Hexalith.EventStore.DomainService;
 namespace Hexalith.ChatBot.Server.Queries;
 
 /// <summary>Mandatory authorization boundary shared by HTTP and SDK reads.</summary>
-internal abstract class ChatBotReadQueryHandler<TRequest>(ChatBotRequestContextResolver contextResolver, ChatBotRequestAuthorizer authorizer) : IDomainQueryHandler
+internal abstract class ChatBotReadQueryHandler<TRequest>(ChatBotRequestContextResolver contextResolver, ChatBotRequestAuthorizer authorizer, ChatBotAttemptRecorder? attempts = null) : IDomainQueryHandler
 {
     /// <summary>Canonical query payload serializer.</summary>
     protected static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     /// <summary>The mandatory shared authority boundary for project-specific detail.</summary>
     protected ChatBotRequestAuthorizer RequestAuthorizer => authorizer;
+    /// <summary>The separate attempt recorder for audit-required reads.</summary>
+    protected ChatBotAttemptRecorder? AttemptRecorder => attempts;
     /// <inheritdoc/>
     public string Domain => ChatBotReadQueryTypes.Domain;
     /// <inheritdoc/>
@@ -28,7 +31,7 @@ internal abstract class ChatBotReadQueryHandler<TRequest>(ChatBotRequestContextR
         ChatBotRequestContext? context = contextResolver.ResolveQuery(query);
         if (context is null || query.Domain != Domain || query.QueryType != QueryType || query.TenantId != context.TenantId || query.UserId != context.SubjectId)
         {
-            return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
+            return await DenyReadAsync().ConfigureAwait(false);
         }
 
         TRequest? request;
@@ -41,18 +44,18 @@ internal abstract class ChatBotReadQueryHandler<TRequest>(ChatBotRequestContextR
         }
         catch (JsonException)
         {
-            return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
+            return await DenyReadAsync().ConfigureAwait(false);
         }
 
         if (request is null)
         {
-            return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
+            return await DenyReadAsync().ConfigureAwait(false);
         }
 
         ChatBotAuthorityDecision decision = await authorizer.AuthorizeAsync(context, QueryType, true, original, cancellationToken).ConfigureAwait(false);
         if (!decision.IsAllowed)
         {
-            return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
+            return await DenyReadAsync(decision.ReasonCode).ConfigureAwait(false);
         }
 
         QueryEnvelope bound = new(context.TenantId!, Domain, query.AggregateId, QueryType, query.Payload, query.CorrelationId, context.SubjectId);
@@ -60,10 +63,25 @@ internal abstract class ChatBotReadQueryHandler<TRequest>(ChatBotRequestContextR
         {
             RequireCurrentAuthority(decision.Principal!);
             QueryResult result = await ExecuteAsync(bound, request, decision.Principal!, cancellationToken).ConfigureAwait(false);
-            return FinalizeResult(result, decision.Principal!);
+            QueryResult final = FinalizeResult(result, decision.Principal!);
+            return final.ErrorMessage == ChatBotAuthorizationReasonCodes.SafeNotFound
+                ? await DenyReadAsync().ConfigureAwait(false) : final;
         }
         catch (ChatBotAuthorityLapsedException)
         {
+            return await DenyReadAsync(ChatBotAuthorizationReasonCodes.AuthorizationDenied).ConfigureAwait(false);
+        }
+
+        // The handler's neutral failure is inconclusive. Keep the actual authorization decision internally
+        // only when one was made, and leave the public outcome existence-neutral in every case.
+        async ValueTask<QueryResult> DenyReadAsync(string reason = ChatBotAuthorizationReasonCodes.SafeNotFound)
+        {
+            if (attempts is not null)
+            {
+                _ = await attempts.RecordAsync(context?.IsMachine == true ? ChatBotAttemptKind.ServiceClientFailure :
+                    ChatBotAttemptKind.RestrictedReadDenied, context, QueryType,
+                    reason, query.CorrelationId, cancellationToken).ConfigureAwait(false);
+            }
             return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
         }
     }

@@ -9,8 +9,10 @@ using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Queries;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Authorization;
+using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Governance.Policy;
 using Hexalith.ChatBot.Server.Projections;
+using Hexalith.ChatBot.Server.Tests.Audit;
 using Hexalith.ChatBot.Server.Tests.Gateway.Status;
 using Hexalith.ChatBot.Server.Tests.TrustedAuthority;
 using Hexalith.ChatBot.Tests.TrustedAuthority;
@@ -28,6 +30,86 @@ namespace Hexalith.ChatBot.Server.Tests.Projections;
 
 public sealed class ReviewQueueHttpTests
 {
+    [Theory]
+    [InlineData(true, HttpStatusCode.Forbidden)]
+    [InlineData(false, HttpStatusCode.ServiceUnavailable)]
+    public async Task SummaryNeverReadsStreamsWhenAuthorityExpiresAtAcknowledgementOrSinkStalls(bool expire, HttpStatusCode expected)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var clock = new TrustedAuthorityClock();
+        var owner = new SyntheticOwnerAuthorityProvider(clock);
+        int reads = 0;
+        var source = new ReviewQueueTestStreamReader(_ => { Interlocked.Increment(ref reads); return null; });
+        var stalled = new StalledAttemptSink();
+        var recorded = new RecordingAttemptSink(onRecord: attempt =>
+        {
+            if (attempt.Decision == ChatBotAttemptKind.RestrictedReadRequested)
+            {
+                clock.UtcNow += TimeSpan.FromMinutes(10);
+            }
+        });
+        IChatBotAttemptSink sink = expire ? recorded : stalled;
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.ConfigureFiniteReceiver().ConfigureServices(services =>
+            {
+                SdkRouteFixtureAuthorization.AllowCanonicalRouteHandlers(services);
+                services.AddSingleton<ISystemClock>(clock);
+                services.AddSingleton<IChatBotOwnerAuthorityProvider>(owner);
+                services.AddSingleton<IAuthoritativeEventStreamReader>(source);
+                services.AddKeyedSingleton<IAuthoritativeEventStreamReader>("review-queue-native", source);
+                services.AddSingleton(new ChatBotAttemptRecorder(clock, sink, TimeSpan.FromMilliseconds(100)));
+                services.AddFixturePrincipalAuthentication().AddSingleton<IStartupFilter>(
+                    new TrustedAuthorityPrincipalStartupFilter(_ => TrustedAuthorityFixture.Principal()));
+            }));
+        using HttpClient client = factory.CreateClient();
+        try
+        {
+            using var response = await client.GetAsync("/api/v1/admin/review-queues/pending-approval/summary", token)
+                .WaitAsync(TimeSpan.FromSeconds(5), token);
+            response.StatusCode.ShouldBe(expected);
+            reads.ShouldBe(0);
+            if (expire)
+            {
+                recorded.Records.Select(attempt => attempt.Decision).ShouldBe(
+                    [ChatBotAttemptKind.RestrictedReadRequested, ChatBotAttemptKind.RestrictedReadDenied]);
+                recorded.Records.Last().ReasonCode.ShouldBe(ChatBotAuthorizationReasonCodes.AuthorizationDenied);
+            }
+            else
+            {
+                CancellationToken sinkToken = await stalled.Started.Task.WaitAsync(TimeSpan.FromSeconds(1), token);
+                sinkToken.IsCancellationRequested.ShouldBeTrue();
+                stalled.Completion.Task.IsCompleted.ShouldBeFalse();
+            }
+        }
+        finally
+        {
+            stalled.Completion.TrySetResult(true);
+        }
+    }
+
+    [Fact]
+    public async Task AttemptAcknowledgementPreservesCallerCancellationEvenWhenSinkIgnoresIt()
+    {
+        using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var sink = new StalledAttemptSink();
+        var recorder = new ChatBotAttemptRecorder(new TrustedAuthorityClock(), sink, TimeSpan.FromSeconds(5));
+        try
+        {
+            Task<bool> recording = recorder.RecordAsync(ChatBotAttemptKind.RestrictedReadDenied, null,
+                "admin-queue-summary", "safe_not_found", null, caller.Token).AsTask();
+            CancellationToken sinkToken = await sink.Started.Task.WaitAsync(TimeSpan.FromSeconds(1), caller.Token);
+            await caller.CancelAsync();
+            OperationCanceledException cancelled = await Should.ThrowAsync<OperationCanceledException>(() => recording);
+            cancelled.CancellationToken.ShouldBe(caller.Token);
+            sinkToken.IsCancellationRequested.ShouldBeTrue();
+            sink.Completion.Task.IsCompleted.ShouldBeFalse();
+        }
+        finally
+        {
+            sink.Completion.TrySetResult(true);
+        }
+    }
+
     [Fact]
     public async Task HumanReadsUseCurrentProjectResourceAndTenantPolicyOnEveryRequest()
     {
@@ -66,6 +148,7 @@ public sealed class ReviewQueueHttpTests
                 services.AddSingleton<ISystemClock>(clock);
                 services.AddSingleton<IChatBotOwnerAuthorityProvider>(owner);
                 services.AddSingleton(queues);
+                services.AddSingleton<IChatBotAttemptSink>(new RecordingAttemptSink());
                 services.AddSingleton<IAuthoritativeEventStreamReader>(source);
                 services.AddKeyedSingleton<IAuthoritativeEventStreamReader>("review-queue-native", source);
                 services.AddFixturePrincipalAuthentication().AddSingleton<IStartupFilter>(

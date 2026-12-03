@@ -24,8 +24,8 @@ internal sealed class OperationStatusQueryHandler(
     ChatBotRequestAuthorizer requestAuthorizer,
     IOperationStatusStore statusStore,
     ISystemClock? clock = null,
-    ICorrectionPropagationWorkflowRuntime? workflowRuntime = null)
-    : ChatBotReadQueryHandler<OperationStatusQuery>(requestContextResolver, requestAuthorizer)
+    ICorrectionPropagationWorkflowRuntime? workflowRuntime = null, ChatBotAttemptRecorder? attempts = null)
+    : ChatBotReadQueryHandler<OperationStatusQuery>(requestContextResolver, requestAuthorizer, attempts)
 {
     /// <summary>Declares this actual protected query handler and its existing output.</summary>
     public static Hexalith.EventStore.Contracts.Routing.RouteContractDeclaration CatalogDeclaration { get; } =

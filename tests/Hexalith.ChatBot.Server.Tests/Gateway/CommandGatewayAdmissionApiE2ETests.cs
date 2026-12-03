@@ -14,6 +14,10 @@ using Hexalith.ChatBot.Server.Adapters.Parties;
 using Hexalith.ChatBot.Server.Adapters.Projects;
 using Hexalith.ChatBot.Server.Association.Scoring;
 using Hexalith.ChatBot.Server.Audit;
+using Hexalith.ChatBot.Server.Authentication;
+using Hexalith.ChatBot.Server.Authorization;
+using Hexalith.ChatBot.Server.Gateway.Admission;
+using Hexalith.ChatBot.Server.Gateway.Receipts;
 using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Idempotency;
 using Hexalith.ChatBot.Server.Gateway.Status;
@@ -23,8 +27,10 @@ using Hexalith.ChatBot.Server.Governance.Outbound;
 using Hexalith.ChatBot.Server.Lifecycle.StateModel;
 using Hexalith.ChatBot.Server.Lifecycle.Workflows;
 using Hexalith.ChatBot.Server.Tests.Authentication;
+using Hexalith.ChatBot.Server.Tests.Audit;
 using Hexalith.ChatBot.Tests.TrustedAuthority;
 using Hexalith.EventStore.Client.Gateway;
+using Hexalith.EventStore.Client.Streams;
 using Hexalith.EventStore.Contracts.Commands;
 using Hexalith.EventStore.Contracts.Queries;
 using Hexalith.EventStore.Contracts.Streams;
@@ -59,10 +65,336 @@ namespace Hexalith.ChatBot.Server.Tests.Gateway;
 
 public sealed class CommandGatewayAdmissionApiE2ETests
 {
-    /// <summary>Contains a determinate synthetic-qualified read request routed by the real approval gate without creating any proposal or execution.</summary>
-    [Fact]
-    public async Task CommandGatewayApi_ShouldMapRealApprovalRoutingToTerminalConflictWithoutBookkeeping()
+    [Theory]
+    [InlineData("/api/v1/projects/protected-project-sentinel/conversation", "project-conversation")]
+    [InlineData("/api/v1/projects/protected-project-sentinel/task-intents/protected-intent-sentinel", "task-intent-review")]
+    public async Task TenantDeniedProjectReadsRecordInternalReasonWithoutReadingResourceMetadata(string route, string queryType)
     {
+        var clock = new SystemClock();
+        var owners = new RestrictedReceiptAuthorityProvider(clock, null);
+        var attempts = new RecordingAttemptSink();
+        using WebApplicationFactory<Program> factory = GatewayFactory("", new RecordingDispatcher(), new RecordingAuditWriter())
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<IChatBotAttemptSink>(attempts);
+                services.AddSingleton<IChatBotOwnerAuthorityProvider>(owners);
+            }));
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync(route, TestContext.Current.CancellationToken);
+
+        string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        response.StatusCode.ShouldBe(HttpStatusCode.Forbidden, body);
+        using JsonDocument problem = JsonDocument.Parse(body);
+        problem.RootElement.GetProperty("code").GetString().ShouldBe(ChatBotMessageCodes.AuthorizationDenied);
+        ChatBotAttemptRecord attempt = attempts.Records.ShouldHaveSingleItem();
+        attempt.Operation.ShouldBe(queryType);
+        attempt.Decision.ShouldBe(ChatBotAttemptKind.RestrictedReadDenied);
+        attempt.ReasonCode.ShouldBe(ChatBotAuthorizationReasonCodes.TenantMissing);
+        attempt.Scope.ShouldBe(ChatBotAttemptRecorder.Unavailable);
+        attempt.OperationId.ShouldBe(ChatBotAttemptRecorder.Unavailable);
+        owners.Requests.ShouldBeEmpty();
+        foreach (string protectedValue in new[] { "protected-project-sentinel", "protected-intent-sentinel" })
+        {
+            JsonSerializer.Serialize(attempt).ShouldNotContain(protectedValue);
+            body.ShouldNotContain(protectedValue);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, true, HttpStatusCode.OK)]
+    [InlineData(true, false, HttpStatusCode.ServiceUnavailable)]
+    [InlineData(false, true, HttpStatusCode.Forbidden)]
+    [InlineData(false, false, HttpStatusCode.Forbidden)]
+    public async Task RestrictedQueueSummaryRequiresSeparateAttemptBeforeAnyRead(bool authorized, bool sinkAvailable, HttpStatusCode expected)
+    {
+        const string tenant = "tenant-alpha";
+        RecordingDispatcher dispatcher = new();
+        RecordingAuditWriter audit = new();
+        RecordingAttemptSink attempts = new(sinkAvailable);
+        RestrictedReadScopeProbe reads = new();
+        using WebApplicationFactory<Program> factory = GatewayFactory(tenant, dispatcher, audit,
+            additionalClaims: authorized ? [new(ParticipantAuthorizationStage.TenantRoleClaim, AdminRoles.TenantAdmin)] : [])
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<IChatBotAttemptSink>(attempts);
+                services.AddSingleton<IAuthoritativeEventStreamReader>(reads);
+            }));
+        using HttpClient client = factory.CreateClient();
+        using HttpResponseMessage response = await client.GetAsync("/api/v1/admin/review-queues/pending-approval/summary",
+            TestContext.Current.CancellationToken);
+
+        string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        response.StatusCode.ShouldBe(expected, body);
+        body.ShouldNotContain("protected-attempt-backend-sentinel");
+        if (authorized && sinkAvailable)
+        {
+            reads.Reads.ShouldHaveSingleItem().TenantId.ShouldBe(tenant);
+        }
+        else
+        {
+            reads.Reads.ShouldBeEmpty();
+        }
+        if (sinkAvailable)
+        {
+            ChatBotAttemptRecord attempt = attempts.Records.ShouldHaveSingleItem();
+            attempt.Decision.ShouldBe(authorized ? ChatBotAttemptKind.RestrictedReadRequested : ChatBotAttemptKind.RestrictedReadDenied);
+            attempt.Scope.ShouldBe(authorized ? "queue:pending-approval" : ChatBotAttemptRecorder.Unavailable);
+            attempt.ReasonCode.ShouldBe(authorized ? "queue_summary_read" : ChatBotAuthorizationReasonCodes.AuthorizationDenied);
+            attempt.PolicyReference.ShouldBe(ChatBotAttemptRecorder.Unavailable);
+        }
+        else
+        {
+            attempts.Records.ShouldBeEmpty();
+        }
+        dispatcher.DispatchCount.ShouldBe(0);
+        audit.Envelopes.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("equivalent", HttpStatusCode.Accepted)]
+    [InlineData("changed-revision", HttpStatusCode.Conflict)]
+    [InlineData("changed-authority", HttpStatusCode.Conflict)]
+    [InlineData("changed-origin", HttpStatusCode.Conflict)]
+    [InlineData("nonterminal-outcome", HttpStatusCode.ServiceUnavailable)]
+    [InlineData("changed-authorized-target", HttpStatusCode.Conflict)]
+    [InlineData("forbidden-submitted", HttpStatusCode.Forbidden)]
+    [InlineData("forbidden-stored", HttpStatusCode.ServiceUnavailable)]
+    [InlineData("foreign-receipt", HttpStatusCode.ServiceUnavailable)]
+    [InlineData("absent", HttpStatusCode.ServiceUnavailable)]
+    [InlineData("outage", HttpStatusCode.ServiceUnavailable)]
+    [InlineData("unbound-negative-control", HttpStatusCode.BadRequest)]
+    public async Task VerifiedOwnerReceiptResolvesBeforeFreshAdmissionWithoutWrites(string scenario, HttpStatusCode expected)
+    {
+        const string tenant = "tenant-alpha";
+        const string actor = "actor-alpha";
+        const string operation = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        const string originalNote = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        const string changedNote = "01ARZ3NDEKTSV4RRFFQ69G5FAZ";
+        const string originalCorrelation = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+        const string retryCorrelation = "01ARZ3NDEKTSV4RRFFQ69G5FAX";
+        const string name = nameof(RecordGovernedNote);
+        CancellationToken token = TestContext.Current.CancellationToken;
+        SystemClock clock = new();
+        ClaimsPrincipal identity = RegressionAuthorityFixture.Principal(new ClaimsPrincipal(new ClaimsIdentity(
+            [new("sub", actor), new("eventstore:tenant", tenant), new(ParticipantAuthorizationStage.ActorTypeClaim, "human")], "test")));
+        ChatBotRequestContext originalActor = new(actor, tenant, "human", null, ChatBotSurfaceOrigin.Api, identity);
+        ChatBotRequestAuthorizer authorizer = RegressionAuthorityFixture.Authorizer(clock);
+        RecordGovernedNote command = new(originalNote);
+        ChatBotAuthorityDecision authority = await authorizer.AuthorizeAsync(originalActor, name, false, command, token);
+        ChatBotAuthorityPrincipal principal = authority.Principal.ShouldNotBeNull();
+        var originalSubmission = new ChatBotCommandSubmission(identity, new()
+        {
+            CommandId = operation,
+            CommandType = name,
+            Command = command,
+            Concurrency = new() { ExpectedRevision = 7 },
+        }, originalCorrelation, null, ChatBotSurfaceOrigin.Api);
+        var originalContext = new ChatBotGatewayContext(originalSubmission, new(actor, principal, "human", null, originalActor),
+            new(tenant), AuthorityEvidenceReferences: authority.EvidenceReferences);
+        var receipt = new ChatBotCommittedReceipt(scenario == "foreign-receipt" ? "foreign-tenant-sentinel" : tenant,
+            actor, name, principal.ReceiptScope, ChatBotReceiptFingerprint.Create(originalContext), 8, new()
+            {
+                CommandId = operation,
+                OperationId = operation,
+                CorrelationId = originalCorrelation,
+                AcceptedAt = clock.UtcNow.AddSeconds(-1),
+                LifecycleState = scenario == "nonterminal-outcome" ? Hexalith.ChatBot.Client.Generated.LifecycleState.Proposed
+                    : Hexalith.ChatBot.Client.Generated.LifecycleState.Associated,
+                ReasonCode = Hexalith.ChatBot.Client.Generated.ChatBotMessageCode.Command_accepted,
+            });
+        var receipts = new SyntheticCommittedReceiptReader(scenario == "absent" ? null : receipt, scenario != "outage");
+        var owners = new RestrictedReceiptAuthorityProvider(clock, scenario switch
+        {
+            "forbidden-stored" => originalNote,
+            "forbidden-submitted" => changedNote,
+            _ => null,
+        }, scenario == "changed-authority");
+        RecordingDispatcher dispatcher = new();
+        RecordingAuditWriter audit = new();
+        InMemoryCoarseIdempotencyStore identities = new(clock);
+        InMemoryOperationStatusStore statuses = new();
+        InMemoryAuditReplayIntentQueue replay = new();
+        // The same otherwise authorized request would get a contract failure from fresh revision validation.
+        SyntheticAdmissionEvidenceSource freshSource = new();
+        freshSource.ProfileEvidence = new(tenant, actor, name, operation, ChatBotAdmissionProfile.CommandExecution,
+            99, null, new Dictionary<string, string>(), clock.UtcNow.AddSeconds(-1), clock.UtcNow.AddMinutes(1));
+        SyntheticObservedAtomicAdmissionValidator fresh = new(new ChatBotAdmissionEvidenceValidator(freshSource, clock));
+        using WebApplicationFactory<Program> factory = GatewayFactory(tenant, dispatcher, audit, replay, operationStatusStore: statuses,
+            idempotencyStore: identities, admissionEvidence: fresh)
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                if (scenario != "unbound-negative-control")
+                {
+                    services.AddSingleton<IChatBotCommittedReceiptReader>(receipts);
+                }
+                services.AddSingleton<IChatBotOwnerAuthorityProvider>(owners);
+            }));
+        using HttpClient client = factory.CreateClient();
+        string note = scenario is "changed-authorized-target" or "forbidden-submitted" or "forbidden-stored" or "absent" or "outage" or "unbound-negative-control" ? changedNote : originalNote;
+        using HttpRequestMessage request = new(HttpMethod.Post, "/api/v1/commands");
+        request.Headers.Add("X-Correlation-Id", retryCorrelation);
+        request.Content = new StringContent(JsonSerializer.Serialize(new
+        {
+            commandId = operation, commandType = name, command = new { noteId = note }, requestSchemaVersion = "v1",
+            origin = scenario == "changed-origin" ? "ui" : "api",
+            concurrency = new { expectedRevision = scenario == "changed-revision" ? 8 : 7 },
+        }), Encoding.UTF8, "application/json");
+
+        using HttpResponseMessage response = await client.SendAsync(request, token);
+        string body = await response.Content.ReadAsStringAsync(token);
+        response.StatusCode.ShouldBe(expected, body);
+        using JsonDocument document = JsonDocument.Parse(body);
+        JsonElement json = document.RootElement;
+        if (expected == HttpStatusCode.Accepted)
+        {
+            json.GetProperty("commandId").GetString().ShouldBe(operation);
+            json.GetProperty("operationId").GetString().ShouldBe(operation);
+            json.GetProperty("correlationId").GetString().ShouldBe(originalCorrelation);
+            json.GetProperty("priorOutcome").GetProperty("correlationId").GetString().ShouldBe(originalCorrelation);
+            response.Headers.GetValues("X-Correlation-Id").ShouldBe([originalCorrelation]);
+            json.TryGetProperty("revision", out _).ShouldBeFalse();
+        }
+        else
+        {
+            json.TryGetProperty("priorOutcome", out _).ShouldBeFalse();
+            body.ShouldNotContain(originalCorrelation);
+            body.ShouldNotContain(operation);
+            if (expected == HttpStatusCode.Conflict)
+            {
+                json.GetProperty("type").GetString().ShouldBe(ChatBotProblemTypes.IdempotencyConflict);
+                json.GetProperty("code").GetString().ShouldBe(ChatBotMessageCodes.IdempotencyConflictCommandExecution);
+            }
+            if (expected == HttpStatusCode.ServiceUnavailable)
+            {
+                json.GetProperty("type").GetString().ShouldBe(ChatBotProblemTypes.CanonicalExecutionUnavailable);
+                json.GetProperty("code").GetString().ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+                json.GetProperty("retryable").GetBoolean().ShouldBeFalse();
+            }
+        }
+        if (scenario == "unbound-negative-control")
+        {
+            json.GetProperty("code").GetString().ShouldBe(ChatBotMessageCodes.CommandContractInvalid);
+            fresh.OperationCalls.ShouldBe(1);
+            fresh.OperationFailure.ShouldBe(ChatBotMessageCodes.CommandContractInvalid);
+        }
+        else
+        {
+            fresh.OperationCalls.ShouldBe(0);
+        }
+        if (scenario is "forbidden-submitted" or "unbound-negative-control") { receipts.Reads.ShouldBeEmpty(); }
+        else { receipts.Reads.ShouldHaveSingleItem().ShouldBe((tenant, actor, operation)); }
+        owners.Requests.ShouldAllBe(scope => scope.TenantId == tenant);
+        body.ShouldNotContain(originalNote);
+        body.ShouldNotContain(changedNote);
+        body.ShouldNotContain("foreign-tenant-sentinel");
+        body.ShouldNotContain("protected-receipt-sentinel");
+        identities.Records.ShouldBeEmpty();
+        audit.Envelopes.ShouldBeEmpty();
+        replay.Intents.ShouldBeEmpty();
+        (await statuses.TryGetAsync(tenant, operation, token)).ShouldBeNull();
+        dispatcher.DispatchCount.ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData("noncanonical-operation")]
+    [InlineData("01arz3ndektsv4rrffq69g5fay")]
+    public async Task BoundReceiptReaderRequiresACanonicalLifetimeUlid(string id)
+    {
+        var receipts = new SyntheticCommittedReceiptReader(null);
+        var dispatcher = new RecordingDispatcher();
+        using WebApplicationFactory<Program> factory = GatewayFactory("tenant-alpha", dispatcher, new RecordingAuditWriter())
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+                services.AddSingleton<IChatBotCommittedReceiptReader>(receipts)));
+        await using AsyncServiceScope scope = factory.Services.CreateAsyncScope();
+        var principal = RegressionAuthorityFixture.Principal(TrustedAuthorityFixture.Principal());
+        var submission = new ChatBotCommandSubmission(principal,
+            new() { CommandId = id, CommandType = nameof(RecordGovernedNote), Command = new RecordGovernedNote("01ARZ3NDEKTSV4RRFFQ69G5FAV") },
+            "01ARZ3NDEKTSV4RRFFQ69G5FAW", null);
+
+        ChatBotGatewayResult result = await scope.ServiceProvider.GetRequiredService<CommandGateway>()
+            .SubmitAsync(submission, TestContext.Current.CancellationToken);
+
+        result.Problem.ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.CommandContractInvalid);
+        receipts.Reads.ShouldBeEmpty();
+        dispatcher.DispatchCount.ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DeniedDecisionAttemptsRecordStableOperationAndOnlyOwnerAuthorizedSlot(bool ownerSlotMatches)
+    {
+        const string operation = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        const string ownerSlot = "private-owner-slot";
+        const string forgedSlot = "arbitrary-caller-slot-sentinel";
+        const string payloadSentinel = "outbound-draft-body-sentinel";
+        const string name = nameof(DecideOutboundApproval);
+        var attemptSink = new RecordingAttemptSink();
+        var dispatcher = new RecordingDispatcher();
+        var audit = new RecordingAuditWriter();
+        var identities = new InMemoryCoarseIdempotencyStore(new SystemClock());
+        var source = new SyntheticAdmissionEvidenceSource();
+        source.ProfileEvidence = new("tenant-alpha", "actor-alpha", name, operation, ChatBotAdmissionProfile.HumanEffect,
+            2, null, ChatBotCommandAdmissionCatalog.RequiredStagesForCommand(name).ToDictionary(stage => stage, _ => "owner-evidence"),
+            source.UtcNow.AddSeconds(-1), source.UtcNow.AddMinutes(1), AuthorizedDecisionSlotId: ownerSlot);
+        using WebApplicationFactory<Program> factory = GatewayFactory("tenant-alpha", dispatcher, audit,
+            idempotencyStore: identities, projectOwners: ["project-001"],
+            lifecycleTransitionGuard: new FixedLifecycleTransitionGuard(
+                LifecycleTransitionValidation.Invalid(new LifecycleTransitionDefinition("Received", "Associated"))),
+            admissionEvidence: new ChatBotAdmissionEvidenceValidator(source, source))
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<IChatBotAttemptSink>(attemptSink);
+                services.AddSingleton<IApprovalGate, PassThroughApprovalGate>();
+            }));
+        using HttpClient client = factory.CreateClient();
+        using HttpRequestMessage request = new(HttpMethod.Post, "/api/v1/commands");
+        request.Content = new StringContent(JsonSerializer.Serialize(new
+        {
+            commandId = operation,
+            commandType = name,
+            requestSchemaVersion = "v1",
+            command = OutboundApprovalDecisionCommand() with { ApprovedContent = new("Metadata title", payloadSentinel, "text/plain") },
+            concurrency = new { expectedRevision = 2, decisionSlotId = ownerSlotMatches ? ownerSlot : forgedSlot },
+        }, JsonSerializerOptions.Web), Encoding.UTF8, "application/json");
+
+        using HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+
+        string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        response.StatusCode.ShouldBe(HttpStatusCode.Conflict, body);
+        using JsonDocument problem = JsonDocument.Parse(body);
+        problem.RootElement.GetProperty("code").GetString().ShouldBe(ChatBotMessageCodes.InvalidLifecycleTransition);
+        ChatBotAttemptRecord attempt = attemptSink.Records.ShouldHaveSingleItem();
+        attempt.Decision.ShouldBe(ChatBotAttemptKind.InvalidTransition);
+        attempt.OperationId.ShouldBe(operation);
+        if (ownerSlotMatches)
+        {
+            attempt.DecisionSlotReference.ShouldMatch("^decision-slot:[0-9a-f]{64}$");
+        }
+        else
+        {
+            attempt.DecisionSlotReference.ShouldBe(ChatBotAttemptRecorder.Unavailable);
+        }
+
+        string persisted = JsonSerializer.Serialize(attempt);
+        foreach (string sentinel in new[] { ownerSlot, forgedSlot, payloadSentinel })
+        {
+            persisted.ShouldNotContain(sentinel);
+            body.ShouldNotContain(sentinel);
+        }
+        identities.Records.ShouldBeEmpty();
+        audit.Envelopes.ShouldBeEmpty();
+        dispatcher.DispatchCount.ShouldBe(0);
+    }
+
+    /// <summary>Contains a determinate synthetic-qualified read request routed by the real approval gate without creating any proposal or execution.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CommandGatewayApi_ShouldRecordBlockedAiForPolicyDisallowanceOrUnresolvedSnapshot(bool policyAvailable)
+    {
+        RecordingAttemptSink attempts = new();
         RecordingDispatcher dispatcher = new();
         RecordingEventStoreGatewayClient eventStore = new();
         RecordingAiAssistanceProvider provider = new();
@@ -74,7 +406,8 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         SyntheticAdmissionEvidenceSource syntheticSource = new();
         syntheticSource.ProfileEvidence = new("tenant-alpha", "actor-alpha", nameof(ExecuteLowRiskAIAssistance), "01ARZ3NDEKTSV4RRFFQ69G5FAY",
             Hexalith.ChatBot.Server.Gateway.Admission.ChatBotAdmissionProfile.AiRead, 8, null, new Dictionary<string, string>(),
-            syntheticSource.UtcNow.AddSeconds(-1), syntheticSource.UtcNow.AddMinutes(1));
+            syntheticSource.UtcNow.AddSeconds(-1), syntheticSource.UtcNow.AddMinutes(1),
+            Policy: new("tenant-alpha", 99, "unrelated-profile-policy-sentinel", true, "read-only", [], true, true));
         SyntheticObservedAtomicAdmissionValidator evidence = new(new Hexalith.ChatBot.Server.Gateway.Admission.ChatBotAdmissionEvidenceValidator(syntheticSource, syntheticSource));
         using WebApplicationFactory<Program> factory = GatewayFactory("tenant-alpha", dispatcher, audit, replay, alerts, statuses, identities,
             projectOwners: ["project-001"], admissionEvidence: evidence)
@@ -83,7 +416,10 @@ public sealed class CommandGatewayAdmissionApiE2ETests
                 services.AddSingleton<IRiskClassifier, Hexalith.ChatBot.Tests.TrustedAuthority.SyntheticLegacyRiskClassifier>();
                 services.AddSingleton<IApprovalGate, AiActionApprovalGate>();
                 services.AddSingleton<IAiActionPolicyEvaluator, DefaultAiActionPolicyEvaluator>();
-                services.AddSingleton<ITenantAiPolicySnapshotProvider>(new FixedTenantAiPolicySnapshotProvider(lowRiskAllowed: false));
+                services.AddSingleton<ITenantAiPolicySnapshotProvider>(policyAvailable
+                    ? new FixedTenantAiPolicySnapshotProvider(lowRiskAllowed: false)
+                    : new UnavailableTenantAiPolicySnapshotProvider());
+                services.AddSingleton<IChatBotAttemptSink>(attempts);
                 services.AddSingleton<IEventStoreGatewayClient>(eventStore);
                 services.AddSingleton<IAiAssistanceProvider>(provider);
             }));
@@ -92,15 +428,21 @@ public sealed class CommandGatewayAdmissionApiE2ETests
 
         using HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        response.StatusCode.ShouldBe(policyAvailable ? HttpStatusCode.Conflict : HttpStatusCode.Forbidden);
         string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         using JsonDocument problem = JsonDocument.Parse(body);
         body.ShouldNotContain("tenant-alpha", Case.Insensitive);
         body.ShouldNotContain("project-001", Case.Insensitive);
-        problem.RootElement.GetProperty("type").GetString().ShouldBe(ChatBotProblemTypes.ApprovalRequired);
-        problem.RootElement.GetProperty("code").GetString().ShouldBe(ChatBotMessageCodes.ApprovalRequired);
+        problem.RootElement.GetProperty("type").GetString().ShouldBe(
+            policyAvailable ? ChatBotProblemTypes.ApprovalRequired : ChatBotProblemTypes.CommandNotAllowlisted);
+        problem.RootElement.GetProperty("code").GetString().ShouldBe(
+            policyAvailable ? ChatBotMessageCodes.ApprovalRequired : ChatBotMessageCodes.RefusalBlockedAction);
         problem.RootElement.GetProperty("retryable").GetBoolean().ShouldBeFalse();
-        problem.RootElement.GetProperty("clientAction").GetString().ShouldBe("escalate");
+        ChatBotAttemptRecord attempt = attempts.Records.ShouldHaveSingleItem();
+        attempt.Decision.ShouldBe(ChatBotAttemptKind.BlockedAi);
+        attempt.ReasonCode.ShouldBe(policyAvailable ? "low_risk_policy_false" : ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
+        attempt.PolicyReference.ShouldBe(policyAvailable ? "policy-snap-001:1" : ChatBotAttemptRecorder.Unavailable);
+        JsonSerializer.Serialize(attempt).ShouldNotContain("unrelated-profile-policy-sentinel");
         evidence.OperationCalls.ShouldBe(1);
         evidence.OperationFailure.ShouldBeNull();
         evidence.ClassificationCalls.ShouldBe(1);
@@ -723,17 +1065,21 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         body.ShouldNotContain("System.InvalidOperationException", Case.Insensitive);
     }
 
-    [Fact]
-    public async Task CommandGatewayApi_ShouldTerminateIndeterminateProposalBeforeEventStoreSubmission()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CommandGatewayApi_ShouldTerminateIndeterminateProposalBeforeEventStoreSubmission(bool sinkAvailable)
     {
         RecordingEventStoreGatewayClient eventStore = new();
         RecordingAuditWriter auditWriter = new();
         InMemoryCoarseIdempotencyStore idempotencyStore = new(new SystemClock());
+        RecordingAttemptSink attempts = new(sinkAvailable);
         using WebApplicationFactory<Program> factory = AiActionProposalGatewayFactory(
             "tenant-alpha",
             eventStore,
             auditWriter,
-            idempotencyStore);
+            idempotencyStore).WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+                services.AddSingleton<IChatBotAttemptSink>(attempts)));
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response = await client
@@ -753,6 +1099,21 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         problem.RootElement.GetProperty("details").GetProperty("visibility").GetString().ShouldBe("metadata_only");
         body.ShouldNotContain("tenant-alpha", Case.Insensitive);
         body.ShouldNotContain("project-001", Case.Insensitive);
+        body.ShouldNotContain("protected-attempt-backend-sentinel");
+        if (sinkAvailable)
+        {
+            ChatBotAttemptRecord attempt = attempts.Records.ShouldHaveSingleItem();
+            attempt.Decision.ShouldBe(ChatBotAttemptKind.BlockedAi);
+            attempt.ReasonCode.ShouldBe(ChatBotMessageCodes.ClassifierIndeterminate);
+            attempt.PolicyReference.ShouldBe(ChatBotAttemptRecorder.Unavailable);
+            attempt.OperationId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAY");
+            attempt.DecisionSlotReference.ShouldBe(ChatBotAttemptRecorder.Unavailable);
+            JsonSerializer.Serialize(attempt).ShouldNotContain("raw-prompt");
+        }
+        else
+        {
+            attempts.Records.ShouldBeEmpty();
+        }
     }
 
     [Fact]
@@ -2439,13 +2800,15 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         RecordingDispatcher dispatcher = new();
         RecordingAuditWriter auditWriter = new();
         InMemoryCoarseIdempotencyStore idempotencyStore = new(new SystemClock());
+        RecordingAttemptSink attempts = new();
         using WebApplicationFactory<Program> factory = GatewayFactory(
             tenantId: "tenant-alpha",
             dispatcher,
             auditWriter,
             idempotencyStore: idempotencyStore,
             principalSubject: "service-account-cli-automation-client",
-            additionalClaims: ServiceClientGrantClaims(grantSurface, grantCommand));
+            additionalClaims: ServiceClientGrantClaims(grantSurface, grantCommand))
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services => services.AddSingleton<IChatBotAttemptSink>(attempts)));
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response = await client
@@ -2462,6 +2825,12 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         auditWriter.Envelopes.ShouldBeEmpty();
         idempotencyStore.RecordCount.ShouldBe(0);
         idempotencyStore.Records.ShouldBeEmpty();
+        ChatBotAttemptRecord attempt = attempts.Records.ShouldHaveSingleItem();
+        attempt.Decision.ShouldBe(ChatBotAttemptKind.ServiceClientFailure);
+        attempt.OperationId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAY");
+        attempt.DecisionSlotReference.ShouldBe(ChatBotAttemptRecorder.Unavailable);
+        attempt.ReasonCode.ShouldBe(expectedReason);
+        attempt.Scope.ShouldBe(ChatBotAttemptRecorder.Unavailable);
         ChatBotAuthorizationFailureAuditFact fact = auditWriter.AuthorizationFailures.ShouldHaveSingleItem();
         fact.TenantId.ShouldBe("tenant-alpha");
         fact.ActorId.ShouldBe("service-account-cli-automation-client");
@@ -3015,10 +3384,12 @@ public sealed class CommandGatewayAdmissionApiE2ETests
     }
 
     [Fact]
-    public async Task CommandGatewayApi_ShouldReturnAuditUnavailableWhenRejectedLifecycleTransitionCannotBeAudited()
+    public async Task CommandGatewayApi_ShouldRefuseInvalidTransitionWhenAttemptRecordingIsUnavailable()
     {
         RecordingDispatcher dispatcher = new();
         RecordingAuditWriter auditWriter = new() { PreCommitResult = AuditWriteResult.Unavailable() };
+        RecordingAttemptSink attempts = new(available: false);
+        InMemoryCoarseIdempotencyStore identities = new(new SystemClock());
         InMemoryAuditReplayIntentQueue replayQueue = new();
         InMemoryOperatorAlertSink alertSink = new();
         using WebApplicationFactory<Program> factory = GatewayFactory(
@@ -3027,8 +3398,11 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             auditWriter,
             replayQueue,
             alertSink,
+            idempotencyStore: identities,
             lifecycleTransitionGuard: new FixedLifecycleTransitionGuard(
-                LifecycleTransitionValidation.Invalid(new LifecycleTransitionDefinition("Received", "Associated"))));
+                LifecycleTransitionValidation.Invalid(new LifecycleTransitionDefinition("Received", "Associated"))))
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+                services.AddSingleton<IChatBotAttemptSink>(attempts)));
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response = await client
@@ -3039,28 +3413,24 @@ public sealed class CommandGatewayAdmissionApiE2ETests
                 TestContext.Current.CancellationToken)
             .ConfigureAwait(true);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         dispatcher.DispatchCount.ShouldBe(0);
-        auditWriter.Envelopes.Count.ShouldBe(1);
-        auditWriter.Envelopes[0].Decision.ShouldBe("reject");
-        auditWriter.Envelopes[0].ReasonCode.ShouldBe(LifecycleTransitionReasonCodes.InvalidTransition);
-        auditWriter.Envelopes[0].StateTransition.ShouldBe("Received->Associated");
-        replayQueue.Intents.Count.ShouldBe(1);
-        replayQueue.Intents[0].Kind.ShouldBe(AuditReplayIntentKind.PreCommitOperationReplay);
-        replayQueue.Intents[0].ReasonCode.ShouldBe(AuditFailureReasonCodes.AuditUnavailable);
-        alertSink.Alerts.Count.ShouldBe(1);
-        alertSink.Alerts[0].Kind.ShouldBe(OperatorAlertKind.AuditUnavailable);
+        auditWriter.Envelopes.ShouldBeEmpty();
+        replayQueue.Intents.ShouldBeEmpty();
+        alertSink.Alerts.ShouldBeEmpty();
+        identities.Records.ShouldBeEmpty();
+        attempts.Records.ShouldBeEmpty();
 
         string body = await response.Content
             .ReadAsStringAsync(TestContext.Current.CancellationToken)
             .ConfigureAwait(true);
         using JsonDocument problem = JsonDocument.Parse(body);
         JsonElement root = problem.RootElement;
-        root.GetProperty("category").GetString().ShouldBe("internal_error");
-        root.GetProperty("code").GetString().ShouldBe(AuditFailureReasonCodes.AuditUnavailable);
-        root.GetProperty("retryable").GetBoolean().ShouldBeTrue();
-        root.GetProperty("clientAction").GetString().ShouldBe("retry-later");
+        root.GetProperty("category").GetString().ShouldBe("conflict");
+        root.GetProperty("code").GetString().ShouldBe(LifecycleTransitionReasonCodes.InvalidTransition);
+        root.GetProperty("retryable").GetBoolean().ShouldBeFalse();
         root.GetProperty("details").GetProperty("visibility").GetString().ShouldBe("metadata_only");
+        body.ShouldNotContain("protected-attempt-backend-sentinel");
         body.ShouldNotContain("tenant-alpha", Case.Insensitive);
         body.ShouldNotContain("payload-sentinel", Case.Insensitive);
         body.ShouldNotContain("/tmp/raw-exception", Case.Insensitive);

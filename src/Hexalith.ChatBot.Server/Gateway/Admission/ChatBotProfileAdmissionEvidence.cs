@@ -17,6 +17,7 @@ namespace Hexalith.ChatBot.Server.Gateway.Admission;
 /// <param name="Policy">Current exact tenant policy evidence, for AI profiles.</param>
 /// <param name="ContextPackage">Current owner-authorized Project context, for AI reads.</param>
 /// <param name="Approval">Current independent human approval evidence, for effect execution.</param>
+/// <param name="AuthorizedDecisionSlotId">Exact current owner-authorized human decision slot, when independently verified.</param>
 internal sealed record ChatBotProfileAdmissionEvidence(
     string TenantId,
     string ActorId,
@@ -30,4 +31,5 @@ internal sealed record ChatBotProfileAdmissionEvidence(
     DateTimeOffset ExpiresAt,
     TenantAiPolicySnapshot? Policy = null,
     ProjectAiContextPackage? ContextPackage = null,
-    ChatBotHumanApprovalEvidence? Approval = null);
+    ChatBotHumanApprovalEvidence? Approval = null,
+    string? AuthorizedDecisionSlotId = null);

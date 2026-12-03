@@ -2597,3 +2597,18 @@ archived: 2026-11-24
 - source_spec: `spec-1-8-commit-a-governed-mutation-and-canonical-audit-atomically.md`
   summary: Preserve correction-propagation acknowledgements when an in-flight workflow meets a closed owner boundary.
   evidence: The Story 2.9 correction-propagation runtime owner should prove that resuming after store invalidation but before its acknowledgement does not repeat the downstream effect when the owner refuses. The activity already performed its effect before the signed acknowledgement, and the baseline did not authorize that producer.
+
+## Deferred from: Story 1.9 staged build review
+
+- source_spec: `spec-1-9-handle-duplicate-conflicting-and-sensitive-non-mutating-attempts.md`
+  summary: Qualify read-only canonical replay, authoritative revision status, and decision-slot winner lookup against the accepted owner store.
+  evidence: Story 1.12 with EventStore and the decision owners must bind immutable, independently verified policy and approval references to receipt equivalence, prove current authority and unchanged owner state on replay/conflict/status reads, and prove one fenced slot winner and its authorized disposition across distinct human actors. No receipt reader is registered now. Any later SDK replay must preserve original concurrency and use an outcome that does not append ordinary rejection events. Inspect native owner event stream and idempotency state.
+- source_spec: `spec-1-9-handle-duplicate-conflicting-and-sensitive-non-mutating-attempts.md`
+  summary: Qualify the live, separately protected attempt sink and the S9 reads that require its acknowledgement.
+  evidence: A6 data protection and the compliance/owner teams must accept tenant isolation, read/write ACL, retention, recovery and redaction evidence for the exact sink and enumerate which authorized compliance investigation reads require pre-read acknowledgement. Prove native persisted attempt state and unchanged mutation state on success/outage. Story 1.9 does not register a live sink or claim that all S9 authorized read surfaces meet the audit gate.
+- source_spec: `spec-1-9-handle-duplicate-conflicting-and-sensitive-non-mutating-attempts.md`
+  summary: Retain qualified classifier lineage and remediation in classifier-indeterminate attempt evidence.
+  evidence: The A9a classifier owner must bind validated artifact identity, a safe input-tuple reference and catalog remediation to the exact classification result without retaining raw inputs or accepting caller metadata. The staged recorder keeps the closed refusal and does not qualify the classifier.
+- source_spec: `spec-1-9-handle-duplicate-conflicting-and-sensitive-non-mutating-attempts.md`
+  summary: Resolve the Debug source-mode Folders upload idempotency key discrepancy.
+  evidence: The Folders client owner and ChatBot attachment adapter owner must align key equivalence across source and packaged clients when only file version and lease fence observations change. The unchanged FoldersFolderStoreTests.StoreMailboxAttachmentShouldKeepCanonicalIdentityWhenOwnerObservationsChange fails in the focused source-mode assembly and passes in the pre-edit Release assembly. Re-run in both modes with the exact aligned dependency.

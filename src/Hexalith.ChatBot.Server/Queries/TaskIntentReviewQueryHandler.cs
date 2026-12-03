@@ -22,8 +22,8 @@ internal sealed class TaskIntentReviewQueryHandler(
     ChatBotRequestContextResolver requestContextResolver,
     ChatBotRequestAuthorizer requestAuthorizer,
     IProjectConversationProjectionStore projectionStore,
-    IMailboxMessageContentSource messageContentSource)
-    : ChatBotReadQueryHandler<TaskIntentReviewQuery>(requestContextResolver, requestAuthorizer)
+    IMailboxMessageContentSource messageContentSource, ChatBotAttemptRecorder? attempts = null)
+    : ChatBotReadQueryHandler<TaskIntentReviewQuery>(requestContextResolver, requestAuthorizer, attempts)
 {
     /// <summary>Declares this actual protected query handler and its existing output.</summary>
     public static Hexalith.EventStore.Contracts.Routing.RouteContractDeclaration CatalogDeclaration { get; } =

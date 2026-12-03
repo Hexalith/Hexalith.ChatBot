@@ -57,23 +57,30 @@ internal sealed class ChatBotApplicationBoundaryResultHandler : IAuthorizationMi
         }
 
         IChatBotProblemDetailsFactory problemDetailsFactory = context.RequestServices.GetRequiredService<IChatBotProblemDetailsFactory>();
-        if (context.GetEndpoint() is RouteEndpoint endpoint &&
+        bool isCommand = context.GetEndpoint() is RouteEndpoint endpoint &&
             string.Equals(endpoint.RoutePattern.RawText, "/api/v1/commands", StringComparison.OrdinalIgnoreCase) &&
-            HttpMethods.IsPost(context.Request.Method))
+            HttpMethods.IsPost(context.Request.Method);
+        // Only validated transport identity can name the caller. A challenge stays anonymous.
+        ChatBotRequestContext? actor = null;
+        if (!authorizeResult.Challenged)
         {
-            // A missing audit writer is a host misconfiguration, not an audit outage, so it is resolved before the
-            // catch below can answer it as a retryable dependency-unavailable outcome.
+            _ = ChatBotRequestContextResolver.TryResolve(context.User, ChatBotSurfaceOrigin.Api, out actor, out _);
+        }
+
+        string operation = isCommand
+            ? await ReadDeniedCommandNameAsync(context.Request, context.RequestAborted).ConfigureAwait(false)
+            : ChatBotAttemptRecorder.Unavailable;
+        if (context.RequestServices.GetService<ChatBotAttemptRecorder>() is { } attempts)
+        {
+            _ = await attempts.RecordAsync(actor?.IsMachine == true ? ChatBotAttemptKind.ServiceClientFailure :
+                isCommand ? ChatBotAttemptKind.AuthorizationDenial : ChatBotAttemptKind.RestrictedReadDenied,
+                actor, operation, reasonCode, correlation.CorrelationId, context.RequestAborted).ConfigureAwait(false);
+        }
+
+        if (isCommand)
+        {
+            // Preserve the existing in-memory denial telemetry and public failure contract.
             IAuditWriter auditWriter = context.RequestServices.GetRequiredService<IAuditWriter>();
-
-            // Only validated transport identity can name the caller. Body identity, resource and origin fields are
-            // never authority, and a challenge must stay anonymous even if another identity was attached upstream.
-            ChatBotRequestContext? actor = null;
-            if (!authorizeResult.Challenged)
-            {
-                _ = ChatBotRequestContextResolver.TryResolve(context.User, ChatBotSurfaceOrigin.Api, out actor, out _);
-            }
-
-            string commandName = await ReadDeniedCommandNameAsync(context.Request, context.RequestAborted).ConfigureAwait(false);
             string tenantId = actor?.TenantId ?? "unavailable";
             context.RequestAborted.ThrowIfCancellationRequested();
             try
@@ -82,7 +89,7 @@ internal sealed class ChatBotApplicationBoundaryResultHandler : IAuthorizationMi
                     .RecordAuthorizationFailureAsync(new ChatBotAuthorizationFailureAuditFact(
                         tenantId,
                         actor?.SubjectId ?? "anonymous",
-                        commandName,
+                        operation,
                         reasonCode,
                         correlation.CorrelationId,
                         correlation.TaskId,

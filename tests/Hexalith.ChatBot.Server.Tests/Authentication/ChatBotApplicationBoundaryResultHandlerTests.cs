@@ -24,6 +24,46 @@ namespace Hexalith.ChatBot.Server.Tests.Authentication;
 /// <summary>Checks the early denial boundary without registering any admission, dispatch or protected-read services.</summary>
 public sealed class ChatBotApplicationBoundaryResultHandlerTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DeniedCommandRetainsItsSafeResponseWhenSeparateAttemptStoreIsUnavailable(bool available)
+    {
+        BoundaryAuditWriter audit = new();
+        RecordingAttemptSink attempts = new(available);
+        using ServiceProvider services = Services(audit, attempts: attempts);
+        DefaultHttpContext context = Context(services);
+        using MemoryStream body = new(Encoding.UTF8.GetBytes(
+            """{"commandType":"RecordGovernedNote","commandId":"01ARZ3NDEKTSV4RRFFQ69G5FAY","command":{"tenantId":"foreign-tenant-sentinel","resource":"protected-payload-sentinel"}}"""));
+        context.Request.Body = body;
+
+        await DenyAsync(context);
+
+        AssertSafeMetadataDenial(context, audit, "RecordGovernedNote");
+        string response = Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
+        response.ShouldNotContain("protected-attempt-backend-sentinel");
+        if (available)
+        {
+            ChatBotAttemptRecord record = attempts.Records.ShouldHaveSingleItem();
+            record.Decision.ShouldBe(ChatBotAttemptKind.AuthorizationDenial);
+            record.Outcome.ShouldBe("denied");
+            record.Operation.ShouldBe("RecordGovernedNote");
+            record.OperationId.ShouldBe(ChatBotAttemptRecorder.Unavailable);
+            record.DecisionSlotReference.ShouldBe(ChatBotAttemptRecorder.Unavailable);
+            record.TenantId.ShouldBe(ChatBotAttemptRecorder.Unavailable);
+            record.Scope.ShouldBe(ChatBotAttemptRecorder.Unavailable);
+            record.ActorId.ShouldBe(ChatBotAttemptRecorder.Unavailable);
+            record.EvidenceReferences.ShouldBe([ChatBotAttemptRecorder.Unavailable]);
+            string serialized = JsonSerializer.Serialize(record);
+            serialized.ShouldNotContain("foreign-tenant-sentinel");
+            serialized.ShouldNotContain("protected-payload-sentinel");
+        }
+        else
+        {
+            attempts.Records.ShouldBeEmpty();
+        }
+    }
+
     [Fact]
     public async Task StalledMetadataReadMustExpireWithOneSafeFactAndTypedDenial()
     {
@@ -455,7 +495,8 @@ public sealed class ChatBotApplicationBoundaryResultHandlerTests
         BoundaryAuditWriter? audit,
         IAuthorizationFailureCounter? failureCounter = null,
         ISystemClock? clock = null,
-        Microsoft.AspNetCore.Authentication.IAuthenticationService? authentication = null)
+        Microsoft.AspNetCore.Authentication.IAuthenticationService? authentication = null,
+        IChatBotAttemptSink? attempts = null)
     {
         IServiceCollection services = new ServiceCollection().AddLogging()
             .AddSingleton<IChatBotProblemDetailsFactory>(new ChatBotProblemDetailsFactory(new CoarseUserFacingRedactionStage(), new InMemoryUserFacingMessageTelemetry()));
@@ -474,6 +515,10 @@ public sealed class ChatBotApplicationBoundaryResultHandlerTests
             _ = services.AddSingleton<IAuthorizationFailureCounter>(failureCounter).AddSingleton<ISystemClock>(clock ?? new SystemClock());
         }
 
+        if (attempts is not null)
+        {
+            _ = services.AddSingleton(new ChatBotAttemptRecorder(clock ?? new SystemClock(), attempts));
+        }
         return services.BuildServiceProvider();
     }
 

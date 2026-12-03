@@ -434,7 +434,7 @@ public sealed partial class CommandGatewayTests
     }
 
     [Fact]
-    public async Task LifecycleExceptionShouldFenceOwnershipAndKeepDependencyCauseDuringCleanupFailure()
+    public async Task LifecycleExceptionShouldKeepDependencyCauseWithoutOwnershipOrCleanup()
     {
         FakeCoarseIdempotencyStateClient state = new() { RejectDeletes = 100 };
         RecordingDispatcher dispatcher = new();
@@ -444,8 +444,9 @@ public sealed partial class CommandGatewayTests
                 Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "before")), TestContext.Current.CancellationToken);
         failed.Problem!.Code.ShouldBe(ChatBotMessageCodes.DependencyDegraded);
         dispatcher.DispatchCount.ShouldBe(0);
-        state.IdentityRecords.Single().DomainReservation!.DispatchState.ShouldBe(CoarseDispatchState.Aborted);
-        state.RejectDeletes = 0;
+        state.DomainRecords.ShouldBeEmpty();
+        state.IdentityRecords.ShouldBeEmpty();
+        state.RejectDeletes.ShouldBe(100);
         ChatBotGatewayResult corrected = await Gateway(dispatcher,
             idempotencyStore: new DaprCoarseIdempotencyStore(state, new FixedClock())).SubmitAsync(
                 Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "corrected")), TestContext.Current.CancellationToken);

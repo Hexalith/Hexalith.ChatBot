@@ -23,8 +23,8 @@ internal sealed class ProjectConversationQueryHandler(
     ChatBotRequestAuthorizer requestAuthorizer,
     IProjectConversationProjectionStore projectionStore,
     IProjectAiContextPackageAssembler aiContextPackageAssembler,
-    IQueryCursorCodec cursorCodec)
-    : ChatBotReadQueryHandler<ProjectConversationQuery>(requestContextResolver, requestAuthorizer)
+    IQueryCursorCodec cursorCodec, ChatBotAttemptRecorder? attempts = null)
+    : ChatBotReadQueryHandler<ProjectConversationQuery>(requestContextResolver, requestAuthorizer, attempts)
 {
     /// <summary>Declares this actual protected query handler and its existing output.</summary>
     public static Hexalith.EventStore.Contracts.Routing.RouteContractDeclaration CatalogDeclaration { get; } =
