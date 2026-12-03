@@ -28,18 +28,26 @@ internal static class CompiledOwnerBuildCatalog
 
         // ProjectReference.AdditionalProperties apply to the AppHost build graph, not to
         // the independent dotnet build that EventStore runs for a selected owner.
+        Dictionary<string, string> inputs = new(StringComparer.Ordinal)
+        {
+            ["UseHexalithProjectReferences"] = "false",
+            ["Hexalith1BuildPackageProps"] = catalog,
+            ["Hexalith2BuildPackageProps"] = catalog,
+            ["HexalithEventStoreVersion"] = package.Value,
+        };
 #pragma warning disable ASPIREEXTENSION001
         foreach (IResourceBuilder<ProjectResource> owner in owners)
         {
             var launch = (ProjectLaunchConfiguration)owner.Resource.CreateLaunchConfigurationAsync(ExecutableLaunchMode.NoDebug)
                 .GetAwaiter().GetResult();
-            launch.BuildEnvironment = new Dictionary<string, string>(launch.BuildEnvironment ?? [], StringComparer.Ordinal)
+            launch.BuildEnvironment = new Dictionary<string, string>(launch.BuildEnvironment ?? [], StringComparer.Ordinal);
+            foreach ((string name, string value) in inputs)
             {
-                ["UseHexalithProjectReferences"] = "false",
-                ["Hexalith1BuildPackageProps"] = catalog,
-                ["Hexalith2BuildPackageProps"] = catalog,
-                ["HexalithEventStoreVersion"] = package.Value,
-            };
+                launch.BuildEnvironment[name] = value;
+                // Aspire's dotnet run inherits the resource environment, not BuildEnvironment.
+                owner.WithEnvironment(name, value);
+            }
+
             owner.WithDebugSupport(_ => Task.FromResult(launch), "project");
         }
 #pragma warning restore ASPIREEXTENSION001
