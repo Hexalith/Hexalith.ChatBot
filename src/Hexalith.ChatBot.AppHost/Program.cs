@@ -127,6 +127,10 @@ IResourceBuilder<ProjectResource> projects = prepareDevelopmentCatalogOwners
 IResourceBuilder<ProjectResource> chatBot = prepareDevelopmentCatalogOwners
     ? builder.AddProject(ChatBotAspireModule.AppId, new Projects.Hexalith_ChatBot_Server().ProjectPath)
     : builder.AddProject<Projects.Hexalith_ChatBot_Server>(ChatBotAspireModule.AppId);
+if (prepareDevelopmentCatalogOwners)
+{
+    CompiledOwnerBuildCatalog.Bind(builder.AppHostDirectory, tenants, parties, projects, chatBot);
+}
 
 HexalithChatBotResources resources = builder.AddHexalithChatBot(eventStore, tenants, parties, projects, chatBot, accessControlConfigPath);
 

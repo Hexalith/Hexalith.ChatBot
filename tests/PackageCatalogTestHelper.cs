@@ -144,6 +144,19 @@ internal static class PackageCatalogTestHelper
             ],
             clearModeEnvironment: true);
 
+    /// <summary>Evaluates a Release project as a separate build without the umbrella's catalog inputs.</summary>
+    public static JsonDocument EvaluateIndependentReleaseProject(string projectPath, bool forcePackageMode = false)
+        => EvaluateWithMsBuild(
+            projectPath,
+            [
+                "-property:Configuration=Release",
+                .. forcePackageMode ? new[] { "-property:UseHexalithProjectReferences=false" } : [],
+                "-getProperty:UseHexalithProjectReferences,HexalithEventStoreFromSource",
+                "-getItem:PackageVersion,ProjectReference",
+            ],
+            clearModeEnvironment: true,
+            clearCatalogEnvironment: true);
+
     /// <summary>Computes the SDK's actual publish-bound file set for a Release package-mode project.</summary>
     public static JsonDocument EvaluateReleasePublishFiles(string projectPath)
         => EvaluateWithMsBuild(
@@ -160,14 +173,15 @@ internal static class PackageCatalogTestHelper
             clearModeEnvironment: true);
 
     private static JsonDocument EvaluateWithMsBuild(
-        string projectPath, IReadOnlyList<string> arguments, bool clearModeEnvironment = false)
+        string projectPath, IReadOnlyList<string> arguments,
+        bool clearModeEnvironment = false, bool clearCatalogEnvironment = false)
     {
         ProcessStartInfo startInfo = new("dotnet")
         {
             RedirectStandardError = true,
             RedirectStandardOutput = true,
             UseShellExecute = false,
-            WorkingDirectory = RepositoryRoot(),
+            WorkingDirectory = clearCatalogEnvironment ? Path.GetDirectoryName(projectPath)! : RepositoryRoot(),
         };
         startInfo.ArgumentList.Add("msbuild");
         startInfo.ArgumentList.Add(projectPath);
@@ -189,6 +203,32 @@ internal static class PackageCatalogTestHelper
                 "CustomAfterDirectoryBuildTargets",
                 "AfterMicrosoftNETSdkTargets",
                 "HEXALITH_SOURCE_MAPPING_HASH",
+            })
+            {
+                startInfo.Environment.Remove(name);
+            }
+        }
+
+        if (clearCatalogEnvironment)
+        {
+            foreach (string name in new[]
+            {
+                "DirectoryPackagesPropsPath",
+                "HexalithBuildsRoot",
+                "HexalithBuildsResolvedRoot",
+                "Hexalith1BuildPackageProps",
+                "Hexalith2BuildPackageProps",
+                "Hexalith3BuildPackageProps",
+                "HexalithBuildPackageVersions1",
+                "HexalithBuildPackageVersions2",
+                "HexalithBuildPackageVersions3",
+                "HexalithVersionsLoaded",
+                "HexalithEventStoreVersion",
+                "HexalithEventStoreFromSource",
+                "HexalithCatalogEventStoreVersion",
+                "HexalithSourceMappingHash",
+                "HexalithSourceMappingMode",
+                "HEXALITH_SOURCE_MAPPING_PATH",
             })
             {
                 startInfo.Environment.Remove(name);

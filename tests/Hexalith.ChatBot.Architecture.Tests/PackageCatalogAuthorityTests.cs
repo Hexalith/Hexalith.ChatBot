@@ -7,9 +7,59 @@ using Shouldly;
 
 namespace Hexalith.ChatBot.Architecture.Tests;
 
-/// <summary>Exercises evaluated catalog authority and standalone Timesheets fallback compatibility.</summary>
+/// <summary>Exercises evaluated catalog authority and standalone package selection.</summary>
 public static class PackageCatalogAuthorityTests
 {
+    /// <summary>Independently built Release owners must resolve Contracts from the AppHost's SDK cohort.</summary>
+    [Fact]
+    public static void IndependentlyBuiltReleaseOwnersShouldSelectAppHostEventStoreContracts()
+    {
+        const string ContractsPackage = "Hexalith.EventStore.Contracts";
+        string root = RepositoryRoot();
+        using JsonDocument appHost = PackageCatalogTestHelper.EvaluateIndependentReleaseProject(
+            Path.Combine(root, "src/Hexalith.ChatBot.AppHost/Hexalith.ChatBot.AppHost.csproj"), forcePackageMode: true);
+        JsonElement hostContracts = PackageVersion(appHost, ContractsPackage);
+        string? sdkVersion = PackageVersion(appHost, "Hexalith.EventStore.Aspire").GetProperty("Version").GetString();
+        sdkVersion.ShouldNotBeNullOrWhiteSpace();
+        hostContracts.GetProperty("Version").GetString().ShouldBe(sdkVersion);
+
+        string[] ownerProjectNames =
+        [
+            "Hexalith.Tenants",
+            "Hexalith.Parties",
+            "Hexalith.Projects.Server",
+            "Hexalith.ChatBot.Server",
+        ];
+        foreach (string ownerName in ownerProjectNames)
+        {
+            string ownerPath = ProjectReferences(appHost).Single(reference => reference.GetProperty("Filename").GetString() == ownerName)
+                .GetProperty("FullPath").GetString()!;
+            using JsonDocument owner = PackageCatalogTestHelper.EvaluateIndependentReleaseProject(ownerPath);
+            JsonElement properties = owner.RootElement.GetProperty("Properties");
+            foreach (string property in new[] { "UseHexalithProjectReferences", "HexalithEventStoreFromSource" })
+            {
+                string.Equals(properties.GetProperty(property).GetString(), "true", StringComparison.OrdinalIgnoreCase)
+                    .ShouldBeFalse($"{ownerName} must not enable {property} in its independent Release build.");
+            }
+
+            JsonElement contracts = PackageVersion(owner, ContractsPackage);
+            contracts.GetProperty("Version").GetString().ShouldBe(sdkVersion,
+                $"{ownerName} must not fall back to a different EventStore SDK during independent owner preparation.");
+            contracts.GetProperty("DefiningProjectFullPath").GetString()
+                .ShouldBe(hostContracts.GetProperty("DefiningProjectFullPath").GetString());
+            ProjectReferences(owner).Select(static reference => reference.GetProperty("Filename").GetString())
+                .ShouldNotContain(name => name != null && name.StartsWith("Hexalith.EventStore.", StringComparison.Ordinal),
+                    $"{ownerName} must not reference an EventStore SDK project in Release package mode.");
+        }
+
+        static JsonElement.ArrayEnumerator ProjectReferences(JsonDocument project)
+            => project.RootElement.GetProperty("Items").GetProperty("ProjectReference").EnumerateArray();
+
+        static JsonElement PackageVersion(JsonDocument project, string id)
+            => project.RootElement.GetProperty("Items").GetProperty("PackageVersion").EnumerateArray()
+                .Single(item => item.GetProperty("Identity").GetString() == id);
+    }
+
     /// <summary>Preserves an imported version and supplies the published fallback only for an absent exact identity.</summary>
     [Theory]
     [InlineData(true)]

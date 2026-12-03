@@ -15,6 +15,7 @@
   </ItemGroup>
   <ItemGroup Condition="'$(UseHexalithProjectReferences)' != 'true'">
     <PackageDownload Include="Hexalith.Builds.Module.Cli" Version="[$(_ChatBotModuleToolVersion)]" />
+    <AssemblyMetadata Include="ChatBot.EventStorePackageVersion" Value="$(HexalithEventStoreVersion)" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Aspire.Hosting" />
