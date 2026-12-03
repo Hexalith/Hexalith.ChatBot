@@ -237,6 +237,9 @@ public sealed class AdmissionProfileFitnessTests
     [InlineData("src/Hexalith.ChatBot.Server/Other.cs", "public interface IChatBotAdmissionEvidenceValidator {}")]
     [InlineData("src/Hexalith.ChatBot.Server/Other.cs", "await processor.ProcessAsync(command);")]
     [InlineData("src/Hexalith.ChatBot.Server/Other.cs", "await eventStore.SubmitCommandAsync(command);")]
+    [InlineData("src/Hexalith.ChatBot.Server/Other.cs", "await eventStore.SubmitWorkloadCommandAsync(command);")]
+    [InlineData("src/Hexalith.ChatBot.Server/Other.cs", "await eventStore.SubmitBoundWorkloadCommandAsync(bound, proof);")]
+    [InlineData("src/Hexalith.ChatBot.Server/Other.cs", "await client.PostAsJsonAsync(\"api/v1/commands/bound/workload\", bound);")]
     [InlineData("src/Hexalith.ChatBot.Server/Other.cs", "services.AddSingleton(new SyntheticAtomicMutationFixture());")]
     [InlineData("src/Hexalith.ChatBot.Server/Hexalith.ChatBot.Server.csproj", "<ProjectReference Include=\"../../tests/Hexalith.ChatBot.Conformance.Tests/Hexalith.ChatBot.Conformance.Tests.csproj\"/>")]
     [InlineData("src/Hexalith.ChatBot.Server/Other.cs", "private const string SyntheticCommand = \"synthetic-atomic-conformance-only\";")]
@@ -273,7 +276,10 @@ public sealed class AdmissionProfileFitnessTests
         if (Regex.IsMatch(source, @"\b(?:SyntheticAtomicMutationFixture|synthetic-atomic-conformance-only)\b") ||
             Regex.IsMatch(source, @"<(?:ProjectReference|PackageReference|Reference)\b[^>]*\bHexalith\.ChatBot\.Conformance\.Tests\b")) { return true; }
         if (Regex.IsMatch(source, @"\.\s*ProcessAsync\s*\(")) { return true; }
-        // Existing SDK submitters still reach the single mounted admission stage. Freeze their inventory
+        if (path.StartsWith("src/Hexalith.ChatBot.Server/", StringComparison.Ordinal) &&
+            (Regex.IsMatch(source, @"\.\s*Submit(?:Bound)?WorkloadCommandAsync\s*\(") ||
+             source.Contains("api/v1/commands/bound/workload", StringComparison.OrdinalIgnoreCase))) { return true; }
+        // Existing SDK submitters still use the locally refusing SDK transport. Freeze their inventory
         // while A13 is unavailable so adding a new owner-write caller fails the fitness check.
         if (path.StartsWith("src/Hexalith.ChatBot.Server/", StringComparison.Ordinal) &&
             Regex.IsMatch(source, @"\.\s*SubmitCommandAsync\s*\(") &&

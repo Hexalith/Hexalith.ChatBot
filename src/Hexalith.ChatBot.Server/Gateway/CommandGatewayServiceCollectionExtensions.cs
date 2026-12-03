@@ -32,6 +32,7 @@ using Hexalith.EventStore.DomainService;
 using Dapr.Workflow;
 
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Http;
 using Microsoft.Extensions.Options;
 
 namespace Hexalith.ChatBot.Server.Gateway;
@@ -103,26 +104,18 @@ internal static class CommandGatewayServiceCollectionExtensions
         services.TryAddSingleton<IRecoveryValidationEvidenceRetentionFailureSink>(
             DiscardingRecoveryValidationEvidenceRetentionFailureSink.Instance);
 
-        // The real dispatcher routes admitted commands into EventStore through the signed bound workload path.
-        // The submission authenticates without a forged user JWT and goes through the chatbot's OWN DAPR
-        // sidecar via service invocation tagged `dapr-app-id: eventstore` (AddEventStoreDaprServiceInvocation, which
-        // must stay the innermost handler or the SDK refuses every sidecar-bound gateway request) — the receiving
-        // EventStore sidecar then injects the verified `dapr-caller-app-id: chatbot` header that EventStore's
-        // DaprInternal scheme validates against its allow-list (the AppHost grants `chatbot`). BaseAddress is the
-        // caller's own sidecar (DAPR_HTTP_ENDPOINT / DAPR_HTTP_PORT, default 3500); the literal localhost host is
-        // deliberately opaque to AddServiceDiscovery so it stays a direct sidecar call. Do not rewrite that
-        // host to 127.0.0.1: Development TechnicalHttp catalogs bind OwnedEndpoint to the sidecar URL the
-        // catalog observed (typically http://localhost:port). The routing tests cover the registered address and
-        // header replacement in process. Sidecar forwarding and EventStore acceptance require the live topology.
+        // Local SDK submissions are refused before reaching EventStore while A13 is open. Keep
+        // the SDK's Dapr service-invocation handler innermost for reads and catalog calls. The
+        // literal sidecar URL must match the endpoint observed by the Development catalog.
         string daprHttpEndpoint = Environment.GetEnvironmentVariable("DAPR_HTTP_ENDPOINT")
             ?? $"http://127.0.0.1:{Environment.GetEnvironmentVariable("DAPR_HTTP_PORT") ?? "3500"}";
         string? daprApiToken = Environment.GetEnvironmentVariable("DAPR_API_TOKEN");
         // Pin the destination at startup so configuration reloads cannot redirect a command retry.
         string eventStoreAppId = configuration?["ChatBot:EventStoreDaprAppId"] ?? EventStoreDaprAppId;
-        services.AddTransient<ChatBotBoundCommandHandler>();
+        services.AddTransient<ChatBotCanonicalCommandRefusalHandler>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHttpMessageHandlerBuilderFilter, ChatBotCanonicalCommandRefusalFilter>());
         _ = services
             .AddEventStoreGatewayClient(options => options.BaseAddress = new Uri(daprHttpEndpoint))
-            .AddHttpMessageHandler<ChatBotBoundCommandHandler>()
             .AddEventStoreDaprServiceInvocation(eventStoreAppId, daprApiToken);
         _ = services.AddHttpClient<ChatBotBoundOwnerStreamGateway>(client => client.BaseAddress = new Uri(daprHttpEndpoint))
             .AddEventStoreDaprServiceInvocation(eventStoreAppId, daprApiToken);

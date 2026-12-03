@@ -1,17 +1,26 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text.Json;
 
+using Hexalith.ChatBot.Contracts.Commands;
+using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Server.Authorization;
 using Hexalith.ChatBot.Server.Gateway;
+using Hexalith.ChatBot.Server.Operations;
 using Hexalith.EventStore.Client.Gateway;
+using Hexalith.EventStore.Contracts.Commands;
 using Hexalith.EventStore.ServiceDefaults.Authentication;
 using Hexalith.EventStore.ServiceDefaults.Routing;
 
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http;
+using Microsoft.Extensions.Http.Resilience;
 using Microsoft.Extensions.Primitives;
+
+using Polly.CircuitBreaker;
 
 using Shouldly;
 
@@ -82,6 +91,60 @@ public sealed class EventStoreDaprRoutingPipelineTests
         retriedResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
 
         AssertRouting(transport, expectedSends: 2, expectedAppId, expectedTokens);
+    }
+
+    /// <summary>The registered SDK transport refuses before any owner request, even with a valid command marker.</summary>
+    [Theory]
+    [InlineData(nameof(RecordGovernedNote), false, "api/v1/commands")]
+    [InlineData(nameof(RecordGovernedNote), true, "api/v1/commands")]
+    [InlineData(nameof(RecordWorkflowReviewTransition), true, "api/v1/commands")]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), true, "api/v1/commands")]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), true, "api/v1/commands")]
+    [InlineData(nameof(RecordGovernedNote), true, "api/v1/commands/workload")]
+    [InlineData(nameof(RecordGovernedNote), true, "api/v1/commands/bound/workload")]
+    [InlineData(nameof(RecordGovernedNote), false, "relocated/submit")]
+    public async Task RegisteredSdkCommandClientRefusesWithoutSendingToOwner(string commandType, bool signed, string commandPath)
+    {
+        const string tenant = "tenant-alpha";
+        const string actor = "actor-alpha";
+        const string operation = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        const string correlation = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+        const string payloadSentinel = "owner-command-payload-must-not-escape";
+        JsonElement payload = JsonSerializer.SerializeToElement(new { noteId = operation, sentinel = payloadSentinel });
+        DataProtectionChatBotAdmissionMarker marker = new(new EphemeralDataProtectionProvider());
+        Dictionary<string, string> extensions = new(StringComparer.Ordinal) { ["actorId"] = actor, ["surfaceOrigin"] = "api" };
+        if (signed)
+        {
+            extensions[DataProtectionChatBotAdmissionMarker.ExtensionKey] = marker.Create(operation, tenant, operation,
+                commandType, payload, correlation, actor, "api", null);
+        }
+        CommandEnvelope envelope = new(operation, tenant, "chatbot", operation, commandType,
+            JsonSerializer.SerializeToUtf8Bytes(payload), correlation, null, actor, extensions);
+        marker.IsValid(envelope).ShouldBe(signed);
+
+        var transport = new EventStoreDaprRoutingTransport();
+        ServiceCollection services = new();
+        using var configuration = new ConfigurationManager();
+        services.AddSingleton<IConfiguration>(configuration);
+        WithRoutingEnvironment(token: null, appId: null, () => _ = services.AddChatBotCommandGateway(configuration));
+        services.Configure<EventStoreGatewayClientOptions>(options => options.CommandPath = commandPath);
+        UseTransport(services, nameof(IEventStoreGatewayClient), transport);
+        using ServiceProvider provider = services.BuildServiceProvider();
+        IEventStoreGatewayClient client = provider.GetRequiredService<IEventStoreGatewayClient>();
+        SubmitCommandRequest request = new(operation, tenant, "chatbot", operation, commandType, payload,
+            CorrelationId: correlation, Extensions: extensions);
+
+        EventStoreGatewayException refusal = await Should.ThrowAsync<EventStoreGatewayException>(
+            () => client.SubmitCommandAsync(request, TestContext.Current.CancellationToken));
+
+        refusal.StatusCode.ShouldBe((int)HttpStatusCode.ServiceUnavailable);
+        refusal.Type.ShouldBe(ChatBotProblemTypes.CanonicalExecutionUnavailable);
+        refusal.Code.ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+        refusal.Retryable.ShouldBe(false);
+        refusal.Message.ShouldNotContain(payloadSentinel);
+        refusal.Message.ShouldNotContain(actor);
+        refusal.CorrelationId.ShouldBeNull();
+        transport.Sends.ShouldBeEmpty();
     }
 
     /// <summary>Verifies that invalid EventStore app IDs fail during registration.</summary>
@@ -160,6 +223,67 @@ public sealed class EventStoreDaprRoutingPipelineTests
         ownerStreamPrimary.Sends.ShouldBeEmpty();
         AssertRouting(ownerStreamInvocation, expectedSends: 1, ConfiguredAppId, [SyntheticToken],
             RouteCatalogEndpointExtensions.ReadbackMethod);
+    }
+
+    /// <summary>Proves the Program host's local command refusal neither trips nor depends on the shared read circuit.</summary>
+    [Fact]
+    public async Task LocalCommandRefusalShouldStayOutsideTheOwnerReadCircuit()
+    {
+        const string operation = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        const string correlation = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+        var primary = new EventStoreDaprRoutingTransport();
+        var invocation = new EventStoreDaprRoutingTransport();
+        using WebApplicationFactory<Program> factory = new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                UseTransport(services, nameof(IEventStoreGatewayClient), primary);
+                _ = services.Configure<RouteCatalogHostOptions>(options =>
+                {
+                    options.ControlPlaneAppIds = [ConfiguredAppId];
+                    options.InvocationTransportFactory = handler => ReferenceEquals(handler, primary) ? invocation : handler;
+                });
+                _ = services.Configure<HttpStandardResilienceOptions>($"{nameof(IEventStoreGatewayClient)}-standard", options =>
+                {
+                    options.Retry.Delay = TimeSpan.Zero;
+                    options.Retry.MaxRetryAttempts = 1;
+                    options.CircuitBreaker.MinimumThroughput = 3;
+                });
+            }));
+        WithRoutingEnvironment(token: null, appId: ConfiguredAppId, () => _ = factory.Services);
+        using HttpClient http = factory.Services.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(IEventStoreGatewayClient));
+        IEventStoreGatewayClient client = factory.Services.GetRequiredService<IEventStoreGatewayClient>();
+        CancellationToken token = TestContext.Current.CancellationToken;
+        SubmitCommandRequest request = new(operation, "tenant-alpha", "chatbot", operation, nameof(RecordGovernedNote),
+            JsonSerializer.SerializeToElement(new RecordGovernedNote(operation)), CorrelationId: correlation);
+
+        for (int attempt = 0; attempt < 4; attempt++)
+        {
+            await AssertRefusalAsync();
+        }
+        invocation.Sends.ShouldBeEmpty();
+        primary.Sends.ShouldBeEmpty();
+        using HttpResponseMessage read = await http.GetAsync(RouteCatalogEndpointExtensions.ReadbackMethod, token);
+        read.StatusCode.ShouldBe(HttpStatusCode.OK);
+        AssertRouting(invocation, expectedSends: 1, ConfiguredAppId, [], RouteCatalogEndpointExtensions.ReadbackMethod);
+
+        invocation.Response = () => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        using HttpResponseMessage failedRead = await http.GetAsync(RouteCatalogEndpointExtensions.ReadbackMethod, token);
+        failedRead.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+        await Should.ThrowAsync<BrokenCircuitException>(() => http.GetAsync(RouteCatalogEndpointExtensions.ReadbackMethod, token));
+        int sendsWithOpenCircuit = invocation.Sends.Count;
+        sendsWithOpenCircuit.ShouldBeGreaterThan(1);
+        await AssertRefusalAsync();
+        invocation.Sends.Count.ShouldBe(sendsWithOpenCircuit);
+        primary.Sends.ShouldBeEmpty();
+
+        async Task AssertRefusalAsync()
+        {
+            EventStoreGatewayException refusal = await Should.ThrowAsync<EventStoreGatewayException>(
+                () => client.SubmitCommandAsync(request, token)).ConfigureAwait(false);
+            refusal.StatusCode.ShouldBe((int)HttpStatusCode.ServiceUnavailable);
+            refusal.Code.ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+            refusal.Retryable.ShouldBe(false);
+        }
     }
 
     private static void AssertRouting(

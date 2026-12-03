@@ -11,6 +11,9 @@ internal sealed class EventStoreDaprRoutingTransport : HttpMessageHandler
     /// <summary>Gets or sets the response factory for the first send. Later sends return 200.</summary>
     public Func<HttpResponseMessage>? FirstResponse { get; set; }
 
+    /// <summary>Gets or sets the fallback response factory when no first-response override applies.</summary>
+    public Func<HttpResponseMessage>? Response { get; set; }
+
     /// <inheritdoc />
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -18,7 +21,7 @@ internal sealed class EventStoreDaprRoutingTransport : HttpMessageHandler
         Sends.Add((request.RequestUri, Values(request, "dapr-app-id"), Values(request, "dapr-api-token")));
         HttpResponseMessage response = Sends.Count == 1 && FirstResponse is { } firstResponse
             ? firstResponse()
-            : new HttpResponseMessage(HttpStatusCode.OK);
+            : Response?.Invoke() ?? new HttpResponseMessage(HttpStatusCode.OK);
         return Task.FromResult(response);
     }
 

@@ -3,8 +3,6 @@ using System.Text;
 using System.Text.Json;
 
 using Hexalith.ChatBot.Server.Audit;
-using Hexalith.EventStore.Client.Gateway;
-using Hexalith.EventStore.Contracts.Commands;
 using Hexalith.EventStore.Contracts.Streams;
 
 namespace Hexalith.ChatBot.Server.Authorization;
@@ -38,25 +36,6 @@ internal sealed class ChatBotStreamReadProofSource(IConfiguration configuration,
             string body = Base64UrlEncode(JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions));
             string signature = Base64UrlEncode(rsa.SignData(Encoding.ASCII.GetBytes(body), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
             return $"{body}.{signature}";
-        }
-        catch (Exception exception) when (exception is ArgumentException or FormatException or CryptographicException)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>Signs an exact ChatBot command and represented principal.</summary>
-    public string? IssueCommand(BoundWorkloadCommandRequest request)
-    {
-        string? privateKey = configuration["Authentication:BoundStreamRead:PrivateKey"];
-        if (request.Command.Domain != "chatbot" || string.IsNullOrWhiteSpace(privateKey))
-        {
-            return null;
-        }
-
-        try
-        {
-            return BoundWorkloadCommandProof.Issue(request, "chatbot", privateKey, clock.UtcNow);
         }
         catch (Exception exception) when (exception is ArgumentException or FormatException or CryptographicException)
         {
