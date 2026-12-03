@@ -7,6 +7,6 @@ namespace Hexalith.ChatBot.Conformance.Tests.Harness;
 /// <param name="From">The prior state.</param>
 /// <param name="To">The new state.</param>
 /// <param name="Sequence">The owner-assigned stream position.</param>
-/// <param name="Predecessor">The owner-bound predecessor.</param>
+/// <param name="Predecessor">The preceding committed envelope digest, or the genesis sentinel.</param>
 internal sealed record SyntheticAtomicEvent(
     string Tenant, string Resource, string Operation, string From, string To, long Sequence, string Predecessor);

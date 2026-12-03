@@ -131,8 +131,8 @@ public sealed class AtomicMutationConformanceTests : IDisposable
         SyntheticAtomicMutation first = First();
         SyntheticAtomicMutationFixture owner = Open();
         SyntheticAtomicTerminalOutcome prior = owner.Commit(first);
-        SyntheticAtomicMutation successor = Next(first, "operation-beta", 1);
         SyntheticAtomicSnapshot snapshot = owner.ReadCommitted();
+        SyntheticAtomicMutation successor = Next(snapshot.Audits.Single(), "operation-beta");
 
         owner.Commit(successor, Enum.Parse<SyntheticAtomicFault>(component)).Code.ShouldBe(SyntheticAtomicMutationFixture.AuditUnavailable);
 
@@ -157,7 +157,8 @@ public sealed class AtomicMutationConformanceTests : IDisposable
             Open().Commit(first).Code.ShouldBe(SyntheticAtomicMutationFixture.Committed);
         }
 
-        SyntheticAtomicMutation left = existingStream ? Next(first, "operation-left", 1) : First("operation-left");
+        SyntheticAtomicEnvelope? predecessor = Open().ReadCommitted().Audits.SingleOrDefault();
+        SyntheticAtomicMutation left = predecessor is not null ? Next(predecessor, "operation-left") : First("operation-left");
         SyntheticAtomicMutation right = equivalent ? left : left with { Operation = "operation-right", IdempotencyKey = "idempotency-right" };
         // Release both writers together. They use independent owner instances and a shared persisted fence.
         TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -185,7 +186,7 @@ public sealed class AtomicMutationConformanceTests : IDisposable
             outcomes.ShouldContain(outcome => outcome.Code == SyntheticAtomicMutationFixture.Conflict);
         }
 
-        AssertCommitted(snapshot, committed, length, existingStream ? first.Operation : SyntheticAtomicMutationFixture.Genesis, receipt);
+        AssertCommitted(snapshot, committed, length, predecessor?.Digest ?? SyntheticAtomicMutationFixture.Genesis, receipt);
         Open(ServerUtc.AddYears(10)).Commit(committed).ShouldBe(receipt);
         AssertSameSnapshot(Open().ReadCommitted(), snapshot);
     }
@@ -195,18 +196,27 @@ public sealed class AtomicMutationConformanceTests : IDisposable
     public void ReorderedAndDivergentMutationsCannotReplaceCommittedHistory()
     {
         SyntheticAtomicMutation first = First();
-        SyntheticAtomicMutation second = Next(first, "operation-beta", 1);
-        SyntheticAtomicMutation third = Next(second, "operation-gamma", 2);
         SyntheticAtomicMutationFixture owner = Open();
         owner.Commit(first).Code.ShouldBe(SyntheticAtomicMutationFixture.Committed);
-        owner.Commit(third).Code.ShouldBe(SyntheticAtomicMutationFixture.Conflict);
+        SyntheticAtomicSnapshot initial = owner.ReadCommitted();
+        SyntheticAtomicEnvelope firstEnvelope = initial.Audits.Single();
+        SyntheticAtomicMutation second = Next(firstEnvelope, "operation-beta");
+        owner.Commit(second with { ExpectedRevision = 2 }).Code.ShouldBe(SyntheticAtomicMutationFixture.Conflict);
+        AssertSameSnapshot(Open().ReadCommitted(), initial);
         owner.Commit(second).Code.ShouldBe(SyntheticAtomicMutationFixture.Committed);
         SyntheticAtomicSnapshot expected = owner.ReadCommitted();
+        SyntheticAtomicEnvelope secondEnvelope = expected.Audits.Last();
+        SyntheticAtomicMutation third = Next(secondEnvelope, "operation-gamma");
+        SyntheticAtomicEnvelope changedSecond = SyntheticAtomicEnvelope.Seal(second with { Reason = "different-reason" },
+            secondEnvelope.Sequence, secondEnvelope.Predecessor, secondEnvelope.CommittedAtUtc, secondEnvelope.Outcome);
+        changedSecond.Digest.ShouldNotBe(secondEnvelope.Digest);
 
         SyntheticAtomicMutation[] attempts =
         [
-            Next(first, "operation-fork", 1),
-            third with { ExpectedPredecessor = first.Operation },
+            Next(firstEnvelope, "operation-fork"),
+            third with { ExpectedPredecessor = firstEnvelope.Digest },
+            third with { ExpectedPredecessor = second.Operation },
+            third with { ExpectedPredecessor = changedSecond.Digest },
             third with { IdempotencyKey = first.IdempotencyKey },
             third with { Operation = first.Operation },
             second with { Origin = "workflow" },
@@ -219,7 +229,7 @@ public sealed class AtomicMutationConformanceTests : IDisposable
 
         owner.Commit(third).Sequence.ShouldBe(3);
         Open().ReadAfter(first.Tenant, first.Resource, 0).Select(e => e.Predecessor)
-            .ShouldBe([SyntheticAtomicMutationFixture.Genesis, first.Operation, second.Operation]);
+            .ShouldBe([SyntheticAtomicMutationFixture.Genesis, firstEnvelope.Digest, secondEnvelope.Digest]);
     }
 
     /// <summary>A restart ignores interrupted staging and recovers a committed outcome after a lost response.</summary>
@@ -227,11 +237,11 @@ public sealed class AtomicMutationConformanceTests : IDisposable
     public void RestartAndCheckpointRebuildConsumeOnlyCommittedState()
     {
         SyntheticAtomicMutation first = First();
-        SyntheticAtomicMutation second = Next(first, "operation-beta", 1);
-        SyntheticAtomicMutation third = Next(second, "operation-gamma", 2);
         SyntheticAtomicMutationFixture owner = Open();
         owner.Commit(first).Code.ShouldBe(SyntheticAtomicMutationFixture.Committed);
         SyntheticAtomicSnapshot baseline = owner.ReadCommitted();
+        SyntheticAtomicEnvelope firstEnvelope = baseline.Audits.Single();
+        SyntheticAtomicMutation second = Next(firstEnvelope, "operation-beta");
 
         owner.Commit(second, SyntheticAtomicFault.InterruptedCommit, () =>
         {
@@ -251,7 +261,7 @@ public sealed class AtomicMutationConformanceTests : IDisposable
         SyntheticAtomicTerminalOutcome recovered = Open(ServerUtc.AddMinutes(2)).Commit(second);
         recovered.Sequence.ShouldBe(2);
         recovered.CommittedAtUtc.ShouldBe(ServerUtc);
-        AssertCommitted(afterCommit, second, 2, first.Operation, recovered);
+        AssertCommitted(afterCommit, second, 2, firstEnvelope.Digest, recovered);
         AssertSameSnapshot(Open().ReadCommitted(), afterCommit);
 
         // A consumer which hasn't published or projected anything can rebuild from zero or catch up
@@ -267,7 +277,7 @@ public sealed class AtomicMutationConformanceTests : IDisposable
         Project(savedCheckpoint, afterCheckpoint).ShouldBe(rebuiltCheckpoint);
         Open().ReadAfter(first.Tenant, first.Resource, 2).ShouldBeEmpty();
         AssertSameSnapshot(Open().ReadCommitted(), afterCommit);
-        Open().Commit(third).Sequence.ShouldBe(3);
+        Open().Commit(Next(afterCommit.Audits.Last(), "operation-gamma")).Sequence.ShouldBe(3);
     }
 
     /// <inheritdoc />
@@ -298,15 +308,15 @@ public sealed class AtomicMutationConformanceTests : IDisposable
             "allow", "policy-matched", "correlation-alpha", "policy-v1", new("approval-1", null), new("source-1", null),
             operation, "initial", "first", "metadata_only", 0, SyntheticAtomicMutationFixture.Genesis, "key-" + operation);
 
-    private static SyntheticAtomicMutation Next(SyntheticAtomicMutation prior, string operation, long revision)
-        => prior with
+    private static SyntheticAtomicMutation Next(SyntheticAtomicEnvelope prior, string operation)
+        => prior.Admitted with
         {
             Operation = operation,
             IdempotencyKey = "key-" + operation,
-            From = prior.To,
+            From = prior.Admitted.To,
             To = "state-" + operation,
-            ExpectedRevision = revision,
-            ExpectedPredecessor = prior.Operation,
+            ExpectedRevision = prior.Sequence,
+            ExpectedPredecessor = prior.Digest,
         };
 
     private static void AssertCommitted(SyntheticAtomicSnapshot snapshot, SyntheticAtomicMutation mutation, long sequence, string predecessor,
@@ -314,8 +324,9 @@ public sealed class AtomicMutationConformanceTests : IDisposable
     {
         snapshot.Events.Single(e => e.Operation == mutation.Operation).ShouldBe(
             new(mutation.Tenant, mutation.Resource, mutation.Operation, mutation.From, mutation.To, sequence, predecessor));
-        snapshot.Audits.Single(audit => audit.Admitted.Operation == mutation.Operation).ShouldBe(
-            new(mutation, sequence, predecessor, outcome.CommittedAtUtc!.Value, outcome));
+        SyntheticAtomicEnvelope envelope = snapshot.Audits.Single(audit => audit.Admitted.Operation == mutation.Operation);
+        envelope.HasValidDigest().ShouldBeTrue();
+        envelope.ShouldBe(new(mutation, sequence, predecessor, outcome.CommittedAtUtc!.Value, outcome, envelope.Digest));
         snapshot.Outcomes.Single(receipt => receipt.Operation == mutation.Operation).ShouldBe(outcome);
         snapshot.Policies[$"{mutation.Tenant}/{mutation.Operation}"].ShouldBe(mutation.Policy);
         snapshot.Approvals[$"{mutation.Tenant}/{mutation.Operation}"].ShouldBe(mutation.Approval!);

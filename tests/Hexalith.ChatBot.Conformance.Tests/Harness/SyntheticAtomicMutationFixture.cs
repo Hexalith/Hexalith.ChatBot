@@ -91,8 +91,17 @@ internal sealed class SyntheticAtomicMutationFixture(DirectoryInfo directory, Fu
         }
 
         SyntheticAtomicEvent? tail = snapshot.Events.LastOrDefault(e => e.Tenant == mutation.Tenant && e.Resource == mutation.Resource);
+        SyntheticAtomicEnvelope? auditTail = snapshot.Audits.LastOrDefault(audit => audit.Admitted.Tenant == mutation.Tenant &&
+            audit.Admitted.Resource == mutation.Resource);
+        if ((tail is null) != (auditTail is null) || (tail is not null && auditTail is not null &&
+            (tail.Sequence != auditTail.Sequence || tail.Operation != auditTail.Admitted.Operation ||
+            tail.Predecessor != auditTail.Predecessor || !auditTail.HasValidDigest())))
+        {
+            return Refuse(mutation, AuditUnavailable);
+        }
+
         long revision = tail?.Sequence ?? 0;
-        string predecessor = tail?.Operation ?? Genesis;
+        string predecessor = auditTail?.Digest ?? Genesis;
         if (mutation.ExpectedRevision != revision || mutation.ExpectedPredecessor != predecessor || mutation.From != (tail?.To ?? "initial"))
         {
             return Refuse(mutation, Conflict);
@@ -117,7 +126,7 @@ internal sealed class SyntheticAtomicMutationFixture(DirectoryInfo directory, Fu
             RequireComponent(SyntheticAtomicFault.Approval, fault);
             snapshot.Approvals.Add(key, mutation.Approval!);
             RequireComponent(SyntheticAtomicFault.Audit, fault);
-            SyntheticAtomicEnvelope envelope = new(mutation, sequence, predecessor, now, outcome);
+            SyntheticAtomicEnvelope envelope = SyntheticAtomicEnvelope.Seal(mutation, sequence, predecessor, now, outcome);
 
             // Writer changes above exist only in the draft snapshot. Readers can observe the old
             // committed image while the entire new image is staged, but may never consume the draft.
