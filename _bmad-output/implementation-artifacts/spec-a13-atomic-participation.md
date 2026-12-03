@@ -33,11 +33,9 @@ context:
 | Concurrent or retried | Equivalent repeat, identity mismatch, or stale revision | Exact original receipt for authorized equivalent replay, otherwise one history | Typed conflict for divergence |
 | Interrupted or restarted | Failure before save, lost acknowledgement, or publication lag | No partial commit. Reconcile only an exact owner outcome. Rebuild only committed state. | No blind second execution |
 
+**Owner dependency:** Proceed on a separate EventStore branch first. Keep ChatBot refused until the exact owner candidate is proven. Tracked package consumption follows owner acceptance.
+
 </frozen-after-approval>
-
-## Open Questions
-
-- Owner dependency scope — authorize a separate EventStore change first, with tracked package consumption only after owner acceptance, or supply an already accepted EventStore revision and package implementing this contract. The pinned source and released package expose no supported ordinary-command transaction with all required guarantees. Keep the current refusal in either case until the binding is proven.
 
 ## Code Map
 
@@ -67,7 +65,7 @@ context:
 
 ## Design Notes
 
-The owner makes the durable decision once. Save the original outcome and audit with the append. Treat publication, status and projection as recoverable consequences, not evidence that the mutation committed. If acknowledgement is lost, inspect the owner receipt under current authority and compare the bound request before returning it. Prove a pre-save fault cannot leave a receipt or advance the stream, and a post-save fault cannot create a second append or audit link.
+The upstream design is in the EventStore branch `feat/a13-governed-command-transaction`, spec `spec-a13-governed-command-owner-transaction.md`. The owner makes the durable decision once. Save the original outcome and audit with the append. Treat publication, status and projection as recoverable consequences, not evidence that the mutation committed. If acknowledgement is lost, inspect the owner receipt under current authority and compare the bound request before returning it. Prove a pre-save fault cannot leave a receipt or advance the stream, and a post-save fault cannot create a second append or audit link.
 
 ## Verification
 
