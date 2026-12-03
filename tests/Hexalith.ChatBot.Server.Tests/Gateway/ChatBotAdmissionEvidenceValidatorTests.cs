@@ -158,7 +158,7 @@ public sealed class ChatBotAdmissionEvidenceValidatorTests
     [InlineData("dataset-version")]
     public async Task QualificationMustMatchEveryCurrentBindingAndThreshold(string failure)
     {
-        const string priorVersion = "chatbot.ai-action-risk-classifier.m0.v1";
+        const string priorVersion = "chatbot.ai-action-risk-classifier.m0.v2";
         SyntheticAdmissionEvidenceSource source = new();
         ChatBotClassifierQualification qualified = source.Qualification!;
         ChatBotGatewayContext context = Context();

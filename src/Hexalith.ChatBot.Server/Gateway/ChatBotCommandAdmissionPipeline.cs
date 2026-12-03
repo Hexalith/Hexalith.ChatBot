@@ -62,7 +62,7 @@ internal sealed class ChatBotCommandAdmissionPipeline(
     private readonly ChatBotCommandAdmissionCatalog _admissionCatalog = admissionCatalog ?? new();
 
     private readonly IChatBotMetrics _metrics = metrics ?? NullChatBotMetrics.Instance;
-    private static readonly JsonSerializerOptions ExecutorTerminalJson = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions CommandJson = new(JsonSerializerDefaults.Web);
 
     /// <summary>Audits a denied SDK transport binding without admitting caller-controlled envelope authority.</summary>
     public ValueTask<ChatBotCommandAdmissionDecision> RejectTransportAsync(CommandEnvelope command, ChatBotRequestContext? context, string reasonCode, CancellationToken cancellationToken)
@@ -156,7 +156,7 @@ internal sealed class ChatBotCommandAdmissionPipeline(
     {
         if (string.Equals(commandType, nameof(CompleteLowRiskAiAssistance), StringComparison.Ordinal))
         {
-            CompleteLowRiskAiAssistance? command = payload.Deserialize<CompleteLowRiskAiAssistance>(ExecutorTerminalJson);
+            CompleteLowRiskAiAssistance? command = payload.Deserialize<CompleteLowRiskAiAssistance>(CommandJson);
             if (command is null ||
                 command.Execution is null ||
                 command.Record is null ||
@@ -179,7 +179,7 @@ internal sealed class ChatBotCommandAdmissionPipeline(
 
         if (string.Equals(commandType, nameof(CompleteAiResponseGenerationCancellation), StringComparison.Ordinal))
         {
-            CompleteAiResponseGenerationCancellation? command = payload.Deserialize<CompleteAiResponseGenerationCancellation>(ExecutorTerminalJson);
+            CompleteAiResponseGenerationCancellation? command = payload.Deserialize<CompleteAiResponseGenerationCancellation>(CommandJson);
             if (command is null ||
                 !AuditMetadata.IsSafeStableIdentifier(command.ProjectId) ||
                 !AuditMetadata.IsSafeStableIdentifier(command.ConversationId) ||
@@ -304,7 +304,14 @@ internal sealed class ChatBotCommandAdmissionPipeline(
 
         ChatBotGatewayContext context = new(submission, actor, binding, authorizationResult.ServiceClientGrantEvidence, authority.EvidenceReferences);
         context.SelectAdmissionProfile(profile.Value);
+        if (TenantPolicyPersistenceGate.Denies(submission.Request.CommandType))
+        {
+            return await DenyAsync(submission, binding.TenantId, actor.ActorId,
+                ChatBotRefusalReasonCodes.PolicySnapshotUnavailable, cancellationToken, trusted, boundOperationId).ConfigureAwait(false);
+        }
+
         // A replay compares the original semantic input, not today's revision or fresh policy admission.
+        // A6 policy-write denial still applies to every transport, before receipt lookup.
         if (resolveCommittedReceipt)
         {
             ChatBotCommandAdmissionDecision? receipt = await ResolveCommittedReceiptAsync(context, authority.Principal!, cancellationToken).ConfigureAwait(false);
@@ -312,12 +319,6 @@ internal sealed class ChatBotCommandAdmissionPipeline(
             {
                 return receipt;
             }
-        }
-
-        if (TenantPolicyPersistenceGate.Denies(submission.Request.CommandType))
-        {
-            return await DenyAsync(submission, binding.TenantId, actor.ActorId,
-                ChatBotRefusalReasonCodes.PolicySnapshotUnavailable, cancellationToken, trusted, boundOperationId).ConfigureAwait(false);
         }
 
         string? operationFailure = await _admissionEvidence.ValidateOperationAsync(context, cancellationToken).ConfigureAwait(false);
@@ -415,7 +416,7 @@ internal sealed class ChatBotCommandAdmissionPipeline(
             return await RefuseFreshAsync(context, LifecycleTransitionReasonCodes.InvalidTransition, cancellationToken).ConfigureAwait(false);
         }
 
-        context.SetAdmissionEnvelope(AuditEnvelopeFactory.PreCommit(context, new LifecycleTransitionDefinition("Received", "Admitted"), clock.UtcNow));
+        context.SetAdmissionEnvelope(AuditEnvelopeFactory.PreCommit(context, lifecycleTransition.Transition, clock.UtcNow));
         string? atomicFailure = await _admissionEvidence.ValidateAtomicParticipationAsync(context, cancellationToken).ConfigureAwait(false);
         if (atomicFailure is not null)
         {
@@ -577,7 +578,8 @@ internal sealed class ChatBotCommandAdmissionPipeline(
 
         if (!requestAuthorizer.IsCurrent(principal))
         {
-            return Refuse(ChatBotAuthorizationReasonCodes.AuthorizationDenied);
+            return await DenyAsync(submission, context.TenantBinding.TenantId, context.Actor.ActorId,
+                ChatBotAuthorizationReasonCodes.AuthorizationDenied, cancellationToken, principal.Context, canonicalId).ConfigureAwait(false);
         }
 
         string fingerprint;
@@ -625,7 +627,7 @@ internal sealed class ChatBotCommandAdmissionPipeline(
             return string.Equals(fingerprint, receipt.Fingerprint, StringComparison.Ordinal) &&
                 string.Equals(receipt.CommandType, submission.Request.CommandType, StringComparison.Ordinal)
                 ? ChatBotCommandAdmissionDecision.ReplayCommittedOutcome(outcome)
-                : Refuse(ChatBotMessageCodes.IdempotencyConflictCommandExecution);
+                : Refuse(CoarseIdempotencyComposer.OperationClassFor(context).ConflictCode);
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
@@ -861,12 +863,14 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         // A malformed claimed snapshot cannot turn a safe refusal into an unhandled decoding failure.
         try
         {
-            return request.Command is JsonElement { ValueKind: JsonValueKind.Object } command &&
+            JsonElement command = request.Command is JsonElement element
+                ? element : JsonSerializer.SerializeToElement(request.Command, CommandJson);
+            return command.ValueKind == JsonValueKind.Object &&
                 command.EnumerateObject().Any(property => property.Name.Equals("policySnapshotId", StringComparison.OrdinalIgnoreCase) &&
                     property.Value.ValueKind == JsonValueKind.String && property.Value.GetString() == policy.PolicySnapshotId)
                 ? $"{policy.PolicySnapshotId}:{policy.PolicyVersion}" : null;
         }
-        catch (InvalidOperationException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or NotSupportedException or ArgumentException)
         {
             return null;
         }

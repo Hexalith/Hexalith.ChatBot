@@ -302,7 +302,8 @@ public sealed class AiActionPolicyEvaluatorTests
     [Theory]
     [InlineData("malformed/id")]
     [InlineData("")]
-    public async Task SyntheticMalformedRequestSnapshotIdMustNotBeAcceptedWhenProviderEchoesIt(string id)
+    [InlineData("unavailable")]
+    public async Task SyntheticInvalidRequestSnapshotIdMustNotBeAcceptedWhenProviderEchoesIt(string id)
     {
         DefaultAiActionPolicyEvaluator evaluator = new(new FixedProvider(new("tenant-alpha", 1, id, true, "read-only", ["summarize-visible-context"], true, true)));
 

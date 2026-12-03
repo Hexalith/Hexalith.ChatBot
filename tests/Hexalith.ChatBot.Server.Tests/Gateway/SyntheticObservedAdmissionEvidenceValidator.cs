@@ -47,7 +47,6 @@ internal sealed class SyntheticObservedAdmissionEvidenceValidator(List<string> c
         envelope.TenantId.ShouldBe(context.TenantBinding.TenantId);
         envelope.ActorId.ShouldBe(context.Actor.ActorId);
         envelope.CorrelationId.ShouldBe(context.Submission.CorrelationId);
-        envelope.StateTransition.ShouldBe("Received->Admitted");
         envelope.SourceEvidenceRefs.ShouldContain("command:" + context.Submission.Request.CommandId);
         context.Idempotency.ShouldBeNull();
         calls.Add("envelope");

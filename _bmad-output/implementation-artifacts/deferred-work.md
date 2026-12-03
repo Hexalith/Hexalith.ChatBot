@@ -2612,3 +2612,9 @@ archived: 2026-11-24
 - source_spec: `spec-1-9-handle-duplicate-conflicting-and-sensitive-non-mutating-attempts.md`
   summary: Resolve the Debug source-mode Folders upload idempotency key discrepancy.
   evidence: The Folders client owner and ChatBot attachment adapter owner must align key equivalence across source and packaged clients when only file version and lease fence observations change. The unchanged FoldersFolderStoreTests.StoreMailboxAttachmentShouldKeepCanonicalIdentityWhenOwnerObservationsChange fails in the focused source-mode assembly and passes in the pre-edit Release assembly. Re-run in both modes with the exact aligned dependency.
+
+## Deferred from: Story 1.6 round 33 Group A build review
+
+- source_spec: `spec-1-6-persist-the-first-isolated-policy-snapshot.md`
+  summary: Reconcile disagreeing resolved approval and owner proof versions before recording a later AI refusal's policy reference.
+  evidence: The ChatBot approval/evidence owner should resolve the pre-existing synthetic inconsistency before enabling live policy attempt evidence. When the gate and owner proof claim the same snapshot with different versions, show that no exact reference from either is asserted unless authoritative evidence settles the mismatch. Verify matching and mismatched tuples through both origin forms and keep live A6 gating intact.

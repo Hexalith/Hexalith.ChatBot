@@ -103,6 +103,7 @@ public sealed class ChatBotHumanApprovalEvidenceTests
     [InlineData("scope-drift", false)]
     [InlineData("classifier-drift", false)]
     [InlineData("classifier-v1", false)]
+    [InlineData("classifier-v2", false)]
     [InlineData("policy-drift", false)]
     [InlineData("revision-drift", false)]
     [InlineData("requester-authority-drift", false)]
@@ -142,6 +143,7 @@ public sealed class ChatBotHumanApprovalEvidenceTests
                 "scope-drift" => proof with { CurrentScopeDigest = "drift" },
                 "classifier-drift" => proof with { ClassifierVersion = "drift" },
                 "classifier-v1" => proof with { ClassifierVersion = "chatbot.ai-action-risk-classifier.m0.v1" },
+                "classifier-v2" => proof with { ClassifierVersion = "chatbot.ai-action-risk-classifier.m0.v2" },
                 "policy-drift" => proof with { Decision = proof.Decision with { PolicySnapshotId = "drift" } },
                 "revision-drift" => proof with { Decision = proof.Decision with { SourceVersion = 3 } },
                 "requester-authority-drift" => proof with { Request = proof.Request with { RiskInputTuple = proof.Request.RiskInputTuple.Replace("project-contributor", "tenant-admin", StringComparison.Ordinal) } },

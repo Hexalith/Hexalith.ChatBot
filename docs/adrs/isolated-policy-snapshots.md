@@ -47,9 +47,10 @@ proposing a replacement tenant policy or configuration snapshot.
 this gate because they reference snapshot identifiers rather than propose replacements.
 This exclusion does not establish A6 acceptance for either workflow.
 
-All eight commands are denied before admission reservation or dispatch. This applies to legacy HTTP requests, canonical requests, SDK `/process`
+All eight commands are denied before committed-receipt lookup, admission reservation,
+or dispatch. This applies to legacy and canonical HTTP requests, SDK `/process`
 requests, and correctly signed admission markers. A marker proves transport
-integrity; it is not protection or isolation approval. HTTP admission runs the gate
+integrity, not protection or isolation approval. HTTP admission runs the gate
 after authentication, tenant binding (including payload tenant targets) and grant
 authorization, so those denials keep their reason and spike counter. SDK `/process`
 runs it after authentication and the envelope tenant check but before payload
@@ -68,16 +69,17 @@ would get `tenant_mismatch`, and a caller without a grant, such as a relayed
 `notification_routing_unauthorized` for `SubmitNotificationRoutingChange`,
 otherwise `threshold_policy_unauthorized`. Each of those authorization reasons
 would record the fact and increment the spike counter. This order is decided; the
-request is denied either way. The SDK check is the only gate on the validly marked
-`/process` path for these commands: without it, an unmarked request would still
-be denied before admission (at the canonical-target check, by authorization, or
-by the shared pipeline gate), but a validly marked command would return accepted
-without reaching the pipeline gate. Denials record the existing
+request is denied either way. The SDK check enforces A6 on the validly marked
+`/process` path before `RevalidateMarkedCommitAsync`. That revalidation checks
+the common commit boundary and does not run the shared fresh-admission policy
+gate. An unmarked request would still be denied without the SDK check, at the
+canonical-target check, by authorization, or by the shared pipeline gate. Policy
+denials record the existing
 metadata-only authorization-failure fact with `policy-snapshot-unavailable`, mapped
 by the safe-message catalog to `dependency_degraded`. No protected policy values
 are included in that outcome. Denials with `policy-snapshot-unavailable` do not
 increment the authorization-failure spike counter. These facts are currently kept
-in process; durable auditable attempts are deferred to Story 1.9. On SDK `/process`,
+in process. Live durable attempt-sink binding remains open. On SDK `/process`,
 the denial also returns the metadata-only `ChatBotDomainServiceAdmissionRejected`
 event. EventStore treats it as an ordinary domain rejection: it persists and
 publishes the event on the target stream and returns that cached terminal rejection
@@ -88,8 +90,9 @@ The gateway reports this denial as a retryable HTTP 503 `dependency_degraded` wi
 `retryable: true` and `clientAction: retry-later` by design. Policy persistence keeps
 being denied until accepted A6 protection and native isolation evidence exist.
 An unresolved-policy AI decision retains `policy-snapshot-unavailable` internally;
-the caller sees non-retryable HTTP 403 `refusal_blocked_action`. These blocked AI
-outcomes currently record no auditable attempt; that work is deferred to Story 1.9.
+the caller sees non-retryable HTTP 403 `refusal_blocked_action`. Admission calls
+`ChatBotAttemptRecorder` for these blocked AI outcomes. That in-process invocation
+does not establish durable recording because live attempt-sink binding remains open.
 The gateway 503 and the AI-path 403 differ intentionally.
 
 The internal snapshot, history fold, and resolver are explicitly synthetic. They
@@ -110,9 +113,10 @@ tuples. The synthetic resolver requires trusted tenant context, authorization,
 fresh evidence, and a single exact match; it returns no default on ambiguity,
 malformed references, missing versions, or foreign tenants. The AI evaluator also
 matches the trusted request tenant and the requested snapshot ID, requires a
-positive resolved policy version, and retains that exact tuple in resolved decisions.
-Carrying it into approval results and events is deferred to Story 1.6's open
-live-persistence scope, tracked in [`deferred-work.md`](../../_bmad-output/implementation-artifacts/deferred-work.md).
+positive resolved policy version, and retains that exact tuple in resolved decisions
+and in `ChatBotApprovalResult`. Carrying it into persisted events remains deferred
+to Story 1.6's open live-persistence scope, tracked in
+[`deferred-work.md`](../../_bmad-output/implementation-artifacts/deferred-work.md).
 The request carries no expected version. The evaluator returns a redacted unavailable outcome for unresolved,
 stale, invalid, or foreign snapshots. The production snapshot
 provider remains unavailable. A future live provider must resolve the tenant's

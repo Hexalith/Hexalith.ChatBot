@@ -830,7 +830,15 @@ public sealed class ServerBootstrapApiTests
     [Fact]
     public async Task ProcessEndpointShouldRejectMalformedCommandPayloadWithoutEchoingPayload()
     {
-        using WebApplicationFactory<Program> factory = DomainServiceAuthenticatedFactory("tenant-alpha");
+        InMemoryAuditWriter audit = new();
+        BoundaryAuthorizationFailureCounter failureCounter = new();
+        RecordingAttemptSink attempts = new();
+        using WebApplicationFactory<Program> factory = DomainServiceAuthenticatedFactory("tenant-alpha", services =>
+        {
+            services.AddSingleton<IAuditWriter>(audit);
+            services.AddSingleton<IAuthorizationFailureCounter>(failureCounter);
+            services.AddSingleton<IChatBotAttemptSink>(attempts);
+        });
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response = await client
@@ -849,6 +857,9 @@ public sealed class ServerBootstrapApiTests
         result.IsRejection.ShouldBeTrue();
         AdmissionReason(result).ShouldBe(ChatBotAuthorizationReasonCodes.InvalidCommandPayload);
         body.ShouldNotContain("payload-sentinel", Case.Insensitive);
+        attempts.Records.ShouldBeEmpty();
+        audit.AuthorizationFailures.ShouldBeEmpty();
+        failureCounter.Tenants.ShouldBeEmpty();
     }
 
     [Fact]

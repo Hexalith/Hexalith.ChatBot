@@ -15,6 +15,7 @@ using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Idempotency;
 using Hexalith.ChatBot.Server.Gateway.Stages;
 using Hexalith.ChatBot.Server.Gateway.Status;
+using Hexalith.ChatBot.Server.Governance.AiMediation;
 using Hexalith.ChatBot.Server.Observability;
 using Hexalith.ChatBot.Server.Lifecycle.Workflows;
 using Hexalith.ChatBot.Server.Tests.Observability;
@@ -2552,7 +2553,7 @@ public sealed partial class AcceptedCommandDispatcherTests
         => new(
             ContractAiActionRiskClass.LowRisk,
             [],
-            "chatbot.ai-action-risk-classifier.m0.v2",
+            AiActionRiskClassifier.CurrentVersion,
             new ContractAiActionRiskInputTuple(
                 "ChatBot.ExecuteLowRiskAssistance",
                 [],

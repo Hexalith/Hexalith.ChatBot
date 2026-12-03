@@ -1,4 +1,5 @@
 using Hexalith.ChatBot.Contracts.Commands;
+using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Admission;
@@ -25,6 +26,7 @@ public sealed class ChatBotCommandAdmissionSequenceTests
             problem.Code.ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
             problem.Retryable.ShouldBeFalse();
             fixture.Calls.ShouldBe(["operation", "profile", "envelope", "atomic"]);
+            fixture.Evidence.Context!.AdmissionEnvelope.ShouldNotBeNull().StateTransition.ShouldBe("Received->Proposed");
             fixture.AssertNoEffects();
         }
     }
@@ -37,17 +39,26 @@ public sealed class ChatBotCommandAdmissionSequenceTests
     [InlineData(nameof(MarkAiActionProposalInvalidatedByCorrection), (int)ChatBotAdmissionProfile.AiEffect, "operation,approval,profile,envelope,atomic")]
     [InlineData(nameof(ExecuteApprovedOutboundDraft), (int)ChatBotAdmissionProfile.HumanEffect, "operation,approval,profile,envelope,atomic")]
     [InlineData(nameof(RecordGovernedNote), (int)ChatBotAdmissionProfile.CommandExecution, "operation,profile,envelope,atomic")]
+    [InlineData(nameof(AssociateEmailToProject), (int)ChatBotAdmissionProfile.Workflow, "operation,profile,envelope,atomic")]
     public async Task CommonAdmissionShouldRunEachRequiredStageOnceBeforeTheUnavailableAtomicBoundary(
         string commandType, int profile, string expectedCalls)
     {
         ArgumentNullException.ThrowIfNull(expectedCalls);
         SyntheticAdmissionSequenceFixture fixture = new(commandType, (ChatBotAdmissionProfile)profile);
+        bool association = commandType == nameof(AssociateEmailToProject);
+        if (association)
+        {
+            fixture.Submission.Request.Command = new AssociateEmailToProject(
+                "association-alpha", "intake-alpha", "project-alpha", AssociationDecisionKind.Associate,
+                null, "synthetic-candidate-evidence", 7, "chatbot.association-decision-command.v1");
+        }
 
         ChatBotGatewayResult result = await fixture.Gateway.SubmitAsync(fixture.Submission, TestContext.Current.CancellationToken);
 
         result.Problem!.Code.ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
         fixture.Calls.ShouldBe(expectedCalls.Split(','));
-        fixture.Evidence.Context!.AdmissionEnvelope.ShouldNotBeNull();
+        fixture.Evidence.Context!.AdmissionEnvelope.ShouldNotBeNull().StateTransition
+            .ShouldBe(association ? "NeedsReview->Associated" : "Received->Proposed");
         fixture.AssertNoEffects();
     }
 

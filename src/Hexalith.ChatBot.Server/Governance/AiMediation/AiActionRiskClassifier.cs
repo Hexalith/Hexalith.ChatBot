@@ -6,7 +6,7 @@ namespace Hexalith.ChatBot.Server.Governance.AiMediation;
 
 internal static class AiActionRiskClassifier
 {
-    public const string CurrentVersion = "chatbot.ai-action-risk-classifier.m0.v2";
+    public const string CurrentVersion = "chatbot.ai-action-risk-classifier.m0.v3";
 
     /// <summary>The closed requester-authority vocabulary shared by classification and qualification.</summary>
     public static bool IsDeclaredRequesterAuthority(string? authority)
@@ -55,11 +55,13 @@ internal static class AiActionRiskClassifier
                 ? $"indeterminate_{indeterminate}"
                 : hasRiskyClass
                     ? "risky_action_class"
-                    : defaultRequiresApproval || policyRequiresApproval
+                    : defaultRequiresApproval
                         ? "command_default_requires_approval"
-                        : lowRisk
-                            ? "low_risk_tuple"
-                            : "indeterminate_tuple";
+                        : policyRequiresApproval
+                            ? "tenant_policy_requires_approval"
+                            : lowRisk
+                                ? "low_risk_tuple"
+                                : "indeterminate_tuple";
 
         string? finalIndeterminate = indeterminate ?? (lowRisk || unsupported || hasRiskyClass || defaultRequiresApproval || policyRequiresApproval ? null : "tuple");
         return new AiActionRiskClassificationRecord(
@@ -93,7 +95,8 @@ internal static class AiActionRiskClassifier
         {
             ActionClasses = metadata.ActionClasses.Concat(input.ActionClasses ?? []).Distinct().ToArray(),
             EffectSurface = metadata.EffectSurface,
-            TenantPolicyClassification = input.TenantPolicyClassification is "disallowed" or "unsupported" ? input.TenantPolicyClassification : metadata.TenantPolicyClassification,
+            TenantPolicyClassification = input.TenantPolicyClassification is "approval-required" or "disallowed" or "unsupported"
+                ? input.TenantPolicyClassification : metadata.TenantPolicyClassification,
             CommandAllowlistVersion = metadata.CommandAllowlistVersion,
             CommandDefaultRisk = metadata.CommandDefaultRisk,
             AllowlistMetadataState = input.AllowlistMetadataState is "disallowed" or "unsupported" ? input.AllowlistMetadataState : metadata.Supported ? "declared" : "unsupported",

@@ -280,6 +280,36 @@ public sealed partial class CommandGatewayTests
         identities.RecordCount.ShouldBe(0);
     }
 
+    /// <summary>Unknown commands or unreadable non-executor payloads cannot reach commit evidence checks.</summary>
+    [Theory]
+    [InlineData("SyntheticUnlistedCommand", "{}", ChatBotAuthorizationReasonCodes.CommandNotAllowlisted)]
+    [InlineData(nameof(RecordGovernedNote), "", ChatBotMessageCodes.CommandContractInvalid)]
+    [InlineData(nameof(RecordGovernedNote), "{", ChatBotMessageCodes.CommandContractInvalid)]
+    public async Task MarkedCommitRevalidationRejectsUnlistedCommandsAndUnreadablePayloads(string commandType, string payload, string reason)
+    {
+        FixedClock clock = new();
+        SyntheticObservedAtomicAdmissionValidator evidence = SyntheticBookkeepingEvidence(clock);
+        InMemoryCoarseIdempotencyStore identities = new(clock);
+        RecordingAuditWriter audit = new();
+        ChatBotCommandAdmissionPipeline pipeline = new(new ClaimsAuthenticationStage(), new ClaimsTenantBindingStage(), new PassThroughAuthorizationStage(),
+            new PassThroughRiskClassifier(), new PassThroughApprovalGate(), identities, audit, new RecordingReplayIntentQueue(),
+            new RecordingOperatorAlertSink(), new InMemoryOperationStatusStore(), clock, new CommandSubmissionLifecycleTransitionGuard(),
+            new PermissiveSpineCommandAllowlist(), Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.Authorizer(clock), admissionEvidence: evidence);
+        const string operation = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        CommandEnvelope envelope = new(operation, BoundTenant, "chatbot", operation, commandType,
+            System.Text.Encoding.UTF8.GetBytes(payload), CorrelationId, null, ActorId, null);
+        Hexalith.ChatBot.Server.Authentication.ChatBotRequestContext issuer = new(ActorId, BoundTenant, "human", null,
+            ChatBotSurfaceOrigin.Api, Principal(BoundTenant));
+
+        string? refusal = await pipeline.RevalidateMarkedCommitAsync(envelope, issuer, TestContext.Current.CancellationToken);
+
+        refusal.ShouldBe(reason);
+        evidence.OperationCalls.ShouldBe(0);
+        evidence.AtomicCalls.ShouldBe(0);
+        identities.RecordCount.ShouldBe(0);
+        audit.Envelopes.ShouldBeEmpty();
+    }
+
     /// <summary>The SDK admission hook enforces the same classifier, approval and caller-metadata failures as HTTP.</summary>
     [Theory]
     [InlineData("classifier", ChatBotMessageCodes.ClassifierIndeterminate)]
@@ -580,6 +610,7 @@ public sealed partial class CommandGatewayTests
     [Theory]
     [InlineData("valid", ChatBotMessageCodes.CanonicalExecutionUnavailable)]
     [InlineData("unsigned", ChatBotAuthorizationReasonCodes.AuthorizationDenied)]
+    [InlineData("authenticated-human", ChatBotAuthorizationReasonCodes.AuthorizationDenied)]
     [InlineData("other-tenant", ChatBotAuthorizationReasonCodes.AuthorizationDenied)]
     [InlineData("different-actor", ChatBotAuthorizationReasonCodes.AuthorizationDenied)]
     [InlineData("mixed-service-identity", ChatBotAuthorizationReasonCodes.AuthorizationDenied)]
@@ -591,14 +622,18 @@ public sealed partial class CommandGatewayTests
         InMemoryOperationStatusStore statuses = new();
         RecordingReplayIntentQueue replay = new();
         RecordingOperatorAlertSink alerts = new();
+        RecordingAuthorizationFailureCounter counter = new();
         ChatBotCommandAdmissionPipeline pipeline = new(new ClaimsAuthenticationStage(), new ClaimsTenantBindingStage(), new PassThroughAuthorizationStage(),
             new PassThroughRiskClassifier(), new PassThroughApprovalGate(), identities, audit, replay, alerts, statuses, clock,
             new CommandSubmissionLifecycleTransitionGuard(), new PermissiveSpineCommandAllowlist(),
             Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.Authorizer(clock),
-            admissionEvidence: new Hexalith.ChatBot.Server.Acceptance.Story132AcceptanceAdmissionEvidenceValidator());
+            authorizationFailureCounter: counter, admissionEvidence: new Hexalith.ChatBot.Server.Acceptance.Story132AcceptanceAdmissionEvidenceValidator());
         Microsoft.AspNetCore.Http.HttpContextAccessor accessor = new()
         {
-            HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext { User = ProcessRelayPrincipal() },
+            HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext
+            {
+                User = binding == "authenticated-human" ? Principal(BoundTenant) : ProcessRelayPrincipal(),
+            },
         };
         DataProtectionChatBotAdmissionMarker marker = new(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
         const string operation = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
@@ -614,7 +649,7 @@ public sealed partial class CommandGatewayTests
             extensions["serviceClientId"] = "service-client-alpha";
         }
 
-        if (binding != "unsigned")
+        if (binding is not ("unsigned" or "authenticated-human"))
         {
             string signedTenant = binding == "other-tenant" ? "another-tenant" : BoundTenant;
             extensions[DataProtectionChatBotAdmissionMarker.ExtensionKey] = marker.Create(operation, signedTenant, stream, commandType,
@@ -623,7 +658,7 @@ public sealed partial class CommandGatewayTests
 
         CommandEnvelope envelope = new(operation, BoundTenant, "chatbot", stream, commandType,
             System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(payload), CorrelationId, null,
-            binding == "different-actor" ? "actor-other" : actor, extensions);
+            binding == "different-actor" ? "actor-other" : binding == "authenticated-human" ? ActorId : actor, extensions);
         marker.IsValid(envelope).ShouldBe(binding is "valid" or "different-actor" or "mixed-service-identity");
         ChatBotDomainServiceAdmissionStage stage = new(pipeline, identities, marker, new(accessor));
 
@@ -638,10 +673,18 @@ public sealed partial class CommandGatewayTests
         if (binding == "valid")
         {
             audit.AuthorizationFailures.ShouldBeEmpty();
+            counter.RecordedTenants.ShouldBeEmpty();
         }
         else
         {
-            audit.AuthorizationFailures.ShouldHaveSingleItem().ReasonCode.ShouldBe(reason);
+            var failure = audit.AuthorizationFailures.ShouldHaveSingleItem();
+            failure.ReasonCode.ShouldBe(reason);
+            if (binding == "authenticated-human")
+            {
+                failure.TenantId.ShouldBe(BoundTenant);
+                failure.ActorId.ShouldBe(ActorId);
+                counter.RecordedTenants.ShouldBe([BoundTenant]);
+            }
         }
 
         (await statuses.TryGetAsync(BoundTenant, operation, TestContext.Current.CancellationToken)).ShouldBeNull();
@@ -948,6 +991,101 @@ public sealed partial class CommandGatewayTests
         dispatcher.DispatchCount.ShouldBe(0);
         identities.RecordCount.ShouldBe(0);
         audit.Envelopes.ShouldBeEmpty();
+    }
+
+    /// <summary>Both admission transports contain approval dependency faults but preserve caller cancellation.</summary>
+    [Theory]
+    [InlineData(false, "throw")]
+    [InlineData(false, "dependency-cancellation")]
+    [InlineData(false, "caller-cancellation")]
+    [InlineData(false, "caller-cancellation-then-throw")]
+    [InlineData(true, "throw")]
+    [InlineData(true, "dependency-cancellation")]
+    [InlineData(true, "caller-cancellation")]
+    [InlineData(true, "caller-cancellation-then-throw")]
+    public async Task ApprovalGateFaultsCannotAdmitOrWriteAcrossTransports(bool sdk, string failure)
+    {
+        using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        bool callerAborts = failure is "caller-cancellation" or "caller-cancellation-then-throw";
+        ScriptedApprovalGate gate = new(ChatBotApprovalResult.Approved, token =>
+        {
+            if (callerAborts)
+            {
+                caller.Cancel();
+                if (failure == "caller-cancellation")
+                {
+                    token.ThrowIfCancellationRequested();
+                }
+            }
+            if (failure == "dependency-cancellation")
+            {
+                throw new OperationCanceledException(new CancellationToken(canceled: true));
+            }
+            throw new InvalidOperationException("synthetic-approval-dependency-sentinel");
+        });
+        FixedClock clock = new();
+        RecordingDispatcher dispatcher = new();
+        RecordingAuditWriter audit = new();
+        RecordingReplayIntentQueue replay = new();
+        RecordingOperatorAlertSink alerts = new();
+        InMemoryCoarseIdempotencyStore identities = new(clock);
+        InMemoryOperationStatusStore statuses = new();
+        ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), AiProposalCommand());
+        string operation = submission.Request.CommandId;
+
+        if (sdk)
+        {
+            ChatBotCommandAdmissionPipeline pipeline = new(new ClaimsAuthenticationStage(), new ClaimsTenantBindingStage(), new PassThroughAuthorizationStage(),
+                new Hexalith.ChatBot.Tests.TrustedAuthority.SyntheticLegacyRiskClassifier(), gate, identities, audit, replay, alerts, statuses,
+                clock, new CommandSubmissionLifecycleTransitionGuard(), new PermissiveSpineCommandAllowlist(),
+                Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.Authorizer(clock),
+                admissionEvidence: new Hexalith.ChatBot.Tests.TrustedAuthority.SyntheticLegacyAdmissionEvidenceValidator());
+            Microsoft.AspNetCore.Http.HttpContextAccessor accessor = new()
+            {
+                HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext { User = submission.Principal },
+            };
+            ChatBotDomainServiceAdmissionStage stage = new(pipeline, identities,
+                new DataProtectionChatBotAdmissionMarker(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider()), new(accessor));
+            CommandEnvelope envelope = new(operation, BoundTenant, "chatbot", "project-001", nameof(ProposeAIAction),
+                System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(submission.Request.Command), CorrelationId, null, ActorId,
+                new Dictionary<string, string> { ["actorId"] = ActorId, ["surfaceOrigin"] = "api" });
+            if (callerAborts)
+            {
+                await Should.ThrowAsync<OperationCanceledException>(() => stage.EvaluateAsync(new(new DomainServiceRequest(envelope, null)), caller.Token));
+            }
+            else
+            {
+                var result = await stage.EvaluateAsync(new(new DomainServiceRequest(envelope, null)), caller.Token);
+                result.IsAccepted.ShouldBeFalse();
+                result.RejectionEvents.ShouldHaveSingleItem().ShouldBeOfType<ChatBotDomainServiceAdmissionRejected>()
+                    .ReasonCode.ShouldBe(ChatBotMessageCodes.DependencyDegraded);
+            }
+        }
+        else
+        {
+            CommandGateway gateway = Gateway(dispatcher, auditWriter: audit, replayQueue: replay, alertSink: alerts,
+                clock: clock, idempotencyStore: identities, operationStatusStore: statuses, approvalGate: gate);
+            if (callerAborts)
+            {
+                await Should.ThrowAsync<OperationCanceledException>(() => gateway.SubmitAsync(submission, caller.Token).AsTask());
+            }
+            else
+            {
+                ChatBotGatewayResult result = await gateway.SubmitAsync(submission, caller.Token);
+                result.IsAccepted.ShouldBeFalse();
+                result.Problem.ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.DependencyDegraded);
+                result.Problem.Status.ShouldBe(503);
+            }
+        }
+
+        gate.Calls.ShouldBe(1);
+        dispatcher.DispatchCount.ShouldBe(0);
+        identities.RecordCount.ShouldBe(0);
+        audit.Envelopes.ShouldBeEmpty();
+        audit.AuthorizationFailures.ShouldBeEmpty();
+        replay.Intents.ShouldBeEmpty();
+        alerts.Alerts.ShouldBeEmpty();
+        (await statuses.TryGetAsync(BoundTenant, operation, TestContext.Current.CancellationToken)).ShouldBeNull();
     }
 
     private static CompleteLowRiskAiAssistance MarkedCompleteLowRisk(string conversation)

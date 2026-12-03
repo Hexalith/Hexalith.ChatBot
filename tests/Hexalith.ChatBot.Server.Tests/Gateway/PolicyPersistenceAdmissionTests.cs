@@ -13,6 +13,7 @@ using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Authorization;
 using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Idempotency;
+using Hexalith.ChatBot.Server.Gateway.Receipts;
 using Hexalith.ChatBot.Server.Gateway.Stages;
 using Hexalith.ChatBot.Server.Gateway.Status;
 using Hexalith.ChatBot.Server.Governance.AiMediation;
@@ -243,7 +244,9 @@ public sealed partial class CommandGatewayTests
         RecordingAuditWriter audit = new();
         InMemoryCoarseIdempotencyStore reservations = new(clock);
         object command = SyntheticPolicyCommand(commandKind);
-        using WebApplicationFactory<Program> factory = SyntheticPolicyHost(SyntheticPolicyPrincipal(commandKind), clock, audit, reservations, dispatcher);
+        SyntheticCommittedReceiptReader receipts = new(null);
+        using WebApplicationFactory<Program> factory = SyntheticPolicyHost(SyntheticPolicyPrincipal(commandKind), clock, audit, reservations, dispatcher)
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services => services.AddSingleton<IChatBotCommittedReceiptReader>(receipts)));
         using HttpClient client = factory.CreateClient();
         Dictionary<string, object> request = new()
         {
@@ -259,6 +262,7 @@ public sealed partial class CommandGatewayTests
         problem.Retryable.ShouldBeTrue();
         problem.ClientAction.ShouldBe(ProblemDetailsClientAction.RetryLater);
         body.ShouldNotContain("policy-snapshot-current");
+        receipts.Reads.ShouldBeEmpty();
         dispatcher.DispatchCount.ShouldBe(0);
         reservations.RecordCount.ShouldBe(0);
         audit.Envelopes.ShouldBeEmpty();

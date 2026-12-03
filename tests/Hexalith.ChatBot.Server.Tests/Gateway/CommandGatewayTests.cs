@@ -3993,7 +3993,7 @@ public sealed partial class CommandGatewayTests
         foreach (AuditEnvelope envelope in auditWriter.Envelopes)
         {
             // Explicit synthetic admission proves audit formatting only, never qualification or owner execution.
-            envelope.SourceEvidenceRefs.ShouldContain("classifier:chatbot.ai-action-risk-classifier.m0.v2");
+            envelope.SourceEvidenceRefs.ShouldContain("classifier:" + AiActionRiskClassifier.CurrentVersion);
             envelope.SourceEvidenceRefs.ShouldContain("risk-class:approval-required");
             envelope.SourceEvidenceRefs.ShouldContain("risk-action:modifies-state");
         }
@@ -4596,7 +4596,7 @@ public sealed partial class CommandGatewayTests
         foreach (AuditEnvelope envelope in auditWriter.Envelopes)
         {
             // These synthetic success fixtures cannot enable production admission.
-            envelope.SourceEvidenceRefs.ShouldContain("classifier:chatbot.ai-action-risk-classifier.m0.v2");
+            envelope.SourceEvidenceRefs.ShouldContain("classifier:" + AiActionRiskClassifier.CurrentVersion);
             envelope.SourceEvidenceRefs.ShouldContain("risk-class:low-risk");
             envelope.SourceEvidenceRefs.ShouldContain("context-package:context-package-001");
             envelope.SourceEvidenceRefs.ShouldContain("execution:ai-execution-001");

@@ -80,6 +80,39 @@ public sealed class AiActionRiskClassifierTests
     }
 
     [Fact]
+    public void ReadOnlyCommandMetadataMustNotDowngradeAnApprovalRequiredPolicy()
+    {
+        AiActionRiskClassificationRecord result = AiActionRiskClassifier.Classify(Input(
+            intendedCommandName: AiActionCommandMetadataProvider.ExecuteLowRiskAssistanceCommandName,
+            actionClasses: [],
+            tenantPolicyClassification: "approval-required"));
+
+        result.CommandDefaultRisk.ShouldBe(AiActionRiskClass.LowRisk);
+        result.InputTuple.TenantPolicyClassification.ShouldBe("approval-required");
+        result.RiskClass.ShouldBe(AiActionRiskClass.ApprovalRequired);
+        result.ReasonCode.ShouldBe("tenant_policy_requires_approval");
+        result.ClassifierVersion.ShouldBe("chatbot.ai-action-risk-classifier.m0.v3");
+        result.IndeterminateReason.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("project-reviewer")]
+    [InlineData("Project-Contributor")]
+    [InlineData("unlisted-authority")]
+    public void UndeclaredRequesterAuthorityMustFailClosedForOtherwiseLowRiskRead(string authority)
+    {
+        AiActionRiskClassificationRecord result = AiActionRiskClassifier.Classify(Input(
+            intendedCommandName: AiActionCommandMetadataProvider.ExecuteLowRiskAssistanceCommandName,
+            actionClasses: [],
+            tenantPolicyClassification: "low-risk",
+            requesterAuthorityClass: authority));
+
+        result.RiskClass.ShouldBe(AiActionRiskClass.ApprovalRequired);
+        result.IndeterminateReason.ShouldBe("undeclared_requester_authority");
+        result.ReasonCode.ShouldBe("indeterminate_undeclared_requester_authority");
+    }
+
+    [Fact]
     public void MissingMetadataShouldFailClosedWithIndeterminateReason()
     {
         AiActionRiskClassificationRecord result = AiActionRiskClassifier.Classify(Input(

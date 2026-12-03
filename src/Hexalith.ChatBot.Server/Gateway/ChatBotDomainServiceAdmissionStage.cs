@@ -53,7 +53,8 @@ internal sealed class ChatBotDomainServiceAdmissionStage(
         {
             return admissionMarker.IsValid(context.Command) && requestContextResolver.IsReviewWorkflow(context.Command)
                 ? Rejected(context.Command, ChatBotCommandAdmissionPipeline.RefuseUnavailableOwnerTransaction(cancellationToken))
-                : await RejectTransportAsync(context.Command, null, ChatBotAuthorizationReasonCodes.AuthorizationDenied, cancellationToken).ConfigureAwait(false);
+                : await RejectTransportAsync(context.Command, requestContextResolver.ResolveCommand(context.Command),
+                    ChatBotAuthorizationReasonCodes.AuthorizationDenied, cancellationToken).ConfigureAwait(false);
         }
 
         if (admissionMarker.IsValid(context.Command))
@@ -110,7 +111,7 @@ internal sealed class ChatBotDomainServiceAdmissionStage(
 
         if (!TryCreateSubmission(context.Command, requestContext, out ChatBotCommandSubmission? submission, out string reasonCode))
         {
-            return await RejectTransportAsync(context.Command, requestContext, reasonCode, cancellationToken).ConfigureAwait(false);
+            return Rejected(context.Command, reasonCode);
         }
 
         if (!ChatBotCanonicalDispatchTarget.TryResolve(context.Command.CommandType, (JsonElement)submission!.Request.Command!, out string? canonicalTarget) ||

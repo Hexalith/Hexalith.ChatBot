@@ -154,6 +154,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
     [Theory]
     [InlineData("equivalent", HttpStatusCode.Accepted)]
     [InlineData("changed-revision", HttpStatusCode.Conflict)]
+    [InlineData("retry-changed-revision", HttpStatusCode.Conflict)]
     [InlineData("changed-authority", HttpStatusCode.Conflict)]
     [InlineData("changed-origin", HttpStatusCode.Conflict)]
     [InlineData("nonterminal-outcome", HttpStatusCode.ServiceUnavailable)]
@@ -161,6 +162,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
     [InlineData("forbidden-submitted", HttpStatusCode.Forbidden)]
     [InlineData("forbidden-stored", HttpStatusCode.ServiceUnavailable)]
     [InlineData("foreign-receipt", HttpStatusCode.ServiceUnavailable)]
+    [InlineData("same-tenant-other-actor", HttpStatusCode.ServiceUnavailable)]
     [InlineData("absent", HttpStatusCode.ServiceUnavailable)]
     [InlineData("outage", HttpStatusCode.ServiceUnavailable)]
     [InlineData("unbound-negative-control", HttpStatusCode.BadRequest)]
@@ -173,14 +175,17 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         const string changedNote = "01ARZ3NDEKTSV4RRFFQ69G5FAZ";
         const string originalCorrelation = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
         const string retryCorrelation = "01ARZ3NDEKTSV4RRFFQ69G5FAX";
-        const string name = nameof(RecordGovernedNote);
+        bool retry = scenario == "retry-changed-revision";
+        string name = retry ? nameof(RequestFailedWorkflowRetry) : nameof(RecordGovernedNote);
         CancellationToken token = TestContext.Current.CancellationToken;
         SystemClock clock = new();
         ClaimsPrincipal identity = RegressionAuthorityFixture.Principal(new ClaimsPrincipal(new ClaimsIdentity(
             [new("sub", actor), new("eventstore:tenant", tenant), new(ParticipantAuthorizationStage.ActorTypeClaim, "human")], "test")));
         ChatBotRequestContext originalActor = new(actor, tenant, "human", null, ChatBotSurfaceOrigin.Api, identity);
         ChatBotRequestAuthorizer authorizer = RegressionAuthorityFixture.Authorizer(clock);
-        RecordGovernedNote command = new(originalNote);
+        IChatBotCommand command = retry
+            ? new RequestFailedWorkflowRetry(operation, originalNote, "message-intake", "graph_throttled", 7, null)
+            : new RecordGovernedNote(originalNote);
         ChatBotAuthorityDecision authority = await authorizer.AuthorizeAsync(originalActor, name, false, command, token);
         ChatBotAuthorityPrincipal principal = authority.Principal.ShouldNotBeNull();
         var originalSubmission = new ChatBotCommandSubmission(identity, new()
@@ -193,7 +198,8 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         var originalContext = new ChatBotGatewayContext(originalSubmission, new(actor, principal, "human", null, originalActor),
             new(tenant), AuthorityEvidenceReferences: authority.EvidenceReferences);
         var receipt = new ChatBotCommittedReceipt(scenario == "foreign-receipt" ? "foreign-tenant-sentinel" : tenant,
-            actor, name, principal.ReceiptScope, ChatBotReceiptFingerprint.Create(originalContext), 8, new()
+            scenario == "same-tenant-other-actor" ? "other-actor-receipt-sentinel" : actor,
+            name, principal.ReceiptScope, ChatBotReceiptFingerprint.Create(originalContext), 8, new()
             {
                 CommandId = operation,
                 OperationId = operation,
@@ -231,15 +237,17 @@ public sealed class CommandGatewayAdmissionApiE2ETests
                 services.AddSingleton<IChatBotOwnerAuthorityProvider>(owners);
             }));
         using HttpClient client = factory.CreateClient();
-        string note = scenario is "changed-authorized-target" or "forbidden-submitted" or "forbidden-stored" or "absent" or "outage" or "unbound-negative-control" ? changedNote : originalNote;
+        // A same-tenant receipt for another actor stays invisible even when its fingerprint would produce a conflict.
+        string note = scenario is "changed-authorized-target" or "forbidden-submitted" or "forbidden-stored" or "same-tenant-other-actor"
+            or "absent" or "outage" or "unbound-negative-control" ? changedNote : originalNote;
         using HttpRequestMessage request = new(HttpMethod.Post, "/api/v1/commands");
         request.Headers.Add("X-Correlation-Id", retryCorrelation);
         request.Content = new StringContent(JsonSerializer.Serialize(new
         {
-            commandId = operation, commandType = name, command = new { noteId = note }, requestSchemaVersion = "v1",
+            commandId = operation, commandType = name, command = retry ? (object)command : new { noteId = note }, requestSchemaVersion = "v1",
             origin = scenario == "changed-origin" ? "ui" : "api",
-            concurrency = new { expectedRevision = scenario == "changed-revision" ? 8 : 7 },
-        }), Encoding.UTF8, "application/json");
+            concurrency = new { expectedRevision = scenario is "changed-revision" or "retry-changed-revision" ? 8 : 7 },
+        }, JsonSerializerOptions.Web), Encoding.UTF8, "application/json");
 
         using HttpResponseMessage response = await client.SendAsync(request, token);
         string body = await response.Content.ReadAsStringAsync(token);
@@ -263,7 +271,8 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             if (expected == HttpStatusCode.Conflict)
             {
                 json.GetProperty("type").GetString().ShouldBe(ChatBotProblemTypes.IdempotencyConflict);
-                json.GetProperty("code").GetString().ShouldBe(ChatBotMessageCodes.IdempotencyConflictCommandExecution);
+                json.GetProperty("code").GetString().ShouldBe(retry
+                    ? ChatBotMessageCodes.IdempotencyConflictRetry : ChatBotMessageCodes.IdempotencyConflictCommandExecution);
             }
             if (expected == HttpStatusCode.ServiceUnavailable)
             {
@@ -288,6 +297,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         body.ShouldNotContain(originalNote);
         body.ShouldNotContain(changedNote);
         body.ShouldNotContain("foreign-tenant-sentinel");
+        body.ShouldNotContain("other-actor-receipt-sentinel");
         body.ShouldNotContain("protected-receipt-sentinel");
         identities.Records.ShouldBeEmpty();
         audit.Envelopes.ShouldBeEmpty();
@@ -317,6 +327,59 @@ public sealed class CommandGatewayAdmissionApiE2ETests
 
         result.Problem.ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.CommandContractInvalid);
         receipts.Reads.ShouldBeEmpty();
+        dispatcher.DispatchCount.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task AuthorityLapseBeforeCommittedReceiptReadRecordsTheBoundDenialWithoutReading()
+    {
+        const string tenant = "tenant-alpha";
+        const string actor = "actor-alpha";
+        const string operation = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        const string correlation = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+        var clock = new TrustedAuthorityClock();
+        var owners = new SyntheticOwnerAuthorityProvider(clock)
+        {
+            Transform = evidence => evidence with { ExpiresAt = clock.UtcNow.AddSeconds(1) },
+        };
+        IAuthorizationStage authorization = TrustedAuthorityBoundaryProxy.Create<IAuthorizationStage>(
+            new PassThroughAuthorizationStage(), _ => clock.UtcNow += TimeSpan.FromSeconds(2));
+        var receipts = new SyntheticCommittedReceiptReader(null);
+        var dispatcher = new RecordingDispatcher();
+        var audit = new RecordingAuditWriter();
+        var counter = new BoundaryAuthorizationFailureCounter();
+        var attempts = new RecordingAttemptSink();
+        var identities = new InMemoryCoarseIdempotencyStore(clock);
+        using WebApplicationFactory<Program> factory = GatewayFactory(tenant, dispatcher, audit, idempotencyStore: identities)
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<ISystemClock>(clock);
+                services.AddSingleton<IChatBotOwnerAuthorityProvider>(owners);
+                services.AddSingleton(authorization);
+                services.AddSingleton<IChatBotCommittedReceiptReader>(receipts);
+                services.AddSingleton<IAuthorizationFailureCounter>(counter);
+                services.AddSingleton<IChatBotAttemptSink>(attempts);
+            }));
+        await using AsyncServiceScope scope = factory.Services.CreateAsyncScope();
+        var submission = new ChatBotCommandSubmission(TrustedAuthorityFixture.Principal(),
+            new() { CommandId = operation, CommandType = nameof(RecordGovernedNote), Command = new RecordGovernedNote(operation) },
+            correlation, null);
+
+        ChatBotGatewayResult result = await scope.ServiceProvider.GetRequiredService<CommandGateway>()
+            .SubmitAsync(submission, TestContext.Current.CancellationToken);
+
+        result.Problem.ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.AuthorizationDenied);
+        audit.AuthorizationFailures.ShouldHaveSingleItem().ShouldBe(new(tenant, actor, nameof(RecordGovernedNote),
+            ChatBotAuthorizationReasonCodes.AuthorizationDenied, correlation, null, "api"));
+        counter.Tenants.ShouldBe([tenant]);
+        ChatBotAttemptRecord attempt = attempts.Records.ShouldHaveSingleItem();
+        attempt.Decision.ShouldBe(ChatBotAttemptKind.AuthorizationDenial);
+        attempt.OperationId.ShouldBe(operation);
+        attempt.TenantId.ShouldBe(tenant);
+        attempt.ActorId.ShouldBe(actor);
+        receipts.Reads.ShouldBeEmpty();
+        identities.Records.ShouldBeEmpty();
+        audit.Envelopes.ShouldBeEmpty();
         dispatcher.DispatchCount.ShouldBe(0);
     }
 
@@ -459,6 +522,86 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         eventStore.Submitted.ShouldBeEmpty();
         provider.ExecuteCount.ShouldBe(0);
         (await statuses.TryGetAsync("tenant-alpha", "01ARZ3NDEKTSV4RRFFQ69G5FAY", TestContext.Current.CancellationToken)).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("valid-matching", "policy-snap-001:7")]
+    [InlineData("mismatched", ChatBotAttemptRecorder.Unavailable)]
+    [InlineData("stale", ChatBotAttemptRecorder.Unavailable)]
+    [InlineData("foreign-tenant", ChatBotAttemptRecorder.Unavailable)]
+    [InlineData("clr-command", "policy-snap-001:7")]
+    public async Task NonApprovalAiRefusalRecordsOnlyTheExactCurrentPolicyReference(string scenario, string expectedReference)
+    {
+        const string tenant = "tenant-alpha";
+        const string actor = "actor-alpha";
+        const string operation = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        const string name = nameof(ExecuteLowRiskAIAssistance);
+        CancellationToken token = TestContext.Current.CancellationToken;
+        var attempts = new RecordingAttemptSink();
+        var dispatcher = new RecordingDispatcher();
+        var audit = new RecordingAuditWriter();
+        var source = new SyntheticAdmissionEvidenceSource();
+        var identities = new InMemoryCoarseIdempotencyStore(source);
+        var statuses = new InMemoryOperationStatusStore();
+        // Omit required profile stages to force a post-approval, non-mutating refusal in every row.
+        source.ProfileEvidence = new(tenant, actor, name, operation, ChatBotAdmissionProfile.AiRead, 8, null,
+            new Dictionary<string, string>(), source.UtcNow.AddSeconds(-1), source.UtcNow.AddMinutes(1),
+            Policy: new(scenario == "foreign-tenant" ? "foreign-policy-tenant-sentinel" : tenant, 7,
+                scenario == "mismatched" ? "other-policy-id-sentinel" : "policy-snap-001",
+                true, "read-only", ["summarize-visible-context"], true, scenario != "stale"));
+        var evidence = new SyntheticObservedAtomicAdmissionValidator(new ChatBotAdmissionEvidenceValidator(source, source));
+        using WebApplicationFactory<Program> factory = GatewayFactory(tenant, dispatcher, audit,
+            operationStatusStore: statuses, idempotencyStore: identities, projectOwners: ["project-001"], admissionEvidence: evidence)
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<IRiskClassifier, SyntheticLegacyRiskClassifier>();
+                services.AddSingleton<IApprovalGate, PassThroughApprovalGate>();
+                services.AddSingleton<IChatBotAttemptSink>(attempts);
+            }));
+
+        if (scenario == "clr-command")
+        {
+            await using AsyncServiceScope scope = factory.Services.CreateAsyncScope();
+            ClaimsPrincipal principal = TrustedAuthorityFixture.Principal();
+            principal.AddIdentity(new ClaimsIdentity([new(ParticipantAuthorizationStage.ProjectOwnerClaim, "project-001")], "synthetic-project-owner"));
+            RegressionAuthorityFixture.SetEvidence(principal);
+            var submission = new ChatBotCommandSubmission(principal,
+                new() { CommandId = operation, CommandType = name, Command = LowRiskAiExecutionCommand() },
+                "01ARZ3NDEKTSV4RRFFQ69G5FAW", null, ChatBotSurfaceOrigin.Ui);
+            ChatBotGatewayResult result = await scope.ServiceProvider.GetRequiredService<CommandGateway>().SubmitAsync(submission, token);
+            result.Problem.ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+            evidence.OperationContext.ShouldNotBeNull().Submission.Request.Command.ShouldBeOfType<ExecuteLowRiskAIAssistance>();
+        }
+        else
+        {
+            using HttpClient client = factory.CreateClient();
+            using HttpRequestMessage request = LowRiskAiExecutionSubmissionRequest();
+            using HttpResponseMessage response = await client.SendAsync(request, token);
+            string body = await response.Content.ReadAsStringAsync(token);
+            response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable, body);
+            using JsonDocument problem = JsonDocument.Parse(body);
+            problem.RootElement.GetProperty("code").GetString().ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+            body.ShouldNotContain("policy-snap-001");
+            body.ShouldNotContain("other-policy-id-sentinel");
+            body.ShouldNotContain("foreign-policy-tenant-sentinel");
+        }
+
+        ChatBotAttemptRecord attempt = attempts.Records.ShouldHaveSingleItem();
+        attempt.Decision.ShouldBe(ChatBotAttemptKind.BlockedAi);
+        attempt.ReasonCode.ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+        attempt.OperationId.ShouldBe(operation);
+        attempt.PolicyReference.ShouldBe(expectedReference);
+        JsonSerializer.Serialize(attempt).ShouldNotContain("other-policy-id-sentinel");
+        JsonSerializer.Serialize(attempt).ShouldNotContain("foreign-policy-tenant-sentinel");
+        evidence.OperationFailure.ShouldBeNull();
+        evidence.ClassificationFailure.ShouldBeNull();
+        evidence.ProfileCalls.ShouldBe(1);
+        evidence.AtomicCalls.ShouldBe(0);
+        identities.Records.ShouldBeEmpty();
+        audit.Envelopes.ShouldBeEmpty();
+        audit.AuthorizationFailures.ShouldBeEmpty();
+        dispatcher.DispatchCount.ShouldBe(0);
+        (await statuses.TryGetAsync(tenant, operation, token)).ShouldBeNull();
     }
 
     private static void AssertReplayBody(string firstBody, string replayBody)
@@ -4445,9 +4588,8 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         return request;
     }
 
-    private static HttpRequestMessage LowRiskAiExecutionSubmissionRequest()
-    {
-        ExecuteLowRiskAIAssistance command = new(
+    private static ExecuteLowRiskAIAssistance LowRiskAiExecutionCommand()
+        => new(
             "project-001",
             "ai-proposal-001",
             "task-intent-001",
@@ -4468,12 +4610,15 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             "ai-execution-001",
             "transition-001",
             SourceConversationItemId: "conversation-item-001");
+
+    private static HttpRequestMessage LowRiskAiExecutionSubmissionRequest()
+    {
         object payload = new
         {
             commandId = "01ARZ3NDEKTSV4RRFFQ69G5FAY",
             commandType = nameof(ExecuteLowRiskAIAssistance),
             origin = "ui",
-            command,
+            command = LowRiskAiExecutionCommand(),
             requestSchemaVersion = "v1",
         };
 

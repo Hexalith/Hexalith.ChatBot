@@ -33,7 +33,8 @@ internal sealed class DefaultAiActionPolicyEvaluator(ITenantAiPolicySnapshotProv
         }
 
         if (!TenantPolicySchema.IsSafePolicyToken(request.TenantId) ||
-            !TenantPolicySchema.IsSafePolicyToken(request.RequestedPolicySnapshotId))
+            !TenantPolicySchema.IsSafePolicyToken(request.RequestedPolicySnapshotId) ||
+            request.RequestedPolicySnapshotId == "unavailable")
         {
             return Unavailable();
         }
@@ -60,7 +61,7 @@ internal sealed class DefaultAiActionPolicyEvaluator(ITenantAiPolicySnapshotProv
             return Unavailable();
         }
 
-        if (!LowRiskAllowedForEveryActionClass(snapshot, request.RiskActionClasses))
+        if (!snapshot.LowRiskAllowed)
         {
             return AiActionPolicyDecision.Routed(snapshot, "low_risk_policy_false");
         }
@@ -76,44 +77,4 @@ internal sealed class DefaultAiActionPolicyEvaluator(ITenantAiPolicySnapshotProv
 
     private static AiActionPolicyDecision Unavailable()
         => AiActionPolicyDecision.Blocked("unavailable", ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
-
-    private static bool LowRiskAllowedForEveryActionClass(TenantAiPolicySnapshot snapshot, IReadOnlyList<string> requestedActionClasses)
-    {
-        if (requestedActionClasses.Count == 0)
-        {
-            return snapshot.LowRiskAllowed;
-        }
-
-        if (snapshot.LowRiskAllowedByActionClass is null)
-        {
-            return snapshot.LowRiskAllowed;
-        }
-
-        foreach (string requested in requestedActionClasses)
-        {
-            if (!TryParseActionClass(requested, out AiActionRiskActionClass actionClass) ||
-                !snapshot.LowRiskAllowedByActionClass.TryGetValue(actionClass, out bool allowed) ||
-                !allowed)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool TryParseActionClass(string value, out AiActionRiskActionClass actionClass)
-    {
-        actionClass = value switch
-        {
-            "modifies-state" => AiActionRiskActionClass.ModifiesState,
-            "exposes-files" => AiActionRiskActionClass.ExposesFiles,
-            "sends-external" => AiActionRiskActionClass.SendsExternal,
-            "creates-tasks" => AiActionRiskActionClass.CreatesTasks,
-            "invokes-tools" => AiActionRiskActionClass.InvokesTools,
-            "acts-on-behalf" => AiActionRiskActionClass.ActsOnBehalf,
-            _ => default,
-        };
-        return value is "modifies-state" or "exposes-files" or "sends-external" or "creates-tasks" or "invokes-tools" or "acts-on-behalf";
-    }
 }
