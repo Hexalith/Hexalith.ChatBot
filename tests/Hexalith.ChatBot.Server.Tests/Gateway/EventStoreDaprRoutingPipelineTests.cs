@@ -163,7 +163,10 @@ public sealed class EventStoreDaprRoutingPipelineTests
         refusal.StatusCode.ShouldBe((int)HttpStatusCode.ServiceUnavailable);
         refusal.Type.ShouldBe(ChatBotProblemTypes.CanonicalExecutionUnavailable);
         refusal.Code.ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+        refusal.ReasonCode.ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+        refusal.Category.ShouldBe("service_unavailable");
         refusal.Retryable.ShouldBe(false);
+        refusal.ClientAction.ShouldBe("none");
         refusal.Message.ShouldNotContain(payloadSentinel);
         refusal.Message.ShouldNotContain(actor);
         refusal.CorrelationId.ShouldBeNull();
@@ -193,6 +196,7 @@ public sealed class EventStoreDaprRoutingPipelineTests
         response.StatusCode.ShouldBe(refused ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK);
         if (refused)
         {
+            response.RequestMessage.ShouldNotBeNull();
             transport.Sends.ShouldBeEmpty();
         }
         else

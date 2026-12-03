@@ -1054,4 +1054,148 @@ public sealed partial class CommandGatewayTests
         problem.Code.ShouldBe(code);
         problem.Details.Visibility.ShouldBe(Hexalith.ChatBot.Client.Generated.ProblemDetailsDetailsVisibility.Metadata_only);
     }
+
+    /// <summary>Marked executor terminals over the EventStore process relay must still pass full system-producer binding.</summary>
+    [Theory]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "different-actor")]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "mixed-service-identity")]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "missing-verified-origin")]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "different-actor")]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "mixed-service-identity")]
+    [InlineData(nameof(CompleteAiResponseGenerationCancellation), "missing-verified-origin")]
+    public async Task ExecutorTerminalsShouldDenyInvalidWorkloadBindings(string commandType, string defect)
+    {
+        FixedClock clock = new();
+        SyntheticObservedAtomicAdmissionValidator evidence = new(new ChatBotAdmissionEvidenceValidator());
+        RecordingAuditWriter audit = new();
+        InMemoryCoarseIdempotencyStore identities = new(clock);
+        InMemoryOperationStatusStore statuses = new();
+        ChatBotCommandAdmissionPipeline pipeline = new(
+            new ClaimsAuthenticationStage(),
+            new ClaimsTenantBindingStage(),
+            new PassThroughAuthorizationStage(),
+            new PassThroughRiskClassifier(),
+            new PassThroughApprovalGate(),
+            identities,
+            audit,
+            new RecordingReplayIntentQueue(),
+            new RecordingOperatorAlertSink(),
+            statuses,
+            clock,
+            new CommandSubmissionLifecycleTransitionGuard(),
+            new PermissiveSpineCommandAllowlist(),
+            Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.Authorizer(clock),
+            admissionEvidence: evidence);
+        Microsoft.AspNetCore.Http.HttpContextAccessor accessor = new()
+        {
+            HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext { User = ProcessRelayPrincipal() },
+        };
+        DataProtectionChatBotAdmissionMarker marker = new(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
+        const string operation = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        const string conversation = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        const string actor = "ai-execution-coordinator";
+        object command = commandType == nameof(CompleteLowRiskAiAssistance)
+            ? MarkedCompleteLowRisk(conversation)
+            : MarkedCompleteCancellation(conversation);
+        System.Text.Json.JsonElement payload = System.Text.Json.JsonSerializer.SerializeToElement(
+            command, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        Dictionary<string, string> extensions = SignedSystemExtensions(actor, "ai-execution-coordinator");
+        if (defect == "mixed-service-identity")
+        {
+            extensions["serviceClientId"] = "service-client-alpha";
+        }
+        else if (defect == "missing-verified-origin")
+        {
+            _ = extensions.Remove(EventStoreGatewayVerifiedOrigin.ExtensionKey);
+        }
+
+        extensions[DataProtectionChatBotAdmissionMarker.ExtensionKey] = marker.Create(
+            operation, BoundTenant, conversation, commandType, payload, CorrelationId, actor, "ai-execution-coordinator", null);
+        CommandEnvelope envelope = new(
+            operation,
+            BoundTenant,
+            "chatbot",
+            conversation,
+            commandType,
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(payload),
+            CorrelationId,
+            null,
+            defect == "different-actor" ? "actor-other" : actor,
+            extensions);
+        marker.IsValid(envelope).ShouldBeTrue();
+        ChatBotDomainServiceAdmissionStage stage = new(pipeline, identities, marker, new(accessor));
+
+        Hexalith.EventStore.DomainService.DomainServiceAdmissionResult result = await stage.EvaluateAsync(
+            new(new DomainServiceRequest(envelope, null)), TestContext.Current.CancellationToken);
+
+        result.IsAccepted.ShouldBeFalse();
+        result.RejectionEvents.ShouldHaveSingleItem().ShouldBeOfType<ChatBotDomainServiceAdmissionRejected>()
+            .ReasonCode.ShouldBe(ChatBotAuthorizationReasonCodes.AuthenticationDenied);
+        audit.AuthorizationFailures.ShouldHaveSingleItem().ReasonCode.ShouldBe(ChatBotAuthorizationReasonCodes.AuthenticationDenied);
+        evidence.OperationCalls.ShouldBe(0);
+        evidence.AtomicCalls.ShouldBe(0);
+        identities.RecordCount.ShouldBe(0);
+        audit.Envelopes.ShouldBeEmpty();
+        (await statuses.TryGetAsync(BoundTenant, operation, TestContext.Current.CancellationToken)).ShouldBeNull();
+    }
+
+    /// <summary>Replaying a historical outcome normalizes only the returned wire copy without mutating the stored receipt.</summary>
+    [Fact]
+    public async Task HistoricalReplayNormalizationShouldNotMutateStoredReceipt()
+    {
+        RecordingDispatcher dispatcher = new();
+        ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), new TenantScopedCommand(BoundTenant, "allowed-resource"));
+        DateTimeOffset nonUtcAcceptedAt = new(2026, 10, 6, 10, 30, 0, TimeSpan.FromHours(2));
+        Hexalith.ChatBot.Client.Generated.CommandSubmissionResponse stored = new()
+        {
+            CommandId = submission.Request.CommandId,
+            CorrelationId = submission.CorrelationId,
+            OperationId = string.Empty,
+            TaskId = "   ",
+            LifecycleState = Hexalith.ChatBot.Client.Generated.LifecycleState.Proposed,
+            AcceptedAt = nonUtcAcceptedAt,
+            ReasonCode = Hexalith.ChatBot.Client.Generated.ChatBotMessageCode.Command_accepted,
+            RetryEligible = false,
+            PriorOutcome = null,
+        };
+        CommandGateway gateway = Gateway(dispatcher, idempotencyStore: new StoredReceiptReplayingIdempotencyStore(stored));
+
+        ChatBotGatewayResult result = await gateway.SubmitAsync(submission, TestContext.Current.CancellationToken);
+
+        result.IsAccepted.ShouldBeTrue();
+        result.Accepted.ShouldNotBeNull();
+        ReferenceEquals(result.Accepted, stored).ShouldBeFalse();
+        result.Accepted.OperationId.ShouldBe(stored.CommandId);
+        result.Accepted.TaskId.ShouldBeNull();
+        result.Accepted.AcceptedAt.ShouldBe(nonUtcAcceptedAt.ToUniversalTime());
+        result.Accepted.AcceptedAt.Offset.ShouldBe(TimeSpan.Zero);
+        result.Accepted.PriorOutcome.ShouldNotBeNull();
+        result.Accepted.PriorOutcome.OperationId.ShouldBe(stored.CommandId);
+        result.Accepted.PriorOutcome.TaskId.ShouldBeNull();
+        stored.OperationId.ShouldBeEmpty();
+        stored.TaskId.ShouldBe("   ");
+        stored.AcceptedAt.ShouldBe(nonUtcAcceptedAt);
+        stored.AcceptedAt.Offset.ShouldBe(TimeSpan.FromHours(2));
+        stored.PriorOutcome.ShouldBeNull();
+        dispatcher.DispatchCount.ShouldBe(0);
+    }
+
+    private sealed class StoredReceiptReplayingIdempotencyStore(
+        Hexalith.ChatBot.Client.Generated.CommandSubmissionResponse stored) : IIdempotencyStore
+    {
+        public ValueTask<CoarseIdempotencyDecision> RecordAdmissionAsync(ChatBotGatewayContext context, CancellationToken cancellationToken)
+        {
+            CoarseIdempotencyMetadata metadata = CoarseIdempotencyMetadata.UnsafeCreateForTesting(
+                "command-execution", "stored-replay", "equivalent", DateTimeOffset.MaxValue);
+            context.SetIdempotency(metadata);
+            return ValueTask.FromResult(CoarseIdempotencyDecision.ReplayPriorOutcome(metadata, stored));
+        }
+
+        public ValueTask RecordOutcomeAsync(
+            CoarseIdempotencyMetadata metadata,
+            Hexalith.ChatBot.Client.Generated.CommandSubmissionResponse outcome,
+            CancellationToken cancellationToken) => ValueTask.CompletedTask;
+
+        public ValueTask AbortAdmissionAsync(CoarseIdempotencyMetadata metadata, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+    }
 }

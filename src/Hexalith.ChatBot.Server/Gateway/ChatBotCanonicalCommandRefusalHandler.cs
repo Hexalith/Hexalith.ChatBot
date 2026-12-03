@@ -31,6 +31,7 @@ internal sealed class ChatBotCanonicalCommandRefusalHandler(
         ChatBotMessageCatalogEntry entry = ChatBotMessageCatalog.Resolve(code);
         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
         {
+            RequestMessage = request,
             Content = JsonContent.Create(new
             {
                 type = ChatBotProblemTypes.CanonicalExecutionUnavailable,
@@ -38,7 +39,10 @@ internal sealed class ChatBotCanonicalCommandRefusalHandler(
                 status = (int)HttpStatusCode.ServiceUnavailable,
                 detail = entry.Reason,
                 code,
+                reasonCode = code,
+                category = "service_unavailable",
                 retryable = false,
+                clientAction = "none",
             }, new MediaTypeHeaderValue("application/problem+json")),
         });
     }
