@@ -106,6 +106,30 @@ context:
 | V3 | medium | patch | The retained policy is not independently varied while keeping the original digest. Add a persisted altered-policy case. |
 | V4 | medium | patch | Serial scheduling can pass the existing two-writer test even if the mutex is absent. Prove the second writer contends before the first publishes. |
 | V5 | medium | patch | Existing cases reuse identities only in one tenant. Commit and replay the same operation, key, and resource independently across two tenants. |
+| R2-B1 | high | defer | Carried B1. The required Chrome lane needs successful grant seeding before refusal can be observed. |
+| R2-B2 | medium | defer | Carried B2. Refusal precedes replay lookup, and legacy replay is not read-only. Story 1.9 owns the remedy. |
+| R2-B3 | medium | defer | Carried B3. The AI relay retries already-refused attempts, and its owner needs a resumable blocked state. |
+| R2-B4 | high | defer | Carried B4. A fault from the cancellation relay can survive in the worker's active-task table. |
+| R2-B5 | medium | defer | The correction-store activity applies an effect before submitting its acknowledgement. This ordering and the absence of an authorized correction-producer path predate this story. |
+| R2-B6 | medium | defer | Carried B6. The live test uses fresh owner state. Populated streams and retained outcomes belong to the existing owner qualification follow-up. |
+| R2-B7 | low | reject | The scoped Redis scan does not inspect the shared projection outbox shards. The refusal behavior runs before the submit handler that enqueues activation, and this live run is not an outbox-wide comparison. |
+| R2-B8 | medium | defer | Carried B6. Live coverage is for bound workload ingress only, and the owner qualification follow-up covers the other enrolled routes. |
+| R2-B9 | medium | patch | The workload rows set the ordinary command path and used the ordinary submit method. Exercise the actual SDK workload methods with both default and relocated routes. |
+| R2-B10 | medium | patch | The staging and replacement catch omitted write-side access denial. Return the typed failure and show that an unavailable staging path leaves the prior image unchanged. |
+| R2-B11 | low | reject | The isolated fixture only folds committed events and rebuilds a checkpoint. Independent checkpoint persistence and projection retry are not claimed by this model. |
+| R2-E1 | high | defer | Carried E1. Mutation-dependent grant setup prevents the required Chrome lane from reaching its assertions. |
+| R2-E2 | medium | defer | Carried B3. Terminal relay exhaustion through the closed owner boundary remains with the AI execution owner. |
+| R2-E3 | high | defer | Carried B4. The pre-existing worker drain behavior can retain a faulted cancellation task. |
+| R2-E4 | medium | defer | Carried B2. Legacy receipt lookup is not effect-free and is separate from the local refusal. |
+| R2-E5 | high | defer | Carried B6. A separate owner deployment must configure the rule on all ingresses. SDK admission alone can still produce a rejection event. |
+| R2-E6 | medium | defer | Carried B6. The live run does not qualify human ingress or a populated stream. |
+| R2-E7 | low | reject | Carried B8. Removing just one committed component requires manually editing the complete image. Component failure injection never publishes that draft. |
+| R2-E8 | medium | patch | Write-side access denial can escape the typed dependency refusal, as in R2-B10. |
+| R2-E9 | medium | patch | An early contender timeout could leave the first writer active during fixture disposal. Join both paths even when staging wait fails. |
+| R2-V1 | medium | patch | No prior case combined a valid system marker with conflicting service identity. Pin denial and its audit fact in the workflow matrix. |
+| R2-V2 | medium | patch | The prior cases did not vary a nonempty predecessor state independently of the correct revision and digest. Assert typed conflict and an unchanged image. |
+| R2-V3 | medium | patch | The replay cases did not alter the actual stored terminal receipt under the retained digest. Add that altered-evidence case. |
+| R2-V4 | high | defer | Carried V1. The required Chrome lane cannot supply refusal evidence while it requires accepted mutations in setup. |
 
 ## Verification
 
@@ -117,3 +141,7 @@ context:
 - Final Debug command `run-with-temp python3 .github/scripts/with-source-mapping.py dotnet build Hexalith.ChatBot.slnx --configuration Debug -m:1` exited 1 at the existing Memories missing-Commons check. Evidence: `.artifacts/story-1-8-final-debug.log`.
 
 - Final broader live command `run-with-temp env HEXALITH_CHATBOT_TIER3=1 HEXALITH_CHATBOT_TIER3_REQUIRED=1 dotnet tests/Hexalith.ChatBot.IntegrationTests/bin/Release/net11.0/Hexalith.ChatBot.IntegrationTests.dll -method Hexalith.ChatBot.IntegrationTests.TrivialGovernedCommandAspireE2ETests.GovernedCommandsShouldFailClosedWithoutAtomicParticipationInRealDaprTopology` exited 1 (1 failed, no skips). Dapr placement health checks timed out and Aspire startup exceeded the 25-minute test budget before assertions. The independent direct owner run passed and remains separate evidence. Log: `.artifacts/story-1-8-owner-refusal-full-live.log`.
+
+- **Resumed review on `111a109144674eb46d2be5331c9455dcc80fe56d` plus uncommitted test changes:** The new write-side staging test reproduced an unhandled `UnauthorizedAccessException`. The test-only fixture now returns typed `audit_unavailable`, retains the committed bytes, and succeeds on retry after the staging path is restored. The updated cases also join both racing writers, reject conflicting relay identities with a denial audit, pin prior-state and terminal-digest checks, and exercise the real workload SDK methods and relocated paths. No production code, dependencies, or CI gates changed.
+- **Rerun:** `run-with-temp bash .github/scripts/build-release-configuration.sh <project>` succeeded for Server and Conformance. `run-with-temp dotnet <Release net11.0 test assembly>` passed Server 4,140 and Conformance 197 (44 atomic). The admission Architecture filter passed 36. No skips. The full Architecture rerun on the same product code passed 134 and exited 1 because FrontComposer still selects Conversations.Client 2.2.1 while Builds selects 2.3.0.
+- **Source and live limits:** `run-with-temp python3 .github/scripts/with-source-mapping.py dotnet build Hexalith.ChatBot.slnx --configuration Debug -m:1` exited 1. `run-with-temp python3 .github/scripts/with-source-mapping.py aspire start --non-interactive --apphost src/Hexalith.ChatBot.AppHost/Hexalith.ChatBot.AppHost.csproj` exited 2. Both hit Memories' missing Commons project under the selected Platform root, and the targeted Aspire inspection found no running AppHost. See `.artifacts/story-1-8-resumed-*.log`. The recorded live bound-workload proof still applies to unchanged product code. The broader live smoke and positive A13 owner transaction remain unverified, so the story stays in review.

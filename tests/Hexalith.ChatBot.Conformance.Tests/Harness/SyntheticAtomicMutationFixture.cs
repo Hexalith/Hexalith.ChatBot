@@ -172,7 +172,7 @@ internal sealed class SyntheticAtomicMutationFixture(DirectoryInfo directory, Fu
             File.Move(StagedPath, CommittedPath, overwrite: true);
             return fault == SyntheticAtomicFault.LostAcknowledgement ? Refuse(mutation, OutcomeUnavailable) : outcome;
         }
-        catch (IOException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return Refuse(mutation, AuditUnavailable);
         }

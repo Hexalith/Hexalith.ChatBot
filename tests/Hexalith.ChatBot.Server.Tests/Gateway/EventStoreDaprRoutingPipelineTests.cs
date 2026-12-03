@@ -100,10 +100,13 @@ public sealed class EventStoreDaprRoutingPipelineTests
     [InlineData(nameof(RecordWorkflowReviewTransition), true, "api/v1/commands")]
     [InlineData(nameof(CompleteLowRiskAiAssistance), true, "api/v1/commands")]
     [InlineData(nameof(CompleteAiResponseGenerationCancellation), true, "api/v1/commands")]
-    [InlineData(nameof(RecordGovernedNote), true, "api/v1/commands/workload")]
-    [InlineData(nameof(RecordGovernedNote), true, "api/v1/commands/bound/workload")]
     [InlineData(nameof(RecordGovernedNote), false, "relocated/submit")]
-    public async Task RegisteredSdkCommandClientRefusesWithoutSendingToOwner(string commandType, bool signed, string commandPath)
+    [InlineData(nameof(RecordGovernedNote), true, "api/v1/commands/workload", "workload")]
+    [InlineData(nameof(RecordGovernedNote), true, "relocated/workload", "workload")]
+    [InlineData(nameof(RecordGovernedNote), true, "api/v1/commands/bound/workload", "bound-workload")]
+    [InlineData(nameof(RecordGovernedNote), true, "relocated/bound-workload", "bound-workload")]
+    public async Task RegisteredSdkCommandClientRefusesWithoutSendingToOwner(
+        string commandType, bool signed, string commandPath, string ingress = "command")
     {
         const string tenant = "tenant-alpha";
         const string actor = "actor-alpha";
@@ -127,15 +130,35 @@ public sealed class EventStoreDaprRoutingPipelineTests
         using var configuration = new ConfigurationManager();
         services.AddSingleton<IConfiguration>(configuration);
         WithRoutingEnvironment(token: null, appId: null, () => _ = services.AddChatBotCommandGateway(configuration));
-        services.Configure<EventStoreGatewayClientOptions>(options => options.CommandPath = commandPath);
+        services.AddSingleton<IEventStoreGatewayWorkloadAssertionSource, RoutingWorkloadAssertionSource>();
+        services.Configure<EventStoreGatewayClientOptions>(options =>
+        {
+            switch (ingress)
+            {
+                case "workload":
+                    options.WorkloadCommandPath = commandPath;
+                    break;
+                case "bound-workload":
+                    options.BoundWorkloadCommandPath = commandPath;
+                    break;
+                default:
+                    options.CommandPath = commandPath;
+                    break;
+            }
+        });
         UseTransport(services, nameof(IEventStoreGatewayClient), transport);
         using ServiceProvider provider = services.BuildServiceProvider();
         IEventStoreGatewayClient client = provider.GetRequiredService<IEventStoreGatewayClient>();
         SubmitCommandRequest request = new(operation, tenant, "chatbot", operation, commandType, payload,
             CorrelationId: correlation, Extensions: extensions);
 
-        EventStoreGatewayException refusal = await Should.ThrowAsync<EventStoreGatewayException>(
-            () => client.SubmitCommandAsync(request, TestContext.Current.CancellationToken));
+        CancellationToken token = TestContext.Current.CancellationToken;
+        EventStoreGatewayException refusal = await Should.ThrowAsync<EventStoreGatewayException>(() => ingress switch
+        {
+            "workload" => client.SubmitWorkloadCommandAsync(request, token),
+            "bound-workload" => client.SubmitBoundWorkloadCommandAsync(new(request, actor), "synthetic-proof", token),
+            _ => client.SubmitCommandAsync(request, token),
+        });
 
         refusal.StatusCode.ShouldBe((int)HttpStatusCode.ServiceUnavailable);
         refusal.Type.ShouldBe(ChatBotProblemTypes.CanonicalExecutionUnavailable);

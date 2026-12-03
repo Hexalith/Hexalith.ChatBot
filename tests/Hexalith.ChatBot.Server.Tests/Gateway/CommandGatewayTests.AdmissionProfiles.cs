@@ -566,6 +566,7 @@ public sealed partial class CommandGatewayTests
     [InlineData("unsigned", ChatBotAuthorizationReasonCodes.AuthorizationDenied)]
     [InlineData("other-tenant", ChatBotAuthorizationReasonCodes.AuthorizationDenied)]
     [InlineData("different-actor", ChatBotAuthorizationReasonCodes.AuthorizationDenied)]
+    [InlineData("mixed-service-identity", ChatBotAuthorizationReasonCodes.AuthorizationDenied)]
     public async Task WorkflowReviewShouldNeverAdmitThroughTheSdk(string binding, string reason)
     {
         FixedClock clock = new();
@@ -592,6 +593,11 @@ public sealed partial class CommandGatewayTests
         string stream = command.StreamId(BoundTenant);
         System.Text.Json.JsonElement payload = System.Text.Json.JsonSerializer.SerializeToElement(command);
         Dictionary<string, string> extensions = SignedSystemExtensions(actor, "workflow");
+        if (binding == "mixed-service-identity")
+        {
+            extensions["serviceClientId"] = "service-client-alpha";
+        }
+
         if (binding != "unsigned")
         {
             string signedTenant = binding == "other-tenant" ? "another-tenant" : BoundTenant;
@@ -602,7 +608,7 @@ public sealed partial class CommandGatewayTests
         CommandEnvelope envelope = new(operation, BoundTenant, "chatbot", stream, commandType,
             System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(payload), CorrelationId, null,
             binding == "different-actor" ? "actor-other" : actor, extensions);
-        marker.IsValid(envelope).ShouldBe(binding is "valid" or "different-actor");
+        marker.IsValid(envelope).ShouldBe(binding is "valid" or "different-actor" or "mixed-service-identity");
         ChatBotDomainServiceAdmissionStage stage = new(pipeline, identities, marker, new(accessor));
 
         var result = await stage.EvaluateAsync(new(new DomainServiceRequest(envelope, null)), TestContext.Current.CancellationToken);
@@ -616,6 +622,10 @@ public sealed partial class CommandGatewayTests
         if (binding == "valid")
         {
             audit.AuthorizationFailures.ShouldBeEmpty();
+        }
+        else
+        {
+            audit.AuthorizationFailures.ShouldHaveSingleItem().ReasonCode.ShouldBe(reason);
         }
 
         (await statuses.TryGetAsync(BoundTenant, operation, TestContext.Current.CancellationToken)).ShouldBeNull();

@@ -173,11 +173,8 @@ public sealed class AtomicMutationConformanceTests : IDisposable
             staged.SetResult();
             contention.Wait(contentionTimeout, token).ShouldBeTrue("the second writer must find the fence occupied");
         }), token);
-        await staged.Task.WaitAsync(contentionTimeout, token);
-        Task<SyntheticAtomicTerminalOutcome> rightTask = Task.Run(
-            () => Open().Commit(right, observeContention: contention.Set), token);
-
-        SyntheticAtomicTerminalOutcome[] outcomes = await Task.WhenAll(leftTask, rightTask);
+        // Join both paths even if the second writer times out before it can enter the fixture.
+        SyntheticAtomicTerminalOutcome[] outcomes = await Task.WhenAll(leftTask, StartContenderAsync());
         contention.IsSet.ShouldBeTrue();
 
         SyntheticAtomicSnapshot snapshot = Open().ReadCommitted();
@@ -201,6 +198,12 @@ public sealed class AtomicMutationConformanceTests : IDisposable
         AssertCommitted(snapshot, committed, length, predecessor?.Digest ?? SyntheticAtomicMutationFixture.Genesis, receipt);
         Open(ServerUtc.AddYears(10)).Commit(committed).ShouldBe(receipt);
         AssertSameSnapshot(Open().ReadCommitted(), snapshot);
+
+        async Task<SyntheticAtomicTerminalOutcome> StartContenderAsync()
+        {
+            await staged.Task.WaitAsync(contentionTimeout, token).ConfigureAwait(true);
+            return await Task.Run(() => Open().Commit(right, observeContention: contention.Set), token).ConfigureAwait(true);
+        }
     }
 
     /// <summary>A tenant partition owns its own stream, operation and lifetime idempotency outcome.</summary>
@@ -229,18 +232,34 @@ public sealed class AtomicMutationConformanceTests : IDisposable
         AssertSameSnapshot(Open().ReadCommitted(), snapshot);
     }
 
-    /// <summary>Changing persisted policy and retaining the original digest invalidates the envelope.</summary>
-    [Fact]
-    public void AlteredPersistedPolicyCannotReplayOrAnchorASuccessorWithTheOriginalDigest()
+    /// <summary>Changing persisted policy or the terminal outcome invalidates the original envelope digest.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AlteredPersistedEvidenceCannotReplayOrAnchorASuccessorWithTheOriginalDigest(bool changePolicy)
     {
         SyntheticAtomicMutation original = First();
         SyntheticAtomicMutationFixture owner = Open();
         owner.Commit(original).Code.ShouldBe(SyntheticAtomicMutationFixture.Committed);
         SyntheticAtomicSnapshot initial = owner.ReadCommitted();
         SyntheticAtomicEnvelope envelope = initial.Audits.Single();
-        SyntheticAtomicMutation altered = original with { Policy = "policy-v2" };
-        initial.Policies[$"{altered.Tenant}/{altered.Operation}"] = altered.Policy;
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(initial with { Audits = [envelope with { Admitted = altered }] });
+        SyntheticAtomicMutation altered = original;
+        SyntheticAtomicTerminalOutcome outcome = envelope.Outcome;
+        if (changePolicy)
+        {
+            altered = original with { Policy = "policy-v2" };
+            initial.Policies[$"{altered.Tenant}/{altered.Operation}"] = altered.Policy;
+        }
+        else
+        {
+            outcome = outcome with { Correlation = "different-correlation" };
+        }
+
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(initial with
+        {
+            Outcomes = [outcome],
+            Audits = [envelope with { Admitted = altered, Outcome = outcome }],
+        });
         string path = Path.Combine(_directory.FullName, "committed.json");
         File.WriteAllBytes(path, bytes);
 
@@ -268,6 +287,26 @@ public sealed class AtomicMutationConformanceTests : IDisposable
 
         File.ReadAllBytes(path).ShouldBe(bytes);
         File.Exists(Path.Combine(_directory.FullName, "uncommitted.json")).ShouldBeFalse();
+    }
+
+    /// <summary>A staging path that cannot be opened for writing does not replace the committed image.</summary>
+    [Fact]
+    public void UnwritableStagingPathRefusesWithoutRewritingCommittedImage()
+    {
+        SyntheticAtomicMutationFixture owner = Open();
+        owner.Commit(First()).Code.ShouldBe(SyntheticAtomicMutationFixture.Committed);
+        SyntheticAtomicSnapshot initial = owner.ReadCommitted();
+        SyntheticAtomicMutation successor = Next(initial.Audits.Single(), "operation-beta");
+        string committed = Path.Combine(_directory.FullName, "committed.json");
+        byte[] bytes = File.ReadAllBytes(committed);
+        DirectoryInfo unavailableStagingPath = _directory.CreateSubdirectory("uncommitted.json");
+
+        Open().Commit(successor).Code.ShouldBe(SyntheticAtomicMutationFixture.AuditUnavailable);
+
+        File.ReadAllBytes(committed).ShouldBe(bytes);
+        AssertSameSnapshot(Open().ReadCommitted(), initial);
+        unavailableStagingPath.Delete();
+        Open().Commit(successor).Sequence.ShouldBe(2);
     }
 
     /// <summary>A committed-image read I/O failure refuses without touching the old image.</summary>
@@ -314,6 +353,7 @@ public sealed class AtomicMutationConformanceTests : IDisposable
             third with { ExpectedPredecessor = firstEnvelope.Digest },
             third with { ExpectedPredecessor = second.Operation },
             third with { ExpectedPredecessor = changedSecond.Digest },
+            third with { From = "other-state" },
             third with { IdempotencyKey = first.IdempotencyKey },
             third with { Operation = first.Operation },
             second with { Origin = "workflow" },

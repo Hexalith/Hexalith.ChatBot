@@ -2593,3 +2593,7 @@ archived: 2026-11-24
 - source_spec: `spec-1-8-commit-a-governed-mutation-and-canonical-audit-atomically.md`
   summary: Qualify the owner refusal on each separately deployed EventStore ingress.
   evidence: EventStore and deployment owners must configure every replica on a supporting build and prove unchanged populated and fresh stream state for its enrolled human and workload routes. The local signed bound-workload run and the common EventStore behavior do not prove external deployment.
+
+- source_spec: `spec-1-8-commit-a-governed-mutation-and-canonical-audit-atomically.md`
+  summary: Preserve correction-propagation acknowledgements when an in-flight workflow meets a closed owner boundary.
+  evidence: The Story 2.9 correction-propagation runtime owner should prove that resuming after store invalidation but before its acknowledgement does not repeat the downstream effect when the owner refuses. The activity already performed its effect before the signed acknowledgement, and the baseline did not authorize that producer.
