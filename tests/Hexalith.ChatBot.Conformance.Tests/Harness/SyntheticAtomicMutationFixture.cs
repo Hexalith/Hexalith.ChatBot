@@ -25,8 +25,13 @@ internal sealed class SyntheticAtomicMutationFixture(DirectoryInfo directory, Fu
         try
         {
             using FileStream stream = new(CommittedPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            return JsonSerializer.Deserialize<SyntheticAtomicSnapshot>(stream)
-                ?? throw new InvalidDataException("Null fixture state.");
+            SyntheticAtomicSnapshot? snapshot = JsonSerializer.Deserialize<SyntheticAtomicSnapshot>(stream);
+            return snapshot is { Events: not null, Outcomes: not null, Policies: not null, Approvals: not null, Audits: not null }
+                && snapshot.Events.All(e => e is not null)
+                && snapshot.Outcomes.All(outcome => outcome is not null)
+                && snapshot.Audits.All(audit => audit is { Admitted: not null, Outcome: not null })
+                ? snapshot
+                : throw new InvalidDataException("Incomplete fixture state.");
         }
         catch (FileNotFoundException)
         {
@@ -42,7 +47,8 @@ internal sealed class SyntheticAtomicMutationFixture(DirectoryInfo directory, Fu
     internal SyntheticAtomicTerminalOutcome Commit(
         SyntheticAtomicMutation mutation,
         SyntheticAtomicFault fault = SyntheticAtomicFault.None,
-        Action? observeStaged = null)
+        Action? observeStaged = null,
+        Action? observeContention = null)
     {
         // Separate fixture instances and concurrent first/ETag writers contend for the same owner fence.
         using Mutex fence = new(false, "chatbot-atomic-conformance-" + directory.Name);
@@ -51,7 +57,12 @@ internal sealed class SyntheticAtomicMutationFixture(DirectoryInfo directory, Fu
         {
             try
             {
-                acquired = fence.WaitOne(TimeSpan.FromSeconds(10));
+                acquired = fence.WaitOne(0);
+                if (!acquired)
+                {
+                    observeContention?.Invoke();
+                    acquired = fence.WaitOne(TimeSpan.FromSeconds(10));
+                }
             }
             catch (AbandonedMutexException)
             {
@@ -77,11 +88,25 @@ internal sealed class SyntheticAtomicMutationFixture(DirectoryInfo directory, Fu
             return Refuse(mutation, AuditUnavailable);
         }
 
-        SyntheticAtomicSnapshot snapshot = ReadCommitted();
+        SyntheticAtomicSnapshot snapshot;
+        try
+        {
+            snapshot = ReadCommitted();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        {
+            return Refuse(mutation, AuditUnavailable);
+        }
+
         SyntheticAtomicEnvelope? prior = snapshot.Audits.SingleOrDefault(audit => audit.Admitted.Tenant == mutation.Tenant &&
             audit.Admitted.Operation == mutation.Operation);
         if (prior is not null)
         {
+            if (!prior.HasValidDigest())
+            {
+                return Refuse(mutation, AuditUnavailable);
+            }
+
             return prior.Admitted == mutation ? prior.Outcome : Refuse(mutation, Conflict);
         }
 

@@ -1,3 +1,6 @@
+using System.Text;
+using System.Text.Json;
+
 using Hexalith.ChatBot.Conformance.Tests.Harness;
 
 using Shouldly;
@@ -160,13 +163,22 @@ public sealed class AtomicMutationConformanceTests : IDisposable
         SyntheticAtomicEnvelope? predecessor = Open().ReadCommitted().Audits.SingleOrDefault();
         SyntheticAtomicMutation left = predecessor is not null ? Next(predecessor, "operation-left") : First("operation-left");
         SyntheticAtomicMutation right = equivalent ? left : left with { Operation = "operation-right", IdempotencyKey = "idempotency-right" };
-        // Release both writers together. They use independent owner instances and a shared persisted fence.
-        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<SyntheticAtomicTerminalOutcome> leftTask = CommitWhenReleasedAsync(left, release.Task);
-        Task<SyntheticAtomicTerminalOutcome> rightTask = CommitWhenReleasedAsync(right, release.Task);
-        release.SetResult();
+        // The first writer holds the fence until a separate writer observes it occupied before acquiring it.
+        CancellationToken token = TestContext.Current.CancellationToken;
+        TimeSpan contentionTimeout = TimeSpan.FromSeconds(5);
+        TaskCompletionSource staged = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using ManualResetEventSlim contention = new();
+        Task<SyntheticAtomicTerminalOutcome> leftTask = Task.Run(() => Open().Commit(left, observeStaged: () =>
+        {
+            staged.SetResult();
+            contention.Wait(contentionTimeout, token).ShouldBeTrue("the second writer must find the fence occupied");
+        }), token);
+        await staged.Task.WaitAsync(contentionTimeout, token);
+        Task<SyntheticAtomicTerminalOutcome> rightTask = Task.Run(
+            () => Open().Commit(right, observeContention: contention.Set), token);
 
         SyntheticAtomicTerminalOutcome[] outcomes = await Task.WhenAll(leftTask, rightTask);
+        contention.IsSet.ShouldBeTrue();
 
         SyntheticAtomicSnapshot snapshot = Open().ReadCommitted();
         int length = existingStream ? 2 : 1;
@@ -189,6 +201,91 @@ public sealed class AtomicMutationConformanceTests : IDisposable
         AssertCommitted(snapshot, committed, length, predecessor?.Digest ?? SyntheticAtomicMutationFixture.Genesis, receipt);
         Open(ServerUtc.AddYears(10)).Commit(committed).ShouldBe(receipt);
         AssertSameSnapshot(Open().ReadCommitted(), snapshot);
+    }
+
+    /// <summary>A tenant partition owns its own stream, operation and lifetime idempotency outcome.</summary>
+    [Fact]
+    public void IdenticalOperationKeyAndResourceCommitAndReplayIndependentlyByTenant()
+    {
+        SyntheticAtomicMutation alpha = First();
+        SyntheticAtomicMutation beta = alpha with { Tenant = "tenant-beta" };
+        DateTimeOffset betaUtc = ServerUtc.AddMinutes(1);
+        SyntheticAtomicTerminalOutcome alphaOutcome = Open().Commit(alpha);
+        SyntheticAtomicTerminalOutcome betaOutcome = Open(betaUtc).Commit(beta);
+        alphaOutcome.Code.ShouldBe(SyntheticAtomicMutationFixture.Committed);
+        betaOutcome.Code.ShouldBe(SyntheticAtomicMutationFixture.Committed);
+        alphaOutcome.CommittedAtUtc.ShouldBe(ServerUtc);
+        betaOutcome.CommittedAtUtc.ShouldBe(betaUtc);
+
+        SyntheticAtomicSnapshot snapshot = Open().ReadCommitted();
+        snapshot.Events.Length.ShouldBe(2);
+        AssertCommitted(snapshot, alpha, 1, SyntheticAtomicMutationFixture.Genesis, alphaOutcome);
+        AssertCommitted(snapshot, beta, 1, SyntheticAtomicMutationFixture.Genesis, betaOutcome);
+        SyntheticAtomicMutationFixture reopened = Open(betaUtc.AddYears(10));
+        reopened.ReadAfter(alpha.Tenant, alpha.Resource, 0).ShouldBe([snapshot.Events[0]]);
+        reopened.ReadAfter(beta.Tenant, beta.Resource, 0).ShouldBe([snapshot.Events[1]]);
+        reopened.Commit(alpha).ShouldBe(alphaOutcome);
+        reopened.Commit(beta).ShouldBe(betaOutcome);
+        AssertSameSnapshot(Open().ReadCommitted(), snapshot);
+    }
+
+    /// <summary>Changing persisted policy and retaining the original digest invalidates the envelope.</summary>
+    [Fact]
+    public void AlteredPersistedPolicyCannotReplayOrAnchorASuccessorWithTheOriginalDigest()
+    {
+        SyntheticAtomicMutation original = First();
+        SyntheticAtomicMutationFixture owner = Open();
+        owner.Commit(original).Code.ShouldBe(SyntheticAtomicMutationFixture.Committed);
+        SyntheticAtomicSnapshot initial = owner.ReadCommitted();
+        SyntheticAtomicEnvelope envelope = initial.Audits.Single();
+        SyntheticAtomicMutation altered = original with { Policy = "policy-v2" };
+        initial.Policies[$"{altered.Tenant}/{altered.Operation}"] = altered.Policy;
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(initial with { Audits = [envelope with { Admitted = altered }] });
+        string path = Path.Combine(_directory.FullName, "committed.json");
+        File.WriteAllBytes(path, bytes);
+
+        SyntheticAtomicEnvelope persisted = Open().ReadCommitted().Audits.Single();
+        persisted.Digest.ShouldBe(envelope.Digest);
+        persisted.HasValidDigest().ShouldBeFalse();
+        Open().Commit(altered).Code.ShouldBe(SyntheticAtomicMutationFixture.AuditUnavailable);
+        Open().Commit(Next(envelope, "operation-beta")).Code.ShouldBe(SyntheticAtomicMutationFixture.AuditUnavailable);
+        File.ReadAllBytes(path).ShouldBe(bytes);
+        File.Exists(Path.Combine(_directory.FullName, "uncommitted.json")).ShouldBeFalse();
+    }
+
+    /// <summary>An unreadable committed image is retained byte-for-byte, never replaced with an empty store.</summary>
+    [Theory]
+    [InlineData("{\"Events\":[")]
+    [InlineData("{}")]
+    [InlineData("null")]
+    public void MalformedCommittedSnapshotRefusesWithoutRewritingAnyBytes(string committed)
+    {
+        string path = Path.Combine(_directory.FullName, "committed.json");
+        byte[] bytes = Encoding.UTF8.GetBytes(committed);
+        File.WriteAllBytes(path, bytes);
+
+        Open().Commit(First()).Code.ShouldBe(SyntheticAtomicMutationFixture.AuditUnavailable);
+
+        File.ReadAllBytes(path).ShouldBe(bytes);
+        File.Exists(Path.Combine(_directory.FullName, "uncommitted.json")).ShouldBeFalse();
+    }
+
+    /// <summary>A committed-image read I/O failure refuses without touching the old image.</summary>
+    [Fact]
+    public void LockedCommittedSnapshotRefusesWithoutRewritingIt()
+    {
+        SyntheticAtomicMutationFixture owner = Open();
+        owner.Commit(First()).Code.ShouldBe(SyntheticAtomicMutationFixture.Committed);
+        SyntheticAtomicMutation successor = Next(owner.ReadCommitted().Audits.Single(), "operation-beta");
+        string path = Path.Combine(_directory.FullName, "committed.json");
+        byte[] bytes = File.ReadAllBytes(path);
+        using (FileStream held = new(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Open().Commit(successor).Code.ShouldBe(SyntheticAtomicMutationFixture.AuditUnavailable);
+        }
+
+        File.ReadAllBytes(path).ShouldBe(bytes);
+        File.Exists(Path.Combine(_directory.FullName, "uncommitted.json")).ShouldBeFalse();
     }
 
     /// <summary>Reorder, duplicate predecessor, fork, operation and idempotency reuse leave one history.</summary>
@@ -283,12 +380,6 @@ public sealed class AtomicMutationConformanceTests : IDisposable
     /// <inheritdoc />
     public void Dispose() => _directory.Delete(recursive: true);
 
-    private async Task<SyntheticAtomicTerminalOutcome> CommitWhenReleasedAsync(SyntheticAtomicMutation mutation, Task barrier)
-    {
-        await barrier.ConfigureAwait(false);
-        return Open().Commit(mutation);
-    }
-
     private SyntheticAtomicMutationFixture Open(DateTimeOffset? now = null) => new(_directory, () => now ?? ServerUtc);
 
     private static (long Sequence, string State) Project((long Sequence, string State) checkpoint, IEnumerable<SyntheticAtomicEvent> events)
@@ -322,12 +413,13 @@ public sealed class AtomicMutationConformanceTests : IDisposable
     private static void AssertCommitted(SyntheticAtomicSnapshot snapshot, SyntheticAtomicMutation mutation, long sequence, string predecessor,
         SyntheticAtomicTerminalOutcome outcome)
     {
-        snapshot.Events.Single(e => e.Operation == mutation.Operation).ShouldBe(
+        snapshot.Events.Single(e => e.Tenant == mutation.Tenant && e.Operation == mutation.Operation).ShouldBe(
             new(mutation.Tenant, mutation.Resource, mutation.Operation, mutation.From, mutation.To, sequence, predecessor));
-        SyntheticAtomicEnvelope envelope = snapshot.Audits.Single(audit => audit.Admitted.Operation == mutation.Operation);
+        SyntheticAtomicEnvelope envelope = snapshot.Audits.Single(audit => audit.Admitted.Tenant == mutation.Tenant &&
+            audit.Admitted.Operation == mutation.Operation);
         envelope.HasValidDigest().ShouldBeTrue();
         envelope.ShouldBe(new(mutation, sequence, predecessor, outcome.CommittedAtUtc!.Value, outcome, envelope.Digest));
-        snapshot.Outcomes.Single(receipt => receipt.Operation == mutation.Operation).ShouldBe(outcome);
+        snapshot.Outcomes.Single(receipt => receipt.Tenant == mutation.Tenant && receipt.Operation == mutation.Operation).ShouldBe(outcome);
         snapshot.Policies[$"{mutation.Tenant}/{mutation.Operation}"].ShouldBe(mutation.Policy);
         snapshot.Approvals[$"{mutation.Tenant}/{mutation.Operation}"].ShouldBe(mutation.Approval!);
         snapshot.Audits.Length.ShouldBe(snapshot.Events.Length);

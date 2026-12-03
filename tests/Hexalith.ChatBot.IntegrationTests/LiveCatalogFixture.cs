@@ -14,6 +14,7 @@ using CommunityToolkit.Aspire.Hosting.Dapr;
 using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.IntegrationTests.Recovery;
 using Hexalith.EventStore.Aspire;
+using Hexalith.EventStore.Contracts.Routing;
 using Hexalith.EventStore.DomainService;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -334,6 +335,33 @@ internal sealed class LiveCatalogFixture : IAsyncDisposable
             // Tenants publishes the attempted receipt before its initial write finishes.
             return null;
         }
+    }
+
+    /// <summary>Reads the binding independently observed by the real ChatBot caller in this run.</summary>
+    public async Task<RouteCatalogGenerationReadback> ReadCommittedChatBotBindingAsync(CancellationToken cancellationToken)
+    {
+        DevelopmentRouteCatalogComposition catalog = _catalog ?? throw new InvalidOperationException("The live catalog has not been composed.");
+        string path = Path.Combine(catalog.Directory, "chatbot.committed.json");
+        Stopwatch timer = Stopwatch.StartNew();
+        while (!File.Exists(path))
+        {
+            if (timer.Elapsed >= TimeSpan.FromMinutes(2))
+            {
+                throw new TimeoutException("ChatBot did not observe a committed owner catalog.");
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);
+        }
+
+        string json = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
+        RouteCatalogGenerationReadback? readback = JsonSerializer.Deserialize<RouteCatalogGenerationReadback>(json);
+        if (readback is not { Serving: true, Epoch: > 0, ActivationBindingDigest.Length: 64 }
+            || readback.RootDigest != catalog.RootDigest)
+        {
+            throw new InvalidOperationException("The ChatBot caller did not observe the actual committed run binding.");
+        }
+
+        return readback;
     }
 
     /// <summary>Activates the writer protocol through the catalog-enrolled EventStore admin endpoint.</summary>

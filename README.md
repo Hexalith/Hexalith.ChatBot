@@ -37,6 +37,18 @@ running live recovery tests that may rebuild projects.
 
 Release restore/build and release automation use published package dependencies.
 
+### Governed command refusal while A13 is open
+
+The local AppHost closes the `chatbot` command domain at the EventStore owner gateway, before
+idempotency admission or actor dispatch. A rejection from ChatBot's domain-service admission
+hook alone can still append a rejection event, so it is not a substitute for the owner rule.
+Any separately composed EventStore ingress must use a build that supports owner command
+refusals and set `EventStore__OwnerCommandRefusals__Domains__chatbot=canonical_execution_unavailable`
+on every command-ingress replica before exposing ChatBot routes. The rule does not close
+other domains, change reads, or authorize an atomic write.
+
+### Test projects
+
 The SDK version and Microsoft.Testing.Platform runner come from `global.json`. Test projects use the
 xUnit runner pinned in the shared Builds catalog. Run each project individually after the Release build:
 

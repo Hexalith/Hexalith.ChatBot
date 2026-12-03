@@ -303,6 +303,9 @@ internal static class ChatBotAspireModule
             .WithEnvironment("Authentication__DaprInternal__AllowedCallers__1", TenantsAppId)
             .WithEnvironment("Authentication__DaprInternal__AllowedCallers__2", PartiesAppId)
             .WithEnvironment("Authentication__DaprInternal__AllowedCallers__3", ProjectsAppId)
+            // A13 is open. Refuse at the owner command gateway before it can reserve idempotency or dispatch
+            // an actor. A domain-service rejection alone can be appended as an authoritative rejection event.
+            .WithEnvironment($"EventStore__OwnerCommandRefusals__Domains__{AppId}", "canonical_execution_unavailable")
             // Keep EventStore's chatbot domain-service relay aligned with the effective DAPR app id. The explicit
             // registration is equivalent to the normal `domain == app-id` convention when no suffix is configured,
             // and prevents a validation topology from resolving a same-named app in another self-hosted DAPR run.

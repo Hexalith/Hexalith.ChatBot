@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -21,11 +22,20 @@ using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.IntegrationTests.Recovery;
+using Hexalith.EventStore.Client.Gateway;
+using Hexalith.EventStore.Contracts.Commands;
+using Hexalith.EventStore.Contracts.Routing;
+using Hexalith.EventStore.ServiceDefaults.Authentication;
+using Hexalith.EventStore.ServiceDefaults.Routing;
 
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Hosting;
 
 using Shouldly;
+
+using StackExchange.Redis;
 
 using Xunit;
 
@@ -660,6 +670,8 @@ public sealed class TrivialGovernedCommandAspireE2eTests
         DistributedApplication app = await StartTestingApplicationAsync(cancellationToken).ConfigureAwait(true);
         try
         {
+            await AssertDirectOwnerRefusalAsync(app, cancellationToken).ConfigureAwait(true);
+            _output.WriteLine("LIVE_OWNER_COMMAND_REFUSAL_PROVED");
             await WaitForAndRecordRequiredTopologyAsync(app, cancellationToken).ConfigureAwait(true);
             using HttpClient client = app.CreateHttpClient(ChatBotResourceName);
             client.Timeout = TimeSpan.FromSeconds(120);
@@ -775,6 +787,158 @@ public sealed class TrivialGovernedCommandAspireE2eTests
         problem.RootElement.GetProperty("code").GetString().ShouldBe(expectedCode);
         problem.RootElement.GetProperty("type").GetString().ShouldBe($"https://hexalith.dev/errors/chatbot/{expectedProblemType}");
         problem.RootElement.GetProperty("retryable").GetBoolean().ShouldBeFalse();
+    }
+
+    /// <summary>Proves direct EventStore refusal without ChatBot's local SDK transport guard.</summary>
+    internal async Task RunDirectOwnerRefusalAsync(CancellationToken cancellationToken)
+    {
+        RequireTier3Runtime("The direct owner refusal requires HEXALITH_CHATBOT_TIER3=1, Docker and DAPR.");
+        DistributedApplication app = await StartTestingApplicationAsync(cancellationToken).ConfigureAwait(true);
+        await using var appLifetime = app.ConfigureAwait(true);
+        await AssertDirectOwnerRefusalAsync(app, cancellationToken).ConfigureAwait(true);
+    }
+
+    private static async Task AssertDirectOwnerRefusalAsync(DistributedApplication app, CancellationToken cancellationToken)
+    {
+        const string tenant = "tenant-alpha";
+        const string domain = "chatbot";
+        const string actor = "actor-alpha";
+        using HttpClient gateway = app.CreateHttpClient(EventStoreResourceName, "http");
+        await WaitForListenerAsync(gateway, cancellationToken).ConfigureAwait(true);
+        string adminToken = await AcquireTenantBoundAccessTokenAsync(app, "admin-user", "admin-pass",
+            "hexalith-eventstore", cancellationToken).ConfigureAwait(true);
+        LiveCatalogFixture catalog = app.Services.GetRequiredService<LiveCatalogFixture>();
+        await catalog.WaitForTenantBootstrapAsync(gateway, adminToken, cancellationToken).ConfigureAwait(true);
+        RouteCatalogGenerationReadback binding = await catalog.ReadCommittedChatBotBindingAsync(cancellationToken).ConfigureAwait(true);
+
+        string noteId = GovernedNoteId.New().ToString();
+        string messageId = ChatBotCommandId.New().ToString();
+        string correlationId = ChatBotCommandId.New().ToString();
+        var command = new SubmitCommandRequest(messageId, tenant, domain, noteId, nameof(RecordGovernedNote),
+            JsonSerializer.SerializeToElement(new RecordGovernedNote(noteId)), correlationId,
+            IdempotencyKey: $"story-1-8-{messageId}");
+        var bound = new BoundWorkloadCommandRequest(command, actor);
+        Dictionary<string, string?> credentials = await LoadOwnerRefusalCredentialSettingsAsync(app, cancellationToken).ConfigureAwait(true);
+        var services = new ServiceCollection()
+            .AddSingleton(app.Services.GetRequiredService<IHostEnvironment>())
+            .AddLogging()
+            .AddEventStoreWorkloadAssertionIssuer(
+                new ConfigurationBuilder().AddInMemoryCollection(credentials).Build(),
+                options => options.Workload = domain)
+            .BuildServiceProvider();
+        await using var servicesLifetime = services.ConfigureAwait(true);
+        IWorkloadAssertionIssuer issuer = services.GetRequiredService<IWorkloadAssertionIssuer>();
+        using HttpClient transport = app.CreateHttpClient("chatbot-dapr-cli", "http");
+        // Keep EventStore's peer fence engaged while deliberately bypassing only the outer
+        // ChatBot SDK transport guard. The enrolled caller has independently observed this binding.
+        transport.DefaultRequestHeaders.Add(RouteCatalogInvocationHandler.RootHeader, binding.RootDigest);
+        transport.DefaultRequestHeaders.Add(RouteCatalogInvocationHandler.EpochHeader, binding.Epoch.ToString(CultureInfo.InvariantCulture));
+        transport.DefaultRequestHeaders.Add(RouteCatalogInvocationHandler.BindingHeader, binding.ActivationBindingDigest);
+        if (credentials.TryGetValue("DAPR_API_TOKEN", out string? apiToken) && !string.IsNullOrWhiteSpace(apiToken))
+        {
+            transport.DefaultRequestHeaders.Add("dapr-api-token", apiToken);
+        }
+
+        using ConnectionMultiplexer redis = await ConnectionMultiplexer.ConnectAsync(catalog.RedisHost).ConfigureAwait(true);
+        IServer store = redis.GetServer(redis.GetEndPoints().Single());
+        IDatabase database = redis.GetDatabase();
+        (await store.DatabaseSizeAsync().ConfigureAwait(true)).ShouldBeGreaterThan(0, "Read the actual owner datastore.");
+        string[] before = await ReadOwnerStateAsync().ConfigureAwait(true);
+        before.Any(ContainsCommandIdentity).ShouldBeFalse();
+        foreach (bool signed in new[] { false, true, true })
+        {
+            string assertion = (await issuer.IssueAsync(new(EventStoreResourceName, EventStoreGatewayWorkloadOperations.CommandSubmit,
+                new Dictionary<string, string>
+                {
+                    [EventStoreWorkloadAuthenticationDefaults.TenantBindingClaimType] = tenant,
+                    [EventStoreWorkloadAuthenticationDefaults.DomainBindingClaimType] = domain,
+                }), cancellationToken).ConfigureAwait(true)).ShouldNotBeNull();
+            using HttpRequestMessage request = new(HttpMethod.Post, "v1.0/invoke/eventstore/method/api/v1/commands/bound/workload")
+            {
+                Content = JsonContent.Create(bound),
+            };
+            request.Headers.Add("X-Correlation-Id", correlationId);
+            request.Headers.Add(EventStoreWorkloadAuthenticationDefaults.AssertionHeaderName, assertion);
+            if (signed)
+            {
+                string proof = BoundWorkloadCommandProof.Issue(bound, domain,
+                    credentials["Authentication:BoundStreamRead:PrivateKey"].ShouldNotBeNull(), DateTimeOffset.UtcNow);
+                request.Headers.Add(BoundWorkloadCommandProof.HeaderName, proof);
+            }
+
+            using HttpResponseMessage response = await transport.SendAsync(request, cancellationToken).ConfigureAwait(true);
+            if (signed)
+            {
+                string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(true);
+                response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable, body);
+                response.Headers.Location.ShouldBeNull();
+                response.Headers.RetryAfter.ShouldBeNull();
+                using JsonDocument document = JsonDocument.Parse(body);
+                JsonElement problem = document.RootElement;
+                problem.GetProperty("type").GetString().ShouldBe("https://hexalith.io/problems/owner-command-refused");
+                problem.GetProperty("code").GetString().ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+                problem.GetProperty("reasonCode").GetString().ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+                problem.GetProperty("retryable").GetBoolean().ShouldBeFalse();
+                problem.GetProperty("clientAction").GetString().ShouldBe("none");
+            }
+            else
+            {
+                string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(true);
+                response.StatusCode.ShouldBe(HttpStatusCode.Forbidden, body);
+            }
+
+            (await ReadOwnerStateAsync().ConfigureAwait(true)).ShouldBe(before);
+        }
+
+        async Task<string[]> ReadOwnerStateAsync()
+        {
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            // Detect actor stream and receipt writes, gateway status/archive/index writes, and protected
+            // key admission (whose actor key deliberately does not contain the submitted command identity).
+            foreach (string pattern in new[] { $"*{noteId}*", $"*{messageId}*", $"*{correlationId}*", "*IdempotencyAdmission*", "*IdempotencyTenantLifecycle*" })
+            {
+                await foreach (RedisKey key in store.KeysAsync(pattern: pattern).WithCancellation(cancellationToken).ConfigureAwait(true))
+                {
+                    keys.Add(key.ToString());
+                }
+            }
+
+            return await Task.WhenAll(keys.Order(StringComparer.Ordinal).Select(async key =>
+            {
+                byte[] value = (await database.KeyDumpAsync(key).ConfigureAwait(true)).ShouldNotBeNull();
+                return $"{key}\t{Convert.ToHexString(SHA256.HashData(value))}";
+            })).ConfigureAwait(true);
+        }
+
+        bool ContainsCommandIdentity(string key)
+            => key.Contains(noteId, StringComparison.Ordinal) || key.Contains(messageId, StringComparison.Ordinal) ||
+                key.Contains(correlationId, StringComparison.Ordinal);
+    }
+
+    private static async Task<Dictionary<string, string?>> LoadOwnerRefusalCredentialSettingsAsync(
+        DistributedApplication app, CancellationToken cancellationToken)
+    {
+        IResource chatBot = app.Services.GetRequiredService<DistributedApplicationModel>().Resources
+            .Single(resource => resource.Name == ChatBotResourceName);
+        Dictionary<string, object> values = new(StringComparer.Ordinal);
+        EnvironmentCallbackContext context = new(new DistributedApplicationExecutionContext(DistributedApplicationOperation.Run),
+            chatBot, values, cancellationToken);
+        foreach (EnvironmentCallbackAnnotation callback in chatBot.Annotations.OfType<EnvironmentCallbackAnnotation>())
+        {
+            await callback.Callback(context).ConfigureAwait(true);
+        }
+
+        Dictionary<string, string?> settings = new(StringComparer.Ordinal);
+        foreach ((string key, object value) in values)
+        {
+            if (key.StartsWith("Authentication__", StringComparison.Ordinal) || key == "DAPR_API_TOKEN")
+            {
+                settings.Add(key.Replace("__", ":", StringComparison.Ordinal), value is IValueProvider provider
+                    ? await provider.GetValueAsync(cancellationToken).ConfigureAwait(true) : value.ToString());
+            }
+        }
+
+        return settings;
     }
 
     /// <summary>Locates authoritative stream metadata through the existing actor read endpoint.</summary>
@@ -3971,6 +4135,13 @@ public sealed class TrivialGovernedCommandAspireE2eTests
 [Collection(RealmTemplateMutationCollection.Name)]
 public sealed class TrivialGovernedCommandAspireE2ETests(ITestOutputHelper output)
 {
+    /// <summary>Proves signed and unsigned direct owner ingress preserves real EventStore state.</summary>
+    [Fact]
+    public Task DirectOwnerIngressShouldRefuseWithoutWritingInRealDaprTopology()
+        => new TopologyTestDeadline().RunAsync(
+            new TrivialGovernedCommandAspireE2eTests(output).RunDirectOwnerRefusalAsync,
+            TestContext.Current.CancellationToken);
+
     /// <summary>Required CI topology smoke: real canonical refusal without governed mutation or reservations.</summary>
     [Fact]
     public Task GovernedCommandsShouldFailClosedWithoutAtomicParticipationInRealDaprTopology()

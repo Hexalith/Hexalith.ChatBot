@@ -4,6 +4,7 @@ using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Testing;
 using Hexalith.ChatBot.AppHost.Aspire;
+using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.IntegrationTests.Recovery;
 using Shouldly;
 
@@ -13,6 +14,22 @@ namespace Hexalith.ChatBot.IntegrationTests;
 [Collection(RealmTemplateMutationCollection.Name)]
 public sealed class OwnerServiceTopologyTests
 {
+    /// <summary>The owner gateway closes only ChatBot's writes, independently of ChatBot's local SDK guard.</summary>
+    [Fact]
+    public async Task OwnerGatewayRefusesOnlyChatBotCommandsWhileAtomicExecutionIsUnavailable()
+    {
+        IDistributedApplicationTestingBuilder builder = await DistributedApplicationTestingBuilder
+            .CreateAsync<global::Projects.Hexalith_ChatBot_AppHost>(StaticArgs, TestContext.Current.CancellationToken)
+            .ConfigureAwait(true);
+        await using var lifetime = builder.ConfigureAwait(true);
+        const string prefix = "EventStore__OwnerCommandRefusals__Domains__";
+        IResource eventStore = builder.Resources.Single(resource => resource.Name == ChatBotAspireModule.EventStoreServiceName);
+        Dictionary<string, object> owner = await EnvironmentAsync(builder, eventStore).ConfigureAwait(true);
+        owner.Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal))
+            .ShouldBe([$"{prefix}chatbot"]);
+        owner[$"{prefix}chatbot"].ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+    }
+
     [Fact]
     public async Task DevelopmentWithoutStaticOwnerSettingsComposesDedicatedOwnerBindings()
     {

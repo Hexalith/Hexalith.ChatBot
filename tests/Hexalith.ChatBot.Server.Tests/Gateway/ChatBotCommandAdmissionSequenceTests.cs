@@ -21,7 +21,9 @@ public sealed class ChatBotCommandAdmissionSequenceTests
             ChatBotGatewayResult result = await fixture.Gateway.SubmitAsync(fixture.Submission, TestContext.Current.CancellationToken);
 
             result.IsAccepted.ShouldBeFalse();
-            result.Problem.ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+            var problem = result.Problem.ShouldNotBeNull();
+            problem.Code.ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+            problem.Retryable.ShouldBeFalse();
             fixture.Calls.ShouldBe(["operation", "profile", "envelope", "atomic"]);
             fixture.AssertNoEffects();
         }

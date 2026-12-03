@@ -648,6 +648,7 @@ public sealed partial class CommandGatewayTests
     [InlineData(nameof(CompleteLowRiskAiAssistance), "missing-execution")]
     [InlineData(nameof(CompleteLowRiskAiAssistance), "non-positive-source-version")]
     [InlineData(nameof(CompleteLowRiskAiAssistance), "proposal-mismatch")]
+    [InlineData(nameof(CompleteLowRiskAiAssistance), "proposal-mismatch", true)]
     [InlineData(nameof(CompleteLowRiskAiAssistance), "correlation-mismatch")]
     [InlineData(nameof(CompleteLowRiskAiAssistance), "missing-record")]
     [InlineData(nameof(CompleteLowRiskAiAssistance), "record-mismatch")]
@@ -657,20 +658,24 @@ public sealed partial class CommandGatewayTests
     [InlineData(nameof(CompleteAiResponseGenerationCancellation), "array")]
     [InlineData(nameof(CompleteAiResponseGenerationCancellation), "type-mismatch")]
     [InlineData(nameof(CompleteAiResponseGenerationCancellation), "unsafe-identifier")]
-    public async Task MarkedExecutorTerminalSnapshotsShouldRejectMalformedOrContradictoryPayloadsAsContractInvalid(string commandType, string defect)
+    public async Task MarkedExecutorTerminalSnapshotsShouldRejectMalformedOrContradictoryPayloadsAsContractInvalid(
+        string commandType, string defect, bool workload = false)
     {
         FixedClock clock = new();
         SyntheticObservedAtomicAdmissionValidator evidence = new(new ChatBotAdmissionEvidenceValidator());
         RecordingAuditWriter audit = new();
+        RecordingReplayIntentQueue replay = new();
+        RecordingOperatorAlertSink alerts = new();
         InMemoryCoarseIdempotencyStore identities = new(clock);
         InMemoryOperationStatusStore statuses = new();
         ChatBotCommandAdmissionPipeline pipeline = new(new ClaimsAuthenticationStage(), new ClaimsTenantBindingStage(), new PassThroughAuthorizationStage(),
-            new PassThroughRiskClassifier(), new PassThroughApprovalGate(), identities, audit, new RecordingReplayIntentQueue(), new RecordingOperatorAlertSink(),
+            new PassThroughRiskClassifier(), new PassThroughApprovalGate(), identities, audit, replay, alerts,
             statuses, clock, new CommandSubmissionLifecycleTransitionGuard(), new PermissiveSpineCommandAllowlist(),
             Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.Authorizer(clock), admissionEvidence: evidence);
+        string actor = workload ? "ai-execution-coordinator" : ActorId;
         Microsoft.AspNetCore.Http.HttpContextAccessor accessor = new()
         {
-            HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext { User = Principal(BoundTenant) },
+            HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext { User = workload ? ProcessRelayPrincipal() : Principal(BoundTenant) },
         };
         const string operation = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
         const string conversation = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
@@ -693,10 +698,23 @@ public sealed partial class CommandGatewayTests
             "unsafe-identifier" => Mutate(json, node => node[lowRisk ? "completionId" : "generationId"] = "unsafe identifier"),
             _ => throw new ArgumentOutOfRangeException(nameof(defect), defect, null),
         };
-        Dictionary<string, string> extensions = new() { ["actorId"] = ActorId, ["surfaceOrigin"] = "ai-execution-coordinator" };
+        Dictionary<string, string> extensions = workload
+            ? SignedSystemExtensions(actor, "ai-execution-coordinator")
+            : new() { ["actorId"] = actor, ["surfaceOrigin"] = "ai-execution-coordinator" };
+        IChatBotAdmissionMarker admissionMarker = new AcceptingAdmissionMarker();
+        if (workload)
+        {
+            DataProtectionChatBotAdmissionMarker marker = new(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
+            using System.Text.Json.JsonDocument document = System.Text.Json.JsonDocument.Parse(payload);
+            extensions[DataProtectionChatBotAdmissionMarker.ExtensionKey] = marker.Create(operation, BoundTenant, conversation,
+                commandType, document.RootElement, CorrelationId, actor, "ai-execution-coordinator", null);
+            admissionMarker = marker;
+        }
+
         Hexalith.EventStore.Contracts.Commands.CommandEnvelope envelope = new(operation, BoundTenant, "chatbot", conversation, commandType,
-            payload, CorrelationId, null, ActorId, extensions);
-        ChatBotDomainServiceAdmissionStage stage = new(pipeline, identities, new AcceptingAdmissionMarker(), new(accessor));
+            payload, CorrelationId, null, actor, extensions);
+        admissionMarker.IsValid(envelope).ShouldBeTrue();
+        ChatBotDomainServiceAdmissionStage stage = new(pipeline, identities, admissionMarker, new(accessor));
 
         Hexalith.EventStore.DomainService.DomainServiceAdmissionResult result = await stage.EvaluateAsync(
             new(new Hexalith.EventStore.Contracts.Commands.DomainServiceRequest(envelope, null)), TestContext.Current.CancellationToken);
@@ -708,6 +726,17 @@ public sealed partial class CommandGatewayTests
         evidence.AtomicCalls.ShouldBe(0);
         identities.RecordCount.ShouldBe(0);
         audit.Envelopes.ShouldBeEmpty();
+        if (workload)
+        {
+            audit.AuthorizationFailures.ShouldBeEmpty();
+        }
+        else
+        {
+            audit.AuthorizationFailures.ShouldHaveSingleItem().ReasonCode.ShouldBe(ChatBotMessageCodes.CommandContractInvalid);
+        }
+
+        replay.Intents.ShouldBeEmpty();
+        alerts.Alerts.ShouldBeEmpty();
         (await statuses.TryGetAsync(BoundTenant, operation, TestContext.Current.CancellationToken)).ShouldBeNull();
     }
 

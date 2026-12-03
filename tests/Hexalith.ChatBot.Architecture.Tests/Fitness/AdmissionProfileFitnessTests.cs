@@ -6,6 +6,7 @@ using Hexalith.ChatBot.Server.Acceptance;
 using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Admission;
 using Hexalith.ChatBot.Server.Operations;
+using Hexalith.ChatBot.Server.Routing;
 using Shouldly;
 
 namespace Hexalith.ChatBot.Architecture.Tests.Fitness;
@@ -13,6 +14,20 @@ namespace Hexalith.ChatBot.Architecture.Tests.Fitness;
 /// <summary>Guards closed admission mappings and the single command spine.</summary>
 public sealed class AdmissionProfileFitnessTests
 {
+    /// <summary>All SDK command declarations stay inside the single owner refusal domain.</summary>
+    [Fact]
+    public void SdkMutationsShouldStayBehindTheChatBotOwnerIngress()
+    {
+        ChatBotCatalogDeclarations.Commands.ShouldNotBeEmpty();
+        var operationsByRoute = ChatBotCatalogDeclarations.Operations.ToDictionary(operation => operation.RouteId, StringComparer.Ordinal);
+        foreach (var command in ChatBotCatalogDeclarations.Commands)
+        {
+            command.Route.Kind.ShouldBe("command");
+            command.Route.Domain.ShouldBe("chatbot");
+            operationsByRoute[command.Route.RouteId].Ingress.ShouldBe("internal");
+        }
+    }
+
     /// <summary>Verifies every Concrete Command Should Have Exactly One Closed Profile.</summary>
     [Fact]
     public void EveryConcreteCommandShouldHaveExactlyOneClosedProfile()

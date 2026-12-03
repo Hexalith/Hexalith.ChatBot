@@ -13,6 +13,8 @@ namespace Hexalith.ChatBot.Server.Gateway;
 internal sealed class ChatBotCanonicalCommandRefusalHandler(
     IOptions<EventStoreGatewayClientOptions> clientOptions) : DelegatingHandler
 {
+    private const string CommandRoute = "/api/v1/commands";
+
     /// <inheritdoc/>
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -45,8 +47,10 @@ internal sealed class ChatBotCanonicalCommandRefusalHandler(
     {
         string path = uri.AbsolutePath.TrimEnd('/');
         EventStoreGatewayClientOptions options = clientOptions.Value;
-        return string.Equals(path, "/api/v1/commands", StringComparison.OrdinalIgnoreCase)
-            || path.StartsWith("/api/v1/commands/", StringComparison.OrdinalIgnoreCase)
+        return string.Equals(path, CommandRoute, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(path, CommandRoute + "/submit", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(path, CommandRoute + "/workload", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(path, CommandRoute + "/bound/workload", StringComparison.OrdinalIgnoreCase)
             || IsConfiguredPath(uri, options, options.CommandPath)
             || IsConfiguredPath(uri, options, options.WorkloadCommandPath)
             || IsConfiguredPath(uri, options, options.BoundWorkloadCommandPath);

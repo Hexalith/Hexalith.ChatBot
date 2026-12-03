@@ -2580,3 +2580,16 @@ archived: 2026-11-24
 ## Deferred from: code review of spec-1-5-establish-stable-operation-identity-and-concurrency-contracts.md (2026-12-01, round 53, Group C2)
 
 - Carried without new duplicate entries (both already tracked under `R49-W3` above): **R53-W1** (`DeniedNonCommandSubmissionMustNotCreateAuditFactOrCounter` pinning zero denial auditing for denied `GET /api/v1/operations/{operationId}` restricted-read routes — `tests/Hexalith.ChatBot.Server.Tests/Authentication/ChatBotApplicationBoundaryResultHandlerTests.cs:319-336`) and **R53-W2** (missing 403 `Forbid` test for unresolvable non-human principals falling back to `"unavailable"`/`"anonymous"` — `tests/Hexalith.ChatBot.Server.Tests/Authentication/ChatBotApplicationBoundaryResultHandlerTests.cs:367-384`).
+
+- source_spec: `spec-1-8-commit-a-governed-mutation-and-canonical-audit-atomically.md`
+  summary: Reconcile the required Story 13.2 live Chrome lane with fail-closed ChatBot writes.
+  evidence: The Story 13.2 browser-test owner must replace mutation-dependent seeding and assertions with a live refusal and unchanged-store matrix, or restore live positive evidence once the accepted owner path can support it. The current lane requires successful ChatBot grants before the browser opens. Keep the M2 success gate.
+- source_spec: `spec-1-8-commit-a-governed-mutation-and-canonical-audit-atomically.md`
+  summary: Establish authorized effect-free lookup for historical command outcomes.
+  evidence: Story 1.9 owns an authorized read-only replay path. The current production validator already refuses before lookup, and the legacy branch writes status and sometimes an audit entry. Close with equivalent and conflicting historical-receipt tests that inspect unchanged owner state.
+- source_spec: `spec-1-8-commit-a-governed-mutation-and-canonical-audit-atomically.md`
+  summary: Handle a closed owner boundary without exhausting or stalling the AI worker.
+  evidence: The AI execution owner should test that a pre-existing claim stops retrying a nonretryable owner refusal and that a failed cancellation relay cannot retain a faulted task in the drain loop. Define how genuinely pending work resumes once the owner path is accepted.
+- source_spec: `spec-1-8-commit-a-governed-mutation-and-canonical-audit-atomically.md`
+  summary: Qualify the owner refusal on each separately deployed EventStore ingress.
+  evidence: EventStore and deployment owners must configure every replica on a supporting build and prove unchanged populated and fresh stream state for its enrolled human and workload routes. The local signed bound-workload run and the common EventStore behavior do not prove external deployment.

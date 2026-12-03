@@ -147,6 +147,37 @@ public sealed class EventStoreDaprRoutingPipelineTests
         transport.Sends.ShouldBeEmpty();
     }
 
+    /// <summary>Canonical aliases refuse even without a configured alias, and validation still reaches the owner.</summary>
+    [Theory]
+    [InlineData("api/v1/commands", true)]
+    [InlineData("api/v1/commands/submit", true)]
+    [InlineData("api/v1/commands/workload", true)]
+    [InlineData("api/v1/commands/bound/workload", true)]
+    [InlineData("api/v1/commands/validate", false)]
+    public async Task RegisteredTransportShouldOnlyRefuseExactCommandSubmissions(string path, bool refused)
+    {
+        var transport = new EventStoreDaprRoutingTransport();
+        ServiceCollection services = new();
+        using var configuration = new ConfigurationManager();
+        services.AddSingleton<IConfiguration>(configuration);
+        WithRoutingEnvironment(token: null, appId: null, () => _ = services.AddChatBotCommandGateway(configuration));
+        UseTransport(services, nameof(IEventStoreGatewayClient), transport);
+        using ServiceProvider provider = services.BuildServiceProvider();
+        using HttpClient client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(IEventStoreGatewayClient));
+
+        using HttpResponseMessage response = await client.PostAsync(path, content: null, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(refused ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK);
+        if (refused)
+        {
+            transport.Sends.ShouldBeEmpty();
+        }
+        else
+        {
+            AssertRouting(transport, expectedSends: 1, "eventstore", [], path);
+        }
+    }
+
     /// <summary>Verifies that invalid EventStore app IDs fail during registration.</summary>
     /// <param name="appId">The invalid app ID supplied at startup.</param>
     [Theory]
