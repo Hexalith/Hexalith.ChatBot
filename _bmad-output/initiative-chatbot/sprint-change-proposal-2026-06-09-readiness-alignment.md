@@ -12,8 +12,8 @@ prepared_at: 2026-06-09T21:48:59+02:00
 approved_by: Jerome
 approved_at: 2026-06-09T21:48:59+02:00
 implementation_state: planning-artifacts-applied
-source_report: "_bmad-output/planning-artifacts/implementation-readiness-report-2026-06-09.md"
-previous_related_proposal: "_bmad-output/planning-artifacts/sprint-change-proposal-2026-06-09.md"
+source_report: "_bmad-output/initiative-chatbot/implementation-readiness-report-2026-06-09.md"
+previous_related_proposal: "_bmad-output/initiative-chatbot/sprint-change-proposal-2026-06-09.md"
 ---
 
 # Sprint Change Proposal - Implementation Readiness Alignment
@@ -24,7 +24,7 @@ The implementation readiness assessment completed on 2026-06-09 with status **NE
 
 The two critical findings are:
 
-- `epics.md` metadata and overview remain stale: frontmatter says `epicCount: 9` and `storyCount: 107`, while the body includes Epic 10 and 119 assignable stories.
+- `../planning-artifacts/epics.md` metadata and overview remain stale: frontmatter says `epicCount: 9` and `storyCount: 107`, while the body includes Epic 10 and 119 assignable stories.
 - Epic 10 is appended after Epic 9 but is not explicitly integrated into the M0/M1/M2 release sequencing model.
 
 Evidence:
@@ -40,9 +40,9 @@ This is a documentation and backlog-baseline correction. It does not require cod
 
 | Item | Status | Finding |
 | --- | --- | --- |
-| 1.1 Triggering story | [N/A] Skip | Trigger is a readiness assessment, not a failed implementation story. Affected artifacts are `epics.md`, the PRD addendum, architecture/ADR gating, UX discovery conventions, and sprint status comments. |
+| 1.1 Triggering story | [N/A] Skip | Trigger is a readiness assessment, not a failed implementation story. Affected artifacts are `../planning-artifacts/epics.md`, the PRD addendum, architecture/ADR gating, UX discovery conventions, and sprint status comments. |
 | 1.2 Core problem | [x] Done | Planning metadata and sequencing did not catch up after the approved Epic 10 change. |
-| 1.3 Evidence | [x] Done | Readiness report, stale `epics.md` frontmatter/list, Epic 10 body section, and existing Epic 10 sprint-status entries. |
+| 1.3 Evidence | [x] Done | Readiness report, stale `../planning-artifacts/epics.md` frontmatter/list, Epic 10 body section, and existing Epic 10 sprint-status entries. |
 | 2.1 Current epic impact | [x] Done | Epics 1-9 remain valid. Epic 10 remains valid but must be placed in the release model. |
 | 2.2 Epic-level changes | [x] Done | Update counts and Epic List; classify Epic 10 as an M2 release-readiness closure epic. |
 | 2.3 Remaining epics | [x] Done | No epic is obsolete. Story 10.6 is not assignment-ready until the streaming transport ADR is accepted. |
@@ -89,9 +89,9 @@ Recommended sequencing model:
 
 ### Artifact Conflicts
 
-- `epics.md`: stale metadata, stale Epic List text, stale "ChatBot naming/positioning" planning note, missing Epic 10 M2 list entry, and missing Story 10.6 assignment gate.
+- `../planning-artifacts/epics.md`: stale metadata, stale Epic List text, stale "ChatBot naming/positioning" planning note, missing Epic 10 M2 list entry, and missing Story 10.6 assignment gate.
 - `addendum.md`: frontmatter `status: draft` conflicts with its binding use by PRD, architecture, and stories.
-- `architecture.md`: already identifies the streaming transport decision, but the readiness baseline should route that to an ADR before Story 10.6.
+- `architecture-chatbot-detailed/architecture-chatbot-detailed.md`: already identifies the streaming transport decision, but the readiness baseline should route that to an ADR before Story 10.6.
 - UX package: nested UX artifacts exist and are aligned; future discovery should follow planning artifact references or a planning index so nested PRD/UX docs are not missed.
 - `sprint-status.yaml`: Epic 10 entries exist; optional update is timestamp/comment only unless a blocked status convention is introduced.
 
@@ -105,7 +105,7 @@ No production code impact. No submodule work. No recursive submodule operation. 
 
 Apply targeted planning edits:
 
-1. Update `epics.md` metadata and overview counts.
+1. Update `../planning-artifacts/epics.md` metadata and overview counts.
 2. Integrate Epic 10 into the M2 part of the Epic List and update the dependency guidance.
 3. Mark Story 10.6 as blocked until the streaming ADR is accepted.
 4. Promote or explicitly approve binding PRD addendum sections.
@@ -117,7 +117,7 @@ Effort: Low-Medium. Risk: Low. Timeline impact: one planning pass plus one archi
 
 ## 5. Detailed Change Proposals
 
-### 5.1 `epics.md` Frontmatter
+### 5.1 `../planning-artifacts/epics.md` Frontmatter
 
 OLD:
 
@@ -138,7 +138,7 @@ readinessAlignedAt: "2026-06-09"
 
 Rationale: Aligns metadata with the readiness report's detected body structure: 10 epics and 119 assignable stories.
 
-### 5.2 `epics.md` Overview
+### 5.2 `../planning-artifacts/epics.md` Overview
 
 OLD:
 
@@ -154,7 +154,7 @@ The MVP is a single release delivered in three dependency-ordered increments: M0
 
 Rationale: Places Epic 10 inside the release model without changing the original dependency direction.
 
-### 5.3 `epics.md` Epic List
+### 5.3 `../planning-artifacts/epics.md` Epic List
 
 OLD:
 
@@ -178,7 +178,7 @@ Deliver the approved FrontComposer Shell adoption and governed interactive chat 
 
 Rationale: Epic 10 becomes visible in the same list used for sequencing and sprint planning.
 
-### 5.4 `epics.md` Cross-Cutting Planning Guidance
+### 5.4 `../planning-artifacts/epics.md` Cross-Cutting Planning Guidance
 
 OLD:
 
@@ -283,16 +283,16 @@ Rationale: No missing sprint-status entries remain, but the readiness gate shoul
 
 ### 5.9 Planning Artifact Discovery
 
-Add a planning artifact index or discovery note under `_bmad-output/planning-artifacts/` that lists:
+Add a planning artifact index or discovery note under `_bmad-output/planning-artifacts` that lists:
 
-- PRD: `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/prd.md`
-- PRD addendum: `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md`
-- Architecture: `_bmad-output/planning-artifacts/architecture.md`
+- PRD: `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md`
+- PRD addendum: `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/addendum.md`
+- Architecture: `_bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md`
 - Epics: `_bmad-output/planning-artifacts/epics.md`
-- UX: `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md`
-- UX: `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md`
-- UX: `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/m1-m2-surface-elaboration.md`
-- UX: `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/epic10-chat-surface-elaboration.md`
+- UX: `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md`
+- UX: `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md`
+- UX: `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/m1-m2-surface-elaboration.md`
+- UX: `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/epic10-chat-surface-elaboration.md`
 
 Rationale: Future readiness checks should not begin from a false missing-document state because nested PRD/UX docs lack `index.md` sharding.
 
@@ -302,14 +302,14 @@ Rationale: Future readiness checks should not begin from a false missing-documen
 
 | Recipient | Responsibility |
 | --- | --- |
-| Product Owner / Developer | Apply `epics.md` count, Epic List, planning guidance, parent-container, and Story 10.6 gate edits. Refresh `sprint-status.yaml` comments/timestamp if desired. |
+| Product Owner / Developer | Apply `../planning-artifacts/epics.md` count, Epic List, planning guidance, parent-container, and Story 10.6 gate edits. Refresh `sprint-status.yaml` comments/timestamp if desired. |
 | Product Manager / Owner | Approve `addendum.md` status or decide section-scoped approval. |
 | Architect | Create or approve the AI-response streaming transport ADR before Story 10.6 is assigned. |
 | QA/Test Architect | Re-run readiness after the planning edits and confirm the critical count/sequencing findings are closed. |
 
 ## 7. Success Criteria
 
-- `epics.md` frontmatter reports `epicCount: 10` and `storyCount: 119`.
+- `../planning-artifacts/epics.md` frontmatter reports `epicCount: 10` and `storyCount: 119`.
 - Epic List says 10 epics and places Epic 10 in the M2 release-readiness sequence.
 - Story 10.6 has an explicit "blocked until streaming ADR" planning status.
 - `addendum.md` no longer presents binding implementation context as unqualified draft material.

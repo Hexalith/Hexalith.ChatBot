@@ -1,4 +1,5 @@
 ---
+type: "brief"
 title: "Product Brief: Hexalith.ChatBot"
 status: "complete"
 created: "2026-05-10T19:08:22.7186431+02:00"

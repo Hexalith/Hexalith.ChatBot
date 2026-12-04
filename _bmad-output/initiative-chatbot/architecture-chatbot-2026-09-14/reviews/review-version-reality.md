@@ -84,10 +84,10 @@ The review compared the full current candidate with:
 - root selectors and build policy: `global.json`, `Directory.Build.props`, `Directory.Build.targets`, and
   `Directory.Packages.props`;
 - the evaluated shared package catalog at `references/Hexalith.Builds/Props/Directory.Packages.props`;
-- AppHost and host project declarations under `src/`;
+- AppHost and host project declarations under `src`;
 - SDK, Dapr CLI, and Dapr runtime setup in `.github/workflows/ci.yml`, `.github/workflows/release.yml`, and
   `.github/scripts/install-dapr-cli.sh`;
-- repository package-catalog assertions under `tests/`;
+- repository package-catalog assertions under `tests`;
 - the accepted, activation-pending Epic 12 recovery-provenance companion spine;
 - the source-manifest hash that pins that companion;
 - official Microsoft, Aspire, Dapr, GitHub Actions, and NuGet sources available on 2026-09-14.
@@ -103,8 +103,8 @@ rg -n 'dotnet-version: 10\.0\.302|dapr init --runtime-version 1\.18\.0' .github/
 rg -n 'readonly dapr_version|readonly dapr_sha256' .github/scripts/install-dapr-cli.sh
 rg -n 'AssertUiFoundationPins|3\.2\.2|4\.0\.0' tests references/Hexalith.Builds/Props/Directory.Packages.props
 rg -n 'PublishContainer|ContainerBaseImage|ContainerRepository|EnableContainer|IsPublishable' Directory.Build.targets src
-sha256sum _bmad-output/planning-artifacts/architecture/architecture-chatbot-2026-09-14/ARCHITECTURE-SPINE.md
-rg -n '1\.18\.2|1\.18\.4|ccfff008|activation: pending' _bmad-output/planning-artifacts/architecture/architecture-chatbot-epic-12-recovery-provenance-2026-08-24/ARCHITECTURE-SPINE.md
+sha256sum _bmad-output/initiative-chatbot/architecture-chatbot-2026-09-14/architecture-chatbot-2026-09-14.md
+rg -n '1\.18\.2|1\.18\.4|ccfff008|activation: pending' _bmad-output/initiative-chatbot/architecture-chatbot-epic-12-recovery-provenance-2026-08-24/architecture-chatbot-epic-12-recovery-provenance-2026-08-24.md
 curl -fsSL https://api.github.com/repos/dapr/dapr/releases/latest | jq -r '[.html_url,.tag_name,.published_at,.prerelease,.draft] | @tsv'
 curl -fsSL https://api.github.com/repos/dapr/cli/releases/latest | jq -r '[.html_url,.tag_name,.published_at,.prerelease,.draft] | @tsv'
 curl -fsSL https://api.github.com/repos/actions/upload-artifact/releases/latest | jq -r '[.html_url,.tag_name,.published_at,.prerelease,.draft] | @tsv'

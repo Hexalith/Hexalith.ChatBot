@@ -35,14 +35,14 @@ This is a planning-baseline divergence discovered during readiness/sprint-planni
 
 | Evidence | Current finding |
 |---|---|
-| `prds/prd-Hexalith.ChatBot-2026-05-28/prd.md` | Status `final`; defines `classifier-indeterminate`, `CorrectionDelayed`, and A11-M1 as an M1 gate. |
-| `prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md` | Status `approved`; states that A11-M1 blocks M1 and A10 plus A11-M2 additionally block M2. |
-| `epics.md`, Story 4.4 | Uses `approval-required` for unknown effect/authority metadata and `classifier-unavailable` for failed or non-contract classification. |
-| `architecture.md` and `architecture-chatbot-2026-09-14/ARCHITECTURE-SPINE.md` | Use `Correction-delayed`; represent A11 as an M2-only SLO gate; retain the pre-final classifier contract. |
-| `epics.md` | Contains 146 story headings; every story has acceptance criteria and requirement links. |
+| `prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md` | Status `final`; defines `classifier-indeterminate`, `CorrectionDelayed`, and A11-M1 as an M1 gate. |
+| `prd-Hexalith.ChatBot-2026-05-28/addendum.md` | Status `approved`; states that A11-M1 blocks M1 and A10 plus A11-M2 additionally block M2. |
+| `../planning-artifacts/epics.md`, Story 4.4 | Uses `approval-required` for unknown effect/authority metadata and `classifier-unavailable` for failed or non-contract classification. |
+| `architecture-chatbot-detailed/architecture-chatbot-detailed.md` and `architecture-chatbot-2026-09-14/ARCHITECTURE-SPINE.md` | Use `Correction-delayed`; represent A11 as an M2-only SLO gate; retain the pre-final classifier contract. |
+| `../planning-artifacts/epics.md` | Contains 146 story headings; every story has acceptance criteria and requirement links. |
 | `index.md` | Claims 116 assignable product stories and describes Stories 12.14–12.16 as the active deferral set. |
-| `implementation-artifacts/sprint-status.yaml` | Represents the former decomposition and contains an active Story 12.16 entry. |
-| `ux-designs/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md` | Its behavioral contract is largely aligned, but its status and upstream-blocker narrative are stale. |
+| `_bmad-output/implementation-artifacts/sprint-status.yaml` | Represents the former decomposition and contains an active Story 12.16 entry. |
+| `ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md` | Its behavioral contract is largely aligned, but its status and upstream-blocker narrative are stale. |
 
 ## 2. Impact Analysis
 
@@ -117,7 +117,7 @@ Expected planning effort is approximately four to seven working days: one to two
 
 ### 4.2 Root architecture and architecture spine
 
-Apply the same contract change to `architecture.md` and `architecture/architecture-chatbot-2026-09-14/ARCHITECTURE-SPINE.md` so the detailed and concise architecture surfaces cannot disagree.
+Apply the same contract change to `architecture-chatbot-detailed/architecture-chatbot-detailed.md` and `architecture-chatbot-2026-09-14/architecture-chatbot-2026-09-14.md` so the detailed and concise architecture surfaces cannot disagree.
 
 #### A. Classifier outcome and containment
 
@@ -254,9 +254,9 @@ Preserve dated historical reconciliation/review documents as snapshots. Add a ne
 
 ### 4.5 Planning index
 
-**OLD:** `epics.md` has 116 assignable product stories, based on 111 plus five additions; Stories 12.14–12.16 own the active Epic 12 deferrals.
+**OLD:** `../planning-artifacts/epics.md` has 116 assignable product stories, based on 111 plus five additions; Stories 12.14–12.16 own the active Epic 12 deferrals.
 
-**NEW:** State that `epics.md` contains 13 canonical epics and 146 assignable product stories, with the per-epic counts in Section 2.3. Remove Story 12.16 from the active inventory narrative. Describe the actual current Story 12.14 and 12.15 responsibilities, while keeping superseded implementation files discoverable as historical evidence rather than canonical backlog entries.
+**NEW:** State that `../planning-artifacts/epics.md` contains 13 canonical epics and 146 assignable product stories, with the per-epic counts in Section 2.3. Remove Story 12.16 from the active inventory narrative. Describe the actual current Story 12.14 and 12.15 responsibilities, while keeping superseded implementation files discoverable as historical evidence rather than canonical backlog entries.
 
 ### 4.6 Historical implementation artifacts and sprint tracking
 
@@ -279,7 +279,7 @@ This proposal deliberately does **not** regenerate or modify sprint tracking bef
 
 1. **Approve or revise this proposal.** No downstream mutation occurs before explicit approval.
 2. **Correct both architecture surfaces.** Establish one technical contract for classifier containment, `CorrectionDelayed`, and A11-M1/A11-M2.
-3. **Correct and semantically validate `epics.md`.** Apply the requirements/story edits, confirm 13 epics and 146 unique stories, and re-run structural plus semantic coverage checks.
+3. **Correct and semantically validate `../planning-artifacts/epics.md`.** Apply the requirements/story edits, confirm 13 epics and 146 unique stories, and re-run structural plus semantic coverage checks.
 4. **Refresh UX maintained spines.** Resolve stale authority text and run a new binding validation against the converged product, architecture, and epic sources.
 5. **Update `index.md`.** Publish the canonical inventory and historical-artifact policy.
 6. **Build the historical evidence crosswalk.** Classify each old implementation entry as exact carry-forward, partial evidence, superseded evidence, or unmapped.
@@ -358,7 +358,7 @@ The correction is complete only when all of the following are true:
 
 - Issue addressed: finalized product contracts and the current 146-story hierarchy diverge from maintained architecture, epic semantics, UX review metadata, the planning index, and historical sprint tracking.
 - Change scope: **Major**.
-- Artifacts modified by the Correct Course workflow: this Sprint Change Proposal, `index.md`, `historical-story-evidence-crosswalk-2026-09-17.md`, and `implementation-artifacts/sprint-status.yaml`.
+- Artifacts modified by the Correct Course workflow: this Sprint Change Proposal, `index.md`, `historical-story-evidence-crosswalk-2026-09-17.md`, and `_bmad-output/implementation-artifacts/sprint-status.yaml`.
 - Routed to: **Product Manager and Solution Architect**, followed by Product Owner, UX Designer, Test Architect, Developer, Sprint Planner, and Release Governor according to Section 5.
 - Escalation: the planning-synchronization pause is cleared. Product qualification, implementation, runtime, and release gates remain independently governed by their owning artifacts.
 - Tracking disposition: `sprint-status.yaml` was regenerated on 2026-09-17 from the canonical hierarchy after architecture, epics, UX, and index convergence. All 146 current stories default to `backlog`; historical evidence is retained through the crosswalk rather than unsupported active statuses.

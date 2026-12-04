@@ -5,8 +5,8 @@ created: 2026-06-05
 updated: 2026-06-05T12:12:05+02:00
 source_proposal: ../../sprint-change-proposal-2026-06-05.md
 sources:
-  - ../../prds/prd-Hexalith.ChatBot-2026-05-28/prd.md
-  - ../../prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md
+  - ../prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md
+  - ../prd-Hexalith.ChatBot-2026-05-28/addendum.md
   - EXPERIENCE.md
   - DESIGN.md
 ---

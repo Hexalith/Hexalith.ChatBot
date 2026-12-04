@@ -4,10 +4,10 @@
 
 Reviewed as one atomic architecture unit:
 
-- `../../../architecture.md`
-- `../ARCHITECTURE-SPINE.md`
+- `../../architecture-chatbot-detailed/architecture-chatbot-detailed.md`
+- `../architecture-chatbot-2026-09-14.md`
 
-Authority for this focused review is `../../../sprint-change-proposal-2026-09-15.md`, limited to classifier-indeterminate containment, the association correction lifecycle and full impact manifest, and the A5/A6/A9a/A10/A11-M1/A11-M2/A13 release-gate contract.
+Authority for this focused review is `../../sprint-change-proposal-2026-09-15.md`, limited to classifier-indeterminate containment, the association correction lifecycle and full impact manifest, and the A5/A6/A9a/A10/A11-M1/A11-M2/A13 release-gate contract.
 
 **Verdict: PASS.** The two surfaces agree on every load-bearing decision introduced by the 2026-09-15 update. No obsolete classifier outcome, association-state literal, unsplit A11 token, gate-closure claim, or cross-surface divergence remains. The sole advisory from the initial pass was corrected and rechecked below.
 

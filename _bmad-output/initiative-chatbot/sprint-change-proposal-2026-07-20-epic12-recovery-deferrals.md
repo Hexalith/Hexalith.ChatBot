@@ -48,7 +48,7 @@ All three are explicitly, honestly documented as *intentional M2 deferrals* — 
 | 3.1 PRD conflict | N/A | FR55a, NFR9a, NFR56-59, and A10 already specify exactly this work; no requirement changes. |
 | 3.2 Architecture conflict | N/A | architecture.md already frames Hexalith.Memories and the Aspire/AKS deploy topology as M2 concerns; no architecture edit required. |
 | 3.3 UX conflict | N/A | No user-facing surface, behavior, accessibility, or localization impact — all three stories are internal/operational. |
-| 3.4 Other artifacts | Done | `epics.md` (3 new stories) and `sprint-status.yaml` (epic status + story rows + action item) updated. No CI/CD, IaC, or test-strategy document requires a separate edit. |
+| 3.4 Other artifacts | Done | `../planning-artifacts/epics.md` (3 new stories) and `sprint-status.yaml` (epic status + story rows + action item) updated. No CI/CD, IaC, or test-strategy document requires a separate edit. |
 | 4.1 Direct Adjustment | Viable | Add 3 stories to existing epic. Effort: Medium (12.14 low, 12.15 medium given sandbox environment work, 12.16 low-medium). Risk: Low — all three are additive on already-built, already-tested seams. |
 | 4.2 Rollback | Not viable | Nothing to roll back; the deferrals were intentional and correctly implemented for their own story scope. |
 | 4.3 MVP Review | Not viable | No scope reduction pressure; A10 already anticipates and frames this exact recalibration path. |
@@ -73,7 +73,7 @@ None. The architecture document already frames the Hexalith.Memories live bindin
 
 ### Technical and repository impact
 
-- `epics.md`: 3 new stories appended to Epic 12 (after Story 12.13, before the Epic 13 heading).
+- `../planning-artifacts/epics.md`: 3 new stories appended to Epic 12 (after Story 12.13, before the Epic 13 heading).
 - `sprint-status.yaml`: epic-12 status flip, 3 new backlog story rows, action item text updated.
 - No source code changed by this proposal — implementation is future dev work owned by the new stories.
 
@@ -93,7 +93,7 @@ This directly satisfies the action item's ask ("owned stories") rather than a sc
 
 ## 5. Detailed Change Proposals
 
-### `epics.md` — Epic 12, append after Story 12.13
+### `../planning-artifacts/epics.md` — Epic 12, append after Story 12.13
 
 Full story text (Given/When/Then acceptance criteria, owners, and explicit cross-references to the retro action items they convert) added for:
 
@@ -163,5 +163,5 @@ Jerome explicitly approved the Direct Adjustment approach and confirmed Story 12
 | Change analysis | Completed against epics.md, sprint-status.yaml, the 13 Epic 12 story files, the Epic 9 retrospective (2026-06-03), and architecture.md. |
 | Selected approach | Direct Adjustment; 3 new owned stories. |
 | Scope | Minor — additive stories within an existing epic; no PRD/architecture/UX change. |
-| Artifact updates | `epics.md` (Epic 12 +3 stories), `sprint-status.yaml` (epic status, 3 story rows, action item text). |
+| Artifact updates | `../planning-artifacts/epics.md` (Epic 12 +3 stories), `sprint-status.yaml` (epic status, 3 story rows, action item text). |
 | Handoff | Winston / Amelia / Murat. |

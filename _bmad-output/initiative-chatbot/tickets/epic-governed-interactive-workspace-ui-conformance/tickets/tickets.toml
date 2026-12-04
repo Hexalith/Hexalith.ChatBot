@@ -1,0 +1,470 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Adopt the FrontComposer Shell and Enforce UI Composition"
+description = """
+Adopt the FrontComposer Shell and Enforce UI Composition.
+
+As a user moving across ChatBot routes,
+I want one coherent Fluent and FrontComposer application shell,
+So that navigation, hierarchy, responsiveness, themes, and accessibility behave consistently.
+
+**Acceptance Criteria:**
+
+**Given** `Hexalith.ChatBot.UI` starts
+**When** service and domain composition is inspected
+**Then** it uses `AddHexalithFrontComposerQuickstart()` followed by `AddHexalithDomain<TMarker>()` and renders through the single `FrontComposerShell`
+**And** Fluent UI v5 and FrontComposer use the centrally governed compatible pin with no local package override or duplicate shell.
+
+**Given** the root document and scoped assets
+**When** the application renders
+**Then** `App.razor` links the generated `Hexalith.ChatBot.UI.styles.css` bundle and shell/layout styles resolve in light, dark, forced-colors, high-contrast, reduced-motion, phone, tablet, and desktop conditions
+**And** the live computed `.fluent-layout` display is `grid`, making a missing or stale scoped bundle detectable.
+
+**Given** a new or converted routable page
+**When** layout conformance runs
+**Then** it composes with `FcPageLayout`, `FcPageHeader`, and appropriate Fluent layout/data components such as `FluentStack`, `FluentCard`, `FluentDataGrid`, and `FluentAccordion`
+**And** hand-rolled page chrome, duplicate header/body regions, primary `<dl>` dumps, and custom layout substitutes are rejected.
+
+**Given** interactive UI markup
+**When** leaf-control conformance runs
+**Then** actions, fields, selectors, dialogs, menus, tables, progress, messages, and navigation use the appropriate Fluent/FrontComposer components and design tokens
+**And** raw `button`, `input`, `select`, `textarea`, ad-hoc component clones, and decorative assistant persona have no new permitted use.
+
+**Given** the separate leaf-control and layout-composition offender inventories
+**When** this foundation is introduced and each surface migrates
+**Then** an exact reviewed baseline may only shrink, new offenders fail immediately, and canonical Epic 13 completion requires both inventories empty with no carve-outs
+**And** skipped files, zero discovered routes, text matching alone, or a self-edited baseline cannot pass.
+
+**Given** the global interaction foundation
+**When** keyboard, focus, announcements, localization, zoom/reflow, pointer targets, motion, persistent status, and safe-error primitives are exercised
+**Then** visible focus, logical order/return, English/French parity, 44×44 primary targets where possible, non-color meaning, and reduced-motion behavior are available to every route
+**And** single-character shortcuts default off/remappable and never intercept text entry.
+
+**Given** live loopback Kestrel and Chromium shell acceptance
+**When** the home and representative composed fixture routes load
+**Then** the actual FrontComposer shell, scoped CSS, navigation landmarks, page title/header hierarchy, theme/localization switch, focus behavior, and responsive grid pass WCAG 2.2 AA checks
+**And** prerender-only HTML, mocked components, or static source assertions cannot satisfy the route test.
+
+**Requirements:** ARCH-6, ARCH-8, ARCH-15, ARCH-33, ARCH-37, NFR24, NFR32, NFR60, NFR61, NFR62, NFR63, NFR65, UX-DR1, UX-DR2, UX-DR3, UX-DR4, UX-DR5, UX-DR6, UX-DR7, UX-DR8, UX-DR9, UX-DR10, UX-DR11, UX-DR12, UX-DR13, UX-DR14, UX-DR15, UX-DR16, UX-DR17, UX-DR18, UX-DR19, UX-DR20, UX-DR21, UX-DR22, UX-DR23, UX-DR24, UX-DR25, UX-DR26, UX-DR28, UX-DR44, UX-DR45, UX-DR46, UX-DR47, UX-DR48, UX-DR55, UX-DR60, UX-DR61, UX-DR62, UX-DR63, UX-DR64, UX-DR65, UX-DR66, UX-DR67, UX-DR68, UX-DR69, UX-DR70.
+"""
+verify = "It uses `AddHexalithFrontComposerQuickstart()` followed by `AddHexalithDomain<TMarker>()` and renders through the single `FrontComposerShell`. Verify all remaining scenarios below."
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "13-1-adopt-the-frontcomposer-shell-and-enforce-ui-composition"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Deliver Governed Project Chat with Safe Streaming and Interruption"
+description = """
+Deliver Governed Project Chat with Safe Streaming and Interruption.
+
+As an authorized Project contributor,
+I want to submit a governed chat request and safely observe or interrupt its response,
+So that AI assistance remains attributable, reviewable, and incapable of bypassing Project controls.
+
+**Acceptance Criteria:**
+
+**Given** an authorized Project/conversation and current composer state
+**When** the user submits through FrontComposer S1a
+**Then** `SubmitGovernedChatMessage` enters the one CommandGateway with trusted actor, tenant, Project, conversation, source attribution, stable `chat_request_id`, unique `attempt_operation_id`, expected conversation revision, policy/context references, and correlation
+**And** the UI prevents duplicate submission while pending and never calls an AI provider, owner, state store, or alternate write path directly.
+
+**Given** a submitted request
+**When** admission completes
+**Then** the composer displays exactly `accepted`, `needs-review`, `approval-required`, `classifier-indeterminate`, `denied`, `unsupported`, or a typed failure with immutable origin, operation/correlation, safe reason, and next action before implying AI work has started
+**And** tenant/Project/actor authority, instruction boundary, context/evidence/redaction, policy, classification, allowlist, controls, revision, idempotency, and audit readiness fail closed.
+
+**Given** classification finds an eligible low-risk read-only/no-external-effect request and A5 plus all required evidence is current
+**When** `ExecuteLowRiskAssistance` creates a streaming attempt
+**Then** progressive document content shows model/version, source-evidence provenance, attempt identity, sequence, partial marker, and generating/completed/stopped/failed state
+**And** partial output is visibly uncommitted, uses `aria-live=off`, and never becomes a committed Project message unless the terminal completion transition wins.
+
+**Given** a request modifies state, exposes a file, sends externally, creates or assigns work, invokes a tool, or acts on behalf of someone
+**When** admission determinately classifies the declared boundary effect
+**Then** it creates the appropriate frozen `ProposeAIAction` successor in `approval-required`/`AwaitingApproval` with all six mandatory effect classes preserved
+**And** no boundary-crossing content streams, executes, or appears completed before a current independent human approval and later canonical execution.
+
+**Given** classification input or output is missing, invalid, unqualified, failed, unknown, or indeterminate
+**When** governed chat admission evaluates the attempt
+**Then** it returns `classifier-indeterminate` with no proposal, approval action, durable idempotency state, model/tool call, partial output, or effect
+**And** remediation requires a new linked request rather than approving or resuming the indeterminate attempt.
+
+**Given** an attempt is `Admitted`, `Streaming`, or its linked proposal is `AwaitingApproval`
+**When** the authorized user chooses cancellation or stop
+**Then** the UI dispatches respectively `CancelGovernedChatRequest`, `StopGovernedChatResponse`, or `CancelAIAction` with expected revision and shows their distinct canonical outcome
+**And** the control stays reachable, never steals focus, and cannot collapse the three lifecycle commands into a generic cancel.
+
+**Given** stop and completion race on the same expected revision
+**When** commits compete
+**Then** first-commit-wins: completion commits exactly one final result, while a winning stop discards all uncommitted partial output
+**And** the loser receives the stored current outcome/conflict without a second message, terminal transition, or effect.
+
+**Given** a stopped or failed attempt is retryable
+**When** `RetryGovernedChatMessage` is submitted
+**Then** exactly one immutable successor attempt with a new `attempt_operation_id`, predecessor link, current expected revision, fresh authority/policy/evidence, and bounded retry metadata is created
+**And** it never resumes, commits, copies as authoritative, or hides partial output from the predecessor; repeated ID reuse returns its stored outcome or typed conflict.
+
+**Given** the ChatBot-owned tenant-grouped SignalR hub at `/hubs/chatbot/project-conversation-changes` is enabled
+**When** a bounded wire-compatible `ProjectionChangedDetail` nudge arrives
+**Then** the UI re-queries the typed authoritative read model for attempt, sequence, state, attribution, provenance, partial marker, terminal reason, and Stop/Cancel state
+**And** the nudge's bounded projection type, tenant, conversation group scope, operation/source-version/correlation metadata is advisory only and carries no trusted content/state.
+
+**Given** cold/no-project/empty/active, admitted/review/approval/denied/unsupported, generating/stopped/failed/complete, AI outage, correction-blocked, attachment/proposal/operation, stale/conflict, unauthorized/redacted, reconnect, keyboard, screen-reader, zoom/reflow, theme/motion, and English/French cases
+**When** live-route acceptance runs
+**Then** the composed S1/S1a route preserves Project context, focus, selection, draft, scroll, “new updates” action, deduplicated status announcements, safe messages, source-versus-AI styling, and WCAG 2.2 AA
+**And** no ungoverned freeform execution, general upload, forced scroll, raw control, hidden-source leak, color/motion/toast-only state, or false M1/A5 readiness is present.
+
+**Requirements:** FR21, FR22, FR23, FR24, FR25, FR26, FR27, FR28, FR28a, FR28b, FR28c, FR28d, FR28e, FR28f, FR35, FR36, FR37, FR38, FR39, FR40, FR41, FR42, FR43, FR44, FR45, FR46, FR59, FR68, FR77, FR79, FR80, FR81, FR81a, FR87, FR88, FR89, FR90, ARCH-8, ARCH-12, ARCH-15, ARCH-16, ARCH-17, ARCH-26, ARCH-30, ARCH-31, ARCH-33, ARCH-37, ARCH-39, NFR1, NFR2, NFR6, NFR7, NFR8, NFR9, NFR10, NFR11, NFR13, NFR13a, NFR15, NFR15a, NFR16, NFR17, NFR18, NFR19, NFR22, NFR24, NFR32, NFR34, NFR36, NFR38, NFR39, NFR40, NFR47, NFR48, NFR49, NFR50, NFR51, NFR60, NFR61, NFR62, NFR63, NFR64, NFR65, NFR67, NFR68, NFR70, UX-DR1, UX-DR2, UX-DR3, UX-DR4, UX-DR5, UX-DR6, UX-DR7, UX-DR8, UX-DR9, UX-DR10, UX-DR11, UX-DR12, UX-DR13, UX-DR14, UX-DR15, UX-DR16, UX-DR17, UX-DR18, UX-DR19, UX-DR20, UX-DR21, UX-DR22, UX-DR23, UX-DR24, UX-DR25, UX-DR26, UX-DR27, UX-DR30, UX-DR31, UX-DR32, UX-DR33, UX-DR37, UX-DR44, UX-DR45, UX-DR46, UX-DR47, UX-DR48, UX-DR50, UX-DR51, UX-DR54, UX-DR55, UX-DR56, UX-DR58, UX-DR65, UX-DR66, UX-DR67, UX-DR68, UX-DR69, UX-DR70.
+"""
+verify = "`SubmitGovernedChatMessage` enters the one CommandGateway with trusted actor, tenant, Project, conversation, source attribution, stable `chat_request_id`, unique `attempt_operation_id`, expected conversation revision, policy/context references, and correlation. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R3", "R4", "R5", "R6"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "13-2-deliver-governed-project-chat-with-safe-streaming-and-interr"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Conform the Live Association Review Surface"
+description = """
+Conform the Live Association Review Surface.
+
+As an authorized association reviewer,
+I want a composed, evidence-first S2 review experience,
+So that I can resolve ambiguity confidently without seeing suppressed or unauthorized Projects.
+
+**Acceptance Criteria:**
+
+**Given** an ambiguous association item is authorized and current
+**When** S2 loads through the generated typed Client
+**Then** `FcPageLayout`, `FcPageHeader`, Fluent cards/data grid, and the comparison component show each safe candidate's signal class/value, score/confidence disposition, deterministic reason, visibility rule, evidence timestamp/freshness, decision consequence, and current Project authority
+**And** Project names/IDs, evidence, counts, or ranking positions for suppressed, cross-tenant, unauthorized, stale, malformed, or below-policy candidates never appear.
+
+**Given** two or more visible candidates
+**When** the reviewer compares them
+**Then** aligned labelled evidence rows, confidence/reason differences, source provenance, correction/history context, and single current selection remain perceivable without color or horizontal page scrolling
+**And** AI explanation is optional, subordinate, labelled, and unable to alter deterministic ordering/disposition.
+
+**Given** an item in `NeedsReview` has a candidate selected or no safe candidate is acceptable
+**When** the persistent association decision bar renders
+**Then** its accessible description repeats the selected safe Project and exposes Confirm, Reject all, or Defer plus an optional non-authoritative note; Reject all requires a reason and Defer requires owner and revisit condition
+**And** unavailable actions remain focusable with associated safe reasons or are not-applicable-hidden according to the disposition table.
+
+**Given** an item is `Deferred`
+**When** the persistent association decision bar renders
+**Then** it exposes `ResumeEmailAssociationReview` only after the revisit condition and evidence refresh, before any later Confirm, Reject all, or Defer decision
+**And** escalation remains guidance/routing rather than a lifecycle transition, while worker-only `MarkEmailAssociationNeedsReview` is not exposed.
+
+**Given** Confirm, Reject all, Defer, or Resume is submitted from its permitted source state
+**When** CommandGateway revalidates tenant/Project/actor, candidate/evidence freshness, policy/scorer, item state, expected revision/decision slot, idempotency, and audit
+**Then** the UI shows the canonical decision, reviewer/time, operation, origin, audit result, and next action without optimistic mutation
+**And** conflict, permission loss, expired evidence, changed ranking, or audit unavailability preserves input/selection and focuses the linked error summary.
+
+**Given** loading, no-safe-candidate, below-threshold, conflict, scorer-error, stale/expired evidence, validation, confirmed/rejected/deferred/resumed, escalation-guidance, retryable, quarantined, terminal, unauthorized, and degraded cases
+**When** the live route renders or refreshes from a bounded projection nudge
+**Then** focus/selection/filters remain stable, authoritative data is re-queried, persistent safe state and owner/next action remain inline, and suppressed-candidate safety is preserved
+**And** a toast, count, tooltip, raw audit record, or nudge payload is never the sole state source.
+
+**Given** keyboard-only, screen-reader, 200% zoom, reflow, phone/tablet/desktop, forced-colors, reduced-motion, light/dark, and English/French acceptance
+**When** review and error-recovery journeys run
+**Then** comparison semantics, labels, focus order/return, 44-pixel primary targets, non-color states, safe messages, and WCAG 2.2 AA pass
+**And** raw controls, hover-only actions, stacked modals, hidden evidence, forced scroll, and color/motion-only meaning are absent.
+
+**Requirements:** FR3, FR4, FR5, FR6, FR8, FR11, FR12, FR16, FR23, FR57, FR59, FR64, FR68, FR76, FR77, FR79, FR81, FR81a, FR90, ARCH-8, ARCH-11, ARCH-12, ARCH-15, ARCH-16, ARCH-26, ARCH-30, ARCH-33, NFR1, NFR2, NFR6, NFR7, NFR10, NFR11, NFR13, NFR13a, NFR15, NFR15a, NFR17, NFR24, NFR32, NFR34, NFR38, NFR39, NFR40, NFR48, NFR50, NFR51, NFR60, NFR61, NFR62, NFR63, NFR64, NFR67, NFR70, UX-DR1, UX-DR2, UX-DR3, UX-DR4, UX-DR5, UX-DR7, UX-DR8, UX-DR9, UX-DR10, UX-DR11, UX-DR12, UX-DR13, UX-DR14, UX-DR15, UX-DR16, UX-DR17, UX-DR18, UX-DR19, UX-DR22, UX-DR23, UX-DR24, UX-DR25, UX-DR26, UX-DR27, UX-DR28, UX-DR29, UX-DR37, UX-DR44, UX-DR45, UX-DR46, UX-DR47, UX-DR48, UX-DR55, UX-DR57, UX-DR65, UX-DR66, UX-DR67, UX-DR69, UX-DR70.
+"""
+verify = "`FcPageLayout`, `FcPageHeader`, Fluent cards/data grid, and the comparison component show each safe candidate's signal class/value, score/confidence disposition, deterministic reason, visibility rule, evidence timestamp/freshness, decision consequence, and current Project authority. Verify all remaining scenarios below."
+covers = []
+after = []
+hitl = true
+risk = "low"
+v6_key = "13-3-conform-the-live-association-review-surface"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Conform AI-Action and Outbound Approval Surfaces"
+description = """
+Conform AI-Action and Outbound Approval Surfaces.
+
+As an authorized requester or human reviewer,
+I want S3 and S6 to expose complete frozen authority and effect context,
+So that approval or refusal is informed and cannot be mistaken for completed execution or send.
+
+**Acceptance Criteria:**
+
+**Given** a governed request has been classified
+**When** S3 renders its disposition
+**Then** the prominent user state is exactly `allowed-read-only`, `approval-required`, `classifier-indeterminate`, `denied`, or `unsupported`, while the determinate internal classifier output/version/input tuple is subordinate and separately labelled
+**And** none of the six boundary effects can appear low risk or execute without review.
+
+**Given** the state is `classifier-indeterminate`
+**When** S3 renders the request
+**Then** no proposal or approval action exists and the safe remediation/new-linked-request action is displayed
+**And** the surface never disguises the state as reviewable `approval-required` work.
+
+**Given** an `AwaitingApproval` AI proposal
+**When** its composed proposal panel loads
+**Then** it visibly remains pending and programmatically links requester/origin, Project/context package, frozen content/resources, command/allowlist, files/redaction/freshness, recipients/sender/delegation where applicable, classifier/effects/reversibility, policy, target revision/post-state, proposal/operation identity, expected audit, and expiry
+**And** source evidence, AI rationale, and proposed outcome have distinct authority labels.
+
+**Given** approve, reject, revise, or cancel controls
+**When** authority is evaluated
+**Then** human presence, current non-self reviewer authority, requester independence, Project/resource scope, evidence/policy/allowlist/classifier freshness, and decision-slot revision determine `enabled`, focusable `disabled-with-reason`, or `not-applicable-hidden`
+**And** an AI, service client, requester, expired reviewer, or unauthorized actor cannot decide.
+
+**Given** a human decision is submitted
+**When** CommandGateway revalidation detects current facts or material drift
+**Then** a valid choice creates the exact immutable decision and execution eligibility, while drift/expiry/conflict requires a fresh linked proposal/decision
+**And** valid input remains, the error summary receives focus, and no optimistic approval or execution appears.
+
+**Given** an authorized S6 outbound proposal
+**When** approval context is reviewed
+**Then** frozen content/recipient digest, Project, requester/approver, provider-supplied authenticity, external/delegate/`principal_for`, one of the five sender-authority classes, membership/delegation freshness, policy, approval lifetime, and exact-once send consequence are visible
+**And** ChatBot never claims to have independently reverified provider DMARC/DKIM/SPF.
+
+**Given** approved execution or send starts, succeeds, fails before effect, conflicts, expires, is denied/unsupported, or has an uncertain send outcome
+**When** S3/S6 updates
+**Then** progress, owner outcome, retry or reconciliation eligibility, operation/correlation, immutable approval, and audit remain inline and an external send occurs at most once
+**And** `SendOutcomeUnknown` routes to reconciliation, never blind retry.
+
+**Given** pending, insufficient-authority, self-approval, stale/expired, drift, approved/rejected/revised/cancelled, executing/sending, success, typed failure, denied/unsupported, uncertain-send, redacted, keyboard, screen-reader, zoom/reflow, theme/motion, phone/tablet/desktop, and English/French cases
+**When** live-route acceptance runs
+**Then** WCAG 2.2 AA, Fluent/FrontComposer, focus, authority/effect comprehension, 44-pixel primary actions, safe messages, and equal-locale behavior pass
+**And** grouped decisions, raw controls, hidden source content, stacked modals, tooltip-only reasons, and color/motion/toast-only state are absent.
+
+**Requirements:** FR35, FR36, FR37, FR38, FR39, FR40, FR41, FR42, FR43, FR44, FR45, FR46, FR47, FR48, FR48a, FR48b, FR48c, FR48d, FR49, FR50, FR57, FR59, FR68, FR76, FR77, FR79, FR81, FR81a, FR90, ARCH-8, ARCH-11, ARCH-12, ARCH-15, ARCH-16, ARCH-17, ARCH-23, ARCH-26, ARCH-30, ARCH-31, ARCH-33, NFR1, NFR2, NFR6, NFR7, NFR8, NFR9, NFR10, NFR11, NFR13, NFR13a, NFR15, NFR15a, NFR16, NFR17, NFR18, NFR22, NFR24, NFR31, NFR32, NFR34, NFR38, NFR39, NFR40, NFR47, NFR48, NFR49, NFR50, NFR51, NFR60, NFR61, NFR62, NFR63, NFR64, NFR67, NFR70, UX-DR1, UX-DR2, UX-DR3, UX-DR4, UX-DR5, UX-DR7, UX-DR8, UX-DR9, UX-DR10, UX-DR11, UX-DR12, UX-DR13, UX-DR14, UX-DR15, UX-DR16, UX-DR17, UX-DR18, UX-DR19, UX-DR20, UX-DR22, UX-DR23, UX-DR24, UX-DR25, UX-DR26, UX-DR27, UX-DR28, UX-DR30, UX-DR31, UX-DR32, UX-DR33, UX-DR37, UX-DR41, UX-DR44, UX-DR45, UX-DR46, UX-DR47, UX-DR48, UX-DR50, UX-DR51, UX-DR52, UX-DR54, UX-DR58, UX-DR65, UX-DR66, UX-DR67, UX-DR68, UX-DR69, UX-DR70.
+"""
+verify = "The prominent user state is exactly `allowed-read-only`, `approval-required`, `classifier-indeterminate`, `denied`, or `unsupported`, while the determinate internal classifier output/version/input tuple is subordinate and separately labelled. Verify all remaining scenarios below."
+covers = []
+after = []
+hitl = true
+risk = "low"
+v6_key = "13-4-conform-ai-action-and-outbound-approval-surfaces"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Conform Correction, Tenant Administration, and Review Operations"
+description = """
+Conform Correction, Tenant Administration, and Review Operations.
+
+As an authorized Project reviewer or tenant administrator,
+I want S4, S5, and S10 to share a clear composed operations model,
+So that correction, governance, and queue actions expose their exact scope and safe lifecycle.
+
+**Acceptance Criteria:**
+
+**Given** an eligible association correction on S4
+**When** the authorized Project actor reviews and submits it through the generated typed Client
+**Then** rationale, predecessor/successor, expected revision, source evidence, the full frozen manifest of affected ChatBot stores, Conversations/Folders records, approved or executed actions, appended messages, converted intents, sent mail, external/tool effects, and file disclosures, exact `Correcting|CorrectionDelayed|Corrected` progress, acknowledgements or irreversible-effect dispositions, remaining items, estimate, owner, next action, and P2 escalation remain visible
+**And** affected source and destination AI context stays visibly blocked until every manifest item completes and the state becomes `Corrected`.
+
+**Given** stale revision, permission loss, failed acknowledgement, or delayed invalidation
+**When** correction status renders
+**Then** the exact safe state and recovery action remain visible and correction cannot complete prematurely
+**And** a delayed item uses the exact durable state `CorrectionDelayed`.
+
+**Given** an authorized administrator opens S5
+**When** mailbox, policy, service-client, role, allowlist, notification, operational-limit, or safety-control configuration is viewed
+**Then** bounded-scope badges and Fluent grids distinguish aggregate see-only, queue-operate, mailbox, policy, compliance, and per-Project powers plus current version, validation, owner, freshness, degradation, and safe actions
+**And** admin labels, aggregate access, or URL knowledge never grants Project detail or mutation.
+
+**Given** a security-sensitive administrative change
+**When** the proposal/review sheet renders
+**Then** old/new values, exact scope, justification, policy/gate evidence, proposer, distinct authorized approver, expected revision, expiry/conflict, rollback-safe successor, and audit link are shown as ordered steps
+**And** self-approval, destructive history edit, scope expansion outside schema, mandatory-approval downgrade, and optimistic activation are unavailable.
+
+**Given** an authorized reviewer opens S10
+**When** ambiguous association, unresolved participant, approval, failed ingestion/attachment, retry, quarantine, notification, or other declared queues are filtered
+**Then** a server-paged Fluent grid shows stable state, age, risk/confidence, owner/assignee, freshness, next action, retry count/ceiling, and terminality at the permitted aggregate or per-item granularity
+**And** active filters/count, focus/selection, opaque cursor, and small-screen reflow remain stable on refresh.
+
+**Given** claim/assign, retry, requeue, quarantine, dismiss, pause/resume partition, or other queue action
+**When** current authority and expected revision are evaluated
+**Then** only the family/role-authorized canonical command appears enabled and its conflict/degraded/terminal outcome remains visible
+**And** an aggregate-only admin may operate opaque partitions as declared but cannot inspect or mutate an individual Project item.
+
+**Given** loading/empty, stale, validation, conflict, expiry, rejection/cancellation, active/released control, degraded permission, correction delayed/failed/completed, queue claimed/assigned/retryable/quarantined/terminal, unauthorized/redacted, keyboard, screen-reader, zoom/reflow, theme/motion, phone/tablet/desktop, and English/French cases
+**When** live-route acceptance runs
+**Then** WCAG 2.2 AA, Fluent/FrontComposer, logical focus, 44-pixel primary actions, safe microcopy, two-person clarity, and equal-locale behavior pass
+**And** raw controls, infinite lists, stacked modals, hover-only actions, hidden detail, and color/motion/toast-only state are absent.
+
+**Requirements:** FR7, FR8, FR9, FR18, FR19, FR20, FR51, FR52, FR53, FR57, FR58, FR60, FR61, FR62, FR63, FR65, FR66, FR67, FR68, FR69, FR70, FR71, FR73, FR74, FR75, FR75a, FR75b, FR75c, FR75d, FR75e, FR75f, FR75g, FR76, FR77, FR78, FR79, FR80, FR81, FR81a, FR87, FR88, FR89, FR90, FR91a, ARCH-8, ARCH-11, ARCH-12, ARCH-15, ARCH-16, ARCH-17, ARCH-20, ARCH-21, ARCH-22, ARCH-23, ARCH-25, ARCH-26, ARCH-27, ARCH-28, ARCH-31, ARCH-33, ARCH-39, NFR1, NFR2, NFR6, NFR7, NFR10, NFR11, NFR13, NFR13a, NFR15, NFR15a, NFR17, NFR17a, NFR18, NFR19, NFR20, NFR23, NFR24, NFR27, NFR29, NFR30, NFR31, NFR32, NFR34, NFR35, NFR36, NFR37, NFR38, NFR39, NFR40, NFR41, NFR42, NFR43, NFR46, NFR48, NFR49, NFR50, NFR51, NFR52, NFR53, NFR54, NFR55, NFR58, NFR60, NFR61, NFR62, NFR63, NFR65, NFR67, NFR70, UX-DR1, UX-DR2, UX-DR3, UX-DR4, UX-DR5, UX-DR7, UX-DR8, UX-DR9, UX-DR10, UX-DR11, UX-DR12, UX-DR13, UX-DR14, UX-DR15, UX-DR16, UX-DR17, UX-DR18, UX-DR19, UX-DR22, UX-DR23, UX-DR24, UX-DR25, UX-DR26, UX-DR27, UX-DR28, UX-DR34, UX-DR35, UX-DR36, UX-DR37, UX-DR38, UX-DR44, UX-DR45, UX-DR46, UX-DR47, UX-DR48, UX-DR49, UX-DR52, UX-DR59, UX-DR60, UX-DR64, UX-DR65, UX-DR66, UX-DR67, UX-DR68, UX-DR69, UX-DR70.
+"""
+verify = "Rationale, predecessor/successor, expected revision, source evidence, the full frozen manifest of affected ChatBot stores, Conversations/Folders records, approved or executed actions, appended messages, converted intents, sent mail, external/tool effects, and file disclosures, exact `Correcting|CorrectionDelayed|Corrected` progress, acknowledgements or irreversible-effect dispositions, remaining items, estimate, owner, next action, and P2 escalation remain visible. Verify all remaining scenarios below."
+covers = []
+after = []
+hitl = true
+risk = "low"
+v6_key = "13-5-conform-correction-tenant-administration-and-review-operatio"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Conform Attribution and Operational Dashboard Routes"
+description = """
+Conform Attribution and Operational Dashboard Routes.
+
+As an authorized operator or cross-surface user,
+I want S7 and S8 to present trustworthy attribution, health, queues, and SLO support,
+So that I can distinguish origin and operational state without treating a dashboard as command authority.
+
+**Acceptance Criteria:**
+
+**Given** an authorized operation is opened on S7
+**When** cross-surface attribution loads through the generated typed Client
+**Then** the composed view shows current/stale parity-manifest version, normalized operation, disposition, canonical state/reason, pending/prior/conflict outcome, immutable UI/API/CLI/MCP/worker/mailbox-event/AI origin, actor class, redaction, retry guidance, audit result, operation, and correlation
+**And** presentation differences never imply a different backend authorization, transition, idempotency, or outcome.
+
+**Given** adapter parity is stale, failed, unsupported, or mismatched
+**When** S7 renders the operation
+**Then** the exact affected surface/capability, safe reason, responsible owner, and UI/CLI/MCP recovery guidance remain inline
+**And** a prior passing manifest or successful UI path cannot hide a CLI/MCP adapter failure or authorize adoption.
+
+**Given** an authorized operator opens S8
+**When** health, queue, failure, retry, saturation, audit/projection lag, alert, and SLO data loads
+**Then** Fluent summary cards and paged grids show tenant-safe scope, stable status, depth/oldest age, owner/assignee, current value, target/window/budget/threshold, freshness/calibration, alert/escalation, and safe next action
+**And** every measure is visibly `within-budget`, `approaching`, `exhausted`, `unsupported`, `unmeasurable`, stale, or degraded as supported by current evidence.
+
+**Given** an applicable A11-M1 metric definition/source/owner/result or A11-M2 signal, route, calibration, burn test, owner, full window, or candidate binding is missing or stale
+**When** the relevant dashboard region renders
+**Then** it shows the exact missing-support reason and cannot display healthy/pass/readiness treatment
+**And** synthetic, local, historical, partial, zero-filled, inaccessible, or cross-substituted A11-M1/A11-M2 evidence is never inferred as live support.
+
+**Given** an operational item has an authorized safe action
+**When** the user follows it
+**Then** the route deep-links with stable filtered context to the canonical workflow or S10 review surface and revalidates current authority
+**And** cards, charts, and attribution rows never mutate, retry, activate, or release work directly.
+
+**Given** loading/empty, current/stale parity, pending/prior/conflict, adapter failure, healthy/degraded/failed/unknown, retry exhaustion, alert, unsupported/unmeasurable SLO, unauthorized/redacted, keyboard, screen-reader, zoom/reflow, theme/motion, phone/tablet/desktop, and English/French cases
+**When** live-route acceptance runs
+**Then** WCAG 2.2 AA, Fluent/FrontComposer, accessible chart alternatives, labelled grids, stable filter/focus/selection, safe messages, non-color state, and equal-locale behavior pass
+**And** raw controls, infinite lists, hidden identifiers, tooltip-only reason, forced scroll, and color/motion/toast-only state are absent.
+
+**Requirements:** FR57, FR59, FR67, FR68, FR76, FR77, FR78, FR79, FR80, FR82, FR83, FR84, FR85, FR86, FR94, ARCH-8, ARCH-15, ARCH-16, ARCH-26, ARCH-28, ARCH-29, ARCH-32, ARCH-33, ARCH-39, ARCH-41, NFR1, NFR2, NFR6, NFR7, NFR10, NFR11, NFR20, NFR23, NFR24, NFR27, NFR28, NFR29, NFR30, NFR32, NFR34, NFR36, NFR37, NFR38, NFR39, NFR40, NFR41, NFR42, NFR42a, NFR43, NFR44, NFR58, NFR60, NFR61, NFR62, NFR63, NFR65, NFR66, NFR67, NFR70, UX-DR1, UX-DR2, UX-DR3, UX-DR4, UX-DR5, UX-DR7, UX-DR8, UX-DR9, UX-DR10, UX-DR11, UX-DR12, UX-DR13, UX-DR14, UX-DR15, UX-DR16, UX-DR17, UX-DR18, UX-DR19, UX-DR22, UX-DR23, UX-DR24, UX-DR28, UX-DR37, UX-DR38, UX-DR39, UX-DR44, UX-DR45, UX-DR46, UX-DR47, UX-DR49, UX-DR53, UX-DR61, UX-DR62, UX-DR64, UX-DR65, UX-DR66, UX-DR67, UX-DR68, UX-DR69, UX-DR70.
+"""
+verify = "The composed view shows current/stale parity-manifest version, normalized operation, disposition, canonical state/reason, pending/prior/conflict outcome, immutable UI/API/CLI/MCP/worker/mailbox-event/AI origin, actor class, redaction, retry guidance, audit result, operation, and correlation. Verify all remaining scenarios below."
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "13-6-conform-attribution-and-operational-dashboard-routes"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Conform Compliance Investigation and Data-Rights Routes"
+description = """
+Conform Compliance Investigation and Data-Rights Routes.
+
+As an authorized compliance reviewer,
+I want S9 and O1 composed consistently with the rest of ChatBot,
+So that investigation and data-rights work remains understandable, accessible, and safely redacted.
+
+**Acceptance Criteria:**
+
+**Given** S9 opens through the generated typed Client
+**When** an authorized reviewer filters and selects audit activity
+**Then** `FcPageLayout`, `FcPageHeader`, Fluent filters/grid, and the audit timeline show tenant/actor/command/resource/decision/reason/correlation/time axes, projection freshness/pending state, attributed source/AI/human/owner/replay records, correction/supersession links, redaction, outcome, and escalation
+**And** replay remains excluded by default and visibly labelled when explicitly authorized for inclusion.
+
+**Given** the user lacks Project or evidence authority
+**When** investigation results, counts, timeline links, copy, export, transcript, read-aloud, accessible names, or descriptions render
+**Then** every representation applies identical existence-neutral redaction and restricted links are unavailable with safe guidance
+**And** no hidden DOM content, URL, filter, empty state, cursor, or timing reveals the forbidden resource.
+
+**Given** O1 lists or opens export, erasure, legal-hold, or retention work
+**When** current state is rendered
+**Then** requested data classes, validated scope, owner-by-owner progress, hold/redaction/retention/backup/surviving-metadata constraints, independent approval, operation, predecessor/successor, attempts/retry eligibility, and complete/partial/blocked/rejected/failed result are presented in Fluent components
+**And** no UI promise contradicts immutable-audit or owner-context deletion authority.
+
+**Given** a recipient-bound export result is available
+**When** an authorized human confirms exposure
+**Then** recipient, scope, redaction, integrity, expiry-within-24-hours, access audit, and any excluded/partial classes are shown before access
+**And** stale/expired/unauthorized results cannot be copied, downloaded, announced, cached, or inferred.
+
+**Given** a redacted support bundle is prepared
+**When** preview or external-sharing review opens
+**Then** included correlation/state/reason categories and explicitly excluded restricted/secrets categories, purpose, validation, digest, recipient, expiry, approver, and audit are visible
+**And** bundle creation requires explicit authorized confirmation and external sharing remains independently approval-required.
+
+**Given** loading/empty, projection-pending, source/AI, replay excluded/included, correction, active/released hold, partial/blocked/rejected/failed/completed, retry, expired result, support preview/share, unauthorized/redacted, audit-unavailable, keyboard, screen-reader, zoom/reflow, theme/motion, phone/tablet/desktop, and English/French cases
+**When** live-route acceptance runs
+**Then** WCAG 2.2 AA, Fluent/FrontComposer, table/timeline semantics, focus/error recovery, 44-pixel primary actions, safe microcopy, and equal-locale behavior pass
+**And** raw controls, `<dl>` primary dumps, infinite lists, stacked modals, hover-only actions, hidden-source leakage, forced scroll, and color/motion/toast-only state are absent.
+
+**Requirements:** FR54, FR56, FR57, FR58, FR59, FR60, FR65, FR75b, FR75f, FR75g, FR76, FR77, FR79, FR80, FR95, FR95a, ARCH-8, ARCH-11, ARCH-15, ARCH-16, ARCH-20, ARCH-26, ARCH-33, ARCH-34, ARCH-39, ARCH-41, NFR1, NFR2, NFR3, NFR4, NFR6, NFR7, NFR10, NFR11, NFR12, NFR17, NFR24, NFR27, NFR32, NFR34, NFR36, NFR38, NFR39, NFR40, NFR45, NFR48, NFR49, NFR49a, NFR50, NFR50a, NFR51, NFR52, NFR53, NFR54, NFR55, NFR60, NFR61, NFR62, NFR63, NFR64, NFR65, NFR67, NFR69, NFR70, UX-DR1, UX-DR2, UX-DR3, UX-DR4, UX-DR5, UX-DR7, UX-DR8, UX-DR9, UX-DR10, UX-DR11, UX-DR12, UX-DR13, UX-DR14, UX-DR15, UX-DR16, UX-DR17, UX-DR18, UX-DR19, UX-DR22, UX-DR23, UX-DR24, UX-DR27, UX-DR28, UX-DR35, UX-DR37, UX-DR40, UX-DR42, UX-DR43, UX-DR44, UX-DR45, UX-DR46, UX-DR47, UX-DR48, UX-DR49, UX-DR55, UX-DR60, UX-DR63, UX-DR65, UX-DR66, UX-DR67, UX-DR68, UX-DR69, UX-DR70.
+"""
+verify = "`FcPageLayout`, `FcPageHeader`, Fluent filters/grid, and the audit timeline show tenant/actor/command/resource/decision/reason/correlation/time axes, projection freshness/pending state, attributed source/AI/human/owner/replay records, correction/supersession links, redaction, outcome, and escalation. Verify all remaining scenarios below."
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "13-7-conform-compliance-investigation-and-data-rights-routes"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Confirm Live Cross-Surface UI Conformance"
+description = """
+Confirm Live Cross-Surface UI Conformance.
+
+As a release owner,
+I want every ChatBot route verified in one live browser matrix,
+So that the final UI is composed, accessible, responsive, localized, and faithful to the governed backend.
+
+**Acceptance Criteria:**
+
+**Given** the canonical route inventory
+**When** completeness is evaluated
+**Then** home/shell, S1/S1a Project conversation and chat, S2 association review, S3 AI-action review, S4 correction, S5 tenant administration, S6 outbound approval, S7 attribution, S8 operations, S9 investigation, S10 review operations, and O1 data rights each have a real rendered route, accountable story, fixtures, and live acceptance cases
+**And** zero discovered routes, placeholder pages, static markup snapshots, hidden links, or deferred surface implementations fail the gate.
+
+**Given** the final source tree
+**When** the separate Fluent leaf-control and FrontComposer layout-composition governance tests run
+**Then** both shrink-only offender inventories are empty with no carve-outs and every route uses the required components/shell
+**And** raw controls, hand-rolled page chrome, duplicate shell regions, primary `<dl>` dumps, ad-hoc component clones, and local version overrides are absent.
+
+**Given** live loopback Kestrel and Chromium
+**When** `Page.GotoAsync` loads every route rather than prerender-only markup
+**Then** the FrontComposer shell, scoped CSS bundle, navigation, route content, Fluent controls, SignalR/re-query behavior, authorization, and backend typed Client interactions are exercised
+**And** `.fluent-layout` computes to `display:grid` so missing scoped assets fail explicitly.
+
+**Given** the route-specific state matrices
+**When** normal, loading, empty, pending, stale, conflict, retryable, blocked, degraded, failed, terminal, unauthorized, redacted, unsupported, and unmeasurable fixtures run as applicable
+**Then** each state uses its canonical stable code/status, concise existence-neutral message, owner/next safe action, operation/correlation, evidence freshness, and permitted controls
+**And** `classifier-indeterminate` and `CorrectionDelayed` use their exact non-reviewable/delayed contracts; no UI state fabricates readiness, hides a terminal result, trusts a notification payload, or bypasses CommandGateway.
+
+**Given** governed chat acceptance
+**When** submission/admission, low-risk stream, boundary-effect proposal, stop, three distinct cancellations, retry, duplicate, stale revision, and stop/completion race cases run
+**Then** FR28a–FR28f canonical commands, `chat_request_id`, immutable attempt operations/predecessors, uncommitted partial output, first-commit-wins, audit attribution, and safe results match persisted backend state
+**And** no direct provider/owner call, resumed partial attempt, duplicate message/effect, or optimistic transition exists.
+
+**Given** UI/API, CLI, MCP, worker, mailbox-event, and AI-origin evidence for shared operations
+**When** normalized command/state/outcome and UI attribution are compared
+**Then** authorization, redaction, lifecycle, idempotency/conflict, immutable origin, audit, and safe guidance remain equivalent wherever the operation is exposed
+**And** UI remediation has not introduced a new command, policy, owner, state, or surface-specific backend path.
+
+**Given** keyboard-only, representative screen readers, automated accessibility, 200% zoom, narrow reflow, phone/tablet/desktop, touch targets, light/dark/forced-colors, reduced-motion, slow/reconnect updates, and English/French cases across every route
+**When** the final matrix runs
+**Then** WCAG 2.2 AA, logical focus/order/return, landmark/heading/table/dialog semantics, non-color meaning, stable scroll/selection, deduplicated announcements, equal-locale capability, and safe copy/export/accessibility redaction pass
+**And** hover-only critical actions, infinite lists, stacked modals, forced-scroll updates, hidden text leaks, single-character shortcut capture, and color/motion/toast-only meaning are absent.
+
+**Given** release evidence is assembled for the exact candidate
+**When** the full UI matrix passes
+**Then** it records runtime/source/asset/component versions, route/state inventory, fixtures, browser/assistive configuration, locale/theme/viewport, test runner, results, offender lists, backend correlations, timestamps, provenance, and independent validation
+**And** open A5, A6, A9a, A10, A11-M1, A11-M2, A13, increment ordering, or another product gate still blocks its own pilot/compliance/production claim independently of UI conformance.
+
+**Requirements:** FR16, FR21, FR23, FR24, FR28, FR28a, FR28b, FR28c, FR28d, FR28e, FR28f, FR57, FR59, FR68, FR76, FR77, FR79, FR80, FR81, FR81a, FR84, FR85, FR86, FR87, FR88, FR89, FR90, ARCH-6, ARCH-8, ARCH-11, ARCH-12, ARCH-15, ARCH-16, ARCH-17, ARCH-26, ARCH-31, ARCH-32, ARCH-33, ARCH-37, ARCH-39, NFR1, NFR2, NFR6, NFR7, NFR10, NFR11, NFR13, NFR13a, NFR15, NFR15a, NFR16, NFR17, NFR18, NFR24, NFR27, NFR32, NFR34, NFR36, NFR38, NFR39, NFR40, NFR48, NFR49, NFR50, NFR51, NFR60, NFR61, NFR62, NFR63, NFR64, NFR65, NFR67, NFR68, NFR70, UX-DR1, UX-DR2, UX-DR3, UX-DR4, UX-DR5, UX-DR6, UX-DR7, UX-DR8, UX-DR9, UX-DR10, UX-DR11, UX-DR12, UX-DR13, UX-DR14, UX-DR15, UX-DR16, UX-DR17, UX-DR18, UX-DR19, UX-DR20, UX-DR21, UX-DR22, UX-DR23, UX-DR24, UX-DR25, UX-DR26, UX-DR27, UX-DR28, UX-DR29, UX-DR30, UX-DR31, UX-DR32, UX-DR33, UX-DR34, UX-DR35, UX-DR36, UX-DR37, UX-DR38, UX-DR39, UX-DR40, UX-DR41, UX-DR42, UX-DR43, UX-DR44, UX-DR45, UX-DR46, UX-DR47, UX-DR48, UX-DR49, UX-DR50, UX-DR51, UX-DR52, UX-DR53, UX-DR54, UX-DR55, UX-DR56, UX-DR57, UX-DR58, UX-DR59, UX-DR60, UX-DR61, UX-DR62, UX-DR63, UX-DR64, UX-DR65, UX-DR66, UX-DR67, UX-DR68, UX-DR69, UX-DR70.
+"""
+verify = "Home/shell, S1/S1a Project conversation and chat, S2 association review, S3 AI-action review, S4 correction, S5 tenant administration, S6 outbound approval, S7 attribution, S8 operations, S9 investigation, S10 review operations, and O1 data rights each have a real rendered route, accountable story, fixtures, and live acceptance cases. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R3", "R4", "R5", "R6"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "13-8-confirm-live-cross-surface-ui-conformance"

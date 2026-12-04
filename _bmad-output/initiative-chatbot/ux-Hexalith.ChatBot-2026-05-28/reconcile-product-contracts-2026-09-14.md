@@ -5,11 +5,11 @@ created: "2026-09-14"
 refreshed: "2026-09-14"
 scope: "Current draft product text, approval status, UX deltas, architecture drift, and the six-effect approval boundary"
 sources:
-  - ../../product-brief-Hexalith.ChatBot.md
-  - ../../prds/prd-Hexalith.ChatBot-2026-05-28/prd.md
-  - ../../prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md
-  - ../../prds/prd-Hexalith.ChatBot-2026-05-28/validation-report.md
-  - ../../architecture/architecture-chatbot-2026-09-14/ARCHITECTURE-SPINE.md
+  - ../product-brief-Hexalith.ChatBot/product-brief-Hexalith.ChatBot.md
+  - ../prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md
+  - ../prd-Hexalith.ChatBot-2026-05-28/addendum.md
+  - ../prd-Hexalith.ChatBot-2026-05-28/validation-report.md
+  - ../architecture-chatbot-2026-09-14/architecture-chatbot-2026-09-14.md
 ---
 
 # Current product-contract reconciliation

@@ -1,0 +1,584 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Preserve Provider Authenticity and Sender Evidence"
+description = """
+Preserve Provider Authenticity and Sender Evidence.
+
+As an authorized mailbox reviewer,
+I want provider authenticity and sender evidence retained with each inbound message,
+So that anomalies are reviewable without ChatBot inventing trust or identity.
+
+**Acceptance Criteria:**
+
+**Given** an inbound M365/Exchange message
+**When** the mailbox adapter captures its immutable source record
+**Then** it records provider-supplied DMARC, DKIM, and SPF verdicts and the relevant parsed values from `Authentication-Results`, `Received`, `From`, `Reply-To`, `Sender`, and `X-Original-Sender`
+**And** each field retains provider/source provenance, observation time, parser/schema version, redaction, retention, and correlation.
+
+**Given** header identities or provider verdicts disagree
+**When** authenticity evidence is normalized
+**Then** every discrepancy is retained as intake metadata with a finite safe reason code and exact evidence references
+**And** the adapter never upgrades, recomputes, or represents a provider verdict as ChatBot verification.
+
+**Given** M365 expresses delegated send or on-behalf-of semantics
+**When** sender evidence is recorded
+**Then** the delegate is preserved as sender authority and the principal/mailbox owner is separately recorded as `principal_for`
+**And** sender, principal, token subject, mailbox, and delegation evidence are never collapsed into one inferred identity.
+
+**Given** the sender cannot be resolved to a current internal tenant Party
+**When** the source record is created
+**Then** it carries `external_sender=true` and a safe unresolved/external participant state
+**And** the marker does not grant Project access, file access, task/command authority, or outbound authority.
+
+**Given** required verdicts/headers are missing, malformed, duplicated, contradictory, or unsupported
+**When** parsing completes
+**Then** the record carries the typed unknown/anomalous evidence state and review reason without broadening trust
+**And** raw header injection, control characters, active content, PII, or restricted values cannot enter logs, UI markup, audit detail for unauthorized actors, or safe error text.
+
+**Given** a duplicate or replayed mailbox event
+**When** authenticity evidence is processed
+**Then** the same immutable source version and outcome are reused and no competing sender/authenticity record is created
+**And** a materially changed provider source creates a versioned conflict/review record rather than mutating the original.
+
+**Given** contract and adversarial parser tests
+**When** pass/fail/none/unknown verdicts, aligned/misaligned identities, delegated sends, external senders, malformed headers, and cross-tenant cases execute
+**Then** normalized evidence and reason codes are deterministic and tenant-isolated
+**And** no test asserts that ChatBot cryptographically reverified the provider result.
+
+**Requirements:** FR48a, FR48b, FR48c, FR48d, FR55, FR57, FR60, ARCH-18, ARCH-23, NFR2, NFR3, NFR4, NFR10, NFR11, NFR31, NFR32, NFR50, NFR52, UX-DR20, UX-DR41, UX-DR44, UX-DR67.
+"""
+verify = "It records provider-supplied DMARC, DKIM, and SPF verdicts and the relevant parsed values from `Authentication-Results`, `Received`, `From`, `Reply-To`, `Sender`, and `X-Original-Sender`. Verify all remaining scenarios below."
+covers = ["R3", "R4", "R5", "R6"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "6-1-preserve-provider-authenticity-and-sender-evidence"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Enforce Strict or Paranoid Inbound Authenticity"
+description = """
+Enforce Strict or Paranoid Inbound Authenticity.
+
+As an authorized mailbox reviewer,
+I want authenticity anomalies routed according to a closed fail-safe policy,
+So that suspicious inbound messages cannot silently enter Project association.
+
+**Acceptance Criteria:**
+
+**Given** a mailbox source with `mailbox.authenticity-strictness=strict`
+**When** current provider/header/sender evidence is complete and non-anomalous
+**Then** `CaptureMailboxEvent` records `AuthenticityAccepted` and may start the separate association workflow in `Received`
+**And** acceptance retains the exact evidence/policy versions and does not imply Project association or participant authority.
+
+**Given** strict mode and unresolved or anomalous authenticity/sender evidence
+**When** intake disposition is determined
+**Then** the message enters `AuthenticityReviewRequired` with stable safe reason, mailbox-scoped evidence, owner, and next action
+**And** it exposes no candidate Project and cannot enter association before an authorized resolution.
+
+**Given** `mailbox.authenticity-strictness=paranoid` and any unresolved or anomalous evidence
+**When** intake disposition is determined
+**Then** the message enters terminal `AuthenticityBlocked`
+**And** no reviewer, service client, AI actor, or automatic retry can reopen it in place or start association.
+
+**Given** a strict-mode item in `AuthenticityReviewRequired`
+**When** a current `mailbox-admin` with exact mailbox scope initiates `ResolveInboundAuthenticityReview`
+**Then** it creates a frozen accept-or-reject resolution proposal with current evidence, rationale, expected revision, stable operation identity, policy version, initiator, expiry, and canonical audit
+**And** no authenticity transition occurs until an independent current `policy-admin` approves that exact proposal.
+
+**Given** a current frozen authenticity-resolution proposal
+**When** an independent current `policy-admin` with applicable policy scope approves it
+**Then** separation of duty, evidence freshness, policy, expected revision, operation identity, expiry, and unchanged proposed disposition are revalidated before one transition to `AuthenticityAccepted` or terminal `AuthenticityRejected`
+**And** the mailbox-admin initiator cannot approve, the policy-admin gains no mailbox-content or Project association authority, and the complete two-person decision is atomically audited.
+
+**Given** an `AuthenticityBlocked` or `AuthenticityRejected` record and materially changed provider evidence or policy
+**When** a current `mailbox-admin` initiates `ReprocessInboundAuthenticity` and an independent current `policy-admin` approves the frozen successor request
+**Then** one new immutable intake successor is created with predecessor link, fresh materially changed evidence where applicable, new stable operation identity, expected revision, policy, initiator/approver independence, and current strict/paranoid evaluation
+**And** the terminal predecessor remains unchanged, self-approval is denied, and candidate Project data remains unavailable before new acceptance.
+
+**Given** an unknown, unset, permissive, malformed, stale, or contradictory authenticity-policy value
+**When** intake is evaluated
+**Then** the policy is rejected or resolves to its safe closed default without accepting anomalous input
+**And** MVP exposes no permissive mode or override path.
+
+**Given** the authenticity workflow and association workflow
+**When** lifecycle contract tests run
+**Then** `AuthenticityAccepted|AuthenticityReviewRequired|AuthenticityBlocked|AuthenticityRejected` remain distinct from association `Received|NeedsReview|Failed|Skipped` and participant `Quarantined`
+**And** invalid cross-family transitions reject before mutation and are safely audited.
+
+**Given** the authorized authenticity review component
+**When** verdicts, header discrepancies, external/delegated sender evidence, review/blocked/rejected states, and available actions render
+**Then** provider provenance and ChatBot disposition are clearly separated, redaction is mailbox-scoped, and next action is accessible without raw headers
+**And** keyboard, screen-reader, forced-colors, reduced-motion, English, and French tests pass.
+
+**Requirements:** FR48a, FR48b, FR48c, FR48d, FR57, FR68, FR87, FR88, FR89, ARCH-17, ARCH-18, ARCH-23, NFR1, NFR2, NFR7, NFR13, NFR15, NFR31, NFR39, NFR60, NFR62, NFR70, UX-DR25, UX-DR41, UX-DR44, UX-DR65.
+"""
+verify = "`CaptureMailboxEvent` records `AuthenticityAccepted` and may start the separate association workflow in `Received`. Verify all remaining scenarios below."
+covers = ["R3", "R4", "R5", "R6"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "6-2-enforce-strict-or-paranoid-inbound-authenticity"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Resolve the Five Outbound Sender-Authority Classes"
+description = """
+Resolve the Five Outbound Sender-Authority Classes.
+
+As an authorized Project contributor,
+I want outbound sender authority resolved from current mailbox and Project evidence,
+So that drafts and sends use only an identity the provider and ChatBot both permit.
+
+**Acceptance Criteria:**
+
+**Given** an outbound authority request
+**When** it is resolved
+**Then** the only possible classes are `draft-only`, `authenticated-user send`, `shared-mailbox send`, `send-on-behalf`, and `approved service-send`
+**And** the result records token subject/client, OAuth mode/scope, target mailbox, mailbox ACL/delegation, current membership where applicable, asserted sender, send-as/on-behalf semantics, tenant, Project/outbound scope, evidence time/freshness, policy version, and revalidation state.
+
+**Given** `draft-only`
+**When** the requester has current Project and outbound-draft scope
+**Then** a draft may identify requester, Project, and draft ID without provider send authority
+**And** the class cannot leave ChatBot or be represented as send eligibility.
+
+**Given** `authenticated-user send`
+**When** a delegated token has `Mail.Send`, the target is the token subject's own mailbox, no delegation is asserted, and current Project/outbound scope exists
+**Then** the class is eligible with the complete evidence tuple
+**And** any subject/mailbox or scope mismatch denies it.
+
+**Given** `shared-mailbox send`
+**When** delegated permission, current membership, required explicit send-as grant, and Project/outbound scope all exist
+**Then** the class is eligible with mailbox, membership/grant, requester, and recipient evidence
+**And** membership or API permission alone is insufficient.
+
+**Given** `send-on-behalf`
+**When** delegated permission, current on-behalf delegation, enabled policy class, and Project/outbound scope all match
+**Then** the delegate is sender authority and the mailbox principal is preserved as `principal_for`
+**And** requester/delegate mismatch returns `delegation-mismatch` without substituting another identity.
+
+**Given** `approved service-send`
+**When** an application client has target-mailbox access restriction, current explicit service mailbox/outbound grant, originating requester, and a linked fresh human approval
+**Then** the class may be eligible for exactly that draft/proposal/send
+**And** missing approval returns `approval-missing` and no service client can send or approve on its own.
+
+**Given** `outbound.authority-enabled` policy
+**When** a class is evaluated
+**Then** policy may enable only a class already eligible under the fixed mapping and cannot redefine evidence, authority, or sender identity
+**And** provider permission with disabled ChatBot class returns `policy-blocked` while lapsed shared membership returns `membership-revoked`.
+
+**Given** complete positive and negative fixtures for all five classes
+**When** authority tests execute
+**Then** missing, stale, malformed, revoked, mismatched, cross-tenant, external-sender, and conflicting evidence fails closed deterministically
+**And** the rendered/audited result distinguishes sender, requester, principal, mailbox, class, freshness, and revalidation without leaking credentials.
+
+**Requirements:** FR47, FR48, FR48c, FR49, FR50, FR57, FR68, ARCH-11, ARCH-18, ARCH-23, NFR1, NFR2, NFR4, NFR5, NFR6, NFR7, NFR16, NFR32, NFR48, NFR50, NFR70, UX-DR32, UX-DR41, UX-DR44.
+"""
+verify = "The only possible classes are `draft-only`, `authenticated-user send`, `shared-mailbox send`, `send-on-behalf`, and `approved service-send`. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R5", "R7", "R8"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "6-3-resolve-the-five-outbound-sender-authority-classes"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Create an Immutable Outbound Project Email Draft"
+description = """
+Create an Immutable Outbound Project Email Draft.
+
+As an authorized Project contributor,
+I want to create an outbound email draft within my Project and sender scope,
+So that proposed communication can be reviewed without leaving the Project boundary.
+
+**Acceptance Criteria:**
+
+**Given** a requester with current Project and outbound-draft authority
+**When** `CreateOutboundProjectEmailDraft` is submitted
+**Then** it validates tenant/Project, intended mailbox/sender authority class, recipients, source context/files, redaction, retention, policy, stable operation ID, and expected revision through CommandGateway
+**And** draft-only authority is sufficient to create a draft but never to send it.
+
+**Given** valid draft input
+**When** the draft commits
+**Then** it records immutable draft/version identity, requester/origin, tenant/Project, intended sender/mailbox/authority class, normalized To/Cc/Bcc recipients, subject/body, source message/task/proposal and file references, redaction/freshness, policy, creation time, operation, and correlation
+**And** it transitions to `Drafted` with atomic canonical audit and no provider call.
+
+**Given** quoted email, attachment text, Project context, AI output, or user content is included
+**When** draft content is assembled
+**Then** all content is treated as untrusted data, authorized and redacted field by field, and cannot redefine system/tool policy, sender authority, recipients, approval, or commands
+**And** hidden instructions, active content, secrets, and unauthorized source text are excluded.
+
+**Given** content, subject, recipient, source file, sender/mailbox, authority class, or Project context changes after draft creation
+**When** the user saves the change
+**Then** a new immutable linked draft version with a new expected review hash is created
+**And** no prior approval or send eligibility carries to the changed version.
+
+**Given** a prior draft's send outcome is `SendOutcomeUnknown`, `Reconciling`, or `Unresolved`
+**When** a new draft for the same logical communication is requested
+**Then** creation is blocked until authorized reconciliation reaches audited `NotSent`
+**And** the safe status identifies reconciliation as the next action without suggesting retry.
+
+**Given** repeated equivalent create requests
+**When** the stable operation ID and canonical draft hash are checked
+**Then** one draft version exists and the stored outcome is returned
+**And** a different payload under that ID returns `idempotency-conflict` without exposing prior content.
+
+**Given** authorization, sender evidence, recipient validation, source/file authority, redaction, policy, revision, or audit readiness fails
+**When** draft creation is attempted
+**Then** no draft or send/proposal state is committed and the user receives the safe outcome and next action
+**And** denied attempts expose no restricted Project, file, recipient, or mailbox detail.
+
+**Requirements:** FR47, FR48, FR50, FR55, FR57, FR60, FR68, FR90, ARCH-12, ARCH-17, ARCH-18, ARCH-23, NFR1, NFR2, NFR4, NFR13, NFR15a, NFR16, NFR47, NFR50, NFR52, NFR70.
+"""
+verify = "It validates tenant/Project, intended mailbox/sender authority class, recipients, source context/files, redaction, retention, policy, stable operation ID, and expected revision through CommandGateway. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R8"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "6-4-create-an-immutable-outbound-project-email-draft"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Freeze Outbound Content in a Mandatory Approval Proposal"
+description = """
+Freeze Outbound Content in a Mandatory Approval Proposal.
+
+As an authorized outbound requester,
+I want the exact draft and sender context frozen for human approval,
+So that no communication can leave the Project with changed content, recipients, or authority.
+
+**Acceptance Criteria:**
+
+**Given** a current immutable outbound draft version
+**When** its linked approval proposal is created through the governed proposal contract
+**Then** the proposal is structurally `approval-required` because outbound communication is a non-downgradable boundary effect
+**And** tenant policy, action classification, sender class, requester role, AI involvement, or client origin cannot make it low risk.
+
+**Given** the outbound proposal commits
+**When** its frozen context is inspected
+**Then** it includes requester/origin, tenant/Project, proposed content and resource digests, draft/version/hash, exact subject/body, To/Cc/Bcc recipients, sender/mailbox/authority class and complete evidence tuple, delegate/`principal_for` where applicable, source/files/redaction/freshness, policy/classifier or action-disposition versions, reversibility, approval expiry, expected provider effect/post-state/audit events, proposal/operation identity, and correlation
+**And** changed or non-applicable values cannot be hidden by omission.
+
+**Given** content, recipients, sender authority, mailbox, files, Project/source context, policy, or redaction changes after proposal creation
+**When** the proposal is reviewed or used
+**Then** it is invalidated and requires a new draft/proposal/decision chain
+**And** the original proposal and any decision remain immutable and cannot authorize the changed send.
+
+**Given** evidence references in the proposal
+**When** freshness is evaluated
+**Then** each reference exposes one timestamped `fresh|stale|expired` state and expired evidence disables approval with `evidence-expired`
+**And** the safe next action creates a refreshed draft/proposal rather than editing the old one.
+
+**Given** an outbound proposal is pending
+**When** any user, CLI/MCP client, service client, AI actor, mailbox worker, or provider adapter attempts send
+**Then** no communication leaves ChatBot and the attempt returns `approval-missing` or the more specific safe denial
+**And** the pending proposal cannot resemble a sent or executing message.
+
+**Given** more than one outbound proposal is selected
+**When** grouped approval is considered
+**Then** one-click batching is unavailable because external/irreversible effects require separate decisions and audit
+**And** grouping for presentation never merges frozen security fields, decision slots, or outcomes.
+
+**Given** duplicate or concurrent proposal creation
+**When** stable draft/proposal identity and expected revision are checked
+**Then** one approval subject and decision slot exist or no state commits
+**And** atomic audit, policy, idempotency, and proposal references remain complete.
+
+**Requirements:** FR45, FR49, FR50, FR55, FR61, FR68, FR90, ARCH-13, ARCH-17, ARCH-18, ARCH-23, NFR13, NFR15a, NFR16, NFR47, NFR48, NFR50, NFR70, UX-DR31, UX-DR32, UX-DR50, UX-DR52, UX-DR58.
+"""
+verify = "The proposal is structurally `approval-required` because outbound communication is a non-downgradable boundary effect. Verify all remaining scenarios below."
+covers = ["R7", "R8"]
+after = []
+hitl = true
+risk = "high"
+v6_key = "6-5-freeze-outbound-content-in-a-mandatory-approval-proposal"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Decide the Frozen Outbound Proposal"
+description = """
+Decide the Frozen Outbound Proposal.
+
+As an authorized human outbound reviewer,
+I want to approve, reject, request revision, or cancel the exact frozen draft,
+So that my decision cannot be reused for different communication or sender authority.
+
+**Acceptance Criteria:**
+
+**Given** a current outbound proposal in `AwaitingApproval`
+**When** an eligible human submits the shared Approve, Reject, Request revision, or Cancel proposal decision
+**Then** current human presence, `actorType=human`, tenant/Project, outbound review authority, exact draft/context hash, sender-authority evidence, recipients, files/redaction/freshness, policy, expiry, decision slot, and expected revision are validated
+**And** no new outbound-specific bypass or competing approval command is introduced.
+
+**Given** Approve is selected and every frozen field remains valid
+**When** the decision commits
+**Then** the proposal becomes `Approved` with proposed and approved content/resource digests, recipients, complete sender-authority evidence tuple, Project context, requester, current human approver and independence evidence, approval and expiry times, policy/classifier or action-disposition versions, decision, authority, operation, and canonical audit
+**And** approval does not call the provider, mark the draft sent, or authorize any changed field.
+
+**Given** Reject, Request revision, or Cancel is selected
+**When** the decision commits
+**Then** the proposal enters the corresponding immutable terminal state with rationale, decision evidence, and no send eligibility
+**And** revision requires a new draft/proposal/decision chain while cancellation cannot erase a previously committed provider effect.
+
+**Given** the requester is an AI/tool/service principal or a machine client attempts to decide
+**When** approval authority is evaluated
+**Then** the human decision is structurally denied even when the principal originated, mediated, or will execute the send
+**And** an approved service-send still requires the distinct prior human decision in its audit chain.
+
+**Given** membership/delegation revoked, sender/recipient/file/Project drift, evidence expired, policy changed, proposal expired, audit unavailable, or state/revision stale
+**When** a decision is attempted
+**Then** no decision or send eligibility commits and the exact safe unavailable reason and refresh/revision action are returned
+**And** the approval history preserves the exact expiry or material-drift reason while the prior valid state remains authoritative.
+
+**Given** concurrent or repeated decisions
+**When** they target the authoritative decision slot
+**Then** first commit wins, equivalent retry returns the stored decision, and non-equivalent attempts return current terminal result or typed conflict
+**And** exactly one decision and canonical audit outcome exist.
+
+**Requirements:** FR48, FR49, FR50, FR55, FR68, FR90, ARCH-13, ARCH-17, NFR1, NFR6, NFR13, NFR15, NFR15a, NFR16, NFR36, NFR48, NFR50, NFR70, UX-DR32, UX-DR33, UX-DR51, UX-DR58.
+"""
+verify = "Current human presence, `actorType=human`, tenant/Project, outbound review authority, exact draft/context hash, sender-authority evidence, recipients, files/redaction/freshness, policy, expiry, decision slot, and expected revision are validated. Verify all remaining scenarios below."
+covers = ["R2", "R7", "R8"]
+after = []
+hitl = true
+risk = "high"
+v6_key = "6-6-decide-the-frozen-outbound-proposal"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Review Outbound Communication on the Live S6 Surface"
+description = """
+Review Outbound Communication on the Live S6 Surface.
+
+As an authorized outbound reviewer,
+I want to inspect the exact communication and authority evidence before deciding,
+So that I understand what will leave the Project and under whose identity.
+
+**Acceptance Criteria:**
+
+**Given** an authorized reviewer opens a pending outbound proposal
+**When** S6 loads through the generated typed Client
+**Then** it displays exact frozen subject/body, To/Cc/Bcc recipients, requester/origin, tenant/Project, sender/mailbox/authority class, delegate/`principal_for`, current membership/delegation/provider evidence, source/files/redaction/freshness, policy, approval lifetime, reversibility, expected provider effect/post-state/audit events, proposal/draft/operation identities, and correlation
+**And** it performs no provider call or file/content exposure beyond the reviewer's current authority.
+
+**Given** inbound authenticity or outbound authority evidence is displayed
+**When** the reviewer inspects it
+**Then** provider-supplied verdicts, header discrepancies, external-sender state, delegate/principal, authority class, and revalidation status are labelled without claiming ChatBot re-verification
+**And** sender authority, requester, mailbox owner, and service client remain distinct.
+
+**Given** the reviewer can Approve, Reject, Request revision, or Cancel
+**When** controls render or submit
+**Then** they use the completed Story 6.6 decision contract; unavailable approval remains focusable with the exact safe reason
+**And** pending duplicate submission is prevented in presentation while server idempotency remains authoritative.
+
+**Given** the proposal is approved
+**When** its state renders
+**Then** S6 shows `Approved` and awaiting-send eligibility with approved/expires times and frozen hash
+**And** it does not show `Sending` or `Sent` until an authoritative send outcome exists.
+
+**Given** insufficient authority, self-approval attempt, evidence expiry, membership/delegation drift, changed content/recipient/file/sender/policy, stale revision, conflict, rejection, revision request, cancellation, degradation, or terminal state
+**When** the route renders
+**Then** the exact safe state, owner, and new-draft/review/escalation action are shown and valid user context is preserved
+**And** no restricted recipient, mailbox, Project, source, file, or provider detail leaks.
+
+**Given** multiple outbound proposals
+**When** the reviewer navigates them
+**Then** each retains a separate frozen security context, decision slot, action, and audit outcome and one-click grouped approval is absent
+**And** list/group presentation cannot conceal differences in content, authority, recipients, or files.
+
+**Given** live S6 acceptance
+**When** loading, full review, insufficient authority, all decisions, drift, approved-awaiting-send, denied, degraded, conflict, terminal, keyboard, screen-reader, zoom, responsive, light/dark/forced-colors, reduced-motion, English, and French cases run
+**Then** WCAG 2.2 AA, focus, preview, source/authority, redaction, and equal-locale checks pass
+**And** raw controls, stacked modals, tooltip-only explanations, hidden source content, or color/motion-only meaning are absent.
+
+**Requirements:** FR45, FR48, FR48a, FR48b, FR48c, FR48d, FR49, FR50, FR57, ARCH-15, NFR1, NFR2, NFR24, NFR48, NFR60, NFR61, NFR62, NFR63, NFR70, UX-DR3, UX-DR11, UX-DR12, UX-DR13, UX-DR15, UX-DR22, UX-DR25, UX-DR31, UX-DR32, UX-DR33, UX-DR41, UX-DR44, UX-DR47, UX-DR48, UX-DR51, UX-DR52, UX-DR58, UX-DR65, UX-DR67, UX-DR69.
+"""
+verify = "It displays exact frozen subject/body, To/Cc/Bcc recipients, requester/origin, tenant/Project, sender/mailbox/authority class, delegate/`principal_for`, current membership/delegation/provider evidence, source/files/redaction/freshness, policy, approval lifetime, reversibility, expected provider effect/post-state/audit events, proposal/draft/operation identities, and correlation. Verify all remaining scenarios below."
+covers = ["R2", "R3", "R4", "R5", "R6", "R7", "R8"]
+after = [6]
+hitl = true
+risk = "high"
+v6_key = "6-7-review-outbound-communication-on-the-live-s6-surface"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Send the Exact Approved Project Email Once"
+description = """
+Send the Exact Approved Project Email Once.
+
+As an authorized outbound requester with a fresh human approval,
+I want the exact approved draft sent under current sender authority,
+So that communication leaves the Project once and only as reviewed.
+
+**Acceptance Criteria:**
+
+**Given** a current immutable `Approved` outbound proposal
+**When** `SendApprovedProjectEmail` reaches execution admission
+**Then** it revalidates requester/reviewer and their independence evidence, human approval lifetime, tenant/Project, exact approved content/resource digests and draft/hash, recipients, source files/redaction/freshness, complete mailbox/sender/authority tuple, current membership/delegation/application restriction, policy/classifier or action-disposition versions, proposal/draft revisions, idempotency, rate/control admission, provider readiness, and audit readiness
+**And** any drift blocks send and requires a new draft/proposal/decision rather than changing the approved record.
+
+**Given** all checks pass for one of the five sender-authority classes
+**When** send begins
+**Then** the aggregate atomically records `OutboundSendStarted`/`Sending`, frozen effect identity, provider request identity, operation, approval, policy, authority evidence, and canonical audit before provider dispatch
+**And** the ChatBot-owned mailbox adapter sends exactly the frozen content/recipients/attachments under the resolved identity and no other.
+
+**Given** `approved service-send`
+**When** the service client dispatches
+**Then** its exact target-mailbox restriction, current grant, originating requester, fresh human approval, tenant/Project, draft, and one-send operation are enforced
+**And** the credential cannot approve, change, broaden, or send another draft and expires on use/revocation or the declared short lifetime.
+
+**Given** the provider confirms successful send with authoritative message/effect identity
+**When** the outcome commits
+**Then** the send transitions once to terminal `Sent` and records provider reference, sender authority, recipients, approved content hash, requester/reviewer, time, operation, and canonical audit outcome
+**And** later equivalent submissions return the stored `Sent` result without another provider call.
+
+**Given** the provider definitively rejects before accepting the message
+**When** the typed result is translated
+**Then** the send enters `Failed` or audited `NotSent` according to the lifecycle contract with safe reason, owner, and permitted new-draft/recovery action
+**And** no state claims an external send occurred.
+
+**Given** timeout, connection loss, malformed response, or any result where provider acceptance cannot be proven or disproven
+**When** dispatch returns
+**Then** the send enters `SendOutcomeUnknown` with provider request identity and reconciliation-required status
+**And** retry, new draft, or another send is forbidden until authorized reconciliation proves `NotSent`.
+
+**Given** audit, authority, policy, approval, redaction, attachment, control, or provider readiness fails before dispatch
+**When** send is attempted
+**Then** no external call occurs and the typed safe denial/failure is separately audited
+**And** raw message, recipient, mailbox, credential, or provider details do not leak.
+
+**Given** supported-topology tests for each authority class
+**When** success, duplicate, pre-dispatch rejection, revoked membership/delegation, approval expiry, changed content/recipient/file, provider ambiguity, and audit failure execute
+**Then** provider ledger, domain events, state-store, operation status, and canonical audit prove at most one external send
+**And** mock-only status or a provider call without ledger reconciliation cannot satisfy acceptance.
+
+**Requirements:** FR47, FR48, FR48c, FR49, FR50, FR55, FR59, FR68, FR80, FR90, ARCH-10, ARCH-13, ARCH-14, ARCH-17, ARCH-23, NFR1, NFR4, NFR5, NFR7, NFR13, NFR14, NFR15a, NFR16, NFR19, NFR32, NFR34, NFR50, NFR70, UX-DR32, UX-DR51, UX-DR58.
+"""
+verify = "It revalidates requester/reviewer and their independence evidence, human approval lifetime, tenant/Project, exact approved content/resource digests and draft/hash, recipients, source files/redaction/freshness, complete mailbox/sender/authority tuple, current membership/delegation/application restriction, policy/classifier or action-disposition versions, proposal/draft revisions, idempotency, rate/control admission, provider readiness, and audit readiness. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R5", "R7", "R8"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "6-8-send-the-exact-approved-project-email-once"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Reconcile an Unknown Outbound Send Outcome"
+description = """
+Reconcile an Unknown Outbound Send Outcome.
+
+As an authorized mailbox operator,
+I want an uncertain provider outcome reconciled from authoritative evidence,
+So that the system neither resends a delivered message nor abandons a provably unsent one.
+
+**Acceptance Criteria:**
+
+**Given** a send in `SendOutcomeUnknown`
+**When** the mailbox worker or currently authorized `mailbox-admin` submits `ReconcileOutboundSendOutcome`
+**Then** it validates tenant/mailbox scope, provider request/message identity, draft/proposal/send operation, expected revision, current provider access, evidence time/freshness, policy, actor, and audit readiness
+**And** it transitions to `Reconciling` without dispatching another message.
+
+**Given** authoritative provider evidence proves the exact approved message was delivered
+**When** reconciliation commits
+**Then** the send transitions once to terminal `Sent` with provider identity, delivery evidence reference, sender/recipient/content hash, reconciler/time, operation, and canonical audit
+**And** every retry or new-draft attempt returns/points to the stored sent outcome and cannot send again.
+
+**Given** authoritative provider evidence proves the provider did not accept or deliver the message
+**When** reconciliation commits
+**Then** the send transitions once to audited `NotSent` with reason/evidence and safe new-draft action
+**And** the original draft/send attempt remains immutable and cannot be retried; changed or repeated communication requires a new draft/proposal/approval.
+
+**Given** provider evidence remains missing, contradictory, stale, inaccessible, or inconclusive
+**When** reconciliation cannot determine outcome
+**Then** state remains `Reconciling` until the four-hour deadline and then transitions to `Unresolved` with P2 escalation, owner, and safe investigation action
+**And** send retry and new-draft creation for the logical communication remain forbidden.
+
+**Given** duplicate, delayed, or concurrent reconciliation evidence
+**When** it targets the same expected revision
+**Then** equivalent evidence returns the stored outcome and stale/conflicting evidence cannot regress or overwrite `Sent`, `NotSent`, or `Unresolved`
+**And** one authoritative reconciliation history and operation lineage remain.
+
+**Given** the reconciler lacks mailbox scope or attempts to access Project/draft content beyond their authority
+**When** evidence/status is assembled
+**Then** the operation uses only content-free provider/send identities necessary for reconciliation and redacts protected Project/message fields
+**And** mailbox-admin authority grants no Project workflow mutation other than this bounded reconciliation transition.
+
+**Given** live status during unknown/reconciling/unresolved outcomes
+**When** an authorized requester or reviewer views S6 or operation status
+**Then** state, elapsed/deadline, evidence freshness, owner, prohibition on retry, P2 escalation, and next action are explicit
+**And** the UI never reports `Failed` as safe-to-resend without audited `NotSent`.
+
+**Requirements:** FR47, FR48, FR50, FR55, FR57, FR59, FR68, FR80, FR90, ARCH-17, ARCH-23, NFR1, NFR2, NFR13, NFR15, NFR17, NFR18, NFR31, NFR39, NFR41, NFR50, NFR51, NFR70, UX-DR37, UX-DR41, UX-DR44, UX-DR58, UX-DR65.
+"""
+verify = "It validates tenant/mailbox scope, provider request/message identity, draft/proposal/send operation, expected revision, current provider access, evidence time/freshness, policy, actor, and audit readiness. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R8"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "6-9-reconcile-an-unknown-outbound-send-outcome"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Reconstruct and Qualify the Complete Communication History"
+description = """
+Reconstruct and Qualify the Complete Communication History.
+
+As an authorized requester, reviewer, or compliance investigator,
+I want the complete inbound-authenticity and outbound-send history reconstructed,
+So that I can prove what was received, proposed, approved, sent, refused, or reconciled.
+
+**Acceptance Criteria:**
+
+**Given** an authorized outbound communication record
+**When** its history is queried
+**Then** it links inbound authenticity where relevant, immutable draft versions, source/files/redaction, frozen proposal, human decision, sender-authority evidence, provider dispatch, operation attempts, unknown/reconciliation states, terminal outcome, actors/origins, policy, and canonical audit/correlation
+**And** proposed content, approved content, and sent content/hash remain distinguishable and exact.
+
+**Given** a reviewer may inspect the communication but lacks one or more Project, source, file, recipient, mailbox, provider, or audit-detail permissions
+**When** history is assembled
+**Then** each field/link is authorized and redacted before response construction and the remaining state stays coherent and existence-neutral
+**And** copy, export, transcript, accessible descriptions, logs, and support artifacts apply the same redaction.
+
+**Given** `Drafted`, `AwaitingApproval`, `Approved`, `Sending`, `Sent`, `Failed`, `SendOutcomeUnknown`, `Reconciling`, `NotSent`, `Unresolved`, rejected, revision-requested, cancelled, expired, or invalidated state
+**When** S6 and operation history render
+**Then** authoritative state, actor, time, freshness, terminality, retry/new-draft prohibition, owner, P2 escalation, and safe next action are explicit
+**And** approval, HTTP acceptance, projection completion, or ambiguous provider response never appears as `Sent`.
+
+**Given** qualification fixtures for `draft-only`, `authenticated-user send`, `shared-mailbox send`, `send-on-behalf`, and `approved service-send`
+**When** success and every declared authority/evidence failure execute
+**Then** sender/requester/principal/service-client identity, membership/delegation/application restriction, policy, approval, recipients, content hash, provider ledger, event/state, and audit outcomes match the fixed mapping
+**And** M365 permission without matching ChatBot authority always fails closed.
+
+**Given** duplicate, concurrent, approval-expired, membership-revoked, delegation-mismatched, policy-blocked, approval-missing, audit-unavailable, provider-rejected, ambiguous, reconciled-sent, reconciled-not-sent, and unresolved cases
+**When** integration tests execute
+**Then** at most one provider effect occurs, no immutable record is overwritten, and every safe result and next action matches the lifecycle
+**And** tests inspect provider/external ledger plus persisted domain/audit end state.
+
+**Given** live S6 acceptance after send and reconciliation support
+**When** all lifecycle, authorization/redaction, validation, degraded, keyboard, screen-reader, zoom, responsive, light/dark/forced-colors, reduced-motion, English, and French states run
+**Then** WCAG 2.2 AA, focus, authority/effect/freshness context, safe messages, and equal-locale behavior pass non-vacuously
+**And** raw controls, hidden source text, stacked modals, grouped external approval, and color/motion/toast-only meaning are absent.
+
+**Given** M1 outbound readiness is assessed
+**When** evidence is assembled
+**Then** it binds exact mailbox/provider adapter, identity/authority contracts, policy, drafts/proposals/approvals, runtime/topology, tests, external ledger, source revisions, runner, time, and independent verification
+**And** open A5, A6, A13, or applicable M1 qualification evidence blocks the claim without being replaced by local or historical results.
+
+**Requirements:** FR47, FR48, FR48a, FR48b, FR48c, FR48d, FR49, FR50, ARCH-23, ARCH-33, ARCH-37, ARCH-39, NFR1, NFR2, NFR4, NFR10, NFR13, NFR14, NFR15a, NFR16, NFR31, NFR32, NFR34, NFR49, NFR50, NFR51, NFR60, NFR61, NFR62, NFR63, NFR65, NFR67, NFR70, UX-DR11, UX-DR12, UX-DR15, UX-DR32, UX-DR37, UX-DR41, UX-DR44, UX-DR45, UX-DR51, UX-DR58, UX-DR65, UX-DR67, UX-DR69, UX-DR70.
+"""
+verify = "It links inbound authenticity where relevant, immutable draft versions, source/files/redaction, frozen proposal, human decision, sender-authority evidence, provider dispatch, operation attempts, unknown/reconciliation states, terminal outcome, actors/origins, policy, and canonical audit/correlation. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "6-10-reconstruct-and-qualify-the-complete-communication-history"

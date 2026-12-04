@@ -171,7 +171,7 @@ Owner/Architect update the build contract, and Developers/Build maintainers exec
 
 ## 5. Approved Planning Artifact Changes
 
-### 5.1 `epics.md` - add Story 1.1e
+### 5.1 `../planning-artifacts/epics.md` - add Story 1.1e
 
 Add the following assignable story beneath Story 1.1d in the Epic 1 scaffold work package:
 
@@ -214,14 +214,14 @@ aligned.
 **Then** each owning repository passes its relevant restore, build, and focused test lanes independently
 **And** the complete superproject passes its relevant integration lanes without local version overrides.
 
-### 5.2 `architecture.md` - strengthen the package-management invariant
+### 5.2 `architecture-chatbot-detailed/architecture-chatbot-detailed.md` - strengthen the package-management invariant
 
 Apply these semantic changes wherever package management appears:
 
 - Replace repository-local catalog wording with the sole authority path
   `references/Hexalith.Builds/Props/Directory.Packages.props`.
 - Describe root `Directory.Packages.props` as a version-free import wrapper.
-- Add `references/Hexalith.Builds/` to the documented project structure as the build-policy and package-catalog
+- Add `references/Hexalith.Builds` to the documented project structure as the build-policy and package-catalog
   source.
 - Change the MCP package note from "repo-pinned" to "shared-catalog pinned and evaluated through the consumer
   wrapper."
@@ -417,7 +417,7 @@ those implementation tasks are routed to the Product Owner / Developer handoff d
 | Change analysis | Completed against the PRD, 112-story epic plan, architecture, complete binding UX package, sprint status, project contexts, and checked-out repository inventory. |
 | Incremental review | Proposals 1-4 approved by Jerome. |
 | Final approval | Approved by Jerome on 2026-07-18. |
-| Planning updates | Story 1.1e added to `epics.md`; the architecture invariant was strengthened; sprint status records Story 1.1e as `backlog`. |
+| Planning updates | Story 1.1e added to `../planning-artifacts/epics.md`; the architecture invariant was strengthened; sprint status records Story 1.1e as `backlog`. |
 | Scope classification | Moderate. |
 | Handoff | Routed to Product Owner / Architect and Developer / Hexalith.Builds maintainers. |
 | Package implementation | Not started by this workflow. |

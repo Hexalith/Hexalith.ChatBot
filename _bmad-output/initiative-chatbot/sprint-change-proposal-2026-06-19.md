@@ -6,7 +6,7 @@
 - **Mode:** Batch
 - **Chosen approach:** Full Fluent v5 migration of all raw-HTML surfaces + add a Fluent-only governance guard.
 - **Scope classification:** **Moderate→Major** (reworks the surface of a `done` epic + backlog reorganization + planning-artifact AC hardening + one architecture amendment). Product scope, safety model, command spine, and backend are **unchanged**.
-- **Evidence basis:** Static code analysis of `src/Hexalith.ChatBot.UI` + planning artifacts (`epics.md`, `architecture.md`) + `sprint-status.yaml`. No running-app screenshots were captured; the "raw HTML, not Fluent components" finding is provable from source and does not require them.
+- **Evidence basis:** Static code analysis of `src/Hexalith.ChatBot.UI` + planning artifacts (`../planning-artifacts/epics.md`, `architecture-chatbot-detailed/architecture-chatbot-detailed.md`) + `sprint-status.yaml`. No running-app screenshots were captured; the "raw HTML, not Fluent components" finding is provable from source and does not require them.
 
 ---
 
@@ -68,8 +68,8 @@ The ChatBot UI renders as lightly-CSS'd plain HTML inside a Fluent shell, which 
 
 ### Artifact Conflicts (documents needing updates)
 
-- **`epics.md`** — UX-DR1/UX-DR2 need an explicit, testable Fluent-component sub-criterion; Epic 10 stories need a retroactive note pointing at the remediation epic; a new remediation epic must be added.
-- **`architecture.md`** — needs a "ChatBot UI Fluent-only conformance" section mirroring FrontComposer architecture.md §4.1 (guard scope + documented carve-outs).
+- **`../planning-artifacts/epics.md`** — UX-DR1/UX-DR2 need an explicit, testable Fluent-component sub-criterion; Epic 10 stories need a retroactive note pointing at the remediation epic; a new remediation epic must be added.
+- **`architecture-chatbot-detailed/architecture-chatbot-detailed.md`** — needs a "ChatBot UI Fluent-only conformance" section mirroring FrontComposer architecture.md §4.1 (guard scope + documented carve-outs).
 - **`sprint-status.yaml`** — add the new epic + stories; set `epic-10-retrospective` to capture the lesson.
 - **Tests** — `ChatBotSemanticTokenContractTests` must be reframed to validate Fluent-token mapping only (stop blessing custom primitives); a new Fluent-only governance guard must be added.
 
@@ -97,7 +97,7 @@ The ChatBot UI renders as lightly-CSS'd plain HTML inside a Fluent shell, which 
 
 ## Section 4 — Detailed Change Proposals
 
-### 4.A New Epic + Stories (append to `epics.md`; register in `sprint-status.yaml`)
+### 4.A New Epic + Stories (append to `../planning-artifacts/epics.md`; register in `sprint-status.yaml`)
 
 > **Epic 12: ChatBot UI Fluent v5 Component Conformance Remediation**
 > *Added by `sprint-change-proposal-2026-06-19.md`. Closes the UX-DR1/UX-DR2 component-level gap left open when Epic 10 adopted the FrontComposer Shell but kept interior surfaces as raw HTML + a custom CSS design system. Increment: M2 release-readiness quality closure.*
@@ -120,16 +120,16 @@ The ChatBot UI renders as lightly-CSS'd plain HTML inside a Fluent shell, which 
 
 **Guard allowlist seed (12 files with raw interactive controls):** `ChatBotActorBadge`, `ChatBotApprovalConversationItem`, `ChatBotAssociationCandidateRow`, `ChatBotAssociationReviewActions`, `ChatBotEscalationPolicyEditor`, `ChatBotEvidenceChip`, `ChatBotGovernedComposer`, `ChatBotNotificationRoutingEditor`, `ChatBotTaskIntentReviewPanel`, `ChatBotTenantPolicyEditor`, `ChatBotWhyProjectPanel`, `ComplianceAuditInvestigation`.
 
-### 4.B UX-DR amendments (`epics.md`)
+### 4.B UX-DR amendments (`../planning-artifacts/epics.md`)
 
-- **UX-DR1 — append:** *"Conformance is component-level and build-enforced: every `.razor` page/component uses FrontComposer or Fluent v5 components; raw `<button>/<input>/<select>/<textarea>` are prohibited (raw `<a>` nav links allowed) and fail the build via the ChatBot Fluent-only governance guard. Documented carve-outs are allowlisted in `architecture.md`."*
+- **UX-DR1 — append:** *"Conformance is component-level and build-enforced: every `.razor` page/component uses FrontComposer or Fluent v5 components; raw `<button>/<input>/<select>/<textarea>` are prohibited (raw `<a>` nav links allowed) and fail the build via the ChatBot Fluent-only governance guard. Documented carve-outs are allowlisted in `architecture-chatbot-detailed/architecture-chatbot-detailed.md`."*
 - **UX-DR2 — append:** *"Hand-authored CSS must not recreate primitives a Fluent component provides (button styling, heading type-ramp via font-size/weight/line-height, foreground role via `color:`) nor use legacy v4/FAST tokens (`--type-ramp-*`, `--neutral-*`, `--accent-*`, `--palette-*`, `--design-unit`). Custom CSS is permitted only for layout the design system does not own."*
 
-### 4.C Epic 10 story notes (`epics.md`)
+### 4.C Epic 10 story notes (`../planning-artifacts/epics.md`)
 
 - Add to Stories 10.1, 10.2, 10.3, 10.5, 10.7: *"Component-level Fluent v5 conformance (UX-DR1/DR2) was under-specified in this story's ACs and is completed by Epic 12 (`sprint-change-proposal-2026-06-19.md`). The Story 1.14 token-alias bridge is retired in Story 12.8."*
 
-### 4.D Architecture amendment (`architecture.md`)
+### 4.D Architecture amendment (`architecture-chatbot-detailed/architecture-chatbot-detailed.md`)
 
 - Add a **"ChatBot UI Fluent-only conformance"** subsection (mirroring FrontComposer architecture.md §4.1): states the Fluent-only + no-theme-redefinition rules for `Hexalith.ChatBot.UI`, names the `ChatBotFluentConformanceTests` guard, and lists any documented carve-outs (target: none).
 
@@ -156,7 +156,7 @@ The ChatBot UI renders as lightly-CSS'd plain HTML inside a Fluent shell, which 
 ## Section 5 — Implementation Handoff
 
 - **Scope classification:** **Moderate→Major** — backlog reorganization (new Epic 12 + 9 stories) plus a small architecture amendment and planning-artifact AC hardening. No fundamental product replan.
-- **Route to:** Product Owner / Developer (backlog reorg + dev) with a light Architect touch for the conformance-guard design and the `architecture.md` section.
+- **Route to:** Product Owner / Developer (backlog reorg + dev) with a light Architect touch for the conformance-guard design and the `architecture-chatbot-detailed/architecture-chatbot-detailed.md` section.
 - **Deliverables:** this proposal; the Epic 12 stories + AC amendments above; the new governance guard; the retired custom CSS; refreshed snapshots and green a11y/visual gate.
 - **Success criteria:**
   1. `ChatBotFluentConformanceTests` exists, is non-vacuous, and passes with an **empty** allowlist.

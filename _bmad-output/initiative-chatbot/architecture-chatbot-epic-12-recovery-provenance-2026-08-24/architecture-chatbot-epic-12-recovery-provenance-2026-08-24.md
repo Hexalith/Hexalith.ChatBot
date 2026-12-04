@@ -1,4 +1,5 @@
 ---
+title: "Architecture Spine — Epic 12 recovery-primary provenance"
 name: 'Epic 12 recovery-primary provenance'
 type: architecture-spine
 purpose: build-substrate
@@ -15,12 +16,12 @@ binds:
 sources:
   - '_bmad-output/implementation-artifacts/12-15-stand-up-live-recovery-continuity-fault-injection-drivers-and-recalibrate-a10.md'
   - '_bmad-output/implementation-artifacts/deferred-work.md'
-  - '_bmad-output/planning-artifacts/architecture/architecture-chatbot-epic-12-recovery-provenance-2026-08-24/validation-report-2026-09-13.md'
+  - '_bmad-output/initiative-chatbot/architecture-chatbot-epic-12-recovery-provenance-2026-08-24/validation-report-2026-09-13.md'
   - 'story-evidence-policy.json'
   - '.github/workflows/ci.yml'
   - 'docs/story-evidence-integrity.md'
 companions:
-  - '_bmad-output/planning-artifacts/architecture.md'
+  - '_bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md'
   - 'docs/adrs/live-recovery-validation-drivers.md'
 ---
 

@@ -1,8 +1,11 @@
 ---
+type: "spec"
+title: "Epic 12 Recovery Provenance"
+created: "2026-12-04"
 id: SPEC-epic-12-recovery-provenance
 companions:
   - provenance-contract.md
-  - ../../planning-artifacts/architecture/architecture-chatbot-epic-12-recovery-provenance-2026-08-24/ARCHITECTURE-SPINE.md
+  - ../architecture-chatbot-epic-12-recovery-provenance-2026-08-24/architecture-chatbot-epic-12-recovery-provenance-2026-08-24.md
 sources:
   - ../../implementation-artifacts/12-15-stand-up-live-recovery-continuity-fault-injection-drivers-and-recalibrate-a10.md
 ---

@@ -4,7 +4,7 @@ project: Chatbot
 date: 2026-06-05
 status: approved
 mode: Batch
-source_report: _bmad-output/planning-artifacts/implementation-readiness-report-2026-06-04.md
+source_report: _bmad-output/initiative-chatbot/implementation-readiness-report-2026-06-04.md
 scope_classification: Moderate
 recommended_approach: Direct Adjustment
 owner: Jerome
@@ -22,7 +22,7 @@ The June 4 implementation readiness assessment remains `NEEDS WORK` after the PR
 
 Triggering artifact:
 
-- `_bmad-output/planning-artifacts/implementation-readiness-report-2026-06-04.md`
+- `_bmad-output/initiative-chatbot/implementation-readiness-report-2026-06-04.md`
 
 Blocking issues:
 
@@ -39,7 +39,7 @@ This is a planning/backlog correction, not a code rollback. Current implementati
 | --- | --- | --- |
 | 1.1 Triggering story | [x] Done | Trigger is the June 4 readiness report, not a single failed implementation story. The affected story records are 1.1, 2.8, 7.27, plus M1/M2 surface stories. |
 | 1.2 Core problem | [x] Done | Issue type: planning/backlog structure and ownership gap discovered during readiness assessment. |
-| 1.3 Evidence | [x] Done | Evidence comes from the readiness report, `epics.md`, architecture Dapr Workflow notes, UX `DESIGN.md`/`EXPERIENCE.md`, and implementation artifacts. |
+| 1.3 Evidence | [x] Done | Evidence comes from the readiness report, `../planning-artifacts/epics.md`, architecture Dapr Workflow notes, UX `DESIGN.md`/`EXPERIENCE.md`, and implementation artifacts. |
 | 2.1 Current epic impact | [x] Done | Epic 1 and Epic 7 need story splitting. Epic 2 needs an explicit production binding owner or scope downgrade. |
 | 2.2 Epic-level changes | [x] Done | No new product epic is required. Add child stories / ownership story and pre-increment UX gate. |
 | 2.3 Remaining epics | [x] Done | Epic 6, 8, and 9 are impacted by M1/M2 UX elaboration; Epic 8 is the recommended home for production Dapr Workflow binding validation. |
@@ -193,7 +193,7 @@ Sprint-status impact after approval:
 Artifacts:
 
 - `_bmad-output/planning-artifacts/epics.md`
-- `_bmad-output/planning-artifacts/architecture.md`
+- `_bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md`
 
 Current Story 2.8 wording:
 
@@ -300,9 +300,9 @@ Sprint-status impact after approval:
 Artifacts:
 
 - `_bmad-output/planning-artifacts/epics.md`
-- `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md`
-- `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md`
-- Optional new artifact: `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/m1-m2-surface-elaboration.md`
+- `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md`
+- `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md`
+- Optional new artifact: `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/m1-m2-surface-elaboration.md`
 
 Current planning guidance:
 
@@ -331,7 +331,7 @@ Required mapping table:
 UX metadata update:
 
 ```text
-Add `prd addendum: _bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md` to the UX source inventory and revalidate M1/M2 UX against sender-authority mapping, Tenant Policy Schema, idempotency windows, replay isolation, risk classifier, and operating baselines before assignment.
+Add `prd addendum: _bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/addendum.md` to the UX source inventory and revalidate M1/M2 UX against sender-authority mapping, Tenant Policy Schema, idempotency windows, replay isolation, risk classifier, and operating baselines before assignment.
 ```
 
 Rationale: The current UX bundle is intentionally non-wireframe-based and good enough for M0. M1/M2 assignment needs explicit mapping and addendum-aware acceptance detail.
@@ -344,14 +344,14 @@ Recommended routing:
 
 | Recipient | Responsibility |
 | --- | --- |
-| Product Owner / Developer agent | Apply approved `epics.md` child-story edits, add Story 8.6, and update sprint-status bookkeeping without deleting historical completed evidence. |
+| Product Owner / Developer agent | Apply approved `../planning-artifacts/epics.md` child-story edits, add Story 8.6, and update sprint-status bookkeeping without deleting historical completed evidence. |
 | UX Designer / UX workflow | Create the M1/M2 UX surface elaboration artifact, update UX source metadata to include `addendum.md`, and revalidate S4/S6/S7/S8/S9/S10. |
 | Architect / Developer agent | Confirm Story 8.6 production Dapr Workflow binding acceptance criteria and ensure it does not shift ownership into EventStore or sibling bounded contexts. |
 | Product Manager | Decide whether Epic 7 remains one epic with sub-epic milestones or is split later; this proposal does not require that broader split. |
 
 Success criteria:
 
-- `epics.md` no longer assigns parent Story 1.1 or parent Story 7.27 directly as implementation-sized sprint work.
+- `../planning-artifacts/epics.md` no longer assigns parent Story 1.1 or parent Story 7.27 directly as implementation-sized sprint work.
 - Story 2.8 explicitly states its production saga claim is blocked until the hosted Dapr Workflow binding owner story is complete.
 - A visible owner story exists for hosted Dapr Workflow production binding and saga readiness validation.
 - M1/M2 UX surfaces have PRD/addendum-to-UX mapping before sprint assignment.
@@ -365,9 +365,9 @@ Approval status: approved by Jerome on 2026-06-05T12:12:05+02:00.
 Applied artifacts:
 
 - `_bmad-output/planning-artifacts/epics.md`
-- `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md`
-- `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md`
-- `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/m1-m2-surface-elaboration.md`
+- `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md`
+- `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md`
+- `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/m1-m2-surface-elaboration.md`
 - `_bmad-output/implementation-artifacts/sprint-status.yaml`
 
 Handoff completion:

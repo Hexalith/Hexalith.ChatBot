@@ -1,4 +1,5 @@
 ---
+title: "Architecture Spine — Hexalith.ChatBot"
 name: 'Hexalith.ChatBot'
 type: architecture-spine
 purpose: build-substrate
@@ -19,15 +20,15 @@ binds:
   - A11-M2
   - A13
 sources:
-  - '../../prds/prd-Hexalith.ChatBot-2026-05-28/prd.md'
-  - '../../prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md'
-  - '../../prds/prd-Hexalith.ChatBot-2026-05-28/source-manifest.md'
-  - '../../prds/prd-Hexalith.ChatBot-2026-05-28/qualification-evidence.md'
-  - '../../prds/prd-Hexalith.ChatBot-2026-05-28/reconcile-full-sibling-a13-2026-09-14.md'
-  - '../../sprint-change-proposal-2026-09-15.md'
+  - '../prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md'
+  - '../prd-Hexalith.ChatBot-2026-05-28/addendum.md'
+  - '../prd-Hexalith.ChatBot-2026-05-28/source-manifest.md'
+  - '../prd-Hexalith.ChatBot-2026-05-28/qualification-evidence.md'
+  - '../prd-Hexalith.ChatBot-2026-05-28/reconcile-full-sibling-a13-2026-09-14.md'
+  - '../sprint-change-proposal-2026-09-15.md'
 companions:
-  - '../../architecture.md'
-  - '../architecture-chatbot-epic-12-recovery-provenance-2026-08-24/ARCHITECTURE-SPINE.md'
+  - '../architecture-chatbot-detailed/architecture-chatbot-detailed.md'
+  - '../architecture-chatbot-epic-12-recovery-provenance-2026-08-24/architecture-chatbot-epic-12-recovery-provenance-2026-08-24.md'
 ---
 
 # Architecture Spine — Hexalith.ChatBot
@@ -256,7 +257,7 @@ flowchart LR
   sovereign isolation. Store-native partition/ACL enforcement is used wherever supported, and an application predicate
   is never the sole control. Every store passes native-store and API negative isolation before first persistence/exposure
   and has A6-approved governance; a provider without native proof fails that gate.
-  For Story 1.6 policy snapshots only, the [owner's shared-store decision](../../../../docs/adrs/isolated-policy-snapshots.md#logical-tenant-boundary-on-shared-storage)
+  For Story 1.6 policy snapshots only, the [owner's shared-store decision](../../../docs/adrs/isolated-policy-snapshots.md#logical-tenant-boundary-on-shared-storage)
   supersedes the physical partition requirement. EventStore enforces the logical tenant boundary through Dapr, and
   independent runtime proof on the real shared store and A6 approval are still required.
   The ChatBot correction aggregate solely owns immutable manifest membership and lifecycle; owner contexts retain sole

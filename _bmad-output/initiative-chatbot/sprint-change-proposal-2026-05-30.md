@@ -3,7 +3,7 @@ title: Sprint Change Proposal - Chatbot Readiness Corrective Pass
 project: Chatbot
 date: 2026-05-30
 status: applied
-source_report: _bmad-output/planning-artifacts/implementation-readiness-report-2026-05-30.md
+source_report: _bmad-output/initiative-chatbot/implementation-readiness-report-2026-05-30.md
 scope_classification: Moderate
 recommended_approach: Direct Adjustment
 owner: Jerome
@@ -16,7 +16,7 @@ applied_at: 2026-05-30
 
 ## 1. Issue Summary
 
-The 2026-05-30 implementation-readiness assessment concluded that the Chatbot planning package is **NEEDS WORK before full implementation**. The PRD, UX, architecture, and epic coverage are aligned, but `epics.md` contains story-quality defects that make several stories too large or dependent on later stories.
+The 2026-05-30 implementation-readiness assessment concluded that the Chatbot planning package is **NEEDS WORK before full implementation**. The PRD, UX, architecture, and epic coverage are aligned, but `../planning-artifacts/epics.md` contains story-quality defects that make several stories too large or dependent on later stories.
 
 The triggering evidence is the latest readiness report:
 
@@ -73,7 +73,7 @@ Watch items:
 | --- | --- | --- |
 | PRD | None. The PRD already contains decomposition guidance for FR22 and FR74. | No PRD scope change. |
 | Architecture | None. The architecture already supports the command gateway, correction propagation, UX surfaces, and safety-floor testing. | No architecture change required. Keep architecture consulted for Epic 1 split details. |
-| UX | No blocking conflict. UX covers S4/S6/S7 behavior under broader surfaces. | Add explicit S4/S6/S7 trace tags in `epics.md`. |
+| UX | No blocking conflict. UX covers S4/S6/S7 behavior under broader surfaces. | Add explicit S4/S6/S7 trace tags in `../planning-artifacts/epics.md`. |
 | Epics | Blocking story-sizing and ordering defects. | Apply the detailed story changes below. |
 | Sprint status | No sprint-status artifact was found. | If a sprint-status file is introduced later, update it after approval. |
 
@@ -92,11 +92,11 @@ Rationale:
 - There is no completed implementation to roll back.
 - The corrections preserve M0 -> M1 -> M2 ordering while increasing story count and improving sprint readiness.
 
-Effort estimate: 1-2 planning days to update `epics.md`, adjust story numbering/references, and rerun the epic-quality portion of readiness validation.
+Effort estimate: 1-2 planning days to update `../planning-artifacts/epics.md`, adjust story numbering/references, and rerun the epic-quality portion of readiness validation.
 
 Risk: Low to medium. The main risk is accidental traceability loss while renumbering stories. Mitigation: keep FR/NFR IDs on every new story and rerun readiness validation after the edit.
 
-Timeline impact: no MVP scope expansion. Sprint planning should wait for the corrected `epics.md` before assigning Stories 3.2, 7.7, 1.10-1.12, 2.8, 6.1, 9.6, or 9.7.
+Timeline impact: no MVP scope expansion. Sprint planning should wait for the corrected `../planning-artifacts/epics.md` before assigning Stories 3.2, 7.7, 1.10-1.12, 2.8, 6.1, 9.6, or 9.7.
 
 ## 4. Detailed Change Proposals
 
@@ -552,7 +552,7 @@ This is a backlog reorganization and artifact-correction change. It does not req
 Recommended recipients:
 
 - Product Owner / PM: approve story splitting, story renumbering, and Epic 1 framing.
-- Developer agent: apply approved edits to `epics.md`, preserving FR/NFR IDs and M0 -> M1 -> M2 order.
+- Developer agent: apply approved edits to `../planning-artifacts/epics.md`, preserving FR/NFR IDs and M0 -> M1 -> M2 order.
 - Architect: review Epic 1 split and Story 2.8 / 4.9 / 9.6 placement for FR81a, correction propagation, and derived-store consistency.
 - UX designer: verify S4/S6/S7 trace tags after the epics edit.
 
@@ -563,7 +563,7 @@ Success criteria:
 - Story 6.2 precedes draft creation or Story 6.1 contains a complete minimal authority classifier.
 - Story 2.8 no longer depends on Epic 4 AI proposals or M2 vector entries.
 - Stories 1.10, 1.11, 1.12, 9.6, and 9.7 are decomposed before estimation.
-- S4/S6/S7 trace tags are visible in `epics.md`.
+- S4/S6/S7 trace tags are visible in `../planning-artifacts/epics.md`.
 - Re-run readiness validation reports no critical story-sizing violations and no forward dependency between 6.1 and 6.2.
 
 ## 6. Checklist Status
@@ -572,7 +572,7 @@ Success criteria:
 | --- | --- | --- |
 | 1.1 Triggering story / artifact identified | Done | Trigger is the 2026-05-30 readiness report, with Stories 3.2 and 7.7 as critical examples. |
 | 1.2 Core problem defined | Done | Planning artifact story sizing and dependency defects. |
-| 1.3 Evidence gathered | Done | Evidence from readiness report, PRD decomposition guidance, `epics.md`, architecture, and UX. |
+| 1.3 Evidence gathered | Done | Evidence from readiness report, PRD decomposition guidance, `../planning-artifacts/epics.md`, architecture, and UX. |
 | 2.1 Current epic assessed | Done | Multiple epics affected; none invalidated. |
 | 2.2 Epic-level changes identified | Done | Modify existing epics and stories; no new top-level epic. |
 | 2.3 Remaining epics reviewed | Done | M1/M2 impacts captured. |
@@ -606,7 +606,7 @@ Final scope classification: **Moderate**.
 Routed to:
 
 - Product Owner / PM for backlog reorganization approval and story-numbering ownership.
-- Developer agent applied approved edits to `epics.md`.
+- Developer agent applied approved edits to `../planning-artifacts/epics.md`.
 - Architect for review of Epic 1, Story 2.8, Story 4.9, and Story 9.6 placement.
 - UX designer for S4/S6/S7 trace verification.
 

@@ -8,15 +8,15 @@ stepsCompleted:
   - step-06-final-assessment
 includedDocuments:
   prd:
-    - _bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/prd.md
-    - _bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md
+    - _bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md
+    - _bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/addendum.md
   architecture:
-    - _bmad-output/planning-artifacts/architecture.md
+    - _bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md
   epics:
     - _bmad-output/planning-artifacts/epics.md
   ux:
-    - _bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md
-    - _bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md
+    - _bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md
+    - _bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md
 ---
 
 # Implementation Readiness Assessment Report
@@ -32,7 +32,7 @@ includedDocuments:
 - None found at root matching `*prd*.md`
 
 **Sharded / Packaged Documents:**
-- Folder: `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/`
+- Folder: `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28`
   - `prd.md` - 191501 bytes, modified `2026-05-30 11:24`
   - `addendum.md` - 19497 bytes, modified `2026-05-30 11:24`
   - `prd-validation-report.md` - 24324 bytes, modified `2026-05-30 11:24`
@@ -43,7 +43,7 @@ includedDocuments:
 ### Architecture Files Found
 
 **Whole Documents:**
-- `_bmad-output/planning-artifacts/architecture.md` - 64604 bytes, modified `2026-05-30 11:24`
+- `_bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md` - 64604 bytes, modified `2026-05-30 11:24`
 
 **Sharded Documents:**
 - None found
@@ -62,7 +62,7 @@ includedDocuments:
 - None found at root matching `*ux*.md`
 
 **Sharded / Packaged Documents:**
-- Folder: `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/`
+- Folder: `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28`
   - `DESIGN.md` - 15515 bytes, modified `2026-05-30 11:24`
   - `EXPERIENCE.md` - 36042 bytes, modified `2026-05-30 11:24`
   - `validation-report.md` - 11569 bytes, modified `2026-05-30 11:24`
@@ -79,20 +79,20 @@ includedDocuments:
 
 ### Documents Selected For Assessment
 
-- PRD: `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/prd.md`
-- PRD Addendum: `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md`
-- Architecture: `_bmad-output/planning-artifacts/architecture.md`
+- PRD: `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md`
+- PRD Addendum: `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/addendum.md`
+- Architecture: `_bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md`
 - Epics: `_bmad-output/planning-artifacts/epics.md`
-- UX Design: `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md`
-- UX Experience: `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md`
+- UX Design: `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md`
+- UX Experience: `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md`
 
 ## Step 2: PRD Analysis
 
 ### PRD Files Read
 
-All files in `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/` were read:
+All files in `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28` were read:
 
-- `.decision-log.md`
+- `../planning-artifacts/.decision-log.md`
 - `addendum.md`
 - `prd-validation-report.md`
 - `prd.md`
@@ -644,7 +644,7 @@ The epics document provides full FR traceability. Coverage is not limited to the
 
 ### UX Document Status
 
-Found. The UX package is present at `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/` and includes:
+Found. The UX package is present at `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28` and includes:
 
 - `DESIGN.md` - final visual identity and component semantics
 - `EXPERIENCE.md` - final information architecture, behavior, states, interactions, accessibility, responsive rules, and key flows

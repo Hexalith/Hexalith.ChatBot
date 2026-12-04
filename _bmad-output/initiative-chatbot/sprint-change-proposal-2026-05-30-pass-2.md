@@ -3,8 +3,8 @@ title: Sprint Change Proposal (Pass 2) - Chatbot Readiness Residual Hardening
 project: Chatbot
 date: 2026-05-30
 status: applied
-source_report: _bmad-output/planning-artifacts/implementation-readiness-report-2026-05-30.md
-predecessor_proposal: _bmad-output/planning-artifacts/sprint-change-proposal-2026-05-30.md
+source_report: _bmad-output/initiative-chatbot/implementation-readiness-report-2026-05-30.md
+predecessor_proposal: _bmad-output/initiative-chatbot/sprint-change-proposal-2026-05-30.md
 scope_classification: Moderate
 recommended_approach: Direct Adjustment (split / inline-floor / strengthen / anchor)
 epic7_decision: "Option A — keep 15 subject×action control stories, inline the floor into each (chosen by Jerome over the recommended Option B consolidation)"
@@ -20,7 +20,7 @@ story_count_after: 107
 
 # Sprint Change Proposal (Pass 2) — Chatbot Readiness Residual Hardening
 
-> **Sequencing note.** A first corrective pass (`sprint-change-proposal-2026-05-30.md`, `status: applied`) already fixed an earlier wave (Story 3.2 sizing split into 7 rendering stories, Epic 6 ordering, 2.8/4.9/9.6 correction-coupling). The current `epics.md` (`correctedAt: 2026-05-30`) reflected it at 100 stories. **This pass 2 addresses the residual 11 attention items** surfaced when the readiness check was re-run against the already-corrected epics. It does **not** touch the applied pass-1 record.
+> **Sequencing note.** A first corrective pass (`sprint-change-proposal-2026-05-30.md`, `status: applied`) already fixed an earlier wave (Story 3.2 sizing split into 7 rendering stories, Epic 6 ordering, 2.8/4.9/9.6 correction-coupling). The current `../planning-artifacts/epics.md` (`correctedAt: 2026-05-30`) reflected it at 100 stories. **This pass 2 addresses the residual 11 attention items** surfaced when the readiness check was re-run against the already-corrected epics. It does **not** touch the applied pass-1 record.
 
 ## 1. Issue Summary
 
@@ -28,7 +28,7 @@ The 2026-05-30 implementation-readiness assessment rates the planning package **
 
 The report identified **11 attention items**: **5 Major** epic/story-quality issues, **3 Minor** concerns, **3 UX** alignment warnings.
 
-**Issue type:** planning/backlog correction (under-specification & sizing debt). No code rollback required — no implementation artifacts exist under `_bmad-output/implementation-artifacts/`, and there is no chatbot-level `sprint-status.yaml` to reconcile.
+**Issue type:** planning/backlog correction (under-specification & sizing debt). No code rollback required — no implementation artifacts exist under `_bmad-output/implementation-artifacts`, and there is no chatbot-level `sprint-status.yaml` to reconcile.
 
 ## 2. Impact Analysis
 
@@ -52,9 +52,9 @@ The report identified **11 attention items**: **5 Major** epic/story-quality iss
 
 ### 2.3 Artifact Conflicts
 
-- **`epics.md`** — the single artifact edited: story bodies, the FR Coverage Map line for FR74, and frontmatter `storyCount: 100 → 107`.
+- **`../planning-artifacts/epics.md`** — the single artifact edited: story bodies, the FR Coverage Map line for FR74, and frontmatter `storyCount: 100 → 107`.
 - **PRD / Architecture** — no conflict. (Optional one-line PRD positioning note for UX-3 left to Jerome.)
-- **UX** — no spec change; 3 warnings captured as a binding cross-cutting guidance subsection in `epics.md`.
+- **UX** — no spec change; 3 warnings captured as a binding cross-cutting guidance subsection in `../planning-artifacts/epics.md`.
 - **Readiness report & pass-1 proposal** — left untouched (historical records).
 
 ### 2.4 Technical Impact
@@ -84,7 +84,7 @@ Story 7.6 had bundled notification routing, escalation, approval-queue prioritiz
 - **7.10 Reviewer backlog alerting** (NFR46, NFR2)
 - **7.11 Rubber-stamp-rate observable** (NFR46, FR41)
 
-Full Given/When/Then bodies are in `epics.md` (the applied source of truth).
+Full Given/When/Then bodies are in `../planning-artifacts/epics.md` (the applied source of truth).
 
 ---
 
@@ -124,7 +124,7 @@ Story 8.2 carried an explicit planning note to split. Replaced with:
 - **8.3 SLO publication and error budgets** (NFR42a, NFR24–27/NFR43, A11, NFR38)
 - **8.4 Tenant-safe alert wiring** (NFR43, NFR42, NFR2)
 
-Current Story 8.3 ("Degraded-state operability and runbook diagnostics") renumbered to **8.5**. Full bodies in `epics.md`.
+Current Story 8.3 ("Degraded-state operability and runbook diagnostics") renumbered to **8.5**. Full bodies in `../planning-artifacts/epics.md`.
 
 ---
 
@@ -167,13 +167,13 @@ Added a **Cross-cutting acceptance & planning guidance** subsection at the end o
 
 ### Frontmatter edit (applied)
 
-`epics.md` frontmatter `storyCount: 100` → `storyCount: 107`; `correctedAt: "2026-05-30"` retained.
+`../planning-artifacts/epics.md` frontmatter `storyCount: 100` → `storyCount: 107`; `correctedAt: "2026-05-30"` retained.
 
 ## 5. Implementation Handoff
 
 ### Scope classification: **Moderate** (backlog reorganization) — completed in this session
 
-Story splits and renumbering within Epics 7 and 8 constitute backlog reorganization; no PRD/architecture change, MVP unchanged, no resequencing. The edits were applied directly to `epics.md` after Jerome's approval.
+Story splits and renumbering within Epics 7 and 8 constitute backlog reorganization; no PRD/architecture change, MVP unchanged, no resequencing. The edits were applied directly to `../planning-artifacts/epics.md` after Jerome's approval.
 
 ### Renumbering reference
 
@@ -186,12 +186,12 @@ Story splits and renumbering within Epics 7 and 8 constitute backlog reorganizat
 | Role | Responsibility |
 | --- | --- |
 | **Product Owner (Jerome)** | Approved this proposal and Option A. Optional: add the PRD positioning note (UX-3). |
-| **Developer agent (this session)** | Applied all edits to `epics.md`; verified numbering (107 stories, no gaps/dupes) and content additions. |
+| **Developer agent (this session)** | Applied all edits to `../planning-artifacts/epics.md`; verified numbering (107 stories, no gaps/dupes) and content additions. |
 | **(Deferred) Sprint planning** | When `bmad-sprint-planning` is first run for Chatbot, generate `sprint-status.yaml` from the corrected epics (107 stories). No existing sprint-status to migrate. |
 
 ### Success criteria — verification result
 
-1. ✅ `epics.md` reflects all edits; `storyCount: 107`.
+1. ✅ `../planning-artifacts/epics.md` reflects all edits; `storyCount: 107`.
 2. ✅ 111/111 FR coverage preserved (FR Coverage Map is epic-level; only the FR74 line text changed).
 3. ✅ No story depends on a shared acceptance floor in another story (7.6/7.7–7.21 inheritance removed; floor inlined into 15 control stories).
 4. ✅ Stories 9.7–9.13 each carry negative-path + evidence ACs.

@@ -7,7 +7,7 @@
 No critical findings were identified. Deterministic lint passed with zero findings:
 
 ```text
-uv run .agents/skills/bmad-architecture/scripts/lint_spine.py --workspace _bmad-output/planning-artifacts/architecture/architecture-chatbot-epic-12-recovery-provenance-2026-08-24
+uv run .agents/skills/bmad-architecture/scripts/lint_spine.py --workspace _bmad-output/initiative-chatbot/architecture-chatbot-epic-12-recovery-provenance-2026-08-24
 ok: true; total_findings: 0
 ```
 

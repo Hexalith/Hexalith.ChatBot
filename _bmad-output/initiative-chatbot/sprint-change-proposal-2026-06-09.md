@@ -77,9 +77,9 @@ implementation_state: planning-artifacts-applied
 
 ### Artifact Impact
 
-- **PRD** (`prds/prd-Hexalith.ChatBot-2026-05-28/`): `[NOTE FOR PM]` and MVP-increment positioning updated — the interactive chat surface moves from "vision-state, deferred" to "in-scope governed surface." Optionally add a surface/FR entry so Epic 10 traces cleanly (PM decision). This resolves the long-standing naming-vs-scope finding (`review-adversarial-general.md:234`).
-- **Architecture** (`architecture.md` §Frontend Architecture, §Internal Decomposition): record Shell adoption as done-going-forward; restate the "no fake chat textbox" rule as **"the chat surface is the governed write surface — every message is admitted through CommandGateway; a risky request becomes a proposal, never a direct execution"**; add an open decision/ADR for the AI-response **streaming transport** (current spine has SignalR projection-nudge only).
-- **UX** (`ux-designs/ux-Hexalith.ChatBot-2026-05-28/`): add composer / Project Workspace surface elaboration (states, proposal-on-risky flow, Stop/Cancel focus position, EN+FR, forced-colors) — UX-DR5/16/17/32 exist but are not yet elaborated to assignment-ready detail.
+- **PRD** (`prd-Hexalith.ChatBot-2026-05-28`): `[NOTE FOR PM]` and MVP-increment positioning updated — the interactive chat surface moves from "vision-state, deferred" to "in-scope governed surface." Optionally add a surface/FR entry so Epic 10 traces cleanly (PM decision). This resolves the long-standing naming-vs-scope finding (`review-adversarial-general.md:234`).
+- **Architecture** (`architecture-chatbot-detailed/architecture-chatbot-detailed.md` §Frontend Architecture, §Internal Decomposition): record Shell adoption as done-going-forward; restate the "no fake chat textbox" rule as **"the chat surface is the governed write surface — every message is admitted through CommandGateway; a risky request becomes a proposal, never a direct execution"**; add an open decision/ADR for the AI-response **streaming transport** (current spine has SignalR projection-nudge only).
+- **UX** (`ux-Hexalith.ChatBot-2026-05-28`): add composer / Project Workspace surface elaboration (states, proposal-on-risky flow, Stop/Cancel focus position, EN+FR, forced-colors) — UX-DR5/16/17/32 exist but are not yet elaborated to assignment-ready detail.
 - **Tests:** bUnit component tests, Verify `.verified` snapshots, and the Playwright a11y/visual e2e (`tests/Hexalith.ChatBot.UI.E2E.Tests`) update as surfaces re-render through the shell.
 - **sprint-status.yaml:** add `epic-10: backlog` + the seven `10-*` stories as `backlog` after approval.
 
@@ -104,7 +104,7 @@ implementation_state: planning-artifacts-applied
 
 ## 5. Detailed Change Proposals
 
-### 5.1 Add Epic 10 to `epics.md`
+### 5.1 Add Epic 10 to `../planning-artifacts/epics.md`
 
 NEW (after Epic 9):
 
@@ -170,7 +170,7 @@ Acceptance Criteria:
 
 ### 5.2 Update PRD MVP positioning (PM)
 
-Artifact: `prds/prd-Hexalith.ChatBot-2026-05-28/` (`[NOTE FOR PM]` + MVP increment section).
+Artifact: `prd-Hexalith.ChatBot-2026-05-28` (`[NOTE FOR PM]` + MVP increment section).
 
 OLD (intent): "The 'ChatBot' name reflects the vision-state interactive surface, not the M0/M1 MVP shape … there is no conversational chat surface."
 
@@ -180,7 +180,7 @@ PM decision: whether to add an explicit surface entry (e.g. extend S1 Project Wo
 
 ### 5.3 Update Architecture (Architect)
 
-Artifact: `architecture.md` §Frontend Architecture, §Internal Decomposition.
+Artifact: `architecture-chatbot-detailed/architecture-chatbot-detailed.md` §Frontend Architecture, §Internal Decomposition.
 
 - Frontend stack note: FrontComposer Shell is **adopted** in `Hexalith.ChatBot.UI` (Story 10.1), no longer a temporary token bridge.
 - Restate `architecture.md:382`: "(no fake chat textbox)" → "the chat surface is the governed write surface; messages are admitted through CommandGateway and risky requests become proposals — no freeform textbox that bypasses governance."
@@ -188,7 +188,7 @@ Artifact: `architecture.md` §Frontend Architecture, §Internal Decomposition.
 
 ### 5.4 Add composer / Project Workspace UX elaboration (UX)
 
-Artifact: `ux-designs/ux-Hexalith.ChatBot-2026-05-28/` (new addendum or extend EXPERIENCE.md).
+Artifact: `ux-Hexalith.ChatBot-2026-05-28` (new addendum or extend EXPERIENCE.md).
 
 - Composer states (UX-DR16/17), proposal-on-risky flow, Project Workspace landing states (UX-DR5), Stop/Cancel focus position + announcement (UX-DR32), keyboard-shortcut suppression in text entry (UX-DR34), EN+FR, forced-colors. Bring the chat surface to the same assignment-ready bar as the M1/M2 elaboration gate.
 
@@ -217,7 +217,7 @@ Story 1.14 keeps its `done` status (it met its escape-hatch AC); add a comment n
 | --- | --- |
 | Product Manager (`bmad-prd`) | Update `[NOTE FOR PM]` + MVP positioning; decide on a composer surface/FR entry; resolve the naming-vs-scope finding. |
 | Architect (`bmad-create-architecture`) | Confirm Shell-adoption boundary (UI must not reference Server); author the streaming-transport ADR; restate the chat-on-spine rule. |
-| Product Owner / Dev (`bmad-create-epics-and-stories` / `bmad-create-story`) | Land Epic 10 + 7 stories in `epics.md`; update `sprint-status.yaml`; cross-reference Story 1.14. |
+| Product Owner / Dev (`bmad-create-epics-and-stories` / `bmad-create-story`) | Land Epic 10 + 7 stories in `../planning-artifacts/epics.md`; update `sprint-status.yaml`; cross-reference Story 1.14. |
 | Developer (`bmad-dev-story`) | Implement Epic 10 in dependency order (10.1 → 10.2/10.3 → 10.4 → 10.5 → 10.6 → 10.7), each with `bmad-code-review` before Done. |
 
 **Success criteria:**
@@ -232,4 +232,4 @@ Story 1.14 keeps its `done` status (it met its escape-hatch AC); add a comment n
 
 Approval status: **pending Jerome approval.**
 
-On approval, the following are applied as planning edits (mirroring the 2026-06-05 proposal pattern): `epics.md` (Epic 10), `architecture.md` (Frontend note + streaming ADR stub), PRD positioning note, UX composer elaboration, and `sprint-status.yaml` (Epic 10 backlog). Implementation then proceeds story-by-story via `bmad-dev-story` + `bmad-code-review`.
+On approval, the following are applied as planning edits (mirroring the 2026-06-05 proposal pattern): `../planning-artifacts/epics.md` (Epic 10), `architecture-chatbot-detailed/architecture-chatbot-detailed.md` (Frontend note + streaming ADR stub), PRD positioning note, UX composer elaboration, and `sprint-status.yaml` (Epic 10 backlog). Implementation then proceeds story-by-story via `bmad-dev-story` + `bmad-code-review`.

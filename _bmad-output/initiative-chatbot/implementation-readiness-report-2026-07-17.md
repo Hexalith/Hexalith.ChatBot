@@ -7,14 +7,14 @@ stepsCompleted:
   - step-05-epic-quality-review
   - step-06-final-assessment
 inputDocuments:
-  - _bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/prd.md
-  - _bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md
-  - _bmad-output/planning-artifacts/architecture.md
+  - _bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md
+  - _bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/addendum.md
+  - _bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md
   - _bmad-output/planning-artifacts/epics.md
-  - _bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md
-  - _bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md
-  - _bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/m1-m2-surface-elaboration.md
-  - _bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/epic10-chat-surface-elaboration.md
+  - _bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md
+  - _bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md
+  - _bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/m1-m2-surface-elaboration.md
+  - _bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/epic10-chat-surface-elaboration.md
 ---
 
 # Implementation Readiness Assessment Report
@@ -28,23 +28,23 @@ inputDocuments:
 
 **PRD:**
 
-- `prds/prd-Hexalith.ChatBot-2026-05-28/prd.md` (192,037 bytes; modified 2026-06-11)
-- `prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md` (22,783 bytes; modified 2026-06-09)
+- `prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md` (192,037 bytes; modified 2026-06-11)
+- `prd-Hexalith.ChatBot-2026-05-28/addendum.md` (22,783 bytes; modified 2026-06-09)
 
 **Architecture:**
 
-- `architecture.md` (77,855 bytes; modified 2026-07-16)
+- `architecture-chatbot-detailed/architecture-chatbot-detailed.md` (77,855 bytes; modified 2026-07-16)
 
 **Epics and Stories:**
 
-- `epics.md` (258,603 bytes; modified 2026-07-16)
+- `../planning-artifacts/epics.md` (258,603 bytes; modified 2026-07-16)
 
 **UX Design:**
 
-- `ux-designs/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md` (15,574 bytes; modified 2026-06-05)
-- `ux-designs/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md` (36,101 bytes; modified 2026-06-05)
-- `ux-designs/ux-Hexalith.ChatBot-2026-05-28/m1-m2-surface-elaboration.md` (4,253 bytes; modified 2026-06-05)
-- `ux-designs/ux-Hexalith.ChatBot-2026-05-28/epic10-chat-surface-elaboration.md` (4,542 bytes; modified 2026-06-21)
+- `ux-Hexalith.ChatBot-2026-05-28/DESIGN.md` (15,574 bytes; modified 2026-06-05)
+- `ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md` (36,101 bytes; modified 2026-06-05)
+- `ux-Hexalith.ChatBot-2026-05-28/m1-m2-surface-elaboration.md` (4,253 bytes; modified 2026-06-05)
+- `ux-Hexalith.ChatBot-2026-05-28/epic10-chat-surface-elaboration.md` (4,542 bytes; modified 2026-06-21)
 
 ### Discovery Findings
 

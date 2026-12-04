@@ -12,8 +12,8 @@ prepared_at: 2026-06-09
 approved_by: Jerome
 approved_at: 2026-06-09
 implementation_state: planning-artifacts-applied
-source_report: "_bmad-output/planning-artifacts/implementation-readiness-report-2026-06-09-pass-2.md"
-supersedes_open_items_from: "_bmad-output/planning-artifacts/sprint-change-proposal-2026-06-09-readiness-blockers.md"
+source_report: "_bmad-output/initiative-chatbot/implementation-readiness-report-2026-06-09-pass-2.md"
+supersedes_open_items_from: "_bmad-output/initiative-chatbot/sprint-change-proposal-2026-06-09-readiness-blockers.md"
 decisions:
   review_mode: Batch
   host_reuse_direction: "Full SDK adoption (option a) — ADR + platform pre-commit hook + staged host migration"
@@ -35,7 +35,7 @@ The platform ships a domain-centric SDK (`Hexalith.EventStore.DomainService`): p
 - **Zero** SDK-contract usages (`IDomainQueryHandler`/`IDomainProjectionHandler`/`IReadModelStore`/`IQueryCursorCodec`/`AddEventStoreDomainTelemetry`) anywhere in ChatBot `src`.
 - `src/Hexalith.ChatBot.Server/Program.cs` is **1221 lines** with ~15 inline `MapGet`/`MapPost` query endpoints; the module ships its own `AppHost` (94 lines) + `Aspire` + `ServiceDefaults`.
 - The SDK **exists and is used today**: `AddEventStoreDomainService`/`UseEventStoreDomainService` are implemented, and the EventStore AppHost composes `tenants` and `sample` via `AddEventStoreDomainModule(...)` (`Hexalith.EventStore.AppHost/Program.cs:126,134`).
-- The planning artifacts (`architecture.md`, `epics.md`, addendum) mention the SDK **0 times** — the decision was never made; ChatBot faithfully copied the sibling shape (Folders/Conversations/Tenants-repo layout) that is now the explicitly deprecated pre-SDK pattern.
+- The planning artifacts (`architecture-chatbot-detailed/architecture-chatbot-detailed.md`, `../planning-artifacts/epics.md`, addendum) mention the SDK **0 times** — the decision was never made; ChatBot faithfully copied the sibling shape (Folders/Conversations/Tenants-repo layout) that is now the explicitly deprecated pre-SDK pattern.
 
 **Fair nuance recorded:** the FR81a admission layer is a genuine reason the *plain* SDK host doesn't fit as-is — but the platform rule's prescribed response is to add the missing capability (a pre-commit admission hook) **to the SDK**, not to hand-roll a bypass host; and the query/projection/telemetry/health/cursor surfaces (the bulk of the 1221 lines) have no admission-layer reason to be hand-rolled.
 
@@ -51,8 +51,8 @@ M1-tagged ACs leak into M0 stories (2.7 FR96 "(M1)", 4.9 "M0/M1" clause); 3.11 r
 
 | Item | Status | Finding |
 | --- | --- | --- |
-| 1.1 Triggering story | [N/A] | Trigger is the pass-2 readiness assessment, not a failed story. Impacted artifacts: `epics.md`, `architecture.md`, `sprint-status.yaml`, `index.md`, `docs/adrs/`, and (for Story 11.2) the `Hexalith.EventStore` submodule. |
-| 1.2 Core problem | [x] Done | Issue type: *missed architectural decision + code drift* — the platform's domain-hosting SDK was never evaluated in planning, and the module hand-rolled the host layer the SDK provides. Secondary: dependency-visibility and AC-hygiene defects in `epics.md`. |
+| 1.1 Triggering story | [N/A] | Trigger is the pass-2 readiness assessment, not a failed story. Impacted artifacts: `../planning-artifacts/epics.md`, `architecture-chatbot-detailed/architecture-chatbot-detailed.md`, `sprint-status.yaml`, `index.md`, `docs/adrs`, and (for Story 11.2) the `Hexalith.EventStore` submodule. |
+| 1.2 Core problem | [x] Done | Issue type: *missed architectural decision + code drift* — the platform's domain-hosting SDK was never evaluated in planning, and the module hand-rolled the host layer the SDK provides. Secondary: dependency-visibility and AC-hygiene defects in `../planning-artifacts/epics.md`. |
 | 1.3 Evidence | [x] Done | Pass-2 report Steps 3/5/6; verified greps (csproj refs, 0 SDK usages, 1221-line `Program.cs`, `AddEventStoreDomainModule` composing `tenants`/`sample`); EventStore `CLAUDE.md` Domain-Module Authoring rules. |
 | 2.1 Current epic completable? | [x] Done | Epic 8 (`in-progress`) absorbs the 8.7 split without scope change. Epic 1 is `done` and is **not** reopened — the host decision gets a new owning epic instead. |
 | 2.2 Epic-level changes | [x] Done | **Add Epic 11** (M2 release-readiness closure: DomainService SDK host adoption, 6 stories). Modify Epic 8 (split 8.7 → 8.7a/8.7b). Annotate Epic 7 (runtime-activation riders on 7.12–7.26). |
@@ -60,7 +60,7 @@ M1-tagged ACs leak into M0 stories (2.7 FR96 "(M1)", 4.9 "M0/M1" clause); 3.11 r
 | 2.4 Obsolete / new epics | [x] Done | None obsolete. One new epic (11) — the gap is a coherent refactor program, not loose stories; keeps Epic 8/10 goals clean. |
 | 2.5 Re-sequence / priority | [x] Done | M0→M1→M2 unchanged. Epic 11 is M2 and must close **before MVP readiness sign-off** (same gate class as Epic 10). Internal order: 11.1 (ADR, gates all) → 11.2 (platform hook) → 11.3/11.4 (parallelizable) → 11.5 → 11.6. Stories 11.5/11.6 land **after 8.7a/8.7b** so the host migration doesn't chase a moving enforcement seam. |
 | 3.1 PRD conflicts | [N/A] | No FR/NFR changes. The host layer is below PRD altitude; FR81a's invariant (one shared admission path, no second pipeline) is *strengthened* by mounting the gateway as an SDK hook. MVP scope unchanged. |
-| 3.2 Architecture conflicts | [!] Action | `architecture.md` is silent on the SDK and prescribes the (now deprecated) own-AppHost scaffold. Add **D8 (host-layer reuse)**, mark `Aspire`/`AppHost`/`ServiceDefaults` transitional, link the ADR. Edits in §4.2. |
+| 3.2 Architecture conflicts | [!] Action | `architecture-chatbot-detailed/architecture-chatbot-detailed.md` is silent on the SDK and prescribes the (now deprecated) own-AppHost scaffold. Add **D8 (host-layer reuse)**, mark `Aspire`/`AppHost`/`ServiceDefaults` transitional, link the ADR. Edits in §4.2. |
 | 3.3 UI/UX conflicts | [N/A] | No UI surface or UX-DR is touched. Epic 10 shell work is orthogonal (UI project vs Server host). |
 | 3.4 Other artifacts | [!] Action | `sprint-status.yaml` (add epic-11 entries, split 8-7), `index.md` (counts + notes), `docs/adrs/domainservice-sdk-host-adoption.md` (authored by Story 11.1). Story 11.2 requires an `Hexalith.EventStore` repo change — explicit submodule approval + that repo's conventions (Conventional Commits, central package versions, xUnit v3/Shouldly, `ConfigureAwait(false)`, no copyright headers). |
 | 4.1 Direct Adjustment | [x] Viable | New epic + targeted edits; no scope loss. Effort: **Medium** (staged refactor of a working host, protected by existing Tier-1/2/3 + conformance + isolation suites and new NetArchTest guards). Risk: **Medium**, mitigated by ADR gating, stage order, and behavior-parity acceptance criteria. |
@@ -84,7 +84,7 @@ M1-tagged ACs leak into M0 stories (2.7 FR96 "(M1)", 4.9 "M0/M1" clause); 3.11 r
 
 ## 4. Detailed Change Proposals
 
-### 4.1 `epics.md` — Epic 11 (new), Epic 8 split, Epic 7/9 riders, polish
+### 4.1 `../planning-artifacts/epics.md` — Epic 11 (new), Epic 8 split, Epic 7/9 riders, polish
 
 #### 4.1.1 Frontmatter & Epic List metadata
 
@@ -121,9 +121,9 @@ New Epic List entry (after Epic 10):
 > **When** the ADR is authored
 > **Then** it records: full adoption of `Hexalith.EventStore.DomainService`; the FR81a CommandGateway pre-commit admission hook as a **platform SDK capability** (not a domain bypass); the target ~2-line host shape; the SDK contract bindings (`IDomainQueryHandler`, `IDomainProjectionHandler`, `IReadModelStore`/`ReadModelWritePolicy`, `IQueryCursorCodec`/`QueryCursorScope`, `AddEventStoreDomainTelemetry`, `AddEventStoreDomainStateStoreHealthCheck`); the migration order (11.2 → 11.3/11.4 → 11.5 → 11.6); and an **explicit exception boundary** — anything ChatBot may still hand-roll (e.g. a thin umbrella local-dev AppHost for the multi-sibling topology), each with a dated justification.
 >
-> **Given** `architecture.md` decision D8
+> **Given** `architecture-chatbot-detailed/architecture-chatbot-detailed.md` decision D8
 > **When** the ADR is accepted
-> **Then** D8 and the ADR agree, and `architecture.md` links the ADR.
+> **Then** D8 and the ADR agree, and `architecture-chatbot-detailed/architecture-chatbot-detailed.md` links the ADR.
 >
 > **And** Stories 11.2–11.6 must not start before this ADR is accepted (gating mirrors 10.6a → 10.6b).
 >
@@ -300,7 +300,7 @@ NEW lead-in: **M1 extension (FR96 — activates with Epic 7 tenant policy; not p
 
 > - **D8 — Host-layer reuse (added 2026-06-09, readiness pass-2):** ChatBot is an EventStore **domain module** hosted on the `Hexalith.EventStore.DomainService` SDK (~2-line host; `IDomainQueryHandler`/`IDomainProjectionHandler`/`IQueryCursorCodec`/`IReadModelStore`; SDK telemetry/health). The FR81a CommandGateway admission layer mounts as the SDK's **pre-commit admission hook** (platform capability, Story 11.2) — reinforcing, not weakening, "NOT a second pipeline". Module-owned `AppHost`/`Aspire`/`ServiceDefaults` are transitional until Epic 11. ADR: `docs/adrs/domainservice-sdk-host-adoption.md`.
 
-### 4.2 `architecture.md` — D8 + transitional markers
+### 4.2 `architecture-chatbot-detailed/architecture-chatbot-detailed.md` — D8 + transitional markers
 
 1. **Decision Priority Analysis** "Critical decisions — now made" list: add the D8 line (same text as 4.1.7).
 2. **New subsection** after "Infrastructure & Deployment" — *Host-Layer Reuse (D8)*: target state (SDK host, hook-mounted gateway, SDK query/projection/cursor/telemetry/health bindings, `AddEventStoreDomainModule` composition), transition state (hand-rolled 1221-line host remains until Epic 11 completes; any retained umbrella AppHost must carry the ADR-recorded exception), and mechanical enforcement (NetArchTest anti-regrowth rules from 11.5).
@@ -328,7 +328,7 @@ Update Current Readiness Notes: 11 epics / 128 assignable stories; Epic 11 host-
 
 | Owner | Responsibility |
 |---|---|
-| PO/Developer (this session, on approval) | Apply §4.1–4.4 edits to `epics.md`, `architecture.md`, `sprint-status.yaml`, `index.md`. |
+| PO/Developer (this session, on approval) | Apply §4.1–4.4 edits to `../planning-artifacts/epics.md`, `architecture-chatbot-detailed/architecture-chatbot-detailed.md`, `sprint-status.yaml`, `index.md`. |
 | Architect (Story 11.1) | Author + accept the ADR; confirm the 11.6 composition/exception boundary. |
 | Platform developer (Story 11.2) | EventStore-repo SDK hook — requires explicit submodule approval; own PR/release in `Hexalith.EventStore`. |
 | Developer agents (11.3–11.6, 8.7a/8.7b) | Staged migration per the binding sequencing; Tier-3 E2E proof on the new topology. |

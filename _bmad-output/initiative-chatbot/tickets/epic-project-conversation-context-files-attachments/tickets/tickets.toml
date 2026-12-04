@@ -1,0 +1,760 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Establish the Tenant-Isolated Project Conversation"
+description = """
+Establish the Tenant-Isolated Project Conversation.
+
+As an authorized Project contributor,
+I want a Project-scoped conversation view built from governed events,
+So that I can follow collaboration context without seeing another tenant or Project.
+
+**Acceptance Criteria:**
+
+**Given** an authorized actor with current Project authority
+**When** the actor requests the Project conversation through the typed Client
+**Then** the read model returns only that tenant/Project's ordered permitted conversation entries with stable entry identity, event type, actor/origin, server-UTC time, provenance, source version, redaction, and current projection state
+**And** the query applies authorization before projection, cache, cursor, or response access.
+
+**Given** conversation records, cache entries, cursors, topics, and SignalR groups
+**When** native-store/API isolation tests exercise two tenants and Projects with adversarial identifiers
+**Then** physical keys and scopes derive only from trusted server context and prevent cross-tenant/Project access by construction
+**And** application filtering alone is not accepted as isolation proof.
+
+**Given** an unauthorized, revoked, stale-authority, malformed, or cross-tenant conversation request
+**When** it is evaluated
+**Then** it returns an existence-neutral safe outcome without Project name, participant, message, file, evidence, audit, or count leakage
+**And** no projection data is read before authorization.
+
+**Given** a conversation longer than one response page
+**When** entries are queried
+**Then** the server uses stable ordering and a tenant/Project-scoped opaque cursor with page size no greater than 100
+**And** altered, expired, or cross-scope cursors fail safely without revealing the underlying key.
+
+**Given** no selected Project, an empty authorized conversation, loading, stale projection, or degraded dependency
+**When** the live S1 route renders
+**Then** the single FrontComposer shell and Project context header display the exact safe state, current surface, owner/next action where applicable, and no fabricated conversation content
+**And** general user upload, ungoverned execution, and unauthorized Project switching are absent.
+
+**Given** a committed conversation-projection change
+**When** a bounded tenant-grouped SignalR nudge arrives
+**Then** the UI preserves selection, focus, scroll, and current reading position and offers a keyboard-reachable new-updates action when needed
+**And** it re-queries the authoritative typed model rather than trusting notification payload content.
+
+**Given** the approved baseline with healthy dependencies
+**When** the conversation read is measured
+**Then** it meets the default p95 of two seconds or returns a truthful pending/degraded state with operation identity and safe next action
+**And** metadata-only telemetry records latency, projection lag, tenant-safe scope, and correlation.
+
+**Requirements:** FR21, FR25, FR57, FR59, ARCH-18, ARCH-19, ARCH-26, ARCH-41, NFR1, NFR2, NFR9a, NFR11, NFR24, NFR27, NFR32, NFR34, NFR38, NFR39, NFR70, UX-DR2, UX-DR10, UX-DR16, UX-DR17, UX-DR18, UX-DR44, UX-DR46, UX-DR55, UX-DR56, UX-DR68, UX-DR69.
+"""
+verify = "The read model returns only that tenant/Project's ordered permitted conversation entries with stable entry identity, event type, actor/origin, server-UTC time, provenance, source version, redaction, and current projection state. Verify all remaining scenarios below."
+covers = ["R1", "R5"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-1-establish-the-tenant-isolated-project-conversation"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Render Associated Email as Authoritative Conversation Context"
+description = """
+Render Associated Email as Authoritative Conversation Context.
+
+As an authorized Project contributor,
+I want associated email shown as attributed Project conversation entries,
+So that I can read its collaboration context while retaining source authority and provenance.
+
+**Acceptance Criteria:**
+
+**Given** an email has a current completed Project association
+**When** the conversation projection consumes its committed source and association events
+**Then** it creates one idempotent email-derived entry linked to immutable message and association identities, source/association versions, tenant/Project, correlation, retention, and redaction
+**And** a duplicate or older event cannot create a second entry or overwrite newer association state.
+
+**Given** an authorized user views that entry
+**When** permitted message content is rendered
+**Then** the entry shows source type, attributed sender/origin, recipients as authorized, subject/body context, source timestamp with relevant timezone, capture time, and current association state
+**And** HTML or rich content is safely sanitized and cannot execute active content or reveal redacted fields through hidden markup.
+
+**Given** the same conversation contains human, external, mailbox, worker, CLI, MCP, AI, or system entries
+**When** entries are ordered and labelled
+**Then** every entry has visible text/icon attribution and system decisions cannot resemble anonymous human chat
+**And** stable IDs/codes use monospace only where appropriate while primary data uses Fluent text/data components.
+
+**Given** source evidence for an email entry
+**When** the user opens or navigates it
+**Then** permitted authoritative evidence is expanded by default with source identity, redaction, timestamp, freshness, and provenance
+**And** disclosure state, labels, and focus behavior are announced and keyboard operable.
+
+**Given** source content or metadata is unauthorized, redacted, retained only for audit, stale, or unavailable
+**When** the entry renders
+**Then** the view shows the safe redacted/unavailable state without hidden source text, suppressed identities, or existence leaks
+**And** copy, transcript, export, read-aloud, accessible names, and descriptions apply the same redaction as visible content.
+
+**Given** the entry is loading, projection-pending, corrected, degraded, or terminal
+**When** its live route state renders
+**Then** the layout-matched busy/status treatment preserves the prior conversation and identifies state and safe next action without forced scroll
+**And** no state is conveyed only by color, motion, or toast.
+
+**Given** automated contract and browser tests for the associated-email concern of FR22
+**When** they execute independently of participant, attachment, decision, approval, failure, and AI-outcome fixtures
+**Then** the email concern passes its projection, authorization, redaction, keyboard, screen-reader, and visual-state assertions
+**And** the test cannot pass solely because another FR22 concern rendered.
+
+**Requirements:** FR21, FR22 (associated-email concern), FR25, FR27, ARCH-17, ARCH-18, NFR2, NFR3, NFR10, NFR32, NFR36, NFR60, NFR62, NFR64, UX-DR7, UX-DR8, UX-DR18, UX-DR20, UX-DR22, UX-DR25, UX-DR46, UX-DR55, UX-DR56, UX-DR67.
+"""
+verify = "It creates one idempotent email-derived entry linked to immutable message and association identities, source/association versions, tenant/Project, correlation, retention, and redaction. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R5", "R7"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-2-render-associated-email-as-authoritative-conversation-contex"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Show Authorized Participant and Origin Attribution"
+description = """
+Show Authorized Participant and Origin Attribution.
+
+As an authorized Project contributor,
+I want each conversation entry attributed to its permitted participant and origin,
+So that I can distinguish who or what contributed without assuming unverified identity or authority.
+
+**Acceptance Criteria:**
+
+**Given** an entry linked to a resolved participant
+**When** the conversation projection builds attribution
+**Then** it references the stable Party ID, participant type, source role at the time, immutable surface/worker/mailbox origin, resolution version, provenance, and redaction state
+**And** display labels come from an authorized owner-context read and are not copied into authoritative domain events.
+
+**Given** an entry from a human, external party, mailbox, service client, worker, UI/API, CLI, MCP, AI actor, or system process
+**When** attribution renders
+**Then** a shared actor badge uses visible text plus icon to identify the permitted actor class and origin
+**And** the presentation does not imply that an external sender, service client, AI actor, or display role has Project authority.
+
+**Given** an unresolved participant
+**When** the entry renders
+**Then** it shows a safe unresolved/external state and permitted review status without guessing a name or matching identity
+**And** actions requiring resolved authority remain unavailable with an associated safe explanation.
+
+**Given** current participant display data is stale, unavailable, redacted, or no longer authorized
+**When** the conversation is queried
+**Then** the system uses a safe stable-ID/redacted label and freshness state without broadening access
+**And** stale display metadata cannot authorize a trust-bearing action.
+
+**Given** an actor may view the message but not one or more participant details
+**When** the entry, copy, transcript, export, read-aloud, accessible name, or description is produced
+**Then** the same field-level redaction is applied consistently
+**And** HTML, telemetry, and hidden accessibility content contain no suppressed identity.
+
+**Given** keyboard, screen-reader, locale, forced-colors, and responsive validation
+**When** actor badges and unresolved states are exercised
+**Then** role, name/state where authorized, origin, and unavailable reason are understandable without hover or color
+**And** English and French expose equivalent safe meaning.
+
+**Given** automated contract and browser tests for the participant concern of FR22
+**When** they execute independently of email, attachment, decision, approval, failure, and AI-outcome fixtures
+**Then** participant projection, authorization, redaction, attribution, and accessibility assertions pass
+**And** the concern cannot pass because a generic message row exists without actor semantics.
+
+**Requirements:** FR22 (participant concern), FR25, FR28, ARCH-10, ARCH-11, ARCH-17, ARCH-18, NFR1, NFR2, NFR6, NFR32, NFR38, NFR60, NFR62, UX-DR18, UX-DR20, UX-DR44, UX-DR65, UX-DR67.
+"""
+verify = "It references the stable Party ID, participant type, source role at the time, immutable surface/worker/mailbox origin, resolution version, provenance, and redaction state. Verify all remaining scenarios below."
+covers = ["R2", "R5", "R8"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-3-show-authorized-participant-and-origin-attribution"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Explain Why an Email Belongs to the Project"
+description = """
+Explain Why an Email Belongs to the Project.
+
+As an authorized Project contributor,
+I want to inspect the evidence and decision that associated an email,
+So that I can understand its placement and follow any correction history.
+
+**Acceptance Criteria:**
+
+**Given** an associated email entry and current authority to its permitted evidence
+**When** the user opens `Why this project`
+**Then** labelled facts show signal class, matched value, confidence and band, disposition, reason, candidate-visibility rule, scorer and policy versions, decision actor/time, evidence references, and correction links
+**And** authoritative source evidence remains visually and structurally distinct from explanatory derived text.
+
+**Given** evidence references in the explanation
+**When** they render
+**Then** each shows permitted source identity/content, redaction, timestamp, and exactly one `fresh|stale|expired` indicator
+**And** an expired reference identifies its effect on available decisions and the safe refresh/review action.
+
+**Given** an automatic association
+**When** its explanation is inspected
+**Then** the view identifies the required deterministic evidence, absence of conflict, active `T_high`, and exact scorer/policy versions used
+**And** it does not imply AI inference or show correction-derived influence unless that versioned policy signal actually participated.
+
+**Given** a human-confirmed or corrected association
+**When** its explanation is inspected
+**Then** the current decision links to immutable predecessor/successor decisions and permitted rationale without overwriting the original explanation
+**And** `Correcting` or `CorrectionDelayed` state shows acknowledged/remaining propagation and continued AI-context block.
+
+**Given** the viewer lacks authority for a candidate, participant field, source fragment, or audit fact
+**When** the explanation is assembled
+**Then** that detail is omitted or safely redacted before response construction and cannot be inferred from counts, reason text, links, HTML, or accessibility descriptions
+**And** the remaining explanation stays coherent and existence-neutral.
+
+**Given** disclosure, focus, and responsive behavior
+**When** the explanation opens, closes, updates freshness, or follows a correction link
+**Then** state is announced, focus returns correctly, visible order matches focus order, and no content is available only on hover
+**And** the interaction passes live English/French keyboard, screen-reader, zoom, forced-colors, and reduced-motion checks.
+
+**Requirements:** FR23, FR27, FR28, FR60, FR96, ARCH-17, ARCH-18, NFR2, NFR32, NFR48, NFR50, NFR51, NFR60, NFR62, NFR64, UX-DR22, UX-DR24, UX-DR25, UX-DR34, UX-DR67, UX-DR69.
+"""
+verify = "Labelled facts show signal class, matched value, confidence and band, disposition, reason, candidate-visibility rule, scorer and policy versions, decision actor/time, evidence references, and correction links. Verify all remaining scenarios below."
+covers = ["R3", "R7", "R8"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-4-explain-why-an-email-belongs-to-the-project"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Show Workflow Decisions, Status, Failures, and Review History"
+description = """
+Show Workflow Decisions, Status, Failures, and Review History.
+
+As an authorized Project contributor,
+I want workflow outcomes and human review history visible in conversation context,
+So that I can understand current state and the next safe action without reading raw audit logs.
+
+**Acceptance Criteria:**
+
+**Given** committed association, attachment, task-intent, approval, AI-action, command, failure, retry, or correction events permitted to the viewer
+**When** the conversation projection consumes them
+**Then** it creates typed attributed workflow entries with subject identity, family, state, actor/origin, transition, time, safe reason, policy/evidence references, operation/correlation, terminality, and next action
+**And** unsupported producer families can be exercised through contract fixtures without fabricating production events.
+
+**Given** an association or other human decision entry
+**When** it renders
+**Then** the decision concern independently shows actor, disposition, reason/rationale where permitted, decision time, authoritative slot, predecessor/successor, and affected subject
+**And** it cannot be satisfied by merely rendering the source message or another FR22 concern.
+
+**Given** an approval entry
+**When** it renders
+**Then** the approval concern independently distinguishes pending, approved, rejected, revision-requested, cancelled, expired, invalidated, and execution-linked outcomes with requester/reviewer authority as permitted
+**And** a pending or rejected approval never resembles completed work.
+
+**Given** a failure or retry entry
+**When** it renders
+**Then** the failure concern independently shows stable safe code, state, attempt count/ceiling, retry eligibility, owner, next action, terminality, and correlation
+**And** raw exceptions, restricted payloads, and privileged diagnostic causes remain absent.
+
+**Given** any email, attachment, approval, AI action, or command with human review
+**When** its history is requested
+**Then** the visible sequence preserves every permitted immutable review decision, note, supersession, correction, and retry relationship in server-UTC order
+**And** no current-state projection overwrites or hides an earlier authoritative decision.
+
+**Given** projection lag or an accepted long-running operation
+**When** the user views conversation status
+**Then** pending, partial, stale, waiting, blocked, retryable, terminal, and projection-pending states are distinguishable and include safe next action and operation identity
+**And** the UI never reports `Done` from an HTTP acceptance or notification alone.
+
+**Given** a user without Project/item/audit detail authority
+**When** workflow entries are queried
+**Then** per-item evidence, identities, reasons, and links are redacted or omitted while an authorized aggregate safe state may remain
+**And** accessible descriptions, copy, export, and hidden markup use the same redaction.
+
+**Given** independent FR22 concern tests
+**When** associated-email, participant, attachment, decision, approval, failure, and AI-outcome fixtures are each removed in turn
+**Then** the corresponding concern test fails while the other six can still pass
+**And** this story's decision, approval, and failure concern tests each assert their own projection and rendered semantics.
+
+**Requirements:** FR22 (decision, approval, and failure concerns), FR24, FR28, FR57, FR62, FR63, FR66, FR80, ARCH-17, ARCH-18, NFR2, NFR17, NFR32, NFR36, NFR38, NFR39, NFR40, NFR50, NFR51, NFR60, NFR62, NFR63, NFR70, UX-DR20, UX-DR37, UX-DR44, UX-DR45, UX-DR65, UX-DR67.
+"""
+verify = "It creates typed attributed workflow entries with subject identity, family, state, actor/origin, transition, time, safe reason, policy/evidence references, operation/correlation, terminality, and next action. Verify all remaining scenarios below."
+covers = ["R2", "R4", "R8"]
+after = []
+hitl = true
+risk = "low"
+v6_key = "3-5-show-workflow-decisions-status-failures-and-review-history"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Distinguish Informational and Actionable Conversation Intent"
+description = """
+Distinguish Informational and Actionable Conversation Intent.
+
+As an authorized Project contributor,
+I want conversation entries labelled by detected intent with inspectable evidence,
+So that I can recognize possible requests without mistaking intent detection for permission or risk approval.
+
+**Acceptance Criteria:**
+
+**Given** a permitted source message
+**When** the independently versioned `TaskIntentDetector` evaluates it
+**Then** it returns `informational`, `request-information`, `request-action`, `request-decision`, or a typed indeterminate/failure state with confidence, evidence offsets/excerpts, detector version, evaluation time, and source identity/version
+**And** offsets are validated against the exact immutable source and cannot reference redacted or out-of-range content.
+
+**Given** the association scorer, task-intent detector, and action-risk classifier artifacts
+**When** dependency/version checks execute
+**Then** the detector has its own categorical contract, fixtures, calibration, and runtime artifact
+**And** it shares no score, threshold, model artifact, or implied disposition with association or action risk.
+
+**Given** an actionable or indeterminate intent marker
+**When** it is projected into conversation context
+**Then** the marker records provenance, tenant/Project, source/evidence versions, confidence, state, redaction, retention, and correlation
+**And** no Project mutation, task creation, proposal, approval, command execution, or external effect occurs from detection alone.
+
+**Given** the user views a classified entry
+**When** its message-classification badge renders
+**Then** visible text plus icon distinguishes informational from actionable and exposes the specific request kind, confidence/state, and a keyboard-accessible evidence-review action
+**And** it never labels the item low-risk, approved, executable, or completed.
+
+**Given** the user activates evidence review
+**When** the review content opens
+**Then** it shows the full permitted source, highlighted offsets/excerpts, detector version, confidence, evaluation time/state, and safe guidance for later governed disposition
+**And** the action is read-only, returns focus correctly, and cannot invoke a future proposal command.
+
+**Given** low confidence, conflicting evidence, source-version mismatch, malformed offsets, detector failure, or unavailable AI provider
+**When** classification is requested
+**Then** the item displays an indeterminate/review or typed safe failure state without actionable automation
+**And** informational conversation, association review, and other non-AI workflows remain available.
+
+**Given** contract, deterministic-fixture, authorization, and browser tests
+**When** each intent category and error state is exercised in English/French, keyboard, screen-reader, forced-colors, and reduced-motion modes
+**Then** category, evidence, confidence, and review semantics are independently verifiable
+**And** no restricted source content appears in markup, accessible descriptions, logs, or exports.
+
+**Requirements:** FR26, FR27, ARCH-18, ARCH-30, NFR2, NFR8, NFR10, NFR22, NFR32, NFR60, NFR62, NFR64, NFR68, UX-DR20, UX-DR21, UX-DR22, UX-DR25, UX-DR44, UX-DR56, UX-DR67.
+"""
+verify = "It returns `informational`, `request-information`, `request-action`, `request-decision`, or a typed indeterminate/failure state with confidence, evidence offsets/excerpts, detector version, evaluation time, and source identity/version. Verify all remaining scenarios below."
+covers = ["R6", "R7"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-6-distinguish-informational-and-actionable-conversation-intent"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Distinguish AI Summaries and Outcomes from Source Evidence"
+description = """
+Distinguish AI Summaries and Outcomes from Source Evidence.
+
+As an authorized Project contributor,
+I want generated summaries and AI outcomes visibly separated from authoritative evidence,
+So that I can use them as assistance without confusing them with the source record.
+
+**Acceptance Criteria:**
+
+**Given** an authorized committed AI summary or outcome record, or a non-production conformance fixture
+**When** the conversation projection consumes it
+**Then** it creates a typed AI entry with model/provider identifier, model version, generation time, source IDs/versions, evidence provenance, policy/redaction/retention versions, completion state, actor/origin, operation, and correlation
+**And** A5-blocked or fixture content is never represented as a live production invocation.
+
+**Given** an AI summary and its permitted source evidence
+**When** they render
+**Then** authoritative source evidence is expanded by default and generated content is collapsed by default under a visible `AI summary` label
+**And** model/version/time/source-ID provenance precedes generated content and the two use structurally distinct semantic regions.
+
+**Given** an AI proposal, allowed response, denied request, failed request, or completed execution outcome
+**When** the AI-outcome concern of FR22 renders
+**Then** it identifies the exact outcome state, origin, source request, authority status, operation, safe reason, and next action without resembling anonymous chat or completed work when pending
+**And** each state is testable without another FR22 concern being present.
+
+**Given** generated content is partial, stale, superseded, failed, redacted, or missing one or more sources
+**When** it is displayed
+**Then** that condition is explicit, partial content is not treated as a committed Project message, and unavailable source authority is not replaced by the summary
+**And** copy/export/transcript/read-aloud output retains the AI label, provenance, state, and applicable redaction.
+
+**Given** external or retrieved source fragments enter a projection or candidate AI context
+**When** their provenance is recorded or rendered
+**Then** each fragment preserves immutable origin, trust, and instruction-versus-data boundary labels that generated content cannot alter
+**And** source authority always remains distinct from any summary, explanation, or model/tool output.
+
+**Given** an untrusted fragment attempts to define policy, authority, approval, system or tool instructions, or executable scope
+**When** AI packaging or mediation evaluates the fragment
+**Then** the request returns `untrusted-instruction-detected` without model or tool invocation
+**And** remediation excludes or quarantines the source and requires a new linked request rather than resuming the contaminated attempt.
+
+**Given** the viewer lacks authority for a source, model detail, Project context, or generated field
+**When** the response is assembled
+**Then** the field is omitted or safely redacted before rendering and no hidden text, count, citation, or error confirms it
+**And** remaining generated content is withheld if its safe interpretation depends on the suppressed source.
+
+**Given** keyboard, screen-reader, zoom, forced-colors, reduced-motion, responsive, English, and French validation
+**When** the summary disclosure and AI outcomes are exercised
+**Then** labels, provenance, disclosure state, completion state, source precedence, focus, and safe next actions remain understandable without color or animation
+**And** the renderer uses Fluent/FrontComposer components with no decorative assistant persona.
+
+**Given** independent FR22 concern tests
+**When** the AI-outcome fixture is removed or mislabeled
+**Then** the AI-outcome test fails while email, participant, attachment, decision, approval, and failure concern tests remain independently evaluable
+**And** a generic message card cannot satisfy AI provenance or source-separation assertions.
+
+**Requirements:** FR22 (AI-outcome concern), FR27, FR28, ARCH-18, ARCH-30, ARCH-39, NFR2, NFR9, NFR10, NFR22, NFR32, NFR60, NFR62, NFR64, NFR68, UX-DR6, UX-DR9, UX-DR18, UX-DR20, UX-DR22, UX-DR23, UX-DR25, UX-DR44, UX-DR56, UX-DR67, UX-DR69.
+"""
+verify = "It creates a typed AI entry with model/provider identifier, model version, generation time, source IDs/versions, evidence provenance, policy/redaction/retention versions, completion state, actor/origin, operation, and correlation. Verify all remaining scenarios below."
+covers = ["R2", "R7", "R8"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-7-distinguish-ai-summaries-and-outcomes-from-source-evidence"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Capture Email Attachments into Governed Quarantine"
+description = """
+Capture Email Attachments into Governed Quarantine.
+
+As an authorized Project contributor,
+I want referenced email attachments captured without immediate exposure,
+So that their provenance and safety can be established before Project storage or use.
+
+**Acceptance Criteria:**
+
+**Given** an immutable captured email with provider attachment references and an authorized mailbox-ingestion client
+**When** `CaptureEmailAttachment` processes one reference
+**Then** it creates one tenant-scoped capture aggregate with stable attachment/source identity, immutable attempt ID, message/mailbox provenance, provider metadata, content hash where safely available, declared name/type/size, policy, retention/redaction, operation, and correlation
+**And** it transitions to `PendingScan` without creating a Project-folder file or AI context item.
+
+**Given** attachment bytes are retrieved from the provider
+**When** they enter ChatBot custody
+**Then** they are encrypted and written only to the declared tenant-partitioned quarantine/staging store with no executable serving path
+**And** logs, traces, errors, projections, and support artifacts contain no bytes, secrets, or protected content.
+
+**Given** the same provider attachment is delivered or requested repeatedly
+**When** canonical source identity and content metadata are evaluated
+**Then** equivalent capture returns the existing attempt/outcome and creates no duplicate staged content or downstream artifact
+**And** a conflicting payload under the same provider identity becomes a typed review/quarantine failure rather than overwriting content.
+
+**Given** missing attachment data, declared type/size outside the closed limits, provider access failure, malformed metadata, or source-version mismatch
+**When** capture admission runs
+**Then** no attachment record is created when admission fails before capture, or the existing attempt transitions to `Failed` with retry eligibility recorded separately
+**And** no unvalidated content is exposed to Project or AI consumers.
+
+**Given** the actor can view the email but lacks attachment authority
+**When** attachment metadata or content is requested
+**Then** access is denied before staging-store or projection access with no filename, size, type, hash, status detail, or content leak
+**And** the security-sensitive attempt is recorded through the authorized audit path.
+
+**Given** a new attachment record class and quarantine store
+**When** A6/data-class and native/API isolation gates are evaluated
+**Then** protection, retention, hold, export/delete, backup, erasure, encryption, and physical tenant-partition proof pass before tenant-material persistence
+**And** missing proof blocks activation and all machine-surface use.
+
+**Given** the MVP UI and public contracts
+**When** attachment capture capabilities are inspected
+**Then** they expose no general user upload or scheduled/file-addition automation
+**And** only authorized email-derived attachment references can initiate this capture family.
+
+**Requirements:** FR29, FR32, FR34, FR55a, FR64, ARCH-18, ARCH-19, ARCH-20, NFR3, NFR4, NFR9a, NFR13a, NFR14, NFR15a, NFR21, NFR52, NFR53, UX-DR27, UX-DR68.
+"""
+verify = "It creates one tenant-scoped capture aggregate with stable attachment/source identity, immutable attempt ID, message/mailbox provenance, provider metadata, content hash where safely available, declared name/type/size, policy, retention/redaction, operation, and correlation. Verify all remaining scenarios below."
+covers = ["R9", "R12", "R14"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-8-capture-email-attachments-into-governed-quarantine"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Scan and Quarantine Unsafe Attachments"
+description = """
+Scan and Quarantine Unsafe Attachments.
+
+As an authorized Project contributor,
+I want captured attachments safety-checked before storage or exposure,
+So that unsafe or unsupported content cannot enter Project context.
+
+**Acceptance Criteria:**
+
+**Given** an attachment in `PendingScan`
+**When** the ChatBot-owned scanner adapter submits it to the approved scanning dependency
+**Then** only the tenant-scoped quarantined bytes and required metadata are supplied under least privilege
+**And** the aggregate performs no I/O and trusts only the adapter's versioned typed result through CommandGateway.
+
+**Given** a clean scan with allowed actual type and size
+**When** `MarkEmailAttachmentOutcome` commits the result
+**Then** the attachment records scanner/signature version, actual type/size, scan time, source version, policy, evidence, operation, and correlation as eligible for governed Project-folder storage
+**And** clean status alone grants neither Project content access nor AI-context eligibility.
+
+**Given** malware, unsafe active content, a blocked type, excessive size, declared/actual mismatch, corrupted content, or prohibited archive behavior
+**When** scanning completes
+**Then** the attachment transitions to terminal `Unsafe` with a stable safe reason and quarantine/retention disposition
+**And** bytes and sensitive scanner details never reach Project storage, conversation content, AI packaging, public errors, or telemetry.
+
+**Given** scanner timeout, dependency outage, unavailable signature set, malformed scanner response, or transient retrieval failure
+**When** the scan cannot be trusted
+**Then** the attachment transitions to `Failed` without exposure
+**And** orthogonal status fields include retry eligibility, attempt count/ceiling, owner, and safe next action without inventing another attachment state.
+
+**Given** a duplicate, delayed, or out-of-order scan result
+**When** its attachment attempt and expected revision are validated
+**Then** equivalent outcomes replay the prior result and stale/conflicting results are rejected before mutation
+**And** `Unsafe` cannot be overwritten by a later stale clean response.
+
+**Given** attachment bytes or metadata are requested before a clean current result and Project authorization
+**When** any UI, API, CLI, MCP, worker, or AI actor attempts access
+**Then** the request fails closed before store access and returns an existence-neutral safe response
+**And** negative tests prove no cache, cursor, URL, log, trace, or accessible description leaks content or metadata.
+
+**Given** scanner unavailability affects one tenant or attachment partition
+**When** processing degrades
+**Then** degradation remains at the narrowest scope possible and unrelated tenant/mailbox work continues
+**And** the affected item retains visible recoverable state rather than silent loss or false completion.
+
+**Requirements:** FR31, FR32, FR34, FR55, FR68, ARCH-10, ARCH-17, ARCH-18, NFR2, NFR3, NFR4, NFR7, NFR13, NFR15, NFR17, NFR18, NFR21, NFR39, NFR41, NFR58, NFR59, NFR70.
+"""
+verify = "Only the tenant-scoped quarantined bytes and required metadata are supplied under least privilege. Verify all remaining scenarios below."
+covers = ["R11", "R12", "R14"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "3-9-scan-and-quarantine-unsafe-attachments"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Store a Clean Attachment in the Governed Project Folder"
+description = """
+Store a Clean Attachment in the Governed Project Folder.
+
+As an authorized Project contributor,
+I want a clean email attachment stored through the governed Folders boundary,
+So that it becomes a Project file without bypassing owner authority or duplicating content.
+
+**Acceptance Criteria:**
+
+**Given** a current clean attachment result, completed Project association, permitted target folder, and authorized actor
+**When** `StoreEmailAttachmentInProjectFolder` is admitted
+**Then** CommandGateway revalidates tenant/Project/file authority, association/correction state, scan result/version, file metadata/redaction, retention policy, owner command mapping, expected revisions, idempotency, and audit readiness
+**And** stale, correcting, unauthorized, unsafe, expired, or unmapped input fails before any owner call or exposure.
+
+**Given** an A13-accepted Folders command mapping
+**When** the storage choreography begins
+**Then** ChatBot atomically records orchestration intent and an idempotent activity submits only the owner-accepted command with the same authority, identity, evidence, policy, operation, and correlation tuple
+**And** ChatBot never writes a Folders store directly, invents a producer contract, or dual-writes owner state.
+
+**Given** Folders accepts and commits the file
+**When** its authoritative event/revision is reconciled
+**Then** the attachment transitions to `Stored` with opaque tenant-scoped owner file/folder IDs, committed owner revision, scan and source provenance, retention/redaction, and canonical outcome
+**And** no copied owner PII or unauthorized content metadata enters ChatBot events.
+
+**Given** the owner effect committed but its response, event delivery, or ChatBot projection was interrupted
+**When** recovery runs
+**Then** the committed owner revision is reconciled as the same operation and is never retried as uncommitted work
+**And** projection/status remains pending or retryable until the authoritative result is observed.
+
+**Given** an equivalent repeated storage request
+**When** identity and owner revision are checked
+**Then** it returns the stored outcome without creating a duplicate file, attachment projection, conversation event, or audit decision
+**And** a different payload or target under the same operation identity returns a typed conflict.
+
+**Given** the attachment projection begins referencing association-derived Project context
+**When** architecture and correction-registry tests run
+**Then** it registers its source-version-guarded invalidation/rebuild contract with Story 2.11 propagation
+**And** a correction blocks or marks the file context stale until the attachment store acknowledges the new association version.
+
+**Given** Folders, audit, policy, authorization, or workflow dependency is unavailable
+**When** storage is attempted
+**Then** the attachment remains `PendingScan` only while a current clean result is awaiting owner storage, or transitions to `Failed`; retry eligibility, owner, and next action remain orthogonal status fields
+**And** unrelated tenant/folder partitions remain usable where isolation permits.
+
+**Requirements:** FR30, FR31, FR32, FR34, FR55, FR59, FR64, FR68, FR91a, ARCH-10, ARCH-11, ARCH-13, ARCH-14, ARCH-17, ARCH-18, NFR1, NFR7, NFR13, NFR14, NFR15a, NFR17, NFR18, NFR21, NFR34, NFR50, NFR58, NFR70.
+"""
+verify = "CommandGateway revalidates tenant/Project/file authority, association/correction state, scan result/version, file metadata/redaction, retention policy, owner command mapping, expected revisions, idempotency, and audit readiness. Verify all remaining scenarios below."
+covers = ["R10", "R11", "R12", "R14"]
+after = ["2.11"]
+hitl = false
+risk = "medium"
+v6_key = "3-10-store-a-clean-attachment-in-the-governed-project-folder"
+
+[[entry]]
+id = 11
+type = "story"
+title = "Inspect Attachment Status in Conversation Context"
+description = """
+Inspect Attachment Status in Conversation Context.
+
+As an authorized Project contributor,
+I want each email attachment's governed state visible in the conversation,
+So that I know whether it is safe, stored, recoverable, or eligible for later AI context.
+
+**Acceptance Criteria:**
+
+**Given** an authorized conversation entry with attachment records
+**When** the attachment concern is projected
+**Then** each row links the immutable email/source identity to its current capture attempt, scan outcome, owner file/folder outcome, source version, operation, and correlation
+**And** duplicate or out-of-order events cannot create duplicate rows or regress current state.
+
+**Given** an attachment in exactly `PendingScan`, `Stored`, `Unsafe`, or `Failed`
+**When** its shared attachment row renders
+**Then** labelled data shows permitted filename/type/size, capture/storage state, scan/quarantine, folder, duplicate/retry status, retention, freshness, and AI-context eligibility
+**And** unavailable, retryable, correcting, duplicate, or terminal conditions are represented as orthogonal status/reason fields rather than additional attachment states, using visible text plus semantic icon/border and never color alone.
+
+**Given** a retryable failed attachment
+**When** an authorized actor submits `RetryAttachmentCapture`
+**Then** a single linked immutable successor attempt in `PendingScan` is created or the existing successor returned, with expected revision, retry profile, operation identity, and prior-outcome link
+**And** unscanned content remains unavailable and no duplicate Project file is created.
+
+**Given** the actor lacks attachment metadata, content, folder, retry, or AI-context authority
+**When** the row and available actions are assembled
+**Then** restricted fields/actions are redacted, focusable-disabled with safe reason, or not-applicable-hidden according to the canonical action contract
+**And** download URLs, filenames, hashes, counts, hidden text, and error details cannot reveal the resource.
+
+**Given** the attachment list is loading, empty, degraded, stale, corrected, or updated while the user reads
+**When** the live route changes
+**Then** the same layout node uses `aria-busy`, focus and scroll are preserved, new updates are announced through the bounded status mechanism, and safe owner/next action remains inline
+**And** reduced motion removes shimmer and non-essential row movement.
+
+**Given** desktop, tablet, and phone layouts
+**When** attachment rows reflow
+**Then** primary status and safe actions remain usable, dense metadata has a state-preserving detail/handoff path, and touch targets meet the declared minimum
+**And** no general upload control appears.
+
+**Given** independent FR22 attachment-concern contract and browser tests
+**When** attachment projection/rendering is removed or incomplete
+**Then** the attachment concern fails independently while email, participant, decision, approval, failure, and AI-outcome concerns remain separately evaluable
+**And** tests cover keyboard, screen reader, zoom, forced colors, English/French, authorization, redaction, and every declared state.
+
+**Requirements:** FR22 (attachment concern), FR24, FR28, FR31, FR32, FR34, FR65, ARCH-17, ARCH-18, NFR1, NFR2, NFR17, NFR18, NFR21, NFR24, NFR60, NFR62, NFR70, UX-DR3, UX-DR7, UX-DR10, UX-DR11, UX-DR12, UX-DR14, UX-DR15, UX-DR27, UX-DR37, UX-DR44, UX-DR46, UX-DR56, UX-DR66, UX-DR68.
+"""
+verify = "Each row links the immutable email/source identity to its current capture attempt, scan outcome, owner file/folder outcome, source version, operation, and correlation. Verify all remaining scenarios below."
+covers = ["R2", "R4", "R8", "R11", "R12", "R14"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "3-11-inspect-attachment-status-in-conversation-context"
+
+[[entry]]
+id = 12
+type = "story"
+title = "Package Authorized Project Files for Governed AI Context"
+description = """
+Package Authorized Project Files for Governed AI Context.
+
+As an authorized Project contributor,
+I want selected Project files packaged with exact scope, redaction, and provenance,
+So that a later approved AI action can access only the context I was authorized to expose.
+
+**Acceptance Criteria:**
+
+**Given** a request would expose Project files to AI
+**When** context packaging is requested
+**Then** it is treated as a non-downgradable file-exposure effect and requires a current linked approved proposal through the existing CommandGateway approval stage
+**And** the packager is an internal Server stage, not a new public command, surface bypass, or AI allowlist member.
+
+**Given** a current approved proposal naming exact Project files
+**When** the package is prepared
+**Then** authorization, tenant/Project, file IDs and owner revisions, clean scan status, association/correction state, evidence freshness, redaction, retention, policy, approval, provider-reuse terms, operation, and audit readiness are revalidated
+**And** missing, stale, expired, correcting, unauthorized, unsafe, or mismatched input denies packaging before content access.
+
+**Given** all checks pass
+**When** the sealed context package is created
+**Then** it contains only authorized redacted content plus tenant, Project, stable file/source IDs and versions, evidence/provenance, policy/redaction/retention versions, approved purpose/effect, provider-reuse prohibition, expiry, integrity hash, operation, and correlation
+**And** excluded fields and source content are neither copied nor inferable from package metadata.
+
+**Given** a package is stored pending approved use
+**When** native-store and API isolation tests execute
+**Then** encryption, tenant/Project partitioning below the application, purpose-bound access, short expiry, and no cross-tenant cache/search/vector reuse are proven
+**And** package content never appears in logs, traces, audit envelopes, support bundles, or test diagnostics.
+
+**Given** the approved package is presented for user review
+**When** permitted files, redactions, freshness, source authority, and intended effect are shown
+**Then** the preview identifies exactly what will be exposed and what was removed without revealing forbidden data
+**And** expired evidence disables the effect with `evidence-expired` and requires a refreshed proposal/decision.
+
+**Given** the underlying association, file revision, scan result, authority, policy, approval, or redaction changes after package creation
+**When** the package is considered for use
+**Then** it is invalidated and cannot be refreshed in place or invoked
+**And** a new proposal/approval/package lineage is required.
+
+**Given** the package references association-derived content
+**When** correction-registry checks execute
+**Then** its store registers a source-version-guarded invalidation/acknowledgement contract with correction propagation
+**And** AI access remains blocked until the correction completes and a new authorized package is approved.
+
+**Given** A5 remains open or no approved AI execution exists
+**When** package tests run
+**Then** no live provider call, external egress, training, telemetry reuse, or boundary effect occurs
+**And** deterministic safe adapters can verify packaging without implying live-AI or M0/M1 readiness.
+
+**Requirements:** FR32, FR33, FR55a, FR57, FR60, FR68, FR91a, ARCH-10, ARCH-18, ARCH-19, ARCH-20, ARCH-30, ARCH-39, NFR1, NFR2, NFR3, NFR4, NFR8, NFR9, NFR9a, NFR10, NFR11, NFR16, NFR21, NFR48, NFR50, NFR52, NFR53, UX-DR22, UX-DR25, UX-DR32, UX-DR50, UX-DR51.
+"""
+verify = "It is treated as a non-downgradable file-exposure effect and requires a current linked approved proposal through the existing CommandGateway approval stage. Verify all remaining scenarios below."
+covers = ["R12", "R13"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-12-package-authorized-project-files-for-governed-ai-context"
+
+[[entry]]
+id = 13
+type = "story"
+title = "Complete the Live Project Conversation Experience"
+description = """
+Complete the Live Project Conversation Experience.
+
+As an authorized Project contributor,
+I want one coherent live workspace for conversation context and governed files,
+So that I can understand sources, workflow state, and safe next actions across device and access needs.
+
+**Acceptance Criteria:**
+
+**Given** cold start, no selected Project, empty Project, or active Project context
+**When** the live S1 route renders
+**Then** the single FrontComposer shell preserves authorized Project context, page state, conversation stream, complementary evidence, selection, focus, and scroll relationships
+**And** it uses `FcPageLayout`, `FcPageHeader`, Fluent controls, and the scoped style bundle with live computed-grid verification.
+
+**Given** an active conversation fixture or implemented producer data
+**When** all FR22 concerns render together
+**Then** associated email, participants, attachments, decisions, approvals, failures, and AI outcomes each use their independently tested typed component and preserve source/authority/state relationships
+**And** removing any one concern causes only its dedicated conformance assertion to fail rather than being masked by generic stream content.
+
+**Given** informational/actionable classification, task-intent marker, generated summary/outcome, attachment, operation, proposal fixture, correction, AI outage, degradation, or unauthorized/redacted state
+**When** it appears in the stream
+**Then** its authority, provenance, freshness, completion, safe reason, and next action remain explicit and no future fixture is mistaken for a live implemented effect
+**And** source evidence remains authoritative over summaries and system decisions never masquerade as chat participants.
+
+**Given** two or more titled complementary sections
+**When** the workspace lays them out
+**Then** they use one Fluent accordion with the primary item expanded unless the content is the single primary stream/detail/workflow
+**And** active work, complementary evidence, one dialog/sheet layer, and transient feedback remain visually distinct without stacked modals.
+
+**Given** loading, validation, empty, unauthorized, degraded, retryable, correcting, terminal, or new-update state
+**When** the route changes
+**Then** layout-matched busy regions, inline safe status, linked error summary, focus preservation/return, and keyboard-reachable new-updates behavior apply
+**And** valid selection, filters, drafts, reading position, and historical content are not silently discarded or force-scrolled.
+
+**Given** desktop, tablet, and phone layouts at normal, 200-percent, and 400-percent zoom
+**When** the workspace reflows
+**Then** reading, evidence review, status, and safe actions remain available; dense administration/investigation uses a state-preserving handoff
+**And** persistent chrome never obscures focused content and touch targets meet the declared floor.
+
+**Given** the live acceptance matrix
+**When** automated accessibility, keyboard-only, screen-reader, responsive, light/dark/forced-colors, reduced-motion, and English/French tests run
+**Then** WCAG 2.2 AA, equal feature/state/action semantics, semantic color, focus, disclosure, localization, and redaction checks pass
+**And** raw interactive controls, legacy tokens/components, hover-only critical actions, decorative assistant persona, color/motion/toast-only meaning, and infinite lists are absent.
+
+**Given** the approved performance baseline
+**When** conversation, attachment, status, and evidence reads are exercised
+**Then** user-facing reads meet p95 two seconds or expose truthful retrievable pending/degraded state
+**And** the evidence binds the live route, exact source/fixture provenance, implementation revision, runner, time, and result.
+
+**Requirements:** FR21, FR22, FR23, FR24, FR25, FR26, FR27, FR28, FR31, FR34, ARCH-15, ARCH-16, ARCH-26, ARCH-33, ARCH-37, NFR2, NFR10, NFR24, NFR27, NFR32, NFR34, NFR39, NFR60, NFR61, NFR62, NFR63, NFR64, NFR65, NFR70, UX-DR1, UX-DR2, UX-DR3, UX-DR4, UX-DR5, UX-DR6, UX-DR7, UX-DR8, UX-DR9, UX-DR10, UX-DR11, UX-DR12, UX-DR13, UX-DR14, UX-DR15, UX-DR16, UX-DR17, UX-DR18, UX-DR20, UX-DR21, UX-DR22, UX-DR23, UX-DR24, UX-DR25, UX-DR27, UX-DR34, UX-DR37, UX-DR44, UX-DR45, UX-DR46, UX-DR47, UX-DR48, UX-DR55, UX-DR56, UX-DR65, UX-DR66, UX-DR67, UX-DR68, UX-DR69, UX-DR70.
+"""
+verify = "The single FrontComposer shell preserves authorized Project context, page state, conversation stream, complementary evidence, selection, focus, and scroll relationships. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R11", "R14"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "3-13-complete-the-live-project-conversation-experience"

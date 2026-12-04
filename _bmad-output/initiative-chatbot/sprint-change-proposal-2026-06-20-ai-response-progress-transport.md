@@ -17,7 +17,7 @@
 Story 10.6b has been through 5 adversarial review passes and is held `in-progress` because **AC1 (progressive rendering) is non-functional end-to-end**:
 
 1. **No producer.** Nothing writes a **non-terminal** `AiResponseProgress` to the conversation projection. `GovernedOperationAggregate` / the AiOutcome projection only persist **terminal** outcomes, so `BuildAiResponseProgress()` never surfaces `pending`/`rendering`, and the UI's `ActiveStreamingProgress` is always null (which also makes AC3's Stop control never enable end-to-end).
-2. **No transport.** `ProjectConversationAiResponseNudgeReceivedAction` is defined/reduced/handled but **never dispatched in `src/`** (tests only). There is no SignalR receiver in `Hexalith.ChatBot.UI` and no broadcaster wiring in `Hexalith.ChatBot.Server`.
+2. **No transport.** `ProjectConversationAiResponseNudgeReceivedAction` is defined/reduced/handled but **never dispatched in `src`** (tests only). There is no SignalR receiver in `Hexalith.ChatBot.UI` and no broadcaster wiring in `Hexalith.ChatBot.Server`.
 3. **Reuse target is signal-only.** The ADR-mandated channel (EventStore `IProjectionChangedBroadcaster` / FrontComposer `IProjectionChangeNotifier`) carries only `(projectionType, tenantId)` and cannot carry the rich nudge nor scope to a conversation.
 
 The selected resolution (rich nudge channel) is being delivered by the two companion framework proposals. **This proposal wires the producer + transport in ChatBot, activates the shipped rich-nudge gate end-to-end, amends the ADR, and closes 10.6b.**
@@ -33,7 +33,7 @@ The selected resolution (rich nudge channel) is being delivered by the two compa
   - The carried **LOW** (cancellation aggregate dedups by `CancellationId`, doesn't confirm in-flight) may be folded in or kept as a follow-up.
 - **Artifact conflicts:**
   - **ADR** `docs/adrs/ai-response-streaming-transport.md` — **amend** to authorize the metadata-rich, scope-aware projection-nudge extension (the ADR's own "reconsider only with a separate ADR + proven need" clause). See 4.6.
-  - `_bmad-output/planning-artifacts/architecture.md` — Frontend/transport section updated for the producer + scoped nudge.
+  - `_bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md` — Frontend/transport section updated for the producer + scoped nudge.
   - `Directory.Packages.props` + submodule pointers — bump to the new EventStore/FrontComposer versions.
 - **Technical impact (files):**
   - **Server (producer):** `GovernedOperationAggregate` / `GovernedOperationState`, a new non-terminal progress event (e.g. `AiResponseProgressObserved`), `AiOutcomeProjectionTranslator` / `AiOutcomeEventView` / `PublishedAiOutcomeEvent`, `ProjectConversationItemView` (already maps progress).
@@ -89,7 +89,7 @@ NEW component/service: ChatBotProjectConversationStreamingSubscription
   - On conversation switch/dispose, LeaveGroupAsync the prior scope. Reconnect/rejoin handled by the Shell.
 ```
 
-This is the line that finally dispatches the action in `src/`. The shipped reducer `IsAcceptableNudge` (cross-project, metadata-only, version/sequence monotonic) and the re-query effect now run end-to-end.
+This is the line that finally dispatches the action in `src`. The shipped reducer `IsAcceptableNudge` (cross-project, metadata-only, version/sequence monotonic) and the re-query effect now run end-to-end.
 
 ### 4.4 Gate fix — resolve the carried MEDIUM (effect/reducer divergence)
 

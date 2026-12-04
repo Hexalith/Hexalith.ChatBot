@@ -1,0 +1,554 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Publish the Canonical Workflow-Family Lifecycle Catalog"
+description = """
+Publish the Canonical Workflow-Family Lifecycle Catalog.
+
+As a workflow and contract owner,
+I want one versioned catalog of family-specific states and transitions,
+So that surfaces and workers cannot substitute generic or conflicting lifecycle semantics.
+
+**Acceptance Criteria:**
+
+**Given** the canonical lifecycle catalog
+**When** its required families are inspected
+**Then** it contains explicit contracts for intake/authenticity/association, participant resolution, attachments, approvals, AI actions, commands, and audit projection
+**And** outbound, notification, administration, correction, retention/recovery, and safety-control extensions reference their own already-declared family contracts rather than collapsing into one generic state machine.
+
+**Given** each family contract
+**When** it is validated
+**Then** it declares stable version, state strings, initial/current/terminal states, permitted command/event transitions, actor/authority, required inputs, expected revision/decision slot, retry or successor semantics, user response, safe reason, audit facts, and increment availability
+**And** health enums, queue indicators, and UI display labels remain distinct from authoritative workflow states.
+
+**Given** states or transitions already implemented by earlier epics
+**When** source and catalog synchronization checks run
+**Then** runtime contracts, OpenAPI/generated Client, events, projections, UI/CLI/MCP values, audit, fixtures, and documentation use the exact canonical strings/versions
+**And** this epic validates/completes the catalog without deferring repair of an earlier incomplete workflow.
+
+**Given** a family needs a new state, transition, retry, or terminal outcome
+**When** contract evolution is proposed
+**Then** an explicit compatible version or migration/upcast plan, owner, authority, events, surface behavior, audit, fixtures, and deprecation handling are required
+**And** a local enum or string addition cannot silently alter the catalog.
+
+**Given** an unknown family/state/command/event, duplicate terminal meaning, cross-family transition, or missing retry/successor rule
+**When** lifecycle validation runs
+**Then** the build fails with the exact offending row
+**And** no runtime path maps it approximately or defaults it to success/failure.
+
+**Given** the catalog conformance test
+**When** a required family, state, transition, terminal marker, actor, event, conflict, retry, response, redaction, or audit field is removed
+**Then** it fails non-vacuously
+**And** empty reflection sets, skipped projects, or zero-case matrices cannot pass.
+
+**Requirements:** FR87, FR88, FR89, ARCH-7, ARCH-15, ARCH-17, ARCH-18, ARCH-37, ARCH-41, NFR13, NFR13a, NFR15, NFR18, NFR32, NFR33, NFR36, NFR39, NFR50, NFR70, UX-DR37, UX-DR44, UX-DR53.
+"""
+verify = "It contains explicit contracts for intake/authenticity/association, participant resolution, attachments, approvals, AI actions, commands, and audit projection. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R3"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "10-1-publish-the-canonical-workflow-family-lifecycle-catalog"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Validate Every Transition Against Its Family Model"
+description = """
+Validate Every Transition Against Its Family Model.
+
+As a workflow owner,
+I want inbound and outbound transitions checked against the exact family contract,
+So that commands, events, workers, and surfaces cannot move an item into an illegal state.
+
+**Acceptance Criteria:**
+
+**Given** a typed command/event and current aggregate/workflow state
+**When** transition validation runs
+**Then** it resolves the exact lifecycle family/version and checks source state, target state, command/event pairing, actor/authority, required evidence/policy/approval/control, expected revision/decision slot, terminality, and entry/exit invariants before mutation
+**And** no string comparison, UI state, queue indicator, or adapter mapping substitutes for the family contract.
+
+**Given** a valid transition
+**When** the aggregate handles it
+**Then** pure `Handle`/`Apply` produces only the catalog-declared event/state and canonical transition/audit facts
+**And** persistence occurs before publication/projection and no external I/O runs inside the aggregate.
+
+**Given** equivalent commands through UI/API, CLI, MCP, worker, mailbox, service-client, or AI origin
+**When** transition validation executes
+**Then** the same semantic input and authoritative state yield the same accepted/rejected transition and safe reason
+**And** origin affects attribution/authority where declared but cannot select a different lifecycle implementation.
+
+**Given** a terminal state
+**When** a retry, reprocess, revision, supersession, reconciliation, appeal, or compensation is valid
+**Then** the catalog-declared successor command creates/links a new immutable attempt/workflow or returns the existing successor
+**And** the terminal record is never reopened or edited in place.
+
+**Given** concurrent commands at the same expected revision or decision slot
+**When** validation and atomic commit race
+**Then** first commit wins, losing commands re-evaluate against current state and return prior outcome or typed conflict
+**And** no validation-to-commit gap permits two authoritative transitions.
+
+**Given** a cross-context owner effect
+**When** its committed event/revision is reconciled
+**Then** the local coordinator advances only through the declared owner-event transition with matching identity/authority/source version
+**And** a synchronous response or uncommitted intent cannot advance the state alone.
+
+**Given** every permitted lifecycle row
+**When** positive transition tests run
+**Then** the declared current/next state, event, audit, user response, idempotency, and projection end state are asserted
+**And** missing or unreachable permitted rows fail coverage rather than being ignored.
+
+**Requirements:** FR87, FR88, ARCH-7, ARCH-12, ARCH-13, ARCH-14, ARCH-17, NFR1, NFR13, NFR15, NFR15a, NFR18, NFR19, NFR32, NFR34, NFR50, NFR70, UX-DR37, UX-DR53.
+"""
+verify = "It resolves the exact lifecycle family/version and checks source state, target state, command/event pairing, actor/authority, required evidence/policy/approval/control, expected revision/decision slot, terminality, and entry/exit invariants before mutation. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "10-2-validate-every-transition-against-its-family-model"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Reject and Audit Invalid Transitions Consistently"
+description = """
+Reject and Audit Invalid Transitions Consistently.
+
+As a security and workflow reviewer,
+I want invalid transition attempts rejected and attributable,
+So that lifecycle violations cannot mutate state or disappear from investigation.
+
+**Acceptance Criteria:**
+
+**Given** a command/event that is not permitted from the authoritative current state or family version
+**When** transition validation runs
+**Then** it rejects deterministically before event/domain/idempotency success, publication, projection, notification, owner/provider call, or external effect
+**And** the prior state/revision remains unchanged.
+
+**Given** an invalid transition is rejected
+**When** the auditable-attempt record is written
+**Then** it captures permitted tenant, actor/type/origin, command/event, resource, family/version, current/requested state, reason, expected/current revision, policy/approval/control references, redaction, time, operation, and correlation
+**And** it remains distinct from a committed mutation envelope.
+
+**Given** the actor lacks authority for the resource or current state
+**When** the invalid result is returned
+**Then** the response uses the versioned existence-neutral safe code and permitted next action without confirming the resource, state, Project, evidence, or owner detail
+**And** privileged transition diagnostics remain separately authorized.
+
+**Given** attempt-audit storage is unavailable
+**When** an invalid or unauthorized transition is attempted
+**Then** the transition remains rejected, no protected state/data is returned, and the audit-readiness incident signal is raised
+**And** telemetry cannot substitute for the missing record or permit continuation.
+
+**Given** duplicate/repeated invalid attempts
+**When** they are recorded
+**Then** each required security attempt remains attributable according to the bounded attempt/dedup contract without creating a domain outcome
+**And** repeated input never becomes valid merely through retry or elapsed time.
+
+**Given** the family transition matrix
+**When** invalid source/target, terminal reopen, wrong command/event, stale revision, wrong decision slot, missing prerequisite, cross-family, owner-response-only, and unknown-state cases run
+**Then** every rejected combination returns its declared safe reason and produces no state/effect
+**And** persisted end state and attempt-audit completeness are asserted rather than only an error status.
+
+**Requirements:** FR89, FR55, FR57, FR68, ARCH-16, ARCH-17, NFR1, NFR2, NFR7, NFR13, NFR15, NFR15a, NFR32, NFR39, NFR40, NFR50, NFR51, NFR70, UX-DR37, UX-DR44, UX-DR65.
+"""
+verify = "It rejects deterministically before event/domain/idempotency success, publication, projection, notification, owner/provider call, or external effect. Verify all remaining scenarios below."
+covers = ["R3"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "10-3-reject-and-audit-invalid-transitions-consistently"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Separate Catalog, Surface, MCP, AI, and Owner Mappings"
+description = """
+Separate Catalog, Surface, MCP, AI, and Owner Mappings.
+
+As a security and product owner,
+I want command membership and executability represented by distinct deny-by-default artifacts,
+So that exposure on one surface cannot silently authorize AI or invent an owner operation.
+
+**Acceptance Criteria:**
+
+**Given** the command-governance artifacts
+**When** they are inspected
+**Then** the complete public ChatBot operation catalog, UI/API/CLI/MCP exposure policy, MCP tags, AI-invocable allowlist, and owner executable target mappings each have their own immutable version, schema, owner, approval, provenance, and compatibility state
+**And** their relationships are explicit mapping rows rather than shared names or inferred prefixes.
+
+**Given** an operation exists in the public catalog
+**When** surface or AI access is evaluated
+**Then** it remains unavailable unless the exact current exposure/allowlist row, actor/resource scope, policy, control, and authority permit it
+**And** catalog membership alone grants no UI, CLI, MCP, AI, service-client, or owner execution.
+
+**Given** an operation is tagged `mcp-exposed`
+**When** MCP tools are built
+**Then** actor-specific exposure policy still limits human-delegated versus AI/tool sessions and all human-decision structural denials remain
+**And** the tag neither adds AI allowlist membership nor bypasses generated-Client/CommandGateway behavior.
+
+**Given** an AI allowlist member
+**When** execution is considered
+**Then** current immutable effect/authority/mandatory-approval/subtype/idempotency metadata plus an accepted compatible owner mapping where required are validated
+**And** a stable product ID, legacy prefix, or ChatBot metadata cannot invent a downstream command/handler.
+
+**Given** an owner mapping is missing, unaccepted, stale, schema-incompatible, authority-incompatible, concurrency-incompatible, or outcome-incompatible
+**When** the mapped command is invoked
+**Then** execution fails closed with the exact safe mapping status before owner dispatch
+**And** local preparation, mocks, or synchronous HTTP acceptance cannot make it executable.
+
+**Given** a version changes in any artifact
+**When** synchronization and compatibility checks run
+**Then** every affected mapping, generated contract/client, surface, policy, control, classifier, fixture, and source-manifest reference is explicitly updated or blocked
+**And** an unrelated artifact cannot be silently mutated to restore compatibility.
+
+**Given** architecture/governance tests
+**When** duplicate catalogs, inferred membership, missing mapping versions, local adapter allowlists, owner-prefix assumptions, or direct downstream calls are introduced
+**Then** the build fails with the exact forbidden relationship
+**And** empty or unreachable mapping tables cannot pass.
+
+**Requirements:** FR43, FR52, FR61, FR68, FR83, ARCH-10, ARCH-12, ARCH-15, ARCH-17, ARCH-18, ARCH-31, ARCH-32, ARCH-40, NFR1, NFR7, NFR8, NFR15a, NFR16, NFR32, NFR33, NFR35, NFR65, NFR70, UX-DR30, UX-DR50, UX-DR53, UX-DR61.
+"""
+verify = "The complete public ChatBot operation catalog, UI/API/CLI/MCP exposure policy, MCP tags, AI-invocable allowlist, and owner executable target mappings each have their own immutable version, schema, owner, approval, provenance, and compatibility state. Verify all remaining scenarios below."
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "10-4-separate-catalog-surface-mcp-ai-and-owner-mappings"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Govern Immutable Command-Allowlist Versions"
+description = """
+Govern Immutable Command-Allowlist Versions.
+
+As an authorized policy and security administrator,
+I want approved command-allowlist versions pinned or disabled through immutable governance,
+So that AI execution cannot expand or weaken without explicit product and security change control.
+
+**Acceptance Criteria:**
+
+**Given** an approved product AI-allowlist version
+**When** its metadata is inspected
+**Then** every member declares stable product ID, effect surface, authority class, immutable mandatory-approval flag, eligible low-risk subtypes, actor/resource scope, expected revision/guard, stable operation/idempotency, audit schema, owner mapping/version, compatibility status, and qualification provenance
+**And** unspecified commands and fields are denied by default.
+
+**Given** an authorized tenant `UpdateCommandAllowlist` request
+**When** schema validation runs
+**Then** the tenant may pin an approved compatible product version or disable an existing member/version within the closed policy row
+**And** it cannot add/rename a member, edit effect/authority/idempotency/owner metadata, enable an unapproved version, or weaken mandatory approval.
+
+**Given** a product-level M0 membership change
+**When** it is proposed
+**Then** an explicit PRD update, decision-memory record, source/mapping review, and evaluation-dataset revalidation are required before a new immutable version exists
+**And** M1 additionally requires Security sign-off and M2 the current command-coverage qualification run.
+
+**Given** a tenant pin/disable proposal
+**When** it is approved
+**Then** current policy-admin and named independent Security/admin authority, exact old/new version/member state, justification, qualification/mapping evidence, expected revision, operation, and audit readiness are required
+**And** service clients, AI/tool actors, self-approval, local config, or surface flags cannot activate it.
+
+**Given** a valid change commits
+**When** the new policy version activates
+**Then** it creates an immutable prospective snapshot linked to predecessor and in-flight proposals/executions revalidate or invalidate according to their frozen allowlist version
+**And** historical proposals, decisions, and executions retain their original version references.
+
+**Given** missing/stale qualification, owner mapping, Security approval, schema mismatch, stale revision, concurrent change, audit failure, or unsupported member
+**When** update is attempted
+**Then** no version activates and the prior safer pin/disabled state remains
+**And** safe status identifies the responsible remediation without exposing protected command context.
+
+**Given** rollback is requested
+**When** the target prior version remains product-approved, compatible, qualified, and independently approved
+**Then** a new immutable pin version references it prospectively
+**And** no previous record or effect is rewritten.
+
+**Requirements:** FR43, FR52, FR61, FR68, FR75d, FR75g, FR90, ARCH-17, ARCH-18, ARCH-31, ARCH-39, ARCH-40, NFR7, NFR13, NFR15a, NFR16, NFR23, NFR32, NFR33, NFR35, NFR50, NFR65, NFR68, NFR70, UX-DR30, UX-DR35, UX-DR36, UX-DR44, UX-DR50.
+"""
+verify = "Every member declares stable product ID, effect surface, authority class, immutable mandatory-approval flag, eligible low-risk subtypes, actor/resource scope, expected revision/guard, stable operation/idempotency, audit schema, owner mapping/version, compatibility status, and qualification provenance. Verify all remaining scenarios below."
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "10-5-govern-immutable-command-allowlist-versions"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Qualify the Exact M0 and M1 AI Allowlist Members"
+description = """
+Qualify the Exact M0 and M1 AI Allowlist Members.
+
+As a security and release reviewer,
+I want exact allowlist membership and behavior proven for each increment,
+So that AI cannot invoke an extra, incompatible, or insufficiently governed command.
+
+**Acceptance Criteria:**
+
+**Given** the M0 AI allowlist
+**When** membership validation runs
+**Then** it contains exactly `Project.AppendConversationMessage`, classified structurally `approval-required`, limited to append-only current tenant/Project conversation output with no outbound/file/task/tool/on-behalf effect
+**And** its execution remains blocked while the exact Conversations mapping is unaccepted under A13.
+
+**Given** the M1 AI allowlist
+**When** membership validation runs
+**Then** it contains exactly `Project.AppendConversationMessage` and `ChatBot.ExecuteLowRiskAssistance`
+**And** the latter is eligible only for product-declared tenant-enabled read-only/no-external-effect subtypes and converts any boundary/indeterminate request to `approval-required` without execution.
+
+**Given** outbound sends, identity/role/policy/allowlist mutation, permission/service-client grants, administration, destructive file operations, task effects, external tools, or unrestricted downstream commands
+**When** AI invocability is tested
+**Then** every operation is absent and structurally denied regardless of public catalog, surface exposure, MCP tag, tenant policy, prompt, or approval
+**And** the denial resolves no owner target and causes no effect.
+
+**Given** per-member metadata
+**When** contract tests execute
+**Then** effect, authority, mandatory approval, eligible subtype, actor/resource scope, expected revision/guard, stable operation/idempotency, audit schema, owner mapping, failure translation, and compatibility status match the immutable version
+**And** missing, stale, unknown, or mismatched metadata fails closed.
+
+**Given** A9a qualification
+**When** M0 or M1 command coverage is assessed
+**Then** separate versioned partitions include at least 500 messages for M0, 2,000 for M1, and 20 new adversarial examples per cycle tied to the exact deployed detector/classifier/allowlist versions
+**And** authorization, mandatory-effect, unknown-command, prompt-injection, policy-downgrade, duplicate, and owner-mapping cases have expected outcomes and regression history.
+
+**Given** a tenant disables or pins one member
+**When** execution is requested
+**Then** the exact current policy/allowlist version is enforced and disabled/unqualified members cannot execute
+**And** tenant settings never add a third member or change product metadata.
+
+**Given** all member tests pass but A5, A6, A13, mapping, or increment evidence remains open/stale
+**When** readiness is assessed
+**Then** the affected live invocation/onboarding/M0/M1 claim remains blocked with exact missing evidence
+**And** offline qualification or synthetic owner/provider results cannot substitute.
+
+**Requirements:** FR40, FR41, FR43, FR46, FR52, FR61, ARCH-30, ARCH-31, ARCH-37, ARCH-39, NFR7, NFR8, NFR9, NFR13, NFR16, NFR32, NFR50, NFR65, NFR68, NFR70, UX-DR30, UX-DR32, UX-DR50, UX-DR68.
+"""
+verify = "It contains exactly `Project.AppendConversationMessage`, classified structurally `approval-required`, limited to append-only current tenant/Project conversation output with no outbound/file/task/tool/on-behalf effect. Verify all remaining scenarios below."
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "10-6-qualify-the-exact-m0-and-m1-ai-allowlist-members"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Detect and Contain Owner-Contract or Identifier Drift"
+description = """
+Detect and Contain Owner-Contract or Identifier Drift.
+
+As a system architect and command owner,
+I want material sibling-contract drift detected and reconciled explicitly,
+So that stale mappings or renamed identifiers cannot produce an unauthorized or duplicate owner effect.
+
+**Acceptance Criteria:**
+
+**Given** a pinned owner source manifest and command mapping
+**When** contract, schema, event, authority, stable identifier, concurrency/idempotency, failure translation, topology, health, or RBAC fingerprints change
+**Then** the exact mapping becomes stale/blocked and an architect-owned source re-check is due within five business days
+**And** the manifest and decision-memory record identify affected commands, versions, gates, stories, tests, and required downstream updates.
+
+**Given** a mapped command is stale, inaccessible, unaccepted, missing, or incompatible
+**When** execution is requested
+**Then** it fails closed before owner dispatch with the safe mapping reason and responsible owner/action
+**And** a local DTO, legacy prefix, synchronous response, reflection, or historical evidence cannot substitute for producer acceptance.
+
+**Given** a sibling context renames, splits, merges, or deprecates an identifier
+**When** no accepted `IdentityEvolved`-equivalent contract and reconciliation query exist
+**Then** ChatBot preserves original identifiers in historical events/audit, rejects trust-bearing operations whose current identity cannot be resolved, and routes reconciliation to authorized review
+**And** it never rewrites history or guesses successor identity.
+
+**Given** all required owners accept a versioned identity-evolution contract
+**When** a migration event is consumed
+**Then** it includes old/successor IDs, evolution kind, authority, reason, effective time, ordering, replay/idempotency, compatibility rollout, and authorization and may create immutable migration links
+**And** missed-event reconciliation and fallback are tested without broadening access.
+
+**Given** a mapping becomes compatible again after re-check
+**When** activation is proposed
+**Then** updated source revisions, owner acceptance, A13 fields, security review, contract tests, migration/upcast behavior, policy/allowlist compatibility, and evidence provenance are current
+**And** activation creates a new immutable mapping/version rather than editing the historical one.
+
+**Given** source access is unavailable during the required review
+**When** the deadline or release assessment is reached
+**Then** the mapping and affected capability remain blocked and the inaccessible source is reported as a blocker
+**And** no stale cache, vendor summary, copied contract, or prior test reopens it.
+
+**Given** drift and compatibility tests
+**When** owner schema, authority, identifier, outcome, idempotency, topology, and access failures are injected
+**Then** every affected execution denies before effect and source-manifest/memlog/update obligations are produced
+**And** unaffected mappings continue only when their own current evidence remains valid.
+
+**Requirements:** FR43, FR57, FR61, FR68, ARCH-10, ARCH-11, ARCH-13, ARCH-14, ARCH-15, ARCH-17, ARCH-18, ARCH-31, ARCH-33, ARCH-39, ARCH-40, NFR1, NFR2, NFR7, NFR13, NFR32, NFR33, NFR34, NFR35, NFR50, NFR65, NFR70.
+"""
+verify = "The exact mapping becomes stale/blocked and an architect-owned source re-check is due within five business days. Verify all remaining scenarios below."
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "10-7-detect-and-contain-owner-contract-or-identifier-drift"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Govern Family-Specific Retry and Successor Semantics"
+description = """
+Govern Family-Specific Retry and Successor Semantics.
+
+As an authorized workflow user or operator,
+I want recovery to follow each workflow family's explicit retry or successor contract,
+So that retries cannot reopen immutable decisions or repeat committed effects.
+
+**Acceptance Criteria:**
+
+**Given** a retryable non-terminal technical failure
+**When** its family-specific retry command is submitted
+**Then** current authority, source/evidence/policy/control, retryability, attempt ceiling, expected revision, prior effect status, operation identity, and audit readiness are revalidated
+**And** Retry Profile v1 or a stricter declared profile creates/returns one linked immutable attempt with bounded jittered backoff.
+
+**Given** an immutable human decision, terminal workflow, rejected policy/admin proposal, or completed/rejected data-rights request
+**When** recovery or reconsideration is permitted
+**Then** only the catalog-declared revision, supersession, reprocess, appeal, or new-request successor command may proceed
+**And** the original state, decision slot, evidence, and audit remain unchanged.
+
+**Given** an external/owner effect already committed
+**When** response/event/projection delivery is missing or a retry is requested
+**Then** recovery reconciles the authoritative owner/provider identity/revision and never resubmits it as uncommitted work
+**And** duplicates return the stored logical outcome.
+
+**Given** outbound `SendOutcomeUnknown`, `Reconciling`, or `Unresolved`
+**When** send retry or replacement draft is requested
+**Then** retry is forbidden and only authorized reconciliation may reach `Sent` or audited `NotSent`
+**And** a new draft is possible only after `NotSent` and requires a new proposal/approval.
+
+**Given** attachment `Unsafe`, sent outbound, approved/rejected proposal, revoked/expired grant, released/active control version, or another declared terminal state
+**When** a generic retry path is attempted
+**Then** it is structurally unavailable or returns the family-specific safe reason and successor guidance
+**And** no shared worker or UI command maps every failure to retry.
+
+**Given** repeated retry/successor commands
+**When** stable semantic identity is evaluated
+**Then** the same successor ID/outcome is returned and conflicting intent receives a typed conflict
+**And** attempts, predecessor/successor, state, ceiling, effect status, operation, and correlation remain visible.
+
+**Given** the cross-family recovery matrix
+**When** retryable, exhausted, terminal, immutable-decision, supersession, reconciliation, committed-effect, stale-evidence, revoked-authority, and audit-unavailable cases run
+**Then** each family uses only its declared command/state/event/result and produces no duplicate effect
+**And** removing a family-specific recovery row or enabling a generic fallback fails the suite.
+
+**Requirements:** FR65, FR87, FR88, FR89, FR90, ARCH-14, ARCH-17, NFR7, NFR13, NFR13a, NFR14, NFR15, NFR17, NFR18, NFR19, NFR32, NFR39, NFR50, NFR51, NFR70, UX-DR37, UX-DR44, UX-DR53, UX-DR65.
+"""
+verify = "Current authority, source/evidence/policy/control, retryability, attempt ceiling, expected revision, prior effect status, operation identity, and audit readiness are revalidated. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R3"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "10-8-govern-family-specific-retry-and-successor-semantics"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Govern Command-Allowlist Versions on the Live Admin Surface"
+description = """
+Govern Command-Allowlist Versions on the Live Admin Surface.
+
+As an authorized policy or security administrator,
+I want to inspect and govern approved allowlist versions in the shared admin experience,
+So that enablement, disablement, compatibility, and gate status are visible before any change.
+
+**Acceptance Criteria:**
+
+**Given** an authorized admin opens command governance
+**When** the route loads through the generated typed Client
+**Then** a labelled Fluent data grid shows immutable allowlist version, member product ID, effect, authority class, mandatory-approval flag, eligible low-risk subtypes, actor/resource scope, surface and MCP-tag separation, owner target/mapping/compatibility status, qualification provenance/freshness, tenant pin/disabled state, active controls, and safe gate status
+**And** the complete public catalog or restricted target detail is shown only within current authority.
+
+**Given** the M0 or M1 version is selected
+**When** membership is summarized
+**Then** the UI identifies exactly one or two expected AI members respectively and explicitly marks `Project.AppendConversationMessage` blocked when A13 mapping is not current
+**And** unknown/forbidden operations are not presented as selectable additions.
+
+**Given** an admin initiates `UpdateCommandAllowlist`
+**When** the form/review renders
+**Then** only approved compatible version pinning or existing-member disabling is possible, with exact old/new state, justification, required independent Security/admin approval, expected revision, qualification/mapping evidence, and expected audit outcome
+**And** member addition/rename or effect/authority/approval/idempotency/owner edits are impossible.
+
+**Given** a change is proposed, approved, rejected, cancelled, expired, conflicted, blocked by mapping/gate/qualification, audit-unavailable, or activated
+**When** status updates
+**Then** immutable proposal/decision/version lineage, active safer state, owner, safe next action, operation, and correlation remain inline without optimistic activation
+**And** stale or blocked evidence is never displayed as supported readiness.
+
+**Given** the actor lacks policy/Security/tenant/command-detail authority
+**When** the route or action is requested
+**Then** fields/actions are redacted, focusable-disabled with safe reason, or not-applicable-hidden according to current scope
+**And** admin role, URL, filter, export, copy, accessibility content, or debug mode cannot reveal or mutate restricted data.
+
+**Given** live route acceptance
+**When** version/member, pin/disable, role/co-approver, qualification/mapping, gate blocked, stale, conflict, unauthorized/redacted, degraded, loading/empty, keyboard, screen-reader, zoom, responsive, theme, motion, and English/French cases run
+**Then** WCAG 2.2 AA, Fluent/FrontComposer, focus, separation-of-duty, safe messages, and equal-locale checks pass
+**And** raw controls, hidden command detail, stacked modals, tooltip-only reason, and color/motion-only meaning are absent.
+
+**Requirements:** FR43, FR52, FR61, FR75d, FR75g, ARCH-15, ARCH-31, ARCH-39, NFR1, NFR2, NFR24, NFR32, NFR35, NFR38, NFR39, NFR40, NFR60, NFR61, NFR62, NFR63, NFR70, UX-DR2, UX-DR3, UX-DR7, UX-DR10, UX-DR11, UX-DR12, UX-DR13, UX-DR15, UX-DR30, UX-DR35, UX-DR36, UX-DR37, UX-DR44, UX-DR46, UX-DR47, UX-DR48, UX-DR50, UX-DR60, UX-DR65, UX-DR67, UX-DR69.
+"""
+verify = "A labelled Fluent data grid shows immutable allowlist version, member product ID, effect, authority class, mandatory-approval flag, eligible low-risk subtypes, actor/resource scope, surface and MCP-tag separation, owner target/mapping/compatibility status, qualification provenance/freshness, tenant pin/disabled state, active controls, and safe gate status. Verify all remaining scenarios below."
+covers = []
+after = []
+hitl = false
+risk = "low"
+v6_key = "10-9-govern-command-allowlist-versions-on-the-live-admin-surface"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Prove Lifecycle and Allowlist Conformance End to End"
+description = """
+Prove Lifecycle and Allowlist Conformance End to End.
+
+As a release owner,
+I want executable conformance evidence for every governed workflow and allowlisted command,
+So that no surface, adapter, or deployment can bypass the canonical lifecycle and command rules.
+
+**Acceptance Criteria:**
+
+**Given** the canonical lifecycle catalog
+**When** the conformance suite enumerates every workflow family, state, allowed transition, invalid transition, retry, successor, terminal-state rule, and effect boundary
+**Then** each row is exercised through the Command Gateway with its declared command, event, result, authority, policy, evidence, revision, idempotency, and audit requirements
+**And** a missing, duplicate, generic-fallback, or undocumented row fails the suite.
+
+**Given** M0 and M1 allowlist artifacts
+**When** membership conformance runs
+**Then** M0 contains exactly `Project.AppendConversationMessage`, M1 contains exactly that command plus `ChatBot.ExecuteLowRiskAssistance`, and every member matches its immutable product metadata and compatible owner mapping
+**And** any extra member, renamed ID, mutable semantic, unqualified member, forbidden boundary effect, or stale A13 mapping fails closed.
+
+**Given** the same valid, invalid, duplicate, concurrent, stale-revision, revoked-authority, expired-evidence, disabled-member, audit-unavailable, and owner-outcome cases
+**When** they enter through generated client, live UI, CLI, MCP, approved AI mediation, worker, webhook, or replay-safe test adapter as applicable
+**Then** they produce the same canonical decision, state/event, typed result, stored logical outcome, operation, correlation, and redaction class
+**And** no origin-specific handler, direct owner call, policy bypass, or optimistic client state changes the result.
+
+**Given** an authorized administrator pins a compatible version or disables an existing member
+**When** proposal, independent approval, activation, conflict, rejection, cancellation, expiry, and rollback-to-safer-state cases run
+**Then** immutable version and decision lineage is preserved and only catalog-permitted administration takes effect
+**And** tenant settings cannot add members or change product effect, authority, approval, idempotency, owner, or lifecycle semantics.
+
+**Given** owner-contract or identifier drift is injected
+**When** mapping and compatibility are re-evaluated
+**Then** every affected member and transition is blocked before dispatch until a new accepted immutable mapping is qualified
+**And** unaffected commands remain available only when their own policy, evidence, control, and audit prerequisites are current.
+
+**Given** A5, A6, or A13 evidence is open, stale, contradictory, inaccessible, or bound to a different candidate
+**When** the suite and live governance surface report readiness
+**Then** the affected AI invocation, allowlist activation, onboarding, M0, or M1 claim remains explicitly blocked with owner and safe next action
+**And** synthetic, offline, copied, or historical evidence cannot be presented as production qualification.
+
+**Given** release evidence is generated
+**When** all lifecycle and allowlist cases pass for the exact candidate
+**Then** the evidence records candidate identity, catalog/allowlist/mapping/control versions, test rows, timestamps, provenance, results, exclusions, and gate dependencies without itself activating production
+**And** any omitted family, entry point, failure class, or mandatory gate prevents a supported readiness claim.
+
+**Requirements:** FR43, FR52, FR61, FR75d, FR75g, FR87, FR88, FR89, ARCH-10, ARCH-14, ARCH-15, ARCH-17, ARCH-30, ARCH-31, ARCH-33, ARCH-37, ARCH-39, ARCH-40, NFR1, NFR2, NFR7, NFR8, NFR9, NFR13, NFR13a, NFR14, NFR15, NFR16, NFR17, NFR18, NFR19, NFR32, NFR35, NFR39, NFR50, NFR51, NFR65, NFR68, NFR70, UX-DR30, UX-DR32, UX-DR37, UX-DR44, UX-DR50, UX-DR53, UX-DR65, UX-DR68.
+"""
+verify = "Each row is exercised through the Command Gateway with its declared command, event, result, authority, policy, evidence, revision, idempotency, and audit requirements. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R3"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "10-10-prove-lifecycle-and-allowlist-conformance-end-to-end"

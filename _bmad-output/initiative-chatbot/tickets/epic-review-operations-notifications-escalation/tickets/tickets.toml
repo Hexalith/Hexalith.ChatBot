@@ -1,0 +1,569 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Build Persistent Tenant-Safe Review Queues"
+description = """
+Build Persistent Tenant-Safe Review Queues.
+
+As an authorized reviewer or operator,
+I want persistent queues for work needing human attention,
+So that review and recovery items remain visible even when telemetry or a worker is unavailable.
+
+**Acceptance Criteria:**
+
+**Given** ambiguous association, unresolved participant, pending approval, failed ingestion/attachment, or retryable operation events
+**When** the queue projection consumes them
+**Then** it creates or updates one tenant-scoped item in the correct declared queue family with stable item/subject identity, Project/mailbox reference as authorized, state, reason, age/entered time, owner role, assignee, risk/confidence, freshness, retry count, terminality, next action, source version, operation, and correlation
+**And** queue truth is persisted from canonical events rather than inferred solely from logs, metrics, alerts, or in-memory workers.
+
+**Given** duplicate, delayed, retried, corrected, superseded, or out-of-order source events
+**When** queue handlers process them
+**Then** item projection is idempotent, source-version ordered, and preserves immutable subject history
+**And** an older event cannot reopen terminal work, lose assignment, or overwrite a newer next action.
+
+**Given** a subject no longer requires review because it was resolved, cancelled, invalidated, exhausted, or reached a terminal state
+**When** its committed event arrives
+**Then** the active queue item closes with exact terminal outcome and time while remaining reconstructable
+**And** it does not disappear without an attributable transition.
+
+**Given** queue records, caches, cursors, topics, dead letters, and SignalR groups
+**When** first-store and recurring native/API isolation tests execute
+**Then** tenant partition derives only from trusted server context and cross-tenant reads/writes are impossible
+**And** per-item Project identity/evidence remains unavailable without current Project authority.
+
+**Given** an admin with aggregate queue scope but no Project authority
+**When** queue summaries are requested
+**Then** only redacted aggregate depth, oldest age, owner role, freshness, and safe family/state counts above privacy thresholds are returned
+**And** item identity, Project, evidence, files, precise reasons, and links remain hidden.
+
+**Given** queue projection is stale, rebuilding, unavailable, or behind its source
+**When** status is queried
+**Then** freshness/source version, affected scope, responsible owner, and safe next action are explicit
+**And** the system never reports an empty or healthy queue from missing evidence.
+
+**Given** metadata-only queue telemetry
+**When** depth, oldest age, retry, failure, and projection lag are emitted
+**Then** it contains tenant-safe scope and correlation without item payload/evidence
+**And** operational dashboards consume but do not activate or replace the persistent queue behavior.
+
+**Requirements:** FR67, FR69, FR71, FR79, FR80, ARCH-17, ARCH-18, ARCH-19, ARCH-27, ARCH-28, NFR2, NFR9a, NFR11, NFR17, NFR20, NFR28, NFR30, NFR37, NFR38, NFR39, NFR41, NFR50, NFR70, UX-DR35, UX-DR38, UX-DR44, UX-DR64.
+"""
+verify = "It creates or updates one tenant-scoped item in the correct declared queue family with stable item/subject identity, Project/mailbox reference as authorized, state, reason, age/entered time, owner role, assignee, risk/confidence, freshness, retry count, terminality, next action, source version, operation, and correlation. Verify all remaining scenarios below."
+covers = ["R1", "R3", "R8"]
+after = []
+hitl = true
+risk = "low"
+v6_key = "8-1-build-persistent-tenant-safe-review-queues"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Filter, Sort, and Prioritize Review Queues Server-Side"
+description = """
+Filter, Sort, and Prioritize Review Queues Server-Side.
+
+As an authorized reviewer,
+I want stable server-side queue filtering and prioritization,
+So that I can find the most important permitted work without loading or leaking the full queue.
+
+**Acceptance Criteria:**
+
+**Given** a queue query
+**When** filters are validated
+**Then** the canonical dimensions include age, risk, confidence, Project, mailbox, failure state, reviewer/assignee, and next action plus the declared queue family/state
+**And** unknown dimensions, unbounded values, client expressions, or unauthorized scope filters are rejected safely.
+
+**Given** an authorized per-item reviewer
+**When** filtering, sorting, and prioritization execute
+**Then** tenant/Project/item authorization and field redaction occur before candidate rows, counts, filter facets, or ordering are computed
+**And** unauthorized items cannot be inferred from counts, gaps, cursor behavior, timing, or errors.
+
+**Given** an approval queue
+**When** default priority is calculated
+**Then** it follows the declared risk × affected authority × age ordering with a stable item-identity tie-breaker and freshness/blocked safety rules
+**And** priority affects presentation only and never grants authority or auto-decides work.
+
+**Given** another queue family
+**When** default ordering applies
+**Then** its versioned declared priority uses safe age/state/risk/confidence/next-action inputs and a stable tie-breaker
+**And** users can select only supported sorts within their authorized field set.
+
+**Given** more results than one page
+**When** the query returns
+**Then** page size defaults to and never exceeds 100, and it supplies a tenant/query/filter/sort/version-scoped opaque cursor with stable ordering
+**And** forged, expired, changed-query, or cross-tenant cursors fail without leaking keys or items.
+
+**Given** active filters
+**When** results render
+**Then** the response includes an authorized active-filter summary/count and preserves selected item/focus across refresh where the item remains visible
+**And** small-screen reflow retains labelled filters and a state-preserving detail path.
+
+**Given** the approved baseline with healthy dependencies
+**When** representative queue queries run
+**Then** user-facing reads meet p95 two seconds or return a truthful retrievable pending/degraded state
+**And** telemetry records safe query family, latency, row count band, freshness, and correlation without filter values that reveal protected data.
+
+**Requirements:** FR69, FR78, FR79, ARCH-15, ARCH-19, ARCH-41, NFR1, NFR2, NFR10, NFR20, NFR24, NFR27, NFR30, NFR32, NFR38, NFR39, NFR70, UX-DR38, UX-DR44, UX-DR49, UX-DR52, UX-DR64, UX-DR67.
+"""
+verify = "The canonical dimensions include age, risk, confidence, Project, mailbox, failure state, reviewer/assignee, and next action plus the declared queue family/state. Verify all remaining scenarios below."
+covers = ["R1", "R7", "R8"]
+after = []
+hitl = true
+risk = "low"
+v6_key = "8-2-filter-sort-and-prioritize-review-queues-server-side"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Resolve Safe Review Actions and Disabled Reasons"
+description = """
+Resolve Safe Review Actions and Disabled Reasons.
+
+As an authorized reviewer,
+I want each queue action shown with its true availability and safe reason,
+So that I know what I can do next without trial-and-error or hidden authority changes.
+
+**Acceptance Criteria:**
+
+**Given** a queue item and current actor context
+**When** action availability is queried
+**Then** the server evaluates tenant/Project/resource authority, item family/state/revision, assignment, evidence freshness, policy, approval, retries, dependencies, controls, terminality, and audit readiness
+**And** each declared action resolves to exactly `enabled`, `disabled-with-reason`, or `not-applicable-hidden`.
+
+**Given** an action is enabled
+**When** its contract is returned
+**Then** it identifies the canonical command/query, consequence, required input, current revision/decision slot, and confirmation level
+**And** availability is advisory and the command revalidates all conditions at submission.
+
+**Given** an action applies but is currently unavailable
+**When** it resolves to `disabled-with-reason`
+**Then** it uses a finite versioned safe code and guidance naming an authorized responsible role or available action
+**And** the disabled control remains focusable or has a reachable associated explanation without tooltip-only content.
+
+**Given** an action does not apply to the item family/state or would reveal a forbidden capability/resource
+**When** availability is assembled
+**Then** it is `not-applicable-hidden`
+**And** absence, layout gaps, counts, accessibility text, or API payloads do not disclose suppressed Project/action details.
+
+**Given** authorization, evidence freshness, assignment, state, policy, control, dependency, or revision changes after rendering
+**When** the action is submitted
+**Then** CommandGateway returns the current safe enabled/disabled/conflict outcome and no stale action commits
+**And** the UI preserves context, focuses the linked error/status, and refreshes next guidance.
+
+**Given** ambiguous association, unresolved participant, approval, failed intake/attachment, and retryable-operation fixtures
+**When** every state/role combination is evaluated
+**Then** the action matrix is complete, deterministic, and contains no unknown or raw-error reason
+**And** removing a state/action/role row fails non-vacuous contract tests.
+
+**Requirements:** FR69, FR71, FR76, FR79, FR80, ARCH-16, ARCH-17, NFR1, NFR2, NFR7, NFR15, NFR17, NFR32, NFR39, NFR40, NFR62, NFR63, NFR70, UX-DR33, UX-DR37, UX-DR38, UX-DR44, UX-DR47, UX-DR65.
+"""
+verify = "The server evaluates tenant/Project/resource authority, item family/state/revision, assignment, evidence freshness, policy, approval, retries, dependencies, controls, terminality, and audit readiness. Verify all remaining scenarios below."
+covers = ["R1", "R3", "R6", "R8"]
+after = []
+hitl = true
+risk = "low"
+v6_key = "8-3-resolve-safe-review-actions-and-disabled-reasons"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Claim and Assign Review Items Without Granting Authority"
+description = """
+Claim and Assign Review Items Without Granting Authority.
+
+As an authorized reviewer or coordinator,
+I want to claim or assign review work safely,
+So that responsibility is clear without changing who is allowed to inspect or decide the item.
+
+**Acceptance Criteria:**
+
+**Given** an unclaimed review item and an actor with current claim authority plus Project/detail access where required
+**When** `ClaimQueueItem` is submitted with stable operation ID and expected revision
+**Then** the item records the actor as assignee/owner at server-UTC time with bounded lease or ownership semantics, source state, policy, operation, and correlation
+**And** claiming grants no new Project, evidence, file, approval, decision, retry, or command authority.
+
+**Given** an authorized coordinator assigns an item to an eligible reviewer
+**When** `AssignQueueItem` is submitted
+**Then** current assigner authority, target-reviewer eligibility/presence where applicable, tenant/Project scope, item state, expected revision, and policy are validated
+**And** an ineligible, cross-tenant, unauthorized, inactive, or machine target is rejected without confirming protected identity/item detail.
+
+**Given** two reviewers claim or coordinators assign the same current revision concurrently
+**When** commands commit
+**Then** first commit wins and the others receive a typed assignment conflict with safe refreshed owner/next action
+**And** exactly one current assignment and canonical audit outcome exist.
+
+**Given** an equivalent repeated claim or assignment
+**When** stable operation identity is evaluated
+**Then** the stored outcome is returned without a duplicate transition or notification
+**And** a different target/payload under that ID returns `idempotency-conflict`.
+
+**Given** assignment expires, the reviewer loses authority, Project/item state changes, the item resolves, or a safety control blocks work
+**When** assignment is evaluated
+**Then** it becomes stale/released/closed according to the declared lifecycle and cannot authorize a decision
+**And** the queue shows current owner/state and safe reclaim/reassign/escalation action.
+
+**Given** an assigned reviewer submits the underlying workflow decision
+**When** CommandGateway authorizes it
+**Then** current workflow-specific authority, evidence, policy, revision, and decision slot are revalidated independently of assignment
+**And** assignment alone never permits a forbidden decision.
+
+**Given** assignment history is queried
+**When** authorized users inspect it
+**Then** claim/assign/conflict/expiry/reassignment/closure events are attributable and linked to the item without overwriting prior responsibility
+**And** admins lacking Project authority see only permitted opaque/aggregate assignment state.
+
+**Requirements:** FR69, FR70, FR71, FR75b, FR75c, FR75g, FR90, ARCH-17, NFR1, NFR2, NFR6, NFR13, NFR15, NFR20, NFR39, NFR50, NFR70, UX-DR35, UX-DR38, UX-DR44, UX-DR64.
+"""
+verify = "The item records the actor as assignee/owner at server-UTC time with bounded lease or ownership semantics, source state, policy, operation, and correlation. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R3"]
+after = []
+hitl = true
+risk = "low"
+v6_key = "8-4-claim-and-assign-review-items-without-granting-authority"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Show the Next Human Action for Each Review Item"
+description = """
+Show the Next Human Action for Each Review Item.
+
+As an authorized reviewer,
+I want each queue item to explain its current state and next required action,
+So that I can move work forward without interpreting raw audit or internal workflow data.
+
+**Acceptance Criteria:**
+
+**Given** an authorized reviewer lists or opens a queue item
+**When** the queue row/detail is assembled
+**Then** it shows family, safe subject identity, state, age, owner/assignee, risk/confidence as applicable, evidence freshness, retry count/ceiling, terminality, operation/correlation, and current next human action
+**And** every field comes from the authoritative workflow/projection contract rather than UI inference.
+
+**Given** an ambiguous email, unresolved participant, pending approval, failed ingestion/attachment, retryable operation, or delayed correction/send outcome
+**When** next action is resolved
+**Then** guidance names the canonical responsible role or available review/retry/refresh/escalation/investigation action for that exact state
+**And** it never suggests an action prohibited by authority, evidence, lifecycle, control, or terminality.
+
+**Given** the actor activates an enabled next action
+**When** navigation occurs
+**Then** state-preserving routing opens the owning association, participant, approval, attachment, retry, correction, outbound, or investigation surface with the safe item/operation context
+**And** the queue does not replicate the workflow's command or authorization logic.
+
+**Given** the actor lacks Project/item detail authority but has aggregate queue scope
+**When** row/detail renders
+**Then** only opaque family/state/age/owner-role/freshness and content-free investigation guidance appear
+**And** Project, participant, message, file, proposal, evidence, precise reason, and item action remain hidden.
+
+**Given** state, assignment, freshness, authority, or retry eligibility changes while the item is open
+**When** the view refreshes
+**Then** selection/focus/filter context is preserved, changed status is announced once, and current next action replaces stale guidance
+**And** any attempted stale action is revalidated by CommandGateway.
+
+**Given** loading, stale, unavailable, blocked, waiting, retryable, terminal, unauthorized/redacted, and no-action states
+**When** shared queue row/detail components render
+**Then** each has a stable safe code, owner where applicable, and one safe guidance path without color/tooltip/toast-only meaning
+**And** keyboard, screen-reader, responsive, forced-colors, reduced-motion, English, and French tests pass.
+
+**Requirements:** FR69, FR71, FR76, FR79, FR80, ARCH-15, ARCH-16, NFR1, NFR2, NFR17, NFR24, NFR38, NFR39, NFR40, NFR60, NFR62, NFR63, NFR70, UX-DR10, UX-DR12, UX-DR15, UX-DR25, UX-DR37, UX-DR38, UX-DR44, UX-DR45, UX-DR46, UX-DR64, UX-DR65.
+"""
+verify = "It shows family, safe subject identity, state, age, owner/assignee, risk/confidence as applicable, evidence freshness, retry count/ceiling, terminality, operation/correlation, and current next human action. Verify all remaining scenarios below."
+covers = ["R1", "R3", "R6", "R8"]
+after = []
+hitl = true
+risk = "low"
+v6_key = "8-5-show-the-next-human-action-for-each-review-item"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Detect Stale, Waiting, Blocked, and Escalation-Needed Work"
+description = """
+Detect Stale, Waiting, Blocked, and Escalation-Needed Work.
+
+As an authorized reviewer or operator,
+I want queue items classified by delay and blockage with accountable escalation guidance,
+So that aging work is visible before it becomes silently abandoned.
+
+**Acceptance Criteria:**
+
+**Given** a versioned operating baseline and workflow-family state model
+**When** the operations-owned evaluator examines queue age, evidence freshness, dependencies, assignment, retry state, deadlines, and terminality
+**Then** it deterministically derives current `stale`, `waiting`, `blocked`, and `escalation-needed` indicators with observed time, threshold/baseline version, affected scope, owner, and safe next action
+**And** missing or unqualified evidence yields `unmeasurable|unsupported` rather than healthy or ready.
+
+**Given** an item waits on another actor, approval, owner service, retry time, correction acknowledgement, send reconciliation, or external dependency
+**When** waiting status is reported
+**Then** it identifies the safe responsible role/dependency and permitted next action without exposing a restricted person, Project, or evidence item
+**And** waiting does not reset item age or hide its escalation threshold.
+
+**Given** evidence becomes stale/expired or an operation exceeds its family-specific age/SLO threshold
+**When** the evaluator runs
+**Then** the queue item records the attributable status transition and freshness/age facts while preserving the underlying authoritative workflow state
+**And** any dependent decision becomes unavailable according to its completed action contract.
+
+**Given** escalation criteria are met
+**When** the item enters `escalation-needed`
+**Then** it identifies severity, accountable route/role, safe content-free notification payload, deadline, operation/correlation, and next action
+**And** it does not auto-approve, retry, reassign, release a control, or mutate the underlying Project workflow.
+
+**Given** the blocking condition clears
+**When** fresh authoritative state is observed
+**Then** derived queue indicators update idempotently from the newer source version and preserve prior escalation history
+**And** an older evaluator result cannot reintroduce a cleared state.
+
+**Given** evaluator, clock, baseline, dependency, or audit readiness fails
+**When** status cannot be trusted
+**Then** the affected scope reports degraded/unmeasurable with owner and safe recovery action
+**And** unrelated tenant/queue partitions continue where isolation permits.
+
+**Given** deterministic time/freshness tests
+**When** boundary times, server UTC, source timezone presentation, business-day approval ages, stale evidence, delayed correction, send reconciliation deadline, dependency recovery, and out-of-order evaluations run
+**Then** state and escalation outcomes match the versioned rules exactly
+**And** raw timestamps are converted to tenant-local only at presentation.
+
+**Requirements:** FR71, FR72, FR79, FR80, ARCH-17, ARCH-27, ARCH-28, NFR17, NFR17a, NFR23, NFR36, NFR37, NFR39, NFR41, NFR42, NFR43, NFR46, NFR48, NFR50, NFR70, UX-DR25, UX-DR37, UX-DR38, UX-DR44, UX-DR62, UX-DR64.
+"""
+verify = "It deterministically derives current `stale`, `waiting`, `blocked`, and `escalation-needed` indicators with observed time, threshold/baseline version, affected scope, owner, and safe next action. Verify all remaining scenarios below."
+covers = ["R3", "R4", "R8"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "8-6-detect-stale-waiting-blocked-and-escalation-needed-work"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Configure Bounded Notification and Escalation Routing"
+description = """
+Configure Bounded Notification and Escalation Routing.
+
+As an authorized tenant or policy administrator,
+I want review and escalation notifications routed through closed policy,
+So that responsible users are informed without receiving unauthorized content or authority.
+
+**Acceptance Criteria:**
+
+**Given** `ConfigureNotificationRouting`
+**When** a routing proposal is validated
+**Then** it may select only schema-declared event families, authorized recipient roles/scopes, supported channels, severity/age/escalation rules, digest behavior, and rate ceilings within the tenant
+**And** arbitrary addresses, executable templates, wildcard recipients, cross-tenant routes, or Project-detail expansion are rejected.
+
+**Given** routing for review, approval, failure, degradation, quarantine, retry exhaustion, stale work, or escalation
+**When** its recipient scope is evaluated
+**Then** the route identifies an authorized role/queue and resolves actual recipients at dispatch using current authority
+**And** configuration does not grant Project/item access, reviewer authority, assignment, approval, or command permission.
+
+**Given** a security-sensitive routing or escalation change
+**When** policy requires independent approval
+**Then** the schema-named initiator and distinct authorized co-approver, exact values, justification, expected revision, evidence, and expiry are required
+**And** service clients, workers, AI/tool actors, or self-approval cannot activate it.
+
+**Given** a valid approved route commits
+**When** it becomes active
+**Then** it creates a new immutable prospective version with tenant, event/recipient/channel scope, thresholds, digest/ceiling rules, initiator/approver, policy/schema, effective time, predecessor, operation, and canonical audit
+**And** existing notification records retain the route version originally applied.
+
+**Given** a route is changed, disabled, or rolled back
+**When** the update is approved
+**Then** a new immutable version takes effect prospectively and pending work is re-evaluated under the declared rule
+**And** historical notifications, acknowledgements, and audit are not rewritten.
+
+**Given** unknown event/channel/role, unsafe template, invalid ceiling, missing authorization, stale revision, expired approval, audit failure, or conflicting update
+**When** configuration is attempted
+**Then** no route version changes and the prior valid route remains
+**And** the safe result identifies the responsible remediation without revealing protected recipients or items.
+
+**Given** route configuration is previewed in S5
+**When** authorized admins inspect it
+**Then** event family, authorized role/scope, channel, severity/threshold, ceiling/digest, approval, version, state, and next action are visible without item content
+**And** keyboard, screen-reader, responsive, English/French, and redaction checks pass.
+
+**Requirements:** FR72, FR73, FR75d, FR75g, ARCH-17, ARCH-18, ARCH-21, ARCH-28, NFR1, NFR2, NFR13, NFR15a, NFR23, NFR35, NFR46, NFR50, NFR70, UX-DR35, UX-DR36, UX-DR44, UX-DR52, UX-DR60, UX-DR65.
+"""
+verify = "It may select only schema-declared event families, authorized recipient roles/scopes, supported channels, severity/age/escalation rules, digest behavior, and rate ceilings within the tenant. Verify all remaining scenarios below."
+covers = ["R4", "R5"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "8-7-configure-bounded-notification-and-escalation-routing"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Dispatch Actionable Notifications Without Approval Fatigue"
+description = """
+Dispatch Actionable Notifications Without Approval Fatigue.
+
+As an authorized reviewer,
+I want bounded, deduplicated notifications for work requiring attention,
+So that I can respond promptly without notification overload or leaked Project context.
+
+**Acceptance Criteria:**
+
+**Given** a queue transition covered by the active route
+**When** `DispatchWorkflowNotification` is admitted
+**Then** it resolves current authorized recipients at dispatch, applies tenant/Project/item redaction, and constructs bounded content containing safe family/state, age/severity, owner role, permitted next action/link, route version, operation, and correlation
+**And** it excludes message/file/proposal content, candidate/evidence details, secrets, raw reasons, and unauthorized Project identity.
+
+**Given** repeated equivalent source transitions or delivery callbacks
+**When** notification identity is evaluated
+**Then** one logical notification per recipient/channel/subject/transition/route window is created and stored outcome is reused
+**And** a retry cannot duplicate the user-visible notice or underlying workflow action.
+
+**Given** push-notification volume for one reviewer
+**When** the rolling limits are evaluated
+**Then** no more than eight push notices per hour and 30 per day are delivered and excess work moves to a digest without disappearing from queues
+**And** urgent escalation follows only the separately declared severity route and remains audited.
+
+**Given** a reviewer has more than 25 open applicable items
+**When** queue pressure is evaluated
+**Then** the reviewer and accountable owner receive the safe overload alert/digest according to route policy
+**And** the system does not auto-approve, hide, or reassign work solely because of volume.
+
+**Given** approval grouping is considered
+**When** items are compared
+**Then** grouping is permitted only for identical frozen security fields with separate decisions/audit and excludes irreversible, external, file, tool, and on-behalf one-click batching
+**And** grouping presentation never merges proposal identity, evidence freshness, authority, or outcome.
+
+**Given** sampled reviewer behavior
+**When** rubber-stamp monitoring exceeds the declared 15-percent threshold
+**Then** a tenant-safe alert and review signal are emitted with classifier/route versions and sample provenance
+**And** monitoring never blocks a valid decision or exposes reviewer/item detail to unauthorized actors.
+
+**Given** channel failure, expired recipient authority, revoked route, throttling, transient provider failure, or exhausted delivery retry
+**When** dispatch cannot complete
+**Then** notification enters its declared failed/retryable/digest/terminal state and `RetryWorkflowNotification` creates one linked attempt when allowed
+**And** the underlying review item remains visible and no workflow decision is lost or repeated.
+
+**Given** notification delivery and audit are inspected
+**When** success, suppression, digest, retry, failure, and escalation occur
+**Then** route/recipient scope, redaction, channel, transition, attempts, outcome, operation, and canonical audit are attributable
+**And** raw delivery/provider errors or recipient secrets do not leak.
+
+**Requirements:** FR72, FR73, FR76, FR79, FR80, FR90, ARCH-17, ARCH-28, NFR1, NFR2, NFR4, NFR10, NFR13, NFR14, NFR17, NFR18, NFR20, NFR39, NFR40, NFR46, NFR50, NFR70, UX-DR38, UX-DR44, UX-DR45, UX-DR52, UX-DR64, UX-DR65, UX-DR67.
+"""
+verify = "It resolves current authorized recipients at dispatch, applies tenant/Project/item redaction, and constructs bounded content containing safe family/state, age/severity, owner role, permitted next action/link, route version, operation, and correlation. Verify all remaining scenarios below."
+covers = ["R4", "R5", "R6", "R8"]
+after = []
+hitl = true
+risk = "low"
+v6_key = "8-8-dispatch-actionable-notifications-without-approval-fatigue"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Operate Review Queues on the Live S10 Surface"
+description = """
+Operate Review Queues on the Live S10 Surface.
+
+As an authorized reviewer or bounded operations administrator,
+I want a responsive queue workspace showing only my permitted work and actions,
+So that I can coordinate resolution without leaking or elevating Project scope.
+
+**Acceptance Criteria:**
+
+**Given** an authorized reviewer opens S10
+**When** the route loads through the generated typed Client
+**Then** the compact Fluent filter toolbar exposes server-supported filters, active summary/count, sort, pagination, and refresh, and dense labelled rows show permitted state, age, owner/assignee, risk/confidence, freshness, next action, retry count, and terminality
+**And** page size remains no greater than 100 with opaque cursors and stable focus/selection on refresh.
+
+**Given** a reviewer has current Project/item authority
+**When** actions render
+**Then** Claim, Assign, and navigation to the owning workflow decision/retry surface use the completed availability and command contracts
+**And** S10 does not replicate association, participant, approval, attachment, retry, correction, outbound, or investigation logic.
+
+**Given** an admin has aggregate/partition scope but no Project authority
+**When** S10 renders
+**Then** rows remain aggregate or opaque and expose only permitted pause/resume/content-free investigation navigation from the bounded admin contract
+**And** retry, requeue, quarantine, dismiss, decide, evidence/file detail, and Project identity remain unavailable.
+
+**Given** claim/assignment conflict, stale revision, authority loss, evidence expiry, safety control, blocked dependency, waiting actor, retry exhaustion, stale queue, or escalation threshold
+**When** state refreshes or an action is submitted
+**Then** inline status shows the canonical safe reason, owner, and next action, preserves filters/selection, and focuses linked errors where needed
+**And** no optimistic assignment or decision is shown before the authoritative outcome.
+
+**Given** notification delivery is sent, suppressed, digested, failed, retried, or escalated
+**When** the item/status is viewed
+**Then** the queue remains authoritative and displays permitted notification/escalation state without hiding work
+**And** a toast or delivery failure never substitutes for persistent state.
+
+**Given** desktop, tablet, or phone layout
+**When** queues and detail reflow
+**Then** reading, filters, primary safe actions, claim/assignment, and state-preserving detail/handoff remain usable and touch targets meet the declared floor
+**And** no infinite list, forced scroll, hover-only critical action, stacked modal, or compact-only destructive/approval action appears.
+
+**Given** live S10 acceptance
+**When** every queue family, loading/empty, filtered/no-result, unauthorized/redacted, aggregate/opaque, claim/assign/conflict, stale/waiting/blocked/escalation, degraded, retryable, terminal, notification, keyboard, screen-reader, zoom, responsive, theme, motion, and English/French state runs
+**Then** WCAG 2.2 AA, Fluent/FrontComposer, focus, redaction, safe messages, and equal-locale checks pass non-vacuously
+**And** raw controls, hidden Project data, tooltip/color/motion-only meaning, and client-side filtering are absent.
+
+**Requirements:** FR69, FR70, FR71, FR72, FR76, FR78, FR79, ARCH-15, NFR1, NFR2, NFR24, NFR27, NFR39, NFR40, NFR46, NFR60, NFR61, NFR62, NFR63, NFR70, UX-DR2, UX-DR3, UX-DR5, UX-DR7, UX-DR10, UX-DR11, UX-DR12, UX-DR13, UX-DR14, UX-DR15, UX-DR35, UX-DR38, UX-DR44, UX-DR45, UX-DR46, UX-DR47, UX-DR48, UX-DR49, UX-DR52, UX-DR64, UX-DR65, UX-DR66, UX-DR67, UX-DR69.
+"""
+verify = "The compact Fluent filter toolbar exposes server-supported filters, active summary/count, sort, pagination, and refresh, and dense labelled rows show permitted state, age, owner/assignee, risk/confidence, freshness, next action, retry count, and terminality. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R3", "R4", "R6", "R7", "R8"]
+after = []
+hitl = true
+risk = "low"
+v6_key = "8-9-operate-review-queues-on-the-live-s10-surface"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Qualify Review Operations and Notification Safety End to End"
+description = """
+Qualify Review Operations and Notification Safety End to End.
+
+As a release and operations reviewer,
+I want queue and notification behavior proven under realistic load and failure,
+So that human work remains visible, bounded, and recoverable without leaking or bypassing governance.
+
+**Acceptance Criteria:**
+
+**Given** ambiguous-association, unresolved-participant, pending-approval, failed-ingestion/attachment, retryable-operation, correction, and outbound fixtures
+**When** end-to-end queue scenarios run
+**Then** source event, persistent queue item, authorized row/detail, action availability, claim/assignment, owning-workflow outcome, closure, notification, and canonical audit remain linked and correct
+**And** no item silently disappears, duplicates, reopens terminal state, or reports completion from telemetry alone.
+
+**Given** every declared age, risk, confidence, Project, mailbox, failure, reviewer, next-action, family, and state filter/sort
+**When** multi-page datasets execute
+**Then** server authorization/redaction, stable ordering, pagination ≤100, opaque cursor scope, active-filter summary, and p95 two-second behavior are verified
+**And** unauthorized items cannot be inferred from counts, timing, facets, gaps, or errors.
+
+**Given** concurrent claims/assignments and stale/revoked authority
+**When** operations race
+**Then** first commit wins, losing actors receive safe current status, assignment grants no decision authority, and the underlying command revalidates current workflow scope
+**And** event/state/audit end state contains one authoritative ownership transition per revision.
+
+**Given** notification volume, duplicate transitions, >25 open items, grouping candidates, delivery failures, and sampled reviewer decisions
+**When** fatigue controls execute
+**Then** hourly/daily ceilings, digest overflow, overload alert, safe grouping exclusions, retry deduplication, and rubber-stamp monitoring behave exactly as declared
+**And** no required approval is batched away, auto-decided, or hidden.
+
+**Given** queue projection, worker, audit, notification provider, identity/authorization, mailbox, AI, or owner dependency failure
+**When** resilience tests run
+**Then** affected scope reports stale/degraded/blocked/unmeasurable with owner and next action, unrelated partitions continue fairly, and no protected data or unaudited mutation occurs
+**And** recovery consumes authoritative source versions without duplicating work.
+
+**Given** aggregate admin, per-Project reviewer, unauthorized actor, service client, and cross-tenant identities
+**When** S10/API/native-store tests execute
+**Then** each sees and performs exactly its bounded actions with zero Project-detail or tenant leakage
+**And** admin aggregate/partition scope never becomes individual workflow-item mutation.
+
+**Given** runtime safety controls are disabled, quarantined, or rate-limited in Epic 9 fixtures
+**When** Epic 8 behavior is inspected
+**Then** queues faithfully display/control availability from authoritative safety state but do not create, release, or enforce that state independently
+**And** missing Epic 9 evidence is reported rather than simulated as active control.
+
+**Given** release evidence
+**When** Epic 8 acceptance is assessed
+**Then** it binds exact queue/notification contracts, policies, sources, runtime/topology, load/failure fixtures, browser/API/store tests, runner, time, and result
+**And** open release gates or incomplete live-route evidence block the applicable increment claim.
+
+**Requirements:** FR69, FR70, FR71, FR72, FR73, FR76, FR78, FR79, ARCH-17, ARCH-19, ARCH-27, ARCH-28, ARCH-33, ARCH-37, ARCH-39, NFR1, NFR2, NFR9a, NFR11, NFR13, NFR14, NFR15a, NFR17, NFR18, NFR20, NFR24, NFR27, NFR30, NFR37, NFR39, NFR40, NFR41, NFR46, NFR50, NFR58, NFR59, NFR60, NFR65, NFR66, NFR67, NFR70, UX-DR11, UX-DR12, UX-DR15, UX-DR35, UX-DR38, UX-DR44, UX-DR49, UX-DR52, UX-DR64, UX-DR65, UX-DR67, UX-DR70.
+"""
+verify = "Source event, persistent queue item, authorized row/detail, action availability, claim/assignment, owning-workflow outcome, closure, notification, and canonical audit remain linked and correct. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8"]
+after = []
+hitl = true
+risk = "low"
+v6_key = "8-10-qualify-review-operations-and-notification-safety-end-to-end"

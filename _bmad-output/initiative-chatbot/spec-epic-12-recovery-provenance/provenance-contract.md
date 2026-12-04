@@ -181,6 +181,6 @@ No unresolved contradiction remains between the adopted decisions and the render
 ## Validation Contract
 
 - Coherence: every capability has intent and success, every constraint changes an implementation choice, non-goals are explicit, and the success signal is demonstrable.
-- Preservation: every load-bearing AD-1-AD-9 rule and every still-valid Story 12.15 recovery requirement maps to this companion or `SPEC.md`.
+- Preservation: every load-bearing AD-1-AD-9 rule and every still-valid Story 12.15 recovery requirement maps to this companion or `spec-epic-12-recovery-provenance.md`.
 - Mechanical: paths, check names, schemas, attributes, hashes, version authorities, ordering inequalities, scenario/dependency counts, and activation states must be checked exactly.
 - Brownfield truth: validation must distinguish accepted design from active repository and GitHub enforcement; absent activation evidence is a failure, not an assumption.

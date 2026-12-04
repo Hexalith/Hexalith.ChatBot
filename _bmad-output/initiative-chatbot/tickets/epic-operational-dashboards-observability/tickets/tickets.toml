@@ -1,0 +1,524 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Establish Tenant-Safe OpenTelemetry Contracts"
+description = """
+Establish Tenant-Safe OpenTelemetry Contracts.
+
+As an operations engineer,
+I want every governed path to emit a consistent tenant-safe telemetry contract,
+So that system behavior can be measured without exposing protected content or creating a second source of truth.
+
+**Acceptance Criteria:**
+
+**Given** a request, command, query, workflow transition, worker delivery, webhook, owner call, AI call, approval, retry, or audit projection
+**When** it executes
+**Then** OpenTelemetry spans and declared metrics carry stable operation, correlation, component, workflow family/state, outcome, dependency, and coarse affected-scope dimensions
+**And** asynchronous boundaries propagate correlation without treating telemetry as command authority.
+
+**Given** tenant, mailbox, Project, actor, message, file, evidence, policy, command, and provider identifiers
+**When** telemetry attributes are produced
+**Then** only the approved bounded, pseudonymous, or privileged-diagnostic representation is emitted for that signal
+**And** content, prompts, attachment data, tokens, secrets, raw owner payloads, and unauthorized stable IDs never enter logs, metrics, or traces.
+
+**Given** metric instruments and attribute sets
+**When** their contract is validated
+**Then** names, units, descriptions, temporality, buckets, outcome codes, schema version, and bounded-cardinality dimensions are deterministic
+**And** unbounded values, user-controlled labels, raw exception text, and inconsistent status vocabularies fail validation.
+
+**Given** telemetry export is unavailable, delayed, or throttled
+**When** a governed operation runs
+**Then** its domain authorization, lifecycle, idempotency, atomic audit, and typed response remain unchanged
+**And** telemetry failure is surfaced through a bounded health signal without bypassing an audit or safety prerequisite.
+
+**Given** telemetry redaction and contract tests
+**When** cross-tenant, malicious-label, exception, retry, duplicate, background, and degraded-dependency cases run
+**Then** correlation remains complete, forbidden data leakage count is zero, and equivalent paths use the same dimensions/outcomes
+**And** any leak, cardinality breach, or missing mandatory instrument fails the increment.
+
+**Requirements:** FR67, FR94, ARCH-3, ARCH-16, ARCH-18, ARCH-19, ARCH-28, ARCH-29, NFR9a, NFR10, NFR11, NFR28, NFR32, NFR34, NFR37, NFR38, NFR50, NFR58, NFR70.
+"""
+verify = "OpenTelemetry spans and declared metrics carry stable operation, correlation, component, workflow family/state, outcome, dependency, and coarse affected-scope dimensions. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "11-1-establish-tenant-safe-opentelemetry-contracts"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Project Complete Tenant-Safe Operational Health"
+description = """
+Project Complete Tenant-Safe Operational Health.
+
+As an authorized operator,
+I want a complete read model of service, mailbox, workflow, queue, retry, and audit-projection health,
+So that I can locate affected scope and the next safe action without inspecting raw tenant data.
+
+**Acceptance Criteria:**
+
+**Given** domain, workflow, control-worker, dependency, queue, dead-letter, audit, and projection signals already emitted by implemented capabilities
+**When** the operational projection consumes them
+**Then** it records tenant-safe scope, component/dependency, workflow family, health/status, freshness time, backlog/age, retry/exhaustion, audit lag, owner, safe message code, and next safe action
+**And** it never invents state from absent telemetry or mutates the governed workflow.
+
+**Given** mailbox, authorization, service-client, AI, command, outbound, attachment, retry, duplicate, or audit-projection degradation
+**When** it is observed
+**Then** the projection isolates the narrowest supported tenant/mailbox/Project-opaque/work-source scope and preserves unaffected scope as independently measurable
+**And** restricted identifiers and diagnostics remain separated from ordinary operator fields.
+
+**Given** a signal is late, missing, contradictory, outside its freshness bound, or unsupported by a required dependency
+**When** health is queried
+**Then** the affected measure reports `stale`, `unmeasurable`, or `unsupported` with timestamp, owner, reason code, and safe next action
+**And** absence is never rendered as healthy, recovered, SLO-compliant, or release-ready.
+
+**Given** duplicate, replayed, delayed, or out-of-order signals
+**When** the projection updates
+**Then** source version and event identity make the result idempotent and order-tolerant
+**And** an older arrival cannot replace a newer authoritative health fact.
+
+**Given** an authorized paged health query
+**When** filters for status, dependency, workflow, tenant-safe scope, owner, age, or escalation are applied
+**Then** server-side filtering, sorting, prioritization, and opaque cursor pagination return a default page of at most 100
+**And** cursors cannot be replayed across tenant, authority, query shape, or filter scope.
+
+**Given** native-store and API isolation tests
+**When** cross-tenant keys, cursors, filters, events, and poisoned records are exercised
+**Then** no health, queue, or diagnostic record crosses tenant scope and one malformed record cannot suppress unrelated health
+**And** the first persisted projection increment is blocked unless its A6 data controls and isolation proof are approved.
+
+**Requirements:** FR67, FR94, ARCH-17, ARCH-18, ARCH-19, ARCH-20, ARCH-27, ARCH-28, ARCH-41, NFR7, NFR9a, NFR10, NFR11, NFR20, NFR27, NFR32, NFR36, NFR37, NFR38, NFR39, NFR40, NFR41, NFR52, NFR58, NFR70, UX-DR62, UX-DR65.
+"""
+verify = "It records tenant-safe scope, component/dependency, workflow family, health/status, freshness time, backlog/age, retry/exhaustion, audit lag, owner, safe message code, and next safe action. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "11-2-project-complete-tenant-safe-operational-health"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Measure Latency, Failure, Retry, Saturation, and Audit Lag"
+description = """
+Measure Latency, Failure, Retry, Saturation, and Audit Lag.
+
+As a service owner,
+I want a governed set of operational measures for every critical path,
+So that degradation and capacity risk are visible against explicit evidence rather than anecdotes.
+
+**Acceptance Criteria:**
+
+**Given** the tenant-safe telemetry contract
+**When** operational measures are aggregated
+**Then** each declared path exposes throughput, p50/p95/p99 latency, error and retry rates, queue depth/oldest age, saturation, throttle/breaker state, dead-letter/exhaustion, and audit/projection lag where applicable
+**And** units, windows, source instrument, supported dimensions, freshness, and accountable owner are recorded.
+
+**Given** mailbox intake, association, correction, approval, command, outbound, UI/API, CLI, MCP, worker, webhook, and audit-projection paths
+**When** their measurement coverage is evaluated
+**Then** each has an explicit supported metric set or an `unsupported` record naming the missing instrument and owner
+**And** a silent gap or zero synthesized from missing samples fails coverage.
+
+**Given** rate limits, quotas, circuit breakers, leases, priority scheduling, and poison handling activate
+**When** measures update
+**Then** the affected work source and isolation scope are observable without high-cardinality identifiers
+**And** unrelated tenant/work-source latency and throughput remain separately measurable.
+
+**Given** user-facing conversation, queue, status, and audit reads
+**When** the approved baseline load is applied
+**Then** p95 is measured against the two-second default and slower long-running work returns retrievable identity/status within its declared bound
+**And** results distinguish server processing, dependency wait, queue wait, and projection freshness.
+
+**Given** time-series reset, missing bucket, exporter delay, partial window, or clock-skew conditions
+**When** a percentile, rate, or lag is calculated
+**Then** calculation validity and freshness are explicit and an invalid measure becomes `unmeasurable`
+**And** it cannot silently contribute a passing SLO or error-budget result.
+
+**Given** reproducible baseline tests
+**When** healthy, throttled Graph, retry storm, audit lag, queue backlog, and partial dependency failure cases run
+**Then** expected measures and isolation scopes are asserted from the exported telemetry
+**And** the suite fails on missing instruments, wrong units, leaked dimensions, or vacuous samples.
+
+**Requirements:** FR67, FR94, ARCH-27, ARCH-28, ARCH-29, ARCH-33, NFR10, NFR20, NFR23, NFR24, NFR25, NFR26, NFR28, NFR29, NFR30, NFR37, NFR41, NFR58, NFR66, NFR70.
+"""
+verify = "Each declared path exposes throughput, p50/p95/p99 latency, error and retry rates, queue depth/oldest age, saturation, throttle/breaker state, dead-letter/exhaustion, and audit/projection lag where applicable. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "11-3-measure-latency-failure-retry-saturation-and-audit-lag"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Publish Versioned Operating Baselines and SLO Definitions"
+description = """
+Publish Versioned Operating Baselines and SLO Definitions.
+
+As an operations owner,
+I want every declared SLO and operating threshold stored in a reviewed immutable baseline,
+So that dashboards and alerts use accountable definitions that cannot drift silently.
+
+**Acceptance Criteria:**
+
+**Given** a proposed operating-baseline version
+**When** it is validated
+**Then** it identifies candidate/deployment profile, scope, owner, approver, review date, effective interval, capacity assumptions, dependency set, and thresholds for latency, backlog, recovery, alerts, datasets, and capacity
+**And** activation requires the approved governance command and atomic audit rather than configuration-file mutation.
+
+**Given** a declared SLO
+**When** its definition is published
+**Then** it contains exact service indicator, numeric target, unit, rolling/calendar window, error budget, alert threshold, eligible/excluded events, supported dimensions, source metric, freshness bound, accountable route, and required A11-M2 calibration/burn evidence
+**And** prose-only objectives or targets without measurable sources are rejected.
+
+**Given** an SLO source metric, owner, route, scope, or calibration is missing, stale, contradictory, inaccessible, or bound to a different candidate
+**When** the definition is evaluated
+**Then** publication status is `unsupported` with the exact gap and next action
+**And** no default target, inherited historical result, or partial window is presented as support.
+
+**Given** a baseline/SLO revision or rollback is proposed
+**When** it is approved and activated
+**Then** a new immutable version applies prospectively while prior definitions, decisions, evidence, and effective intervals remain reconstructable
+**And** destructive edits, overlapping active versions, and silent threshold relaxation are impossible.
+
+**Given** quarterly review becomes due or a material deployment/dependency/capacity change occurs
+**When** freshness is evaluated
+**Then** the baseline is marked review-due or stale and affected SLO support is downgraded safely
+**And** current workflow availability is not changed except through its separate runtime controls.
+
+**Given** authorization and isolation tests
+**When** operators, tenant administrators, service clients, and unauthorized actors query definitions
+**Then** public operational targets and restricted scope/evidence are returned only as permitted with identical existence-neutral denial behavior
+**And** no query or export exposes another tenant's results.
+
+**Requirements:** FR67, FR94, FR75d, FR75f, ARCH-17, ARCH-28, ARCH-29, ARCH-39, NFR7, NFR23, NFR32, NFR35, NFR36, NFR38, NFR42a, NFR50, NFR65, NFR70, UX-DR62, UX-DR65.
+"""
+verify = "It identifies candidate/deployment profile, scope, owner, approver, review date, effective interval, capacity assumptions, dependency set, and thresholds for latency, backlog, recovery, alerts, datasets, and capacity. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "11-4-publish-versioned-operating-baselines-and-slo-definitions"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Qualify A11-M1 Metrics and A11-M2 Candidate-Bound Observability Evidence"
+description = """
+Qualify A11-M1 Metrics and A11-M2 Candidate-Bound Observability Evidence.
+
+As a release governor,
+I want A11-M1 measurement evidence and A11-M2 SLO evidence evaluated as independent exact-candidate decisions,
+So that neither M1 nor M2 support can be inferred from incomplete, historical, or wrong-increment monitoring.
+
+**Acceptance Criteria:**
+
+**Given** an exact M1 candidate and active measurement-contract version
+**When** A11-M1 qualification begins
+**Then** one independently machine-readable record binds runtime digest, deployment/topology, telemetry schema, definitions, denominators, supported-request mix, provisional targets, minimum samples/windows, evidence sources, owners, and pass/fail rules for SM8, SM16, SM-C3, and SM-C5
+**And** SM12 and SM15 are recorded in the same candidate-bound evidence bundle without being substituted for the mandatory metrics.
+
+**Given** the A11-M1 evidence bundle
+**When** its current result is calculated
+**Then** every required definition, sample/window, source, owner, candidate binding, provenance, and pass/fail result must be complete, supported, and measurable for A11-M1 to pass
+**And** missing, stale, partial, mismatched, historical, unverifiable, failed, `unsupported`, or `unmeasurable` evidence blocks M1.
+
+**Given** an exact M2 release candidate and active operating-baseline/SLO versions
+**When** A11-M2 qualification begins
+**Then** every declared SLO binds its stable metric name, numeric target and unit, window, error budget, alert threshold, timestamped calibration source, tenant scope, live signal/provenance, accountable route/receiver, and passing burn-test result/date/immutable locator
+**And** the result also binds the required 2–4 week pilot baseline, SM8–SM14/SM16 recalibration, and frozen SM-C5 supported-request mix.
+
+**Given** sufficient healthy samples have not accumulated for a complete required A11-M1 minimum window or A11-M2 SLO window
+**When** evidence is requested
+**Then** the affected decision states the measured interval and remains blocked or `unsupported` for the absent interval
+**And** synthetic or extrapolated data is labelled and cannot be represented as live-window proof.
+
+**Given** one of A11-M1 or A11-M2 passes
+**When** release authority is evaluated
+**Then** the other decision remains independently evaluated and neither result substitutes for the other
+**And** A11-M1 alone authorizes no M2 SLO claim while A11-M2 alone cannot repair a missing M1 metric qualification.
+
+**Given** A5, A6, A9a, A10, A13, an earlier increment, or another applicable gate remains open
+**When** either the A11-M1 or A11-M2 decision passes
+**Then** only that observability decision is recorded and broader pilot, compliance, recovery, tamper-evidence, production, or release claims remain blocked as applicable
+**And** qualification cannot activate workflows, controls, tenants, or releases.
+
+**Given** the candidate, metric definition, topology, telemetry schema, policy, route, baseline, or evidence source changes or expires
+**When** freshness is recalculated
+**Then** only the affected current qualification is invalidated while its prior result remains immutable historical evidence
+**And** dashboards report the current blocked, `unsupported`, or `unmeasurable` state rather than the last passing badge.
+
+**Given** qualification tests
+**When** candidate mismatch, missing metric/SLO, fake zero, partial window, stale source, failed rule/burn, inaccessible route, cross-substitution, and fully supported cases run
+**Then** only the complete current exact-candidate case passes its respective A11-M1 or A11-M2 decision
+**And** every failure is machine-readable, safely displayable, owner-attributed, and audit-linked.
+
+**Requirements:** FR67, FR94, ARCH-29, ARCH-33, ARCH-37, ARCH-39, NFR23, NFR28, NFR32, NFR42a, NFR43, NFR50, NFR65, NFR66, NFR70, UX-DR62, UX-DR65, UX-DR68.
+"""
+verify = "One independently machine-readable record binds runtime digest, deployment/topology, telemetry schema, definitions, denominators, supported-request mix, provisional targets, minimum samples/windows, evidence sources, owners, and pass/fail rules for SM8, SM16, SM-C3, and SM-C5. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "11-5-qualify-a11-m1-metrics-and-a11-m2-candidate-bound-observabil"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Run Non-Invasive Tenant-Safe Synthetics"
+description = """
+Run Non-Invasive Tenant-Safe Synthetics.
+
+As an operations engineer,
+I want scheduled synthetics to prove critical reads, dependencies, queues, and degradation messages without production effects,
+So that missing or unsafe operating behavior is detected before users must report it.
+
+**Acceptance Criteria:**
+
+**Given** a versioned synthetic catalog
+**When** a synthetic is registered
+**Then** it declares owner, schedule, timeout, freshness bound, tenant-safe fixture/scope, exact route/dependency, expected result, threshold, telemetry, alert, cleanup, and explicit non-mutation proof
+**And** it cannot use customer content, production mutation commands, live AI effects, outbound sends, or privileged credentials beyond its narrow synthetic scope.
+
+**Given** the required monitoring set
+**When** scheduled checks run
+**Then** they cover subscription expiry at or below seven days, retry exhaustion, audit lag over five minutes, approval age over two business days, authorization spikes, declared dependency health, and each degraded surface's status/owner/next-action contract
+**And** every check emits a stable identity and correlation without creating tenant workflow work.
+
+**Given** a healthy dependency or read path
+**When** its synthetic completes
+**Then** latency, result, freshness, route, candidate/baseline version, and cleanup outcome are recorded
+**And** success is not inferred when any required assertion or cleanup proof is absent.
+
+**Given** timeout, denial, throttling, stale projection, wrong message, authorization drift, or cleanup failure
+**When** a synthetic completes
+**Then** the narrow affected scope becomes degraded/unsupported with safe reason, responsible owner, and next action
+**And** retries follow a bounded synthetic-only policy that cannot amplify a production incident.
+
+**Given** synthetic identity or tenant scope is tampered with
+**When** the check reaches API, store, queue, or telemetry boundaries
+**Then** it is denied without cross-tenant data, side effect, or privileged diagnostic leakage
+**And** the security-sensitive attempt is audit-linked according to the canonical policy.
+
+**Given** deterministic scheduler tests
+**When** success, threshold breach, overdue execution, duplicate schedule, stale result, cleanup failure, and cross-tenant cases run
+**Then** exactly one current result and the expected alert input are produced per scheduled identity
+**And** missing or non-invasive proof keeps the corresponding A11-M1 measurement or A11-M2 SLO check blocked or `unsupported`.
+
+**Requirements:** FR67, FR94, ARCH-12, ARCH-19, ARCH-28, ARCH-29, NFR7, NFR10, NFR11, NFR13, NFR14, NFR32, NFR34, NFR41, NFR42, NFR43, NFR58, NFR59, NFR68, NFR70, UX-DR62, UX-DR65.
+"""
+verify = "It declares owner, schedule, timeout, freshness bound, tenant-safe fixture/scope, exact route/dependency, expected result, threshold, telemetry, alert, cleanup, and explicit non-mutation proof. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "11-6-run-non-invasive-tenant-safe-synthetics"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Route Alerts and Prove Error-Budget Burns"
+description = """
+Route Alerts and Prove Error-Budget Burns.
+
+As an accountable service owner,
+I want deduplicated alerts routed and burn-tested against approved thresholds,
+So that incidents name the affected scope promptly without alert storms or false readiness.
+
+**Acceptance Criteria:**
+
+**Given** a current measure or synthetic breaches an approved threshold
+**When** alert evaluation runs
+**Then** it creates or updates one stable incident identity with severity, affected tenant-safe scope/dependency, first/last observation, freshness, SLO/error-budget impact, owner, escalation route, safe reason, and next action
+**And** equivalent repeated signals deduplicate without losing breach duration or peak severity.
+
+**Given** degradation is monitored
+**When** a qualifying breach begins
+**Then** the accountable incident route names the affected scope and dependency within five minutes
+**And** unauthorized recipients receive no tenant, Project, participant, content, evidence, or privileged diagnostic detail.
+
+**Given** multiple tenants, mailboxes, work sources, or SLOs breach simultaneously
+**When** notifications are dispatched
+**Then** grouping remains strictly safe by recipient authority and affected scope, rate limits/digests prevent floods, and urgent severity is not hidden by aggregation
+**And** an unrelated healthy scope is not labelled degraded.
+
+**Given** a controlled error-budget burn test for an exact candidate
+**When** the declared failure signal is injected non-invasively
+**Then** the expected measure, threshold, alert, owner route, acknowledgement/escalation, recovery, and closure evidence occur within their declared bounds
+**And** the test cannot change a production workflow, send externally, or count a simulated signal as live SLO performance.
+
+**Given** the route is missing, inaccessible, stale, rejects delivery, or never acknowledges
+**When** alert health is evaluated
+**Then** the associated SLO and A11-M2 result become `unsupported` and escalate through a separately declared fallback owner
+**And** no successful metric alone masks the broken response path.
+
+**Given** alert tests
+**When** duplicate, flapping, sustained burn, multi-scope, recovery, stale input, wrong recipient, and failed-route cases run
+**Then** incident lineage and notifications are deterministic, tenant-safe, and audit-linked
+**And** a passing burn requires every declared observation-to-closure assertion.
+
+**Requirements:** FR67, FR94, ARCH-28, ARCH-29, ARCH-39, NFR10, NFR11, NFR23, NFR30, NFR32, NFR36, NFR41, NFR42, NFR42a, NFR43, NFR46, NFR50, NFR58, NFR65, NFR70, UX-DR62, UX-DR65.
+"""
+verify = "It creates or updates one stable incident identity with severity, affected tenant-safe scope/dependency, first/last observation, freshness, SLO/error-budget impact, owner, escalation route, safe reason, and next action. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "11-7-route-alerts-and-prove-error-budget-burns"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Prove Fairness and Noisy-Neighbor Isolation"
+description = """
+Prove Fairness and Noisy-Neighbor Isolation.
+
+As a platform operator,
+I want reproducible load and fault evidence across tenant and work-source partitions,
+So that one backlog or dependency failure cannot hide or degrade unrelated service unfairly.
+
+**Acceptance Criteria:**
+
+**Given** the approved baseline dataset and capacity profile
+**When** sustained mixed work is generated across tenants, mailboxes, Projects, service clients, AI actors, UI/API, CLI, MCP, and workflow families
+**Then** tenant-first/work-source scheduling, quotas, breakers, bounded leases, and priority rules prevent starvation and expose their activation through tenant-safe measures
+**And** expected throughput, latency, backlog age, saturation, retry, and audit lag are captured for each supported isolation scope.
+
+**Given** one tenant or work source creates backlog, retry storms, poison messages, throttling, or saturation
+**When** the scenario reaches the declared limit
+**Then** its narrow scope is throttled/degraded/quarantined according to policy while unrelated scopes remain within their approved baseline
+**And** dead-letter or exhausted work cannot consume all workers or alert capacity.
+
+**Given** Graph, identity, AI, command owner, audit, attachment, queue, or projection failure is injected
+**When** healthy and affected scopes execute concurrently
+**Then** the affected scope fails safely with observable owner/action while permitted non-dependent and unrelated-tenant operations continue
+**And** no fallback broadens credentials, authorization, tenant access, or mutation rights.
+
+**Given** isolation is impossible for a declared shared dependency
+**When** it degrades
+**Then** the honest affected scope and shared-dependency reason are reported with an approved breaker/recovery plan
+**And** the result is not misrepresented as tenant-isolated support.
+
+**Given** native-store, API, telemetry, queue, cache, cursor, and alert probes run during load
+**When** tenant boundaries and redaction are inspected
+**Then** leakage tolerance is zero and every signal stays within its trusted partition/recipient scope
+**And** a single leak, unaudited mutation, silent loss, or unreadable protected store fails the increment.
+
+**Given** results are published
+**When** compared with the candidate's operating baseline
+**Then** dataset/version, topology, runtime digest, sample size, duration, thresholds, exclusions, raw evidence locations, and reproducible outcome are recorded
+**And** mismatched or statistically vacuous runs cannot support the applicable A11-M1 metric decision, A11-M2 SLO decision, or M2 claim.
+
+**Requirements:** FR67, FR94, ARCH-19, ARCH-27, ARCH-28, ARCH-29, ARCH-33, ARCH-39, NFR9a, NFR10, NFR11, NFR19, NFR20, NFR23, NFR28, NFR29, NFR30, NFR31, NFR37, NFR41, NFR58, NFR59, NFR65, NFR66, NFR67, NFR68, NFR70.
+"""
+verify = "Tenant-first/work-source scheduling, quotas, breakers, bounded leases, and priority rules prevent starvation and expose their activation through tenant-safe measures. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "11-8-prove-fairness-and-noisy-neighbor-isolation"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Deliver the Live S8 Operational Dashboard"
+description = """
+Deliver the Live S8 Operational Dashboard.
+
+As an authorized operator,
+I want one accessible dashboard for health, queues, SLOs, alerts, and recovery guidance,
+So that I can understand supported and unsupported operations without opening raw telemetry tools.
+
+**Acceptance Criteria:**
+
+**Given** an authorized operator opens S8 through the generated typed Client
+**When** the route loads
+**Then** Fluent summary cards and labelled data grids show health, queue/backlog age, failures/retries, saturation, audit/projection lag, SLO target/window/budget/threshold/current result, freshness, owner, alert/escalation, and safe next action
+**And** each value identifies whether it is `supported`, `unsupported`, `unmeasurable`, `stale`, degraded, or healthy without inferring missing evidence.
+
+**Given** filters for time, tenant-safe scope, mailbox/work source, workflow, dependency, status, SLO, owner, or escalation
+**When** they change
+**Then** server-side filtering/sorting and opaque cursor pagination keep URL-safe state, announce result changes, and preserve authorization
+**And** no filter, cursor, count, chart, export, or empty state reveals an unauthorized scope's existence.
+
+**Given** a measure, SLO, synthetic, alert route, A11-M1 result, or A11-M2 result lacks current support
+**When** its UI region renders
+**Then** it displays the timestamp, stable reason, responsible owner, and safe next action with no green/pass treatment
+**And** privileged diagnostics are absent unless separately authorized.
+
+**Given** a degraded queue or dependency has an authorized operational action
+**When** the user selects it
+**Then** the dashboard links to the canonical S10 or workflow route with stable filter/operation context and current authority revalidation
+**And** it does not mutate, retry, release, or activate work directly from a chart or summary card.
+
+**Given** live updates arrive through bounded SignalR projection nudges
+**When** a health item changes
+**Then** the UI re-queries the authoritative read model, preserves focus/filter state, and announces meaningful changes without excessive motion
+**And** the nudge payload never supplies trusted status or protected content.
+
+**Given** loading, empty, stale, partial, degraded, unsupported, permission-loss, alert, recovery, keyboard, screen-reader, 200% zoom, reflow, forced-colors, reduced-motion, phone/tablet/desktop, and English/French cases
+**When** Playwright and manual accessibility checks run against the live route
+**Then** WCAG 2.2 AA, Fluent/FrontComposer, focus order, 44-pixel primary targets, non-color meaning, safe microcopy, and equal-locale behavior pass
+**And** raw controls, tooltip-only reasons, inaccessible charts, stacked modals, hidden-text leakage, and horizontal page scrolling are absent.
+
+**Requirements:** FR67, FR94, ARCH-8, ARCH-15, ARCH-16, ARCH-26, ARCH-28, ARCH-29, ARCH-33, ARCH-41, NFR10, NFR24, NFR27, NFR32, NFR36, NFR37, NFR38, NFR39, NFR40, NFR42, NFR42a, NFR60, NFR61, NFR62, NFR63, NFR65, NFR70, UX-DR1, UX-DR2, UX-DR3, UX-DR4, UX-DR5, UX-DR7, UX-DR8, UX-DR9, UX-DR10, UX-DR11, UX-DR12, UX-DR13, UX-DR14, UX-DR15, UX-DR16, UX-DR17, UX-DR18, UX-DR19, UX-DR22, UX-DR23, UX-DR24, UX-DR28, UX-DR29, UX-DR30, UX-DR31, UX-DR34, UX-DR37, UX-DR38, UX-DR39, UX-DR40, UX-DR41, UX-DR42, UX-DR44, UX-DR46, UX-DR47, UX-DR48, UX-DR49, UX-DR50, UX-DR54, UX-DR60, UX-DR62, UX-DR65, UX-DR66, UX-DR67, UX-DR68, UX-DR69, UX-DR70.
+"""
+verify = "Fluent summary cards and labelled data grids show health, queue/backlog age, failures/retries, saturation, audit/projection lag, SLO target/window/budget/threshold/current result, freshness, owner, alert/escalation, and safe next action. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "11-9-deliver-the-live-s8-operational-dashboard"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Prove Operational Observability for the Exact Candidate"
+description = """
+Prove Operational Observability for the Exact Candidate.
+
+As a release owner,
+I want one reproducible observability conformance pack for each exact M1 or M2 deployment candidate,
+So that each increment can rely only on its applicable complete operational evidence without observability becoming an activation mechanism.
+
+**Acceptance Criteria:**
+
+**Given** the exact runtime digest, topology, operating baseline, telemetry schema, and declared workflow/dependency inventory
+**When** conformance runs
+**Then** every required instrument, operational projection row, measure, SLO definition, freshness rule, synthetic, alert route, burn test, and S8 state is mapped to executable evidence
+**And** an omitted workflow, queue, failure class, dependency, SLO, owner, or unsupported state fails completeness.
+
+**Given** the approved baseline workload
+**When** mailbox backlog, queue usability, retry, audit lag, throttled Graph, saturation, partial outage, and recovery cases execute
+**Then** the measured results are non-vacuous, tenant-isolated, redaction-safe, and compared with explicit thresholds
+**And** every failure names its narrow scope, dependency, owner, and safe next action within the declared bound.
+
+**Given** the weekly runbook sample
+**When** 100 workflow items are selected through a reproducible tenant-safe method
+**Then** every item exposes authorized correlation, tenant, mailbox, item, state, last transition/actor/time, retry count, catalog reason, and next action
+**And** missing or unauthorized fields are distinguished from empty values and any incomplete eligible sample fails the result.
+
+**Given** missing, stale, mismatched, partial, historical, synthetic-only, inaccessible, or contradictory evidence
+**When** A11-M1, A11-M2, and dashboard support are calculated
+**Then** the affected result remains blocked, `unsupported`, or `unmeasurable` and cannot claim M1 metric qualification, an SLO window/error budget, pilot, production, compliance, or release readiness
+**And** only a complete exact-candidate current evidence set may pass its independently applicable observability gate.
+
+**Given** all Epic 11 checks pass
+**When** the signed evidence manifest is published
+**Then** it records separate A11-M1 and A11-M2 decisions with candidate/baseline identity, source provenance, timestamps, scopes, datasets, results, exclusions, owners, authorized and prohibited claims, open gates, and artifact digests
+**And** publishing the manifest does not enable a tenant, command, AI path, workflow, control, or deployment.
+
+**Given** the candidate, topology, baseline, metric source, or alert route changes
+**When** prior evidence is reconsidered
+**Then** affected qualification becomes stale until the full impacted checks rerun
+**And** immutable historical evidence remains distinguishable from current support.
+
+**Requirements:** FR67, FR94, ARCH-28, ARCH-29, ARCH-33, ARCH-37, ARCH-39, NFR9a, NFR10, NFR11, NFR20, NFR23, NFR24, NFR28, NFR29, NFR30, NFR32, NFR37, NFR38, NFR41, NFR42, NFR42a, NFR43, NFR44, NFR58, NFR59, NFR65, NFR66, NFR67, NFR68, NFR70, UX-DR62, UX-DR65, UX-DR68.
+"""
+verify = "Every required instrument, operational projection row, measure, SLO definition, freshness rule, synthetic, alert route, burn test, and S8 state is mapped to executable evidence. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "11-10-prove-operational-observability-for-the-exact-candidate"

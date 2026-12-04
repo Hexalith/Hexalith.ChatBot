@@ -23,7 +23,7 @@ Story 1.1e requires independent canonical restore/build/test evidence for every 
 
 The blocker came from treating two different roots as one:
 
-- In the ChatBot umbrella, only ChatBot's root `.gitmodules` entries may be initialized, non-recursively. Nothing owned beneath `references/` may be initialized there.
+- In the ChatBot umbrella, only ChatBot's root `.gitmodules` entries may be initialized, non-recursively. Nothing owned beneath `references` may be initialized there.
 - In an isolated standalone consumer checkout, that consumer is the repository root. Its own root-declared dependencies may be initialized with explicit non-recursive pathspecs, while dependencies declared below those direct checkouts remain uninitialized.
 
 The previous umbrella-nested evidence is useful diagnostic history but is not canonical independent validation.
@@ -96,7 +96,7 @@ This preserves consumer-owned solution navigation and release-support contracts 
 
 ### Architecture
 
-**Old:** “Root-declared submodules under `references/` only; never recursive init.”
+**Old:** “Root-declared submodules under `references` only; never recursive init.”
 
 **New:** Root is relative to the checkout under validation. ChatBot may initialize only ChatBot root entries. An isolated standalone consumer may initialize only its own root entries, non-recursively. Timesheets may initialize its root-declared Works only in standalone Timesheets. No manifest, gitlink, or solution-membership change is implied.
 

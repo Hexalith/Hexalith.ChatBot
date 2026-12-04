@@ -1,0 +1,651 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Establish the Durable Closed Safety-Control View"
+description = """
+Establish the Durable Closed Safety-Control View.
+
+As an authorized operations or security administrator,
+I want one durable versioned view of runtime safety controls,
+So that every gateway and worker evaluates the same authoritative subject state.
+
+**Acceptance Criteria:**
+
+**Given** the closed safety-control grammar
+**When** its subject and mode catalog is inspected
+**Then** subjects are exactly mailbox source, service client, AI actor, and command capability, and controlled modes are exactly `disabled`, `quarantined`, and `rate-limited` with `Active` as the released state
+**And** outbound is represented through its command capability and cannot become a fifth subject class.
+
+**Given** a safety-control version
+**When** it is persisted and projected
+**Then** it records trusted tenant, stable subject type/ID, prior/new mode, numeric bound/window where applicable, version, effective time, initiator/independent approver, evidence/policy, reason, expiry/review time, operation, and correlation
+**And** each control or release is an immutable successor rather than an in-place update.
+
+**Given** gateway and worker admission
+**When** control state is requested
+**Then** both consume the same durable versioned tenant/subject view and expose its current mode/version/freshness/bound without surface-local interpretation
+**And** no configuration file, cache default, role claim, or queue flag can override it.
+
+**Given** the control view or required version/freshness is missing, stale, malformed, conflicting, or unavailable
+**When** the affected subject attempts new admission or work
+**Then** the exact scope fails closed according to the safer-state rule with a versioned safe outcome
+**And** the system never assumes `Active` from absence or uncertainty.
+
+**Given** existing committed domain or external effects
+**When** a control state changes
+**Then** their immutable outcomes remain unchanged while queued/investigation evidence is preserved
+**And** the control affects only new admission/claim/invocation as declared rather than rewriting history.
+
+**Given** control records, caches, cursors, topics, and queue partitions
+**When** native/API isolation tests execute
+**Then** physical tenant/subject partitioning derives only from trusted context and cross-tenant control reads/writes are impossible
+**And** control authority grants no Project data, item detail, or workflow-item operation access.
+
+**Given** a duplicate, delayed, or out-of-order control event
+**When** the admission view projects it
+**Then** source version and predecessor ordering preserve the newest authoritative state and equivalent events are idempotent
+**And** an older release cannot clear a newer safer control.
+
+**Requirements:** FR74, FR75, FR55a, FR61, FR68, ARCH-17, ARCH-18, ARCH-19, ARCH-20, ARCH-27, NFR1, NFR2, NFR7, NFR9a, NFR13, NFR15, NFR17, NFR29, NFR30, NFR50, NFR70, UX-DR35, UX-DR37, UX-DR44.
+"""
+verify = "Subjects are exactly mailbox source, service client, AI actor, and command capability, and controlled modes are exactly `disabled`, `quarantined`, and `rate-limited` with `Active` as the released state. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "9-1-establish-the-durable-closed-safety-control-view"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Apply and Release Controls Through Independent Approval"
+description = """
+Apply and Release Controls Through Independent Approval.
+
+As an authorized safety administrator,
+I want controls applied and released with subject-specific independent approval,
+So that emergency containment and recovery cannot be performed unilaterally or ambiguously.
+
+**Acceptance Criteria:**
+
+**Given** an `Active` mailbox source, service client, AI actor, or command capability
+**When** `ApplySafetyControl` is proposed
+**Then** the command uses the closed subject/mode discriminator, stable subject ID, exact disabled/quarantined/rate-limited bound, current subject revision, evidence, reason, policy, initiator, required independent approver, operation, and audit readiness
+**And** unknown subjects/modes, wildcard scope, missing numeric bound, or Project-item target are rejected.
+
+**Given** a mailbox-source control
+**When** approval is evaluated
+**Then** current `mailbox-admin` initiator plus independent `policy-admin` and current M365 authority/unsafe-activity evidence are required
+**And** neither role alone nor Project authority can apply it.
+
+**Given** a service-client or AI-actor control
+**When** approval is evaluated
+**Then** a current `policy-admin` initiator plus independent `tenant-admin` are required with respectively credential/scope evidence or provider/identity and A5/A13 evidence
+**And** the controlled client/actor, its requester, or a service/AI principal cannot approve.
+
+**Given** a command-capability control
+**When** approval is evaluated
+**Then** a current `policy-admin` initiator plus the required Security approver and current qualification/allowlist/owner-contract/incident evidence are required
+**And** outbound is controlled only through its command capability.
+
+**Given** all apply checks pass
+**When** the command commits
+**Then** a new immutable control version transitions the exact subject to `Disabled`, `Quarantined`, or `RateLimited`, records the bound if applicable, and atomically commits canonical audit/idempotency/policy/approval references
+**And** duplicate submission returns the stored version while a conflicting payload/revision fails.
+
+**Given** a controlled subject
+**When** `ReleaseSafetyControl` is proposed
+**Then** the same subject-specific roles independently approve current authority, exact subject/revision, remediation and release evidence, policy, bound removal, and safe dependencies
+**And** mailbox release requires current M365/unsafe-activity evidence, service release credential rotation/revocation and scope validation, AI release provider/identity plus valid A5/A13, and command release qualification/allowlist/owner/incident evidence.
+
+**Given** release succeeds
+**When** it commits
+**Then** a new immutable successor becomes `Active` and preserves the complete control/remediation/approval history
+**And** it releases only the exact subject and does not restore a different/older control or bypass another admission policy.
+
+**Given** missing/stale/malformed/conflicting approval or evidence, self-approval, stale revision, audit failure, or dependency uncertainty
+**When** apply or release is attempted
+**Then** no new version commits and the prior safer control remains authoritative
+**And** the user receives the exact safe reason, responsible role, and remediation action without Project-data access.
+
+**Requirements:** FR74, FR75, FR55, FR61, FR68, FR75a, FR75c, FR75d, FR75e, FR75g, FR90, ARCH-13, ARCH-17, ARCH-27, NFR1, NFR2, NFR7, NFR13, NFR15a, NFR29, NFR35, NFR50, NFR70, UX-DR35, UX-DR36, UX-DR44.
+"""
+verify = "The command uses the closed subject/mode discriminator, stable subject ID, exact disabled/quarantined/rate-limited bound, current subject revision, evidence, reason, policy, initiator, required independent approver, operation, and audit readiness. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "9-2-apply-and-release-controls-through-independent-approval"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Enforce Current Controls at CommandGateway Admission"
+description = """
+Enforce Current Controls at CommandGateway Admission.
+
+As a security administrator,
+I want active safety controls enforced before any governed command proceeds,
+So that disabled, quarantined, or over-limit subjects cannot reach protected data or effects.
+
+**Acceptance Criteria:**
+
+**Given** any UI/API, CLI, MCP, service-client, worker, mailbox-event, or AI-origin command/query
+**When** CommandGateway evaluates runtime safety
+**Then** it resolves the current tenant/subject control version for every applicable mailbox source, service client, AI actor, and command capability before handler/data/effect access
+**And** the stage is shared and cannot be omitted, reordered, or replicated by a surface adapter.
+
+**Given** an exact subject is `Disabled`
+**When** new authentication, intake, invocation, command admission, or applicable query is attempted
+**Then** it is denied with the versioned safe control code, current control version/freshness, owner, and permitted next action
+**And** no domain/idempotency success, provider/owner call, queue claim, or protected response occurs.
+
+**Given** an exact subject is `Quarantined`
+**When** admission is attempted
+**Then** it is denied and the content-free investigation/queue reference is preserved or opened idempotently according to policy
+**And** quarantine grants no admin access to Project/item evidence or ability to operate the item.
+
+**Given** an exact subject is `RateLimited`
+**When** an operation enters the declared window
+**Then** the trusted server-side counter/budget applies the recorded numeric bound atomically at the correct tenant/subject/operation scope
+**And** excess receives safe retry-after/status guidance without a partial handler or external effect.
+
+**Given** multiple applicable controls
+**When** they are evaluated
+**Then** the most restrictive valid result wins and each relevant version/bound is recorded in the admission outcome
+**And** a permissive control cannot cancel a safer subject or policy restriction.
+
+**Given** control view, cache, version, freshness, counter store, or required authority is missing, stale, malformed, conflicting, or unavailable
+**When** admission runs
+**Then** the affected scope fails closed and the auditable-attempt path records the safe failure
+**And** local defaults, stale `Active`, debug mode, admin role, or surface fallback cannot continue.
+
+**Given** the control changes while a command is awaiting approval or execution
+**When** the effect is revalidated immediately before commit/dispatch
+**Then** the current safer control blocks it and invalidates eligibility as required
+**And** prior approval, earlier admission, or cached policy cannot override the current version.
+
+**Given** admission-control tests for every origin and subject/mode
+**When** positive, denied, over-limit, stale-view, unavailable-counter, concurrent-bound, and release cases run
+**Then** command/event/state/external-ledger/audit assertions prove no bypass or excess effect
+**And** telemetry reports tenant-safe mode/bound/rejection metrics without becoming enforcement authority.
+
+**Requirements:** FR74, FR75, FR68, FR81a, ARCH-12, ARCH-13, ARCH-27, ARCH-32, NFR1, NFR2, NFR7, NFR13, NFR15a, NFR16, NFR19, NFR29, NFR30, NFR32, NFR50, NFR58, NFR59, NFR67, NFR70, UX-DR37, UX-DR44, UX-DR50, UX-DR51.
+"""
+verify = "It resolves the current tenant/subject control version for every applicable mailbox source, service client, AI actor, and command capability before handler/data/effect access. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "9-3-enforce-current-controls-at-commandgateway-admission"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Enforce Controls in Workers with Fair Scheduling and Leases"
+description = """
+Enforce Controls in Workers with Fair Scheduling and Leases.
+
+As an operations administrator,
+I want background work governed by the same controls and fair scheduling,
+So that a disabled or noisy subject cannot bypass admission or starve unrelated work.
+
+**Acceptance Criteria:**
+
+**Given** a worker considers mailbox, retry, projection, notification, correction, AI, command, or outbound work
+**When** it claims an item, renews a lease, or performs an effect
+**Then** it resolves the same current durable tenant/subject control versions and applicable limits used by CommandGateway
+**And** a queued item, prior admission, or worker identity cannot bypass a newly safer control.
+
+**Given** a disabled or quarantined subject
+**When** its work reaches scheduling
+**Then** no new claim/effect occurs and the item remains safely blocked/quarantined with control version, owner, and next action
+**And** investigation evidence is preserved without granting content access.
+
+**Given** a rate-limited subject
+**When** work is scheduled
+**Then** the recorded tenant/subject messages, operations, requests/tokens, or executions bound is consumed atomically and excess waits with safe retry time/status
+**And** parallel workers cannot exceed the bound through counter or lease races.
+
+**Given** multiple tenants and work sources
+**When** the scheduler selects work
+**Then** it partitions fairly by tenant and then by work source while respecting priority, controls, quotas, breakers, and available capacity
+**And** backlog in one tenant, mailbox, Project, client, AI actor, command, or surface does not starve unrelated scopes where isolation is possible.
+
+**Given** a worker claims an item
+**When** its bounded renewable lease expires, cannot renew, or worker restarts
+**Then** another eligible worker may recover the item idempotently after expiry without repeating a committed effect
+**And** stale lease owners cannot commit after losing the lease/control revision.
+
+**Given** poison or repeatedly failing work
+**When** retry ceiling is reached
+**Then** it moves to the declared dead-letter/quarantine/review state with safe reason, owner, and recovery action
+**And** the poisoned partition cannot consume unbounded leases or starve other partitions.
+
+**Given** the control view, limiter, lease store, scheduler, or audit readiness is unavailable/stale
+**When** affected work is considered
+**Then** that scope fails closed and reports degraded/unmeasurable status while unrelated work continues where safe
+**And** no in-memory permissive fallback executes the item.
+
+**Given** concurrency, restart, noisy-neighbor, control-change, rate-bound, poison, dead-letter, and recovery tests
+**When** they execute in the supported topology
+**Then** persisted queue/state/lease/limit/event/audit and external-ledger end states prove fairness, no bypass, and no repeated effect
+**And** later dashboards observe but are not required to activate this behavior.
+
+**Requirements:** FR74, FR75, FR68, ARCH-24, ARCH-27, ARCH-28, ARCH-33, NFR7, NFR13, NFR14, NFR15a, NFR17, NFR18, NFR19, NFR20, NFR29, NFR30, NFR37, NFR41, NFR50, NFR58, NFR59, NFR66, NFR70.
+"""
+verify = "It resolves the same current durable tenant/subject control versions and applicable limits used by CommandGateway. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "9-4-enforce-controls-in-workers-with-fair-scheduling-and-leases"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Enforce All Mailbox-Source Control Modes and Release"
+description = """
+Enforce All Mailbox-Source Control Modes and Release.
+
+As an authorized mailbox safety administrator,
+I want a mailbox source disabled, quarantined, or rate-limited and later released safely,
+So that unsafe intake can be contained without affecting unrelated sources.
+
+**Acceptance Criteria:**
+
+**Given** a mailbox-source control proposal
+**When** it is approved
+**Then** a current `mailbox-admin` initiator and independent `policy-admin` approve the exact tenant/mailbox source, mode/bound, reason, evidence, and revision
+**And** current M365 authority and unsafe-activity evidence are required for apply/release decisions.
+
+**Given** the mailbox source is `Disabled`
+**When** new provider events arrive
+**Then** intake admission is denied before source-content retrieval/persistence with the safe control status
+**And** already committed sources and review evidence remain unchanged and authorized status stays visible.
+
+**Given** the mailbox source is `Quarantined`
+**When** new provider events arrive
+**Then** intake is denied and one content-free mailbox investigation is opened/preserved with control/evidence references
+**And** no message content, Project candidate, attachment, or participant workflow is created.
+
+**Given** the mailbox source is `RateLimited` with a messages/time-window bound
+**When** events arrive concurrently
+**Then** the trusted limiter admits no more than the recorded bound and leaves excess work safely pending/retry-after without retrieving or processing it prematurely
+**And** no parallel worker or subscription replay exceeds the bound.
+
+**Given** current M365 authority and unsafe-activity/remediation evidence are complete and both required roles approve
+**When** `ReleaseSafetyControl` commits
+**Then** the exact mailbox source becomes `Active` through a new immutable version and queued intake resumes under current policy/permissions
+**And** another source, older control, or provider permission is not released or broadened.
+
+**Given** provider permission drift, stale/unknown control, missing approval/evidence, audit failure, or unavailable limiter
+**When** apply, intake, or release is attempted
+**Then** the prior safer state remains and only the affected mailbox scope fails closed
+**And** unrelated tenants/mailboxes continue where isolation permits.
+
+**Given** disabled, quarantined, rate-limited, concurrent-bound, provider-replay, stale-view, release-success, and release-failure integration cases
+**When** they execute
+**Then** provider retrieval, intake records, queues, investigation, limiter, control versions, and canonical audit prove each cell and release rule
+**And** all four mailbox scenarios are counted independently in the 12-cell qualification matrix.
+
+**Requirements:** FR74 (mailbox-source cells/release), FR75, FR53, FR68, ARCH-23, ARCH-27, NFR7, NFR13, NFR14, NFR19, NFR20, NFR29, NFR30, NFR31, NFR41, NFR50, NFR58, NFR59, NFR70, UX-DR35, UX-DR37, UX-DR41, UX-DR44.
+"""
+verify = "A current `mailbox-admin` initiator and independent `policy-admin` approve the exact tenant/mailbox source, mode/bound, reason, evidence, and revision. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "9-5-enforce-all-mailbox-source-control-modes-and-release"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Enforce All Service-Client Control Modes and Release"
+description = """
+Enforce All Service-Client Control Modes and Release.
+
+As an authorized service-client safety administrator,
+I want a machine client disabled, quarantined, or rate-limited and later released after credential remediation,
+So that a compromised or noisy client cannot continue using its grant.
+
+**Acceptance Criteria:**
+
+**Given** a service-client control proposal
+**When** it is approved
+**Then** a current `policy-admin` initiator and independent `tenant-admin` approve the exact tenant/client subject, mode/bound, reason, credential/scope evidence, and revision
+**And** the controlled client, its originating user, an AI actor, or a service principal cannot approve.
+
+**Given** the service client is `Disabled`
+**When** it authenticates or submits any operation
+**Then** authentication/admission is denied with the safe control state before protected data or handler access
+**And** no human role, cached token, delegated grant, or broader provider scope overrides the denial.
+
+**Given** the service client is `Quarantined`
+**When** the control activates
+**Then** active use/delegation is revoked within the required bound, new admission is denied, and one content-free credential investigation is opened/preserved
+**And** existing committed outcomes and evidence remain immutable while no new effect executes.
+
+**Given** the service client is `RateLimited` with an operations/time-window bound
+**When** concurrent calls occur
+**Then** the trusted limiter admits no more than the exact recorded bound at tenant/client scope and returns safe retry-after/status for excess
+**And** parallel instances, refreshed tokens, or multiple surfaces cannot evade the counter.
+
+**Given** credential rotation/revocation evidence, exact grant/scope validation, current owner authority, and both required approvals are complete
+**When** `ReleaseSafetyControl` commits
+**Then** the exact client becomes `Active` through a new immutable control version and only its current separately governed grant can operate
+**And** release neither restores expired/revoked grants nor broadens commands, resources, delegation, or lifetime.
+
+**Given** credential evidence, scope, control view, limiter, revocation, approval, or audit readiness is stale/missing/conflicting/unavailable
+**When** apply, client use, or release is attempted
+**Then** the prior safer state remains and the exact client scope fails closed
+**And** unrelated clients and tenants remain usable where isolation permits.
+
+**Given** disabled, quarantined, active-session revocation, rate-limited concurrency, token refresh/evasion, stale-view, release-success, and release-failure integration cases
+**When** they execute for every declared service-client class
+**Then** authentication, grant use, operation/effect, investigation, limiter, control versions, and canonical audit prove each cell/release
+**And** all four service-client scenarios are counted independently in the 12-cell qualification matrix.
+
+**Requirements:** FR74 (service-client cells/release), FR75, FR19, FR53, FR68, ARCH-22, ARCH-27, NFR1, NFR4, NFR5, NFR6, NFR7, NFR13, NFR19, NFR29, NFR30, NFR41, NFR50, NFR58, NFR59, NFR67, NFR70, UX-DR35, UX-DR37, UX-DR44.
+"""
+verify = "A current `policy-admin` initiator and independent `tenant-admin` approve the exact tenant/client subject, mode/bound, reason, credential/scope evidence, and revision. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "9-6-enforce-all-service-client-control-modes-and-release"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Enforce All AI-Actor Control Modes and Release"
+description = """
+Enforce All AI-Actor Control Modes and Release.
+
+As an authorized AI safety administrator,
+I want an AI actor disabled, quarantined, or rate-limited and released only with current gate evidence,
+So that model/tool use can be contained without stopping human-governed workflows.
+
+**Acceptance Criteria:**
+
+**Given** an AI-actor control proposal
+**When** it is approved
+**Then** a current `policy-admin` initiator and independent `tenant-admin` approve the exact tenant/AI actor, mode/bound, reason, provider/identity evidence, A5/A13 state, and revision
+**And** the AI actor, originating requester, tool/MCP client, mediator, executor, or service principal cannot approve.
+
+**Given** the AI actor is `Disabled`
+**When** model or tool invocation is requested
+**Then** invocation is denied before context packaging/provider/tool access with the safe control state
+**And** human association review, existing-proposal decisions, retry, correction, and authorized audit remain available without live AI.
+
+**Given** the AI actor is `Quarantined`
+**When** requests or pending proposals reference it
+**Then** new invocation/execution is denied while immutable proposals, approvals, context metadata, and outcomes are preserved for authorized investigation
+**And** quarantining neither approves, cancels, edits, nor deletes the proposals.
+
+**Given** the AI actor is `RateLimited` with requests/tokens/time-window bounds
+**When** concurrent invocations occur
+**Then** trusted counters enforce both applicable bounds at tenant/actor scope before provider call and return safe retry-after/status for excess
+**And** retries, alternate surfaces, tool calls, or provider sessions cannot evade or double-consume limits incorrectly.
+
+**Given** current provider/identity evidence, valid A5/A13 gates, exact actor/grant/allowlist/policy scope, remediation, and both required approvals are complete
+**When** `ReleaseSafetyControl` commits
+**Then** the exact actor becomes `Active` through a new immutable control version
+**And** release does not authorize a provider, command, context, Project, file, tool, or effect outside its existing governed grants.
+
+**Given** A5/A13 remains open or stale, identity/provider/allowlist evidence is missing, control/limiter is unavailable, or approval/audit fails
+**When** apply, invocation, or release is attempted
+**Then** the prior safer state remains and model/tool invocation stays blocked
+**And** synthetic tests or existing proposals cannot substitute for gate evidence.
+
+**Given** disabled, quarantined, preserved-proposal, rate-limited request/token, concurrency, non-AI availability, stale-view, release-success, and release-failure integration cases
+**When** they execute with safe provider/tool adapters
+**Then** invocation ledger, proposals, limiter, state, control versions, and canonical audit prove each cell/release without external effect
+**And** all four AI-actor scenarios are counted independently in the 12-cell qualification matrix.
+
+**Requirements:** FR74 (AI-actor cells/release), FR75, FR40, FR41, FR46, FR68, ARCH-27, ARCH-30, ARCH-31, ARCH-39, NFR7, NFR8, NFR9, NFR13, NFR16, NFR22, NFR29, NFR30, NFR41, NFR50, NFR58, NFR59, NFR70, UX-DR30, UX-DR35, UX-DR37, UX-DR44, UX-DR50.
+"""
+verify = "A current `policy-admin` initiator and independent `tenant-admin` approve the exact tenant/AI actor, mode/bound, reason, provider/identity evidence, A5/A13 state, and revision. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "9-7-enforce-all-ai-actor-control-modes-and-release"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Enforce All Command-Capability Control Modes and Release"
+description = """
+Enforce All Command-Capability Control Modes and Release.
+
+As an authorized command safety administrator,
+I want a command capability disabled, quarantined, or rate-limited and released only after Security-approved remediation,
+So that unsafe execution can be stopped across every surface and worker.
+
+**Acceptance Criteria:**
+
+**Given** a command-capability control proposal
+**When** it is approved
+**Then** a current `policy-admin` initiator and required Security approver approve the exact tenant/product command/version, mode/bound, reason, qualification, allowlist, owner-contract, incident, and revision evidence
+**And** outbound is targeted through `SendApprovedProjectEmail` or its exact command capability rather than a separate subject class.
+
+**Given** the command capability is `Disabled`
+**When** any UI/API, CLI, MCP, service client, AI actor, or worker submits it
+**Then** CommandGateway denies admission before handler, owner/provider call, state mutation, or protected response
+**And** prior approval, admin role, surface exposure, catalog/allowlist membership, or retry cannot override the control.
+
+**Given** the command capability is `Quarantined`
+**When** admission is attempted
+**Then** it is denied and one content-free command investigation is opened/preserved with exact control/command/incident references
+**And** pending proposals, approvals, and committed history remain immutable without execution.
+
+**Given** the command capability is `RateLimited` with executions/time-window bound
+**When** concurrent calls occur across origins and workers
+**Then** one trusted tenant/command-version counter admits no more than the recorded bound before execution and excess receives safe retry-after/status
+**And** retries, aliases, alternate surfaces, owner mappings, or multiple instances cannot evade the limit.
+
+**Given** current qualification, immutable allowlist/catalog/exposure versions, accepted owner contract, closed incident/remediation evidence, and both required approvals are complete
+**When** `ReleaseSafetyControl` commits
+**Then** the exact command/version becomes `Active` through a new immutable control version
+**And** release neither adds allowlist/catalog membership nor activates another version, target, surface, or tenant.
+
+**Given** qualification/owner/allowlist/incident evidence is missing/stale/mismatched, control/limiter is unavailable, or approval/audit fails
+**When** apply, command use, or release is attempted
+**Then** the prior safer state remains and the capability fails closed everywhere
+**And** local tests, cached approval, or historical evidence cannot support release.
+
+**Given** disabled, quarantined, preserved-proposal, rate-limited cross-surface concurrency, outbound, stale-view, release-success, and release-failure integration cases
+**When** they execute
+**Then** normalized command, handler/owner/provider ledger, limiter, event/state, investigation, control versions, and canonical audit prove each cell/release
+**And** all four command-capability scenarios are counted independently in the 12-cell qualification matrix.
+
+**Requirements:** FR74 (command-capability cells/release), FR75, FR43, FR46, FR52, FR61, FR68, ARCH-27, ARCH-31, ARCH-32, ARCH-39, NFR7, NFR13, NFR15a, NFR16, NFR19, NFR29, NFR30, NFR35, NFR41, NFR50, NFR58, NFR59, NFR67, NFR70, UX-DR30, UX-DR35, UX-DR37, UX-DR44, UX-DR50, UX-DR51.
+"""
+verify = "A current `policy-admin` initiator and required Security approver approve the exact tenant/product command/version, mode/bound, reason, qualification, allowlist, owner-contract, incident, and revision evidence. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "9-8-enforce-all-command-capability-control-modes-and-release"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Govern Tenant Limits, Quotas, and Circuit Breakers"
+description = """
+Govern Tenant Limits, Quotas, and Circuit Breakers.
+
+As an authorized policy or operations administrator,
+I want bounded tenant workload limits and circuit breakers,
+So that excessive or failing activity cannot exhaust shared capacity or cascade across scopes.
+
+**Acceptance Criteria:**
+
+**Given** `UpdateOperationalLimits`
+**When** a proposal is validated
+**Then** it may configure only closed schema rows for mailbox processing, AI requests/tokens, command execution, outbound communication, UI/API, CLI, and MCP rates/quotas/breaker thresholds at declared tenant/resource/source scope
+**And** every numeric unit, window, capacity, threshold, reset/recovery rule, initiator, co-approver, expected revision, justification, and baseline evidence is explicit.
+
+**Given** a security-sensitive or capacity-expanding limit change
+**When** approval is evaluated
+**Then** the schema-named current admin and required independent approver validate tenant capacity/baseline, fairness, safety controls, and downstream provider/owner constraints
+**And** service clients, AI/tool actors, self-approval, unbounded values, wildcard resources, or local config overrides cannot activate it.
+
+**Given** a valid approved change
+**When** it commits
+**Then** a new immutable prospective limit version records exact scopes/bounds/breakers, evidence, approvers, effective time, predecessor, operation, and canonical audit
+**And** gateway/workers atomically consume the same versioned counters/budgets.
+
+**Given** an applicable quota or rate bound is exhausted
+**When** new work arrives
+**Then** the exact scope returns safe rate-limited/pending status with retry-after, current usage band, owner, and next action while no excess effect begins
+**And** unrelated tenant/resource/source budgets remain available.
+
+**Given** a dependency failure/error rate crosses a configured circuit threshold
+**When** the periodic evaluator runs
+**Then** the breaker opens for the narrowest declared scope, admission/workers fail or defer safely, and recovery follows its versioned half-open/probe/close rule
+**And** missing evidence never closes the breaker or reports the dependency healthy.
+
+**Given** multiple policy limits and safety controls apply
+**When** admission/scheduling occurs
+**Then** the most restrictive current valid result wins and every contributing version/bound is recorded
+**And** a higher quota or closed breaker cannot release a disabled/quarantined subject or weaken approval/authorization.
+
+**Given** one tenant/mailbox/Project/client/AI actor/command/surface creates backlog or saturates a provider
+**When** load and failure tests run
+**Then** fair tenant-then-source scheduling, isolated counters, bounded leases, and breakers prevent degradation of unrelated scopes where technically possible
+**And** telemetry measures saturation, rejection/defer rate, queue age, and freshness without becoming control authority.
+
+**Given** limit/counter/breaker state is stale, malformed, unavailable, or conflicting
+**When** work is evaluated
+**Then** the affected scope fails closed with a safe degraded status and prior safer state remains
+**And** no in-memory unlimited fallback or unmetered retry path executes.
+
+**Requirements:** FR75, FR61, FR68, FR90, ARCH-17, ARCH-27, ARCH-28, NFR7, NFR13, NFR15a, NFR19, NFR20, NFR23, NFR28, NFR29, NFR30, NFR35, NFR41, NFR50, NFR58, NFR59, NFR66, NFR70, UX-DR35, UX-DR37, UX-DR39, UX-DR44.
+"""
+verify = "It may configure only closed schema rows for mailbox processing, AI requests/tokens, command execution, outbound communication, UI/API, CLI, and MCP rates/quotas/breaker thresholds at declared tenant/resource/source scope. Verify all remaining scenarios below."
+covers = ["R2"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "9-9-govern-tenant-limits-quotas-and-circuit-breakers"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Operate Runtime Safety Controls on the Live Admin Surface"
+description = """
+Operate Runtime Safety Controls on the Live Admin Surface.
+
+As an authorized safety administrator,
+I want to inspect, apply, and release only my permitted runtime controls,
+So that containment and recovery remain clear, independently approved, and bounded.
+
+**Acceptance Criteria:**
+
+**Given** an authorized admin opens runtime controls in the shared S5/S10 admin experience
+**When** the route loads through the generated typed Client
+**Then** a labelled Fluent data grid presents exactly mailbox source, service client, AI actor, and command capability with current `Active|Disabled|Quarantined|RateLimited` version, bound/window, freshness, initiator/approver, effective time, reason, evidence/remediation state, affected aggregate scope, and safe next action
+**And** outbound appears under command capability and no fifth subject class renders.
+
+**Given** the actor selects Apply control
+**When** mode and subject fields render
+**Then** only role-authorized subjects and `disabled|quarantined|rate-limited` modes are available, rate limit requires exact numeric unit/window, and the form shows required independent approver/evidence and operational consequence
+**And** wildcard, Project-item, custom mode, raw command target, or unauthorized subject input is impossible.
+
+**Given** the actor selects Release
+**When** release review renders
+**Then** it shows the immutable active control, exact subject/version, subject-specific remediation/evidence checklist, required roles, current gates, prior incident/investigation, expected post-state, and audit outcome
+**And** release remains focusable-disabled with the exact safe reason while any prerequisite is missing or stale.
+
+**Given** apply or release is proposed, approved, conflicts, expires, is rejected, cancelled, fails audit, or commits
+**When** state refreshes
+**Then** proposer/distinct approver, exact changes, decision lineage, active safer state, operation/correlation, owner, and next action remain inline without optimistic activation
+**And** valid filters/selection/form context and focus are preserved.
+
+**Given** the admin lacks Project authority
+**When** control scope and impact render
+**Then** only tenant/mailbox/client/actor/command or opaque aggregate identifiers/counts permitted by admin scope appear
+**And** Project names, item evidence, files, messages, proposals, precise reasons, and workflow-item actions remain redacted/unavailable.
+
+**Given** controlled operations appear in queues
+**When** the admin follows a link
+**Then** S10 shows safe blocked/control state and content-free investigation or partition actions only
+**And** the control surface cannot retry, requeue, decide, quarantine, dismiss, or mutate an individual Project workflow item.
+
+**Given** live route acceptance
+**When** every subject/mode, apply/release, role/co-approver, missing/stale evidence, conflict, unauthorized/redacted, stale-view, rate-bound, degraded, loading/empty, keyboard, screen-reader, zoom, responsive, theme, motion, and English/French state runs
+**Then** WCAG 2.2 AA, Fluent/FrontComposer, focus, bounded scope, safe messaging, and equal-locale checks pass
+**And** raw controls, hidden detail, stacked modals, tooltip-only reasons, color/motion-only meaning, and client-side enforcement are absent.
+
+**Requirements:** FR74, FR75, FR75b, FR75c, FR75d, FR75e, FR75g, ARCH-15, ARCH-27, ARCH-28, NFR1, NFR2, NFR24, NFR27, NFR29, NFR30, NFR38, NFR39, NFR40, NFR60, NFR61, NFR62, NFR63, NFR70, UX-DR2, UX-DR3, UX-DR7, UX-DR10, UX-DR11, UX-DR12, UX-DR13, UX-DR15, UX-DR35, UX-DR36, UX-DR37, UX-DR38, UX-DR44, UX-DR46, UX-DR47, UX-DR48, UX-DR49, UX-DR60, UX-DR64, UX-DR65, UX-DR66, UX-DR67, UX-DR69.
+"""
+verify = "A labelled Fluent data grid presents exactly mailbox source, service client, AI actor, and command capability with current `Active|Disabled|Quarantined|RateLimited` version, bound/window, freshness, initiator/approver, effective time, reason, evidence/remediation state, affected aggregate scope, and safe next action. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "9-10-operate-runtime-safety-controls-on-the-live-admin-surface"
+
+[[entry]]
+id = 11
+type = "story"
+title = "Qualify Every Safety-Control Cell and Release Flow"
+description = """
+Qualify Every Safety-Control Cell and Release Flow.
+
+As a security and release reviewer,
+I want all safety-control cells and recoveries proven through the supported topology,
+So that no subject or mode remains an inert administrative record.
+
+**Acceptance Criteria:**
+
+**Given** the closed matrix of four subjects by three controlled modes
+**When** qualification enumerates scenarios
+**Then** exactly 12 independent apply/enforcement cases exist—disabled, quarantined, and rate-limited for mailbox source, service client, AI actor, and command capability—plus one release case for each subject
+**And** missing, duplicate, skipped, empty, or fifth-subject rows fail the matrix.
+
+**Given** each of the 12 controlled cases
+**When** it executes through applicable UI/API, CLI, MCP, service-client, worker, mailbox, and AI origins
+**Then** the exact subject-specific initiator/co-approver, transition/event, bound, gateway/worker enforcement, safe response, queue/investigation state, and canonical audit are asserted
+**And** domain/external end-state proves no denied or excess effect occurred.
+
+**Given** each of the four release cases
+**When** current authority, subject revision, remediation, role-specific evidence, approval, policy, dependency, and audit readiness are valid or invalid
+**Then** valid release activates only the exact subject through an immutable successor and invalid release preserves the prior safer control
+**And** no release broadens grants, Project access, allowlist/catalog membership, owner mapping, or another limit/control.
+
+**Given** concurrency, duplicate application, stale view/cache, limit-store outage, lease loss, worker restart, poison work, counter race, approval conflict/expiry, audit outage, or out-of-order event
+**When** resilience cases run
+**Then** first valid commit wins, the most restrictive state remains authoritative, limits are not exceeded, committed effects are not repeated, and recovery is idempotent
+**And** unrelated tenant/subject partitions continue fairly where isolation permits.
+
+**Given** cross-tenant and no-Project-authority identities
+**When** control/status/investigation paths are exercised at API/native-store/live UI levels
+**Then** control data and mutation remain tenant-isolated and Project detail leakage is zero
+**And** safety-admin authority never permits individual Project workflow operations.
+
+**Given** per-tenant rates, quotas, and breakers for mailbox, AI, commands, outbound, UI/API, CLI, and MCP
+**When** baseline/noisy-neighbor/dependency-failure tests run
+**Then** exact bounds, fair scheduling, narrow breaker scope, safe recovery, saturation/queue metrics, and non-interference are proven
+**And** telemetry remains observational rather than enforcement authority.
+
+**Given** live admin and queue acceptance
+**When** all subject/mode/release, role, evidence, disabled/quarantined/rate-limited, stale/unknown, conflict, denied, degraded, loading, keyboard, screen-reader, responsive, theme, motion, and locale states run
+**Then** WCAG 2.2 AA, Fluent/FrontComposer, safe actions, redaction, scope, and equal-locale checks pass non-vacuously
+**And** final missing-cell, bypass, raw-control, hidden-data, and unexplained-outcome lists are empty.
+
+**Given** control-plane release evidence
+**When** M1 readiness is assessed
+**Then** it binds exact matrix/schema/policy, control and limit versions, identities/approvals, runtime/topology, provider/owner dependencies, store/external ledgers, tests, runner, time, results, and independent verification
+**And** open A5/A6/A13 or stale qualification evidence blocks the claim without being replaced by metadata or historical tests.
+
+**Requirements:** FR74, FR75, ARCH-17, ARCH-19, ARCH-24, ARCH-27, ARCH-28, ARCH-32, ARCH-33, ARCH-37, ARCH-39, NFR1, NFR2, NFR7, NFR9a, NFR11, NFR13, NFR14, NFR15a, NFR16, NFR19, NFR20, NFR29, NFR30, NFR32, NFR34, NFR37, NFR39, NFR40, NFR41, NFR50, NFR58, NFR59, NFR60, NFR65, NFR66, NFR67, NFR70, UX-DR11, UX-DR12, UX-DR15, UX-DR35, UX-DR37, UX-DR38, UX-DR44, UX-DR64, UX-DR65, UX-DR67, UX-DR70.
+"""
+verify = "Exactly 12 independent apply/enforcement cases exist—disabled, quarantined, and rate-limited for mailbox source, service client, AI actor, and command capability—plus one release case for each subject. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "9-11-qualify-every-safety-control-cell-and-release-flow"

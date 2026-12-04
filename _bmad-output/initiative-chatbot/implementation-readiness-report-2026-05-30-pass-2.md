@@ -8,28 +8,28 @@ stepsCompleted:
   - step-06-final-assessment
 includedDocuments:
   prd:
-    - _bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/prd.md
-    - _bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md
+    - _bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md
+    - _bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/addendum.md
   architecture:
-    - _bmad-output/planning-artifacts/architecture.md
+    - _bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md
   epics:
     - _bmad-output/planning-artifacts/epics.md
   ux:
-    - _bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md
-    - _bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md
+    - _bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md
+    - _bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md
 ---
 
 # Implementation Readiness Assessment Report
 
 **Date:** 2026-05-30
 **Project:** Chatbot
-**Run:** pass-2 (re-validation after the 2026-05-30 sprint change proposals; supersedes the 14:40 report which predates the 15:03 `epics.md` revision)
+**Run:** pass-2 (re-validation after the 2026-05-30 sprint change proposals; supersedes the 14:40 report which predates the 15:03 `../planning-artifacts/epics.md` revision)
 
 ## Step 1: Document Discovery
 
 ### PRD Files Found
 
-**Sharded:** `prds/prd-Hexalith.ChatBot-2026-05-28/`
+**Sharded:** `prd-Hexalith.ChatBot-2026-05-28`
 - `prd.md` — primary PRD
 - `addendum.md` — PRD addendum
 - _(supporting, not assessed: validation-report.md, prd-validation-report.md, reconcile-product-brief.md, review-adversarial-general.md, review-adversarial-v2.md, review-rubric.md, review-rubric-v2.md, .decision-log.md, validation-report.html)_
@@ -38,17 +38,17 @@ includedDocuments:
 
 ### Architecture Files Found
 
-**Whole:** `architecture.md` (64 KB, modified 11:24)
+**Whole:** `architecture-chatbot-detailed/architecture-chatbot-detailed.md` (64 KB, modified 11:24)
 **Sharded:** none — no duplicate conflict.
 
 ### Epics & Stories Files Found
 
-**Whole:** `epics.md` (194 KB, modified 15:03 — current post-sprint-change version)
+**Whole:** `../planning-artifacts/epics.md` (194 KB, modified 15:03 — current post-sprint-change version)
 **Sharded:** none — no duplicate conflict.
 
 ### UX Design Files Found
 
-**Sharded:** `ux-designs/ux-Hexalith.ChatBot-2026-05-28/`
+**Sharded:** `ux-Hexalith.ChatBot-2026-05-28`
 - `DESIGN.md` — UI/visual design spec
 - `EXPERIENCE.md` — experience/interaction spec
 - _(supporting, not assessed: review-accessibility.md, review-rubric.md, validation-report.md, .decision-log.md, validation-report.html)_
@@ -59,16 +59,16 @@ includedDocuments:
 
 - **Duplicates:** None. No document type exists as both whole and sharded.
 - **Missing required documents:** None. PRD, Architecture, Epics, and UX are all present.
-- **Output-file conflict (resolved):** The default output path `implementation-readiness-report-2026-05-30.md` already held a complete report generated at 14:40. Because `epics.md` was modified at 15:03 and `sprint-change-proposal-2026-05-30-pass-2.md` was created at 15:05 (both after that report), the prior report is stale. Resolution: this re-validation is written to `implementation-readiness-report-2026-05-30-pass-2.md`, preserving the 14:40 report.
+- **Output-file conflict (resolved):** The default output path `implementation-readiness-report-2026-05-30.md` already held a complete report generated at 14:40. Because `../planning-artifacts/epics.md` was modified at 15:03 and `sprint-change-proposal-2026-05-30-pass-2.md` was created at 15:05 (both after that report), the prior report is stale. Resolution: this re-validation is written to `implementation-readiness-report-2026-05-30-pass-2.md`, preserving the 14:40 report.
 
 ### Confirmed Document Set for Assessment
 
 | Type | Document(s) |
 |------|-------------|
-| PRD | `prds/prd-Hexalith.ChatBot-2026-05-28/prd.md`, `addendum.md` |
-| Architecture | `architecture.md` |
-| Epics & Stories | `epics.md` (15:03 version) |
-| UX Design | `ux-designs/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md`, `EXPERIENCE.md` |
+| PRD | `prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md`, `addendum.md` |
+| Architecture | `architecture-chatbot-detailed/architecture-chatbot-detailed.md` |
+| Epics & Stories | `../planning-artifacts/epics.md` (15:03 version) |
+| UX Design | `ux-Hexalith.ChatBot-2026-05-28/DESIGN.md`, `EXPERIENCE.md` |
 
 _Document discovery complete and confirmed by Jerome._
 
@@ -323,7 +323,7 @@ These are binding requirements not numbered as FR/NFR but carried in the PRD bod
 - **Integration list (MVP):** Hexalith.Projects, Parties, Folders, Tenants, EventStore, FrontComposer, M365/Exchange, Keycloak, Aspire, CLI (M1+), MCP server (M1+).
 - **Addendum binding contracts:** Confidence Thresholds (T_high=0.90/T_low=0.60 M0 defaults), Risk Classifier (tag-and-heuristic M0), Command Allowlist v0 (single command `Project.AppendConversationMessage`), Command Allowlist v1 (M1), Tenant Policy Schema (closed knob set, M0/M1/M2 tiers), Shared Command Pipeline invariant, Idempotency Keys (8 operation classes), Replay Isolation, ID Evolution Contract, Inbound Message Authenticity + Authority Class Mapping (FR48 5-class taxonomy), Operating Baselines (deferred to M2).
 - **Open assumptions A1–A11:** explicit, with owners and revisit conditions — A1 (M365 first mailbox), A2 (single mailbox pattern first), A3 (CLI/MCP parity scope), A4 (operating baselines), A5 (AI provider config), A6 (audit retention vs GDPR), A7 (no external portal), A8 (fixed command allowlist), A9/A9a (evaluation dataset: ≥500 labeled by M0, ≥2000 by M1), A10 (RPO/RTO starter targets), A11 (pilot adoption thresholds). **These are flagged "must not be silently assumed closed by implementation."**
-- **Material-change re-check protocol:** System Architect owns re-check within 5 business days of any material sibling-context contract change; outcome logged to `.decision-log.md`.
+- **Material-change re-check protocol:** System Architect owns re-check within 5 business days of any material sibling-context contract change; outcome logged to `../planning-artifacts/.decision-log.md`.
 
 ### PRD Completeness Assessment
 
@@ -338,13 +338,13 @@ These are binding requirements not numbered as FR/NFR but carried in the PRD bod
 2. **Increment tagging** — many FR/NFR sub-items are explicitly M0/M1/M2 scoped. Step 3 must confirm epics preserve the M0 → M1 → M2 dependency order and don't pull M1/M2 governance into M0 or vice versa.
 3. **Assumptions A1–A11 are open** — these must surface as risks/owners in epics, not be silently treated as closed.
 4. **Addendum is binding, not optional** — the 11 addendum contracts are referenced by FRs/NFRs as the actual contract surface. Epic coverage must reach the addendum-defined behavior (e.g., 8 idempotency operation classes, 5 sender-authority classes, single M0 allowlisted command), not just the FR headline.
-5. **`epics.md` changed at 15:03 (post the 14:40 report)** — the pass-2 sprint change is the specific reason this re-validation exists; Step 3 coverage must be run against the current epics, with attention to whatever the two sprint-change proposals altered.
+5. **`../planning-artifacts/epics.md` changed at 15:03 (post the 14:40 report)** — the pass-2 sprint change is the specific reason this re-validation exists; Step 3 coverage must be run against the current epics, with attention to whatever the two sprint-change proposals altered.
 
 _PRD analysis complete. FR/NFR/additional-requirement extraction recorded. Proceeding to Step 3: Epic Coverage Validation._
 
 ## Step 3: Epic Coverage Validation
 
-Source: `epics.md` (2,630 lines, current 15:03 version), read in full for the Requirements Inventory, Additional Requirements, UX Design Requirements, FR Coverage Map, and the Epic List with per-epic "FRs covered" declarations. The epics document carries its own embedded **FR Coverage Map** (every FR → exactly one primary epic) plus per-epic FR declarations, which I cross-validated against the PRD's 111 FR-tagged items.
+Source: `../planning-artifacts/epics.md` (2,630 lines, current 15:03 version), read in full for the Requirements Inventory, Additional Requirements, UX Design Requirements, FR Coverage Map, and the Epic List with per-epic "FRs covered" declarations. The epics document carries its own embedded **FR Coverage Map** (every FR → exactly one primary epic) plus per-epic FR declarations, which I cross-validated against the PRD's 111 FR-tagged items.
 
 ### Coverage Matrix (by epic / increment)
 
@@ -383,7 +383,7 @@ Source: `epics.md` (2,630 lines, current 15:03 version), read in full for the Re
 ### Beyond-FR coverage observed (informational; feeds Steps 4–5)
 
 - **NFRs (77 items):** intentionally modelled as cross-cutting quality bars rather than 1:1 epic rows — security/isolation across all epics; reliability/idempotency in E1–E2; accessibility in E2–E3/E7/E8; audit/recovery in E1+E9; performance/observability in E8. This is a defensible pattern but means **NFR traceability is not per-NFR explicit** — Step 5 (epic quality) should confirm each NFR has at least one acceptance hook in the stories that claim it, since some NFRs (e.g., NFR15a fail-closed contract, NFR49a WORM, NFR50a completeness, NFR9a derived-store isolation) are release-gate invariants.
-- **Architecture/Additional requirements:** the epics carry an explicit Additional Requirements inventory (scaffold/starter decision, pinned stack, decisions D1–D7, mechanical-enforcement tests) seeding E1 and constraining all epics — strong traceability from `architecture.md`.
+- **Architecture/Additional requirements:** the epics carry an explicit Additional Requirements inventory (scaffold/starter decision, pinned stack, decisions D1–D7, mechanical-enforcement tests) seeding E1 and constraining all epics — strong traceability from `architecture-chatbot-detailed/architecture-chatbot-detailed.md`.
 - **UX-DRs (46 items):** the epics map all 46 UX design requirements to surface stories, with cross-cutting visual/accessibility UX-DRs anchored in Stories 1.14–1.21. Detailed UX alignment is the subject of **Step 4**.
 
 ### Coverage Statistics
@@ -396,7 +396,7 @@ Source: `epics.md` (2,630 lines, current 15:03 version), read in full for the Re
 - **Map ↔ epic-declaration inconsistencies:** 0
 - **Epics:** 9, across the three fixed increments (M0: E1–E4 · M1: E5–E7 · M2: E8–E9), strictly forward dependency flow.
 
-**Pass-2 note:** the 15:03 `epics.md` revision (the reason this re-validation exists) left FR coverage complete and internally consistent — the sprint change did not introduce coverage gaps or orphan any requirement. Whether the sprint change altered *story-level* scope/quality is assessed in Step 5.
+**Pass-2 note:** the 15:03 `../planning-artifacts/epics.md` revision (the reason this re-validation exists) left FR coverage complete and internally consistent — the sprint change did not introduce coverage gaps or orphan any requirement. Whether the sprint change altered *story-level* scope/quality is assessed in Step 5.
 
 _Epic coverage validation complete: 100% FR coverage, zero gaps, zero orphans. Proceeding to Step 4: UX Alignment._
 
@@ -421,7 +421,7 @@ Both cite the PRD as their source (`sources:` frontmatter references `prd.md` + 
 
 ### UX ↔ Architecture Alignment
 
-**Strong and explicit** — `architecture.md` directly accounts for the UX:
+**Strong and explicit** — `architecture-chatbot-detailed/architecture-chatbot-detailed.md` directly accounts for the UX:
 - **Same front-end stack:** architecture names Blazor + Fluent UI v5 (RC, via Hexalith.FrontComposer), Fluxor state, REST commands/queries + SignalR projection-nudge (arch lines 111–113, 265, 362–363) — exactly the visual/behavioral chain the UX docs assume.
 - **Surface → module homes mapped:** `.UI` adapter [M0] hosts S1 conversation, S2 association, S3 approval (arch lines 630, 674–680); S5/S8–S10 admin/audit surfaces mapped to `Projections/` + UI.
 - **Live-update model supports the UX state matrix:** the architecture's "SignalR nudge → re-query, never trust payload" pattern (arch 358, 509, 692, 702) backs the UX "command accepted / projection pending" partial-success states and the "background update while reading history" non-interrupting affordance.
@@ -435,7 +435,7 @@ Both cite the PRD as their source (`sources:` frontmatter references `prd.md` + 
 2. **🟡 Spine-only UX (no mockups) is a delivery risk, not a gap.** The decision is deliberate and the mitigation is in place (binding IA/component/state/interaction/accessibility tables; epics' cross-cutting guidance makes the tables binding acceptance context — "absence of mockups is not permission to invent behavior"). But a single frontend engineer implementing 10 surfaces from prose tables with no visual reference carries interpretation risk. Carry into Step 6 readiness as a watch-item; the per-surface binding tables are the control.
 3. **🟢 PRD surfaces S4 (correction), S6 (outbound approval), S7 (cross-surface attribution) are folded into other UX surfaces** rather than authored as standalone UX surfaces. This is consistent with the epics' explicit "Later-surface elaboration before increment sprint planning" note (S4→Epics 2/3, S6→Epic 6, S7→Epics 1/5). Tracked, not a gap.
 4. **🟢 "ChatBot" naming/positioning** — M0 has no native chat surface (project-conversation view + review/approval surfaces only). UX, PRD ([NOTE FOR PM]), and epics all carry this consciously. Aligned and managed; a pilot-communication item, not a spec gap.
-5. **🟢 Shared, acknowledged risk:** Fluent UI v5 is still RC. Both `DESIGN.md` and `architecture.md` (lines 265, 729) flag it as a pinned pre-GA dependency. Acknowledged in both layers — not a misalignment.
+5. **🟢 Shared, acknowledged risk:** Fluent UI v5 is still RC. Both `DESIGN.md` and `architecture-chatbot-detailed/architecture-chatbot-detailed.md` (lines 265, 729) flag it as a pinned pre-GA dependency. Acknowledged in both layers — not a misalignment.
 
 **Verdict:** UX documentation exists, is final, and is unusually well-aligned with both PRD and architecture (shared vocabulary, explicit source citations, surface→module mapping, microcopy reuse). No blocking misalignment. Two yellow watch-items (localization provenance, spine-only delivery risk) carry into Step 6.
 
@@ -443,7 +443,7 @@ _UX alignment assessment complete. Proceeding to Step 5: Epic Quality Review._
 
 ## Step 5: Epic Quality Review
 
-All 9 epics / 107 stories read in full and validated against `create-epics-and-stories` best practices. This is a pass-2 re-validation: the predecessor 14:40 report raised **11 attention items (5 Major / 3 Minor / 3 UX)**; the `sprint-change-proposal-2026-05-30-pass-2.md` applied fixes to `epics.md` (15:03). I verified each fix landed.
+All 9 epics / 107 stories read in full and validated against `create-epics-and-stories` best practices. This is a pass-2 re-validation: the predecessor 14:40 report raised **11 attention items (5 Major / 3 Minor / 3 UX)**; the `sprint-change-proposal-2026-05-30-pass-2.md` applied fixes to `../planning-artifacts/epics.md` (15:03). I verified each fix landed.
 
 ### Best-Practices Compliance Checklist (per epic)
 
@@ -463,13 +463,13 @@ All 9 epics / 107 stories read in full and validated against `create-epics-and-s
 
 ### Special Implementation Checks
 
-- **Starter template (architecture specifies one):** ✅ `architecture.md` mandates a Hexalith-module scaffold (sibling-template + EventStore root submodule + Aspire/DAPR topology + OpenAPI Contract Spine). **Epic 1 Story 1.1 IS that setup story** ("Scaffold the buildable Hexalith.ChatBot module"), covering `.slnx` projects, root config, submodule init (`--init`, never `--recursive` — matches repo policy), Aspire `aspire run` health, and build-green. Satisfies the requirement, with an optional-split planning note.
-- **Brownfield indicators:** ✅ New module on the existing Hexalith platform. Integration points are explicit (EventStore submodule; sibling adapters `IParticipantDirectory`/`IFolderStore`; Keycloak; M365/Graph). CI/CD scaffolded in Story 1.1 (`.github/workflows/` ci + semantic-release).
+- **Starter template (architecture specifies one):** ✅ `architecture-chatbot-detailed/architecture-chatbot-detailed.md` mandates a Hexalith-module scaffold (sibling-template + EventStore root submodule + Aspire/DAPR topology + OpenAPI Contract Spine). **Epic 1 Story 1.1 IS that setup story** ("Scaffold the buildable Hexalith.ChatBot module"), covering `.slnx` projects, root config, submodule init (`--init`, never `--recursive` — matches repo policy), Aspire `aspire run` health, and build-green. Satisfies the requirement, with an optional-split planning note.
+- **Brownfield indicators:** ✅ New module on the existing Hexalith platform. Integration points are explicit (EventStore submodule; sibling adapters `IParticipantDirectory`/`IFolderStore`; Keycloak; M365/Graph). CI/CD scaffolded in Story 1.1 (`.github/workflows` ci + semantic-release).
 - **Entity/store-creation timing:** ✅ Event-sourced (EventStore) — no upfront monolithic schema. Story 1.1 scaffolds the module skeleton; each later story introduces only the aggregates/projections/derived stores it needs (e.g., derived stores per Data Governance Surface owner-increment). No "create all tables in Story 1" anti-pattern.
 
 ### Pass-2 Fix Verification (all 11 items)
 
-| Item | Severity | Fix applied | Verified in `epics.md` |
+| Item | Severity | Fix applied | Verified in `../planning-artifacts/epics.md` |
 |------|----------|-------------|------------------------|
 | MAJOR-5 | 🟠 | Epic 1 value-anchor invariant + per-story anchors 1.1–1.8 | ✅ Invariant in E1 header; 8 `Anchor:` lines present; Story 1.9 is the value proof |
 | MAJOR-2 | 🟠 | Split Story 7.6 → 6 stories (7.6–7.11) | ✅ 7.6 routing / 7.7 escalation / 7.8 prioritization+grouping / 7.9 throttling+digest / 7.10 backlog alert / 7.11 rubber-stamp observable |
@@ -514,7 +514,7 @@ _Epic quality review complete. Proceeding to Step 6: Final Assessment._
 
 ## ✅ READY for Phase 4 implementation (pass-2)
 
-This re-validation was run because `epics.md` was revised at 15:03 (after the 14:40 report) and a second sprint-change proposal (`-pass-2`) landed at 15:05. The 14:40 report rated the package **NEEDS WORK** on the strength of **11 attention items (5 Major / 3 Minor / 3 UX)**. The pass-2 sprint change applied targeted fixes to `epics.md`, and this assessment **verifies all 11 are resolved** with no regressions to FR coverage. The planning package — PRD, UX, Architecture, Epics, and Stories — is internally consistent, fully traceable, and sprint-ready. M0 (Epic 1) can begin.
+This re-validation was run because `../planning-artifacts/epics.md` was revised at 15:03 (after the 14:40 report) and a second sprint-change proposal (`-pass-2`) landed at 15:05. The 14:40 report rated the package **NEEDS WORK** on the strength of **11 attention items (5 Major / 3 Minor / 3 UX)**. The pass-2 sprint change applied targeted fixes to `../planning-artifacts/epics.md`, and this assessment **verifies all 11 are resolved** with no regressions to FR coverage. The planning package — PRD, UX, Architecture, Epics, and Stories — is internally consistent, fully traceable, and sprint-ready. M0 (Epic 1) can begin.
 
 ### What the re-validation confirmed
 
@@ -525,7 +525,7 @@ This re-validation was run because `epics.md` was revised at 15:03 (after the 14
 | PRD maturity | `status: final`; two validation cycles + adversarial review; contracts (fail-closed, idempotency, audit, authority-mapping) specified, not aspirational |
 | UX alignment | Final, spine-based; 1:1 journey↔flow mapping; surfaces↔S1–S10; architecture adopts the same FrontComposer/Blazor/Fluent-v5 + SignalR stack and reuses UX microcopy |
 | Epic/story quality | 9 epics / **107 stories**; user-valued; forward-only dependency flow (M0→M1→M2); BDD ACs with negative paths; starter-template Story 1.1; FR-traced |
-| Prior attention items | **11/11 resolved** (5 Major, 3 Minor, 3 UX) and verified landed in the 15:03 `epics.md` |
+| Prior attention items | **11/11 resolved** (5 Major, 3 Minor, 3 UX) and verified landed in the 15:03 `../planning-artifacts/epics.md` |
 
 ### Critical Issues Requiring Immediate Action
 
@@ -553,7 +553,7 @@ This re-validation was run because `epics.md` was revised at 15:03 (after the 14
 
 ### Final Note
 
-This re-validation examined the full planning package across 6 steps and found **0 critical and 0 major outstanding issues** — the 11 attention items from the 14:40 report are all resolved in the 15:03 `epics.md`. Three minor, non-blocking recommendations (R1–R3) remain and belong in sprint planning, not in a pre-implementation gate. The package is **READY** for Phase 4; M0/Epic 1 can begin. These findings can be used to refine sprint-planning inputs, or you may proceed as-is.
+This re-validation examined the full planning package across 6 steps and found **0 critical and 0 major outstanding issues** — the 11 attention items from the 14:40 report are all resolved in the 15:03 `../planning-artifacts/epics.md`. Three minor, non-blocking recommendations (R1–R3) remain and belong in sprint planning, not in a pre-implementation gate. The package is **READY** for Phase 4; M0/Epic 1 can begin. These findings can be used to refine sprint-planning inputs, or you may proceed as-is.
 
 ---
 
@@ -561,5 +561,5 @@ This re-validation examined the full planning package across 6 steps and found *
 **Date:** 2026-05-30
 **Assessor:** Implementation Readiness PM (BMAD `bmad-check-implementation-readiness`)
 **For:** Jerome
-**Supersedes:** `implementation-readiness-report-2026-05-30.md` (14:40) — stale relative to the 15:03 `epics.md`
-**Scope:** PRD (`prd.md` + `addendum.md`), `architecture.md`, `epics.md` (15:03 / 107 stories), UX (`DESIGN.md` + `EXPERIENCE.md`)
+**Supersedes:** `implementation-readiness-report-2026-05-30.md` (14:40) — stale relative to the 15:03 `../planning-artifacts/epics.md`
+**Scope:** PRD (`prd.md` + `addendum.md`), `architecture-chatbot-detailed/architecture-chatbot-detailed.md`, `../planning-artifacts/epics.md` (15:03 / 107 stories), UX (`DESIGN.md` + `EXPERIENCE.md`)

@@ -9,7 +9,7 @@ This review covers the latest `ARCHITECTURE-SPINE.md` after protected-main targe
 - Re-read the latest spine and authoritative adjacent memlog.
 - Rechecked Story 12.15, TE-2, the sprint status, policy, workflow, developer guide, companion architecture/ADR, deferred ledger, and the prior validation findings.
 - Reapplied the good-spine tests for epic-level divergence, enforceability, Deferred safety, brownfield truth versus pending activation, technology currency, source reconciliation, operations/environment, and ownership.
-- Reran `uv run .agents/skills/bmad-architecture/scripts/lint_spine.py --workspace _bmad-output/planning-artifacts/architecture/architecture-chatbot-epic-12-recovery-provenance-2026-08-24`: zero findings.
+- Reran `uv run .agents/skills/bmad-architecture/scripts/lint_spine.py --workspace _bmad-output/initiative-chatbot/architecture-chatbot-epic-12-recovery-provenance-2026-08-24`: zero findings.
 
 ## Final verdict
 

@@ -1,0 +1,794 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Build the Reconstructable Investigation Projection"
+description = """
+Build the Reconstructable Investigation Projection.
+
+As an authorized compliance reviewer,
+I want a tenant-partitioned investigation view derived from canonical audit sources,
+So that governed activity can be reconstructed without treating a projection as mutation authority.
+
+**Acceptance Criteria:**
+
+**Given** canonical mutation envelopes, security-sensitive attempt records, tenant checkpoints, and permitted owner outcome references
+**When** the investigation projector consumes them
+**Then** it creates a derived record carrying tenant, source provenance, derivation-contract, redaction, retention, schema, aggregate/sequence/predecessor, operation, correlation/causation, actor, resource, command, transition, policy/evidence, decision, outcome, and replay classification fields as applicable
+**And** source authority, AI-derived material, human decisions, projections, and replay are explicitly distinguishable.
+
+**Given** an envelope is delayed, duplicated, replayed, out of order, superseded, redacted, retention-limited, or linked to correction
+**When** projection applies it
+**Then** source sequence/version and stable identity make application idempotent and order-tolerant while immutable predecessor/successor and correction links remain navigable
+**And** the projection never edits, completes, or repairs the canonical envelope.
+
+**Given** replay-labelled records
+**When** production completeness or ordinary investigation views are built
+**Then** they are excluded from numerator, denominator, and default query results
+**And** an authorized explicit replay filter can include them only with persistent `replay_run_id` attribution.
+
+**Given** projection lag, source/hash verification failure, unavailable storage, or malformed input
+**When** processing cannot continue safely
+**Then** the affected partition becomes `Lagging` or `Failed` with watermark, owner, reason, next action, and audit/health correlation
+**And** canonical committed work remains authoritative and is never labelled unaudited because its derivative is late.
+
+**Given** the first persisted investigation-record class
+**When** A6 protection and isolation admission runs
+**Then** encryption, physical tenant partitioning, residency, retention, legal hold, export/delete, backup/erasure, surviving metadata, native-store, and API negative tests pass before tenant-material persistence
+**And** open or incomplete evidence blocks this projection increment and any compliance claim.
+
+**Given** a rolling seven-day tenant completeness calculation
+**When** canonical eligible envelopes are compared with reconstructable projected records
+**Then** numerator, denominator, exclusions, missing IDs, source watermarks, and result are reproducible and ≥99.5% is required
+**And** a lower or unmeasurable result triggers P1 and an authorized rebuild without weakening the 100% canonical mutation-envelope invariant.
+
+**Requirements:** FR54, FR55, FR56, FR60, ARCH-9, ARCH-13, ARCH-17, ARCH-18, ARCH-19, ARCH-20, ARCH-28, NFR1, NFR2, NFR7, NFR9a, NFR10, NFR11, NFR15a, NFR32, NFR34, NFR36, NFR38, NFR49, NFR50, NFR50a, NFR51, NFR52, NFR53, NFR54, NFR70, UX-DR40, UX-DR63.
+"""
+verify = "It creates a derived record carrying tenant, source provenance, derivation-contract, redaction, retention, schema, aggregate/sequence/predecessor, operation, correlation/causation, actor, resource, command, transition, policy/evidence, decision, outcome, and replay classification fields as applicable. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "12-1-build-the-reconstructable-investigation-projection"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Query Audit by Every Authorized Investigation Axis"
+description = """
+Query Audit by Every Authorized Investigation Axis.
+
+As an authorized compliance or support reviewer,
+I want to query audit by the complete declared set of investigation axes,
+So that I can locate relevant governed events without receiving unauthorized Project detail.
+
+**Acceptance Criteria:**
+
+**Given** a reviewer with current tenant and purpose-bound audit authority
+**When** a query is submitted by tenant, actor, command, resource, decision, reason, correlation, and/or UTC time context
+**Then** all supplied axes are applied server-side to the investigation projection with stable ordering and opaque cursor pagination
+**And** each result returns only fields permitted by current tenant, Project, resource, compliance/support scope, retention, and redaction policy.
+
+**Given** a `compliance-admin` lacks Project authority
+**When** tenant-wide audit is queried
+**Then** results preserve permitted aggregate identity, time, category, state, safe reason, and owner while redacting Project names/IDs, participants, content, file metadata, evidence detail, proposal content, and precise restricted causes
+**And** no filter, count, facet, sort order, cursor, empty result, or timing difference confirms a forbidden resource.
+
+**Given** a support reviewer has authority for one Project or operation
+**When** a broader tenant, actor, correlation, or time query is attempted
+**Then** the query is intersected with exact current resource scope or denied before projection access
+**And** support role labels never broaden owner-context authority.
+
+**Given** replay inclusion is omitted
+**When** any audit query executes
+**Then** replay-labelled records are excluded by default and the response states that exclusion
+**And** explicit authorized inclusion remains visibly/filterably attributed and never changes production completeness.
+
+**Given** the authorization, redaction, policy, projection, cursor, or auditable-attempt dependency is unavailable or stale
+**When** a protected query is evaluated
+**Then** it returns an existence-neutral typed failure with no protected rows or counts
+**And** every qualifying read, denial, scope, filter class, time, outcome, and correlation is recorded through the separate auditable-attempt path.
+
+**Given** query conformance tests
+**When** every axis alone and in combination, cursor replay, cross-tenant keys, restricted Project hits, expired records, replay inclusion, and audit-unavailable cases run
+**Then** authorized results are complete within projection freshness and unauthorized disclosure count is zero
+**And** unstable ordering, offset pagination, client-only filtering, or raw-store querying fails the suite.
+
+**Requirements:** FR54, FR56, FR57, FR75b, FR75f, FR75g, ARCH-11, ARCH-16, ARCH-18, ARCH-19, ARCH-41, NFR1, NFR2, NFR6, NFR7, NFR10, NFR11, NFR24, NFR27, NFR32, NFR36, NFR38, NFR49, NFR51, NFR52, NFR54, NFR67, NFR70, UX-DR40, UX-DR44, UX-DR49, UX-DR63, UX-DR65, UX-DR67.
+"""
+verify = "All supplied axes are applied server-side to the investigation projection with stable ordering and opaque cursor pagination. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "12-2-query-audit-by-every-authorized-investigation-axis"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Reconstruct Governed Decisions and Outcomes"
+description = """
+Reconstruct Governed Decisions and Outcomes.
+
+As an authorized investigator,
+I want a selected event expanded into its attributed end-to-end timeline,
+So that I can explain how source facts, human judgment, policy, AI, commands, and corrections produced the outcome.
+
+**Acceptance Criteria:**
+
+**Given** an authorized selected investigation record
+**When** reconstruction is requested
+**Then** the timeline connects source event, authenticity/participant facts, association candidates/evidence, decision actor/time, policy snapshot, approval/proposal, command/owner outcome, retry/conflict, correction/supersession, redaction, and terminal result where applicable
+**And** every link carries stable identity, sequence/time, provenance, authority class, and correlation without inventing missing relationships.
+
+**Given** AI input, summary, classification, proposal, or output appears in the timeline
+**When** it is rendered or exported
+**Then** it is labelled non-authoritative or proposal/output as applicable and remains distinct from owner source evidence and human decisions
+**And** model content cannot overwrite, repair, or be shown as the canonical cause of a human/owner outcome.
+
+**Given** a correction or permitted decision supersession exists
+**When** history is reconstructed
+**Then** original and successor records remain immutable with rationale, actor, time, affected stores/owners, acknowledgement state, and post-correction outcome
+**And** the current view never hides the prior decision or rewrites its audit facts.
+
+**Given** an authorized human annotation exists
+**When** it is included
+**Then** it is visibly non-authoritative and linked to its existing envelope with author, time, scope, and redaction
+**And** it cannot alter a decision, fill a missing mandatory field, satisfy completeness, or close an incident.
+
+**Given** a projection row or owner acknowledgement is pending, unavailable, stale, redacted, expired, or outside authority
+**When** reconstruction runs
+**Then** the exact gap is shown as pending/unavailable/redacted with safe reason, owner, and next action
+**And** absence is not converted into an inferred approval, denial, command effect, deletion, or compliance result.
+
+**Given** representative association, approval, risky-AI, command, outbound, correction, duplicate, retry, denial, and replay cases
+**When** reconstruction is verified against canonical sources
+**Then** actor, attempt, policy/evidence, transition, redaction, identity, outcome, and source/AI distinctions match exactly
+**And** any untraceable mutation or misleading authority label fails conformance and triggers investigation.
+
+**Requirements:** FR54, FR55, FR56, FR60, FR62, FR63, FR90, FR91, FR91a, ARCH-10, ARCH-11, ARCH-17, ARCH-18, NFR1, NFR2, NFR10, NFR32, NFR34, NFR36, NFR38, NFR48, NFR49, NFR50, NFR50a, NFR51, NFR54, NFR64, NFR70, UX-DR23, UX-DR27, UX-DR34, UX-DR40, UX-DR63, UX-DR65, UX-DR67.
+"""
+verify = "The timeline connects source event, authenticity/participant facts, association candidates/evidence, decision actor/time, policy snapshot, approval/proposal, command/owner outcome, retry/conflict, correction/supersession, redaction, and terminal result where applicable. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "12-3-reconstruct-governed-decisions-and-outcomes"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Verify Hash Links and Signed Tenant Checkpoints"
+description = """
+Verify Hash Links and Signed Tenant Checkpoints.
+
+As a security and compliance operator,
+I want continuous verification of canonical envelope chains and signed tenant checkpoints,
+So that forks, reordering, missing history, or invalid anchors are detected without overstating tamper-evidence readiness.
+
+**Acceptance Criteria:**
+
+**Given** an aggregate stream of atomically committed canonical envelopes
+**When** verification runs from a trusted checkpoint or stream origin
+**Then** every sequence, predecessor hash, canonical content digest, aggregate head, and permitted upcast is verified in order
+**And** projection order, arrival time, or mutable derived data cannot substitute for the canonical chain.
+
+**Given** the scheduled per-tenant checkpoint process
+**When** it anchors current aggregate heads
+**Then** the checkpoint records tenant, covered heads/sequences, canonical digest set, signature/key version, signer authority, time, policy, and prior checkpoint link under the A6-approved custody contract
+**And** checkpoint lag is observable but a checkpoint never repairs a missing mutation envelope.
+
+**Given** a missing/duplicate predecessor, fork, reorder, changed envelope, unknown canonicalization/upcast, invalid signature, wrong tenant/key, stale checkpoint, or competing writer
+**When** verification detects it
+**Then** the affected scope fails closed for dependent trust claims, Security is alerted within five minutes, and a P1 incident records bounded diagnostics and next action
+**And** the verifier never rewrites history, selects a preferred fork, or publishes a passing result.
+
+**Given** retention, erasure, legal hold, backup propagation, key destruction/rotation, or surviving-metadata rules affect audit material
+**When** verification evaluates continuity
+**Then** it follows the approved A6 data-class contract and records which verifiable facts may lawfully survive
+**And** WORM/hash terminology cannot override erasure obligations or authorize uncontrolled retention.
+
+**Given** A6 or A13 evidence is open, incomplete, stale, inaccessible, or not bound to the exact candidate
+**When** a verification run succeeds locally
+**Then** implementation conformance may be reported but onboarding, compliance, WORM, tamper-evidence, pilot, M0/M1, and production claims remain blocked
+**And** a signed checkpoint artifact alone closes neither gate.
+
+**Given** deterministic chain/checkpoint tests
+**When** valid, concurrent, forked, reordered, missing, corrupted, rotated-key, rebuild, restore, and retention cases run
+**Then** only valid exact chains/checkpoints pass and all failure signals are tenant-safe and auditable
+**And** zero-row, skipped-signature, mocked-store, or projection-only verification cannot pass.
+
+**Requirements:** FR54, FR55, FR56, ARCH-13, ARCH-17, ARCH-20, ARCH-33, ARCH-37, ARCH-39, NFR3, NFR7, NFR10, NFR11, NFR15, NFR15a, NFR32, NFR34, NFR36, NFR40, NFR41, NFR49, NFR49a, NFR50, NFR51, NFR53, NFR54, NFR59, NFR65, NFR70, UX-DR40, UX-DR44, UX-DR63, UX-DR65.
+"""
+verify = "Every sequence, predecessor hash, canonical content digest, aggregate head, and permitted upcast is verified in order. Verify all remaining scenarios below."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "12-4-verify-hash-links-and-signed-tenant-checkpoints"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Orchestrate Recipient-Bound Data Export"
+description = """
+Orchestrate Recipient-Bound Data Export.
+
+As an authorized compliance administrator,
+I want to initiate and track a governed export across every in-scope data owner,
+So that a validated data-subject or tenant request receives a complete, redacted, short-lived result.
+
+**Acceptance Criteria:**
+
+**Given** a validated data-subject or tenant request, current `compliance-admin`, and independent current TenantOwner holding a `compliance-admin` grant
+**When** `InitiateDataExport` is admitted
+**Then** request identity/basis, exact tenant/subject/resource scope, requested data classes, recipient binding, redaction/retention/hold constraints, owner manifest, policy/A6 evidence, approvals, expected revision, operation, and correlation are atomically recorded in `Requested`
+**And** self-approval, service-client/AI initiation, unverifiable subject, open-ended scope, unavailable A6/audit, or unauthorized owner blocks the request without owner calls.
+
+**Given** a valid `Requested` export
+**When** the orchestration dispatches work
+**Then** each declared owner context receives only its accepted idempotent export command with the same authority, subject/scope, policy, evidence, operation, and correlation tuple
+**And** ChatBot never queries owner stores directly, invents owner contracts, or copies unrestricted source data into its own state.
+
+**Given** owner acknowledgements arrive
+**When** all required owners complete, some declare bounded partial completion, the request is rejected, or a dependency fails
+**Then** the workflow reaches exactly `Completed`, `PartiallyCompleted`, `Rejected`, or `Failed` with per-owner status, included/excluded classes, redaction, reason, attempts, owner, and safe next action
+**And** completion is impossible while any required owner is unacknowledged or any result fails redaction validation.
+
+**Given** a completed export result
+**When** the approved recipient requests access
+**Then** authority and recipient binding are revalidated, the access is audited, and the encrypted result exposes only approved redacted classes
+**And** access expires after 24 hours with no stable URL, cache, copy, notification, accessibility text, or diagnostic retaining hidden source content.
+
+**Given** retryable `Failed` or `PartiallyCompleted` export work
+**When** `RetryDataExport` is authorized with fresh scope, recipient, A6, hold, owner, and dependency evidence
+**Then** one new linked `Requested` workflow retries only eligible incomplete owner work under the five-attempt bounded profile
+**And** completed/rejected work cannot retry; rejection appeal requires new evidence/basis and a new linked `InitiateDataExport` request.
+
+**Given** duplicate, concurrent, stale-revision, active-hold constraint, owner timeout, partial, redaction-failure, expired-result, unauthorized-recipient, and audit-unavailable tests
+**When** persisted state is inspected
+**Then** one immutable request/attempt lineage and no unauthorized export exists
+**And** every visible state has a safe reason, owner, next action, operation, and correlation.
+
+**Requirements:** FR58, FR60, FR65, FR75f, FR90, ARCH-10, ARCH-12, ARCH-14, ARCH-17, ARCH-20, NFR1, NFR2, NFR3, NFR4, NFR7, NFR10, NFR11, NFR12, NFR13, NFR13a, NFR15a, NFR17, NFR18, NFR19, NFR32, NFR34, NFR36, NFR39, NFR40, NFR49, NFR50, NFR51, NFR52, NFR53, NFR54, NFR55, NFR67, NFR70, UX-DR37, UX-DR42, UX-DR44, UX-DR65, UX-DR67.
+"""
+verify = "Request identity/basis, exact tenant/subject/resource scope, requested data classes, recipient binding, redaction/retention/hold constraints, owner manifest, policy/A6 evidence, approvals, expected revision, operation, and correlation are atomically recorded in `Requested`. Verify all remaining scenarios below."
+covers = ["R3"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "12-5-orchestrate-recipient-bound-data-export"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Orchestrate Hold-Aware Data Erasure"
+description = """
+Orchestrate Hold-Aware Data Erasure.
+
+As an authorized compliance administrator,
+I want to initiate and track governed erasure across every in-scope data owner,
+So that deletion obligations are fulfilled without violating legal hold, immutable-audit, or surviving-metadata rules.
+
+**Acceptance Criteria:**
+
+**Given** a validated erasure request, current `compliance-admin`, independent current TenantOwner with `compliance-admin` grant, exact scope, and current A6 policy
+**When** `InitiateDataErasure` is admitted
+**Then** subject/basis, data classes, owner manifest, hold evaluation, deletion/crypto-erasure/backup/surviving-metadata rules, approvals, evidence, expected revision, operation, and correlation are atomically recorded in `Requested`
+**And** missing authority, ambiguous identity/scope, self-approval, unavailable policy/audit, or unapproved data-class handling blocks all owner calls.
+
+**Given** an active legal hold intersects the exact request scope
+**When** erasure evaluates it
+**Then** affected work reaches `BlockedByHold` with safe hold reference, owner, non-retryable-until-release state, and unaffected-class handling permitted only by policy
+**And** compliance role, urgency, retention expiry, or deletion preference cannot override the hold.
+
+**Given** a valid non-held `Requested` erasure
+**When** owner-context workers execute
+**Then** each owner applies its accepted deletion or crypto-erasure command under current authority and returns an authenticated acknowledgement covering source, derived, AI, approval, policy, log, backup, dataset, audit, and surviving-metadata disposition as applicable
+**And** ChatBot orchestrates and records acknowledgements but never directly deletes source-owned data.
+
+**Given** owner acknowledgements complete, partially complete, reject, or fail
+**When** aggregate state advances
+**Then** it reaches exactly `Completed`, `PartiallyCompleted`, `Rejected`, or `Failed` with per-owner outcome, hold/backup status, surviving metadata, reason, attempts, and next action
+**And** `Completed` requires every mandatory owner acknowledgement plus the A6-defined backup-propagation and surviving-metadata evidence.
+
+**Given** retryable `Failed` or `PartiallyCompleted`, or `BlockedByHold` after the exact hold is released
+**When** `RetryDataErasure` revalidates authority, A6, hold, owner, revision, and prior outcomes
+**Then** one new linked `Requested` workflow retries only eligible incomplete work under the bounded profile
+**And** completed/rejected/still-held work cannot retry; appeal after rejection creates a new linked initiated request with new basis/evidence.
+
+**Given** duplicates, concurrent hold placement/release, stale evidence, partial backups, owner timeout, changed subject scope, unauthorized request, and audit-unavailable cases
+**When** integration tests inspect every protected owner result and ChatBot state
+**Then** no held or unauthorized data is erased, no completed owner is invoked twice, and one immutable lineage remains
+**And** no completion/compliance claim is possible while A6 evidence is open or incomplete.
+
+**Requirements:** FR58, FR60, FR65, FR75f, FR90, ARCH-10, ARCH-12, ARCH-14, ARCH-17, ARCH-20, ARCH-39, NFR1, NFR2, NFR3, NFR4, NFR7, NFR10, NFR11, NFR12, NFR13, NFR13a, NFR15a, NFR17, NFR18, NFR19, NFR32, NFR34, NFR36, NFR39, NFR40, NFR49, NFR49a, NFR50, NFR51, NFR52, NFR53, NFR54, NFR55, NFR67, NFR70, UX-DR37, UX-DR42, UX-DR44, UX-DR65, UX-DR67.
+"""
+verify = "Subject/basis, data classes, owner manifest, hold evaluation, deletion/crypto-erasure/backup/surviving-metadata rules, approvals, evidence, expected revision, operation, and correlation are atomically recorded in `Requested`. Verify all remaining scenarios below."
+covers = ["R3"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "12-6-orchestrate-hold-aware-data-erasure"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Place and Release Exact-Scope Legal Holds"
+description = """
+Place and Release Exact-Scope Legal Holds.
+
+As an authorized compliance administrator,
+I want immutable legal holds enforced by every data owner for their exact scope,
+So that erasure and retention stop only where a current lawful hold requires it.
+
+**Acceptance Criteria:**
+
+**Given** a current `compliance-admin`, independent current TenantOwner with `compliance-admin` grant, validated lawful reason, and exact subject/resource/data-class scope
+**When** `PlaceLegalHold` is admitted
+**Then** one immutable versioned hold becomes `Active` with authority, reason, scope, effective time, owner manifest, policy/A6 evidence, expected revision, operation, and correlation
+**And** self-approval, open-ended scope, unknown owner/data class, unavailable audit, or missing A6 contract causes no hold or owner call.
+
+**Given** an active hold
+**When** owner acknowledgements are collected
+**Then** each applicable owner confirms its authoritative enforcement state and revision while ChatBot records only orchestration truth and stable references
+**And** a missing/stale/malformed acknowledgement keeps affected retention/erasure blocked and hold status incomplete/degraded.
+
+**Given** erasure or retention disposition overlaps an active hold
+**When** the operation is evaluated
+**Then** only the intersecting exact scope reaches `BlockedByHold`; non-overlapping work proceeds only when policy permits
+**And** neither application filtering nor a local mirror is accepted as owner enforcement proof.
+
+**Given** lawful release authority, the same independent-approval rule, exact active hold, current owner evidence, and expected revision
+**When** `ReleaseLegalHold` is admitted
+**Then** the immutable hold reaches `Released`, owner contexts acknowledge release, and prior hold versions/reasons remain reconstructable
+**And** release neither deletes data nor automatically retries blocked erasure/retention workflows.
+
+**Given** a released hold
+**When** previously blocked work is reconsidered
+**Then** only its named retry command may create a linked successor after fresh authority, A6, owner, scope, and hold revalidation
+**And** the old blocked workflow and hold history remain unchanged.
+
+**Given** duplicate placement/release, overlapping scopes, concurrent erasure, stale revision, owner disagreement, revoked authority, cross-tenant identity, and audit-unavailable cases
+**When** conformance runs
+**Then** enforcement is tenant-isolated, first-commit-wins, idempotent, and fail-closed with one current exact-scope result
+**And** no unauthorized existence, lawful reason, subject, Project, file, or audit detail leaks.
+
+**Requirements:** FR58, FR60, FR65, FR75f, FR90, ARCH-10, ARCH-11, ARCH-12, ARCH-14, ARCH-17, ARCH-20, NFR1, NFR2, NFR3, NFR7, NFR10, NFR11, NFR12, NFR13, NFR13a, NFR15a, NFR17, NFR32, NFR34, NFR35, NFR36, NFR39, NFR40, NFR49, NFR49a, NFR50, NFR51, NFR52, NFR53, NFR54, NFR55, NFR67, NFR70, UX-DR35, UX-DR36, UX-DR37, UX-DR42, UX-DR44, UX-DR65, UX-DR67.
+"""
+verify = "One immutable versioned hold becomes `Active` with authority, reason, scope, effective time, owner manifest, policy/A6 evidence, expected revision, operation, and correlation. Verify all remaining scenarios below."
+covers = ["R3"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "12-7-place-and-release-exact-scope-legal-holds"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Execute Retention Disposition Through Data Owners"
+description = """
+Execute Retention Disposition Through Data Owners.
+
+As an authorized retention operator,
+I want eligible expired records disposed by their authoritative owners under current policy and hold evidence,
+So that retention is enforced consistently without unsafe direct deletion.
+
+**Acceptance Criteria:**
+
+**Given** an owner record is eligible under the current A6-approved retention policy and has no intersecting active hold
+**When** `ExecuteRetentionDisposition` is submitted by the retention worker
+**Then** exact tenant/resource/data-class identity, eligibility time, policy/version, owner authority, hold evidence, expected revision, stable operation, and correlation are revalidated and atomically enter `DispositionPending`
+**And** unavailable or stale policy/owner/hold/audit evidence causes no owner mutation.
+
+**Given** valid pending disposition
+**When** the owner-context action executes
+**Then** the owner applies its accepted deletion, crypto-erasure, archive, anonymization, or surviving-metadata rule and returns an authenticated disposition acknowledgement
+**And** ChatBot never directly mutates source-owned data or assumes that retention expiry means physical deletion.
+
+**Given** the owner completes, detects a hold, or fails
+**When** the acknowledgement is admitted
+**Then** the workflow reaches exactly `Disposed`, `BlockedByHold`, or `Failed` with per-owner outcome, backup propagation, surviving metadata, attempts, reason, owner, and next action
+**And** `Disposed` requires every acknowledgement declared by the A6 data-class contract.
+
+**Given** retryable `Failed`, or `BlockedByHold` after the exact hold is released
+**When** `RetryRetentionDisposition` is authorized by the worker or `compliance-admin`
+**Then** it revalidates current owner/policy/hold/revision facts and creates one linked `DispositionPending` attempt under the bounded profile
+**And** disposed or still-held work cannot retry and duplicate requests return the stored successor/outcome.
+
+**Given** a policy version changes after eligibility calculation
+**When** disposition admission runs
+**Then** current prospective policy determines eligibility without rewriting prior records or shortening a lawful hold
+**And** incompatible/stale eligibility is recomputed or blocked with an auditable reason.
+
+**Given** expired/not-expired, held/released, source/derived/AI/audit/backup classes, duplicate, concurrent, partial owner, unauthorized, and audit-unavailable cases
+**When** conformance inspects owner acknowledgements and persisted state
+**Then** only eligible exact-scope records reach `Disposed`, no effect repeats, and all other cases remain safely visible
+**And** open A6 evidence blocks first persisted pilot data and any data-protection claim.
+
+**Requirements:** FR58, FR60, FR65, FR75f, FR90, ARCH-10, ARCH-12, ARCH-14, ARCH-17, ARCH-20, ARCH-39, NFR1, NFR2, NFR3, NFR7, NFR10, NFR11, NFR12, NFR13, NFR13a, NFR15a, NFR17, NFR18, NFR19, NFR32, NFR34, NFR35, NFR36, NFR39, NFR40, NFR49, NFR49a, NFR50, NFR51, NFR52, NFR53, NFR54, NFR55, NFR67, NFR70, UX-DR37, UX-DR42, UX-DR44, UX-DR65, UX-DR67.
+"""
+verify = "Exact tenant/resource/data-class identity, eligibility time, policy/version, owner authority, hold evidence, expected revision, stable operation, and correlation are revalidated and atomically enter `DispositionPending`. Verify all remaining scenarios below."
+covers = ["R3"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "12-8-execute-retention-disposition-through-data-owners"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Produce a Redacted Support Bundle"
+description = """
+Produce a Redacted Support Bundle.
+
+As an authorized support reviewer,
+I want a previewable metadata-only support bundle for a scoped incident,
+So that troubleshooting preserves correlation and state without exporting restricted tenant content or secrets.
+
+**Acceptance Criteria:**
+
+**Given** an authorized support purpose and exact tenant-safe incident, operation, correlation, time, and component scope
+**When** bundle preparation is requested
+**Then** the candidate inventory contains only approved correlation, canonical state, safe reason, timestamps, component/dependency, retry/transition status, and bounded environment/version metadata
+**And** tenant/Project names or IDs, participants, message/file/prompt/output content, evidence/audit detail, credentials, tokens, secrets, raw exceptions, and owner payloads are explicitly excluded.
+
+**Given** a candidate bundle has been prepared
+**When** redaction validation runs
+**Then** structural allowlists, secret scanners, cross-tenant markers, hidden/accessibility text, filenames, archives, and nested diagnostic values are checked before any download or sharing
+**And** one unknown field, redaction failure, scanner failure, or unverifiable entry blocks creation.
+
+**Given** validation passes
+**When** the authorized reviewer opens the preview
+**Then** included categories/values and explicitly excluded restricted/secret categories are shown with purpose, owner, expiry, recipient/share status, redaction version, and correlation
+**And** bundle creation requires explicit human confirmation and an auditable operation.
+
+**Given** external sharing is requested
+**When** its approval is evaluated
+**Then** recipient, purpose, minimum scope, expiry, data-region/transfer policy, bundle digest, and current authority require the declared independent approval
+**And** local creation alone never authorizes external disclosure.
+
+**Given** an approved bundle is downloaded or expires
+**When** access occurs
+**Then** recipient binding, authorization, integrity, retention, and access audit are enforced and expired artifacts become inaccessible according to policy
+**And** application caches, logs, telemetry, notifications, or accessibility output retain no hidden bundle content.
+
+**Given** permitted, over-broad, malicious-content, secret-bearing, cross-tenant, unauthorized, stale-policy, external-share, and audit-unavailable cases
+**When** tests inspect the archive and all visible/exported representations
+**Then** permitted metadata remains useful and forbidden-data leakage count is zero
+**And** unsafe bundles are never materialized or shared.
+
+**Requirements:** FR54, FR56, FR57, FR58, FR59, FR60, FR75f, FR75g, ARCH-16, ARCH-18, ARCH-19, ARCH-20, NFR1, NFR2, NFR3, NFR4, NFR7, NFR10, NFR11, NFR12, NFR32, NFR34, NFR38, NFR40, NFR45, NFR50, NFR51, NFR52, NFR53, NFR54, NFR67, NFR70, UX-DR43, UX-DR44, UX-DR63, UX-DR65, UX-DR67.
+"""
+verify = "The candidate inventory contains only approved correlation, canonical state, safe reason, timestamps, component/dependency, retry/transition status, and bounded environment/version metadata. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R3"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "12-9-produce-a-redacted-support-bundle"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Rebuild the Audit Investigation Projection Safely"
+description = """
+Rebuild the Audit Investigation Projection Safely.
+
+As an authorized operations administrator,
+I want to rebuild a failed or incomplete investigation projection from immutable sources,
+So that audit availability can recover without mailbox re-ingestion or mutation of canonical history.
+
+**Acceptance Criteria:**
+
+**Given** a lagging, failed, incomplete, or schema-migrating investigation partition and an authorized exact rebuild scope
+**When** `RebuildAuditProjection` is admitted
+**Then** tenant/partition, source/checkpoint watermark, target schema/derivation/redaction/retention versions, reason, expected projection revision, stable operation, and correlation are validated
+**And** canonical source/hash failure, unauthorized scope, unavailable A6 controls, or audit-unavailable admission blocks the rebuild.
+
+**Given** a valid rebuild
+**When** source envelopes and permitted sensitive-attempt records are read
+**Then** chain/checkpoint verification precedes deterministic upcast and projection into an isolated tenant-partitioned rebuild target
+**And** the process never re-ingests mailbox events, dispatches domain commands, invokes owners, modifies source streams, or counts replay as production completeness.
+
+**Given** rebuilding reaches the captured source watermark
+**When** completeness, ordering, schema, redaction, isolation, and query parity checks pass
+**Then** the new projection version becomes current through an atomic metadata switch and pending later events continue from the verified watermark
+**And** the retired derivative follows its approved retention/disposition policy.
+
+**Given** transient source/read/store/subscription failure occurs after canonical verification
+**When** Retry Profile v1 applies
+**Then** up to 20 attempts use five-second exponential backoff capped at five minutes and preserve one rebuild identity/watermark
+**And** exhaustion reaches `Failed` and tenant-partitioned dead letter with owner and `RebuildAuditProjection` recovery guidance.
+
+**Given** a canonical hash/checkpoint failure, changed source during fencing, cross-tenant row, incomplete result, or validation mismatch occurs
+**When** rebuild evaluates cutover
+**Then** no switch occurs, the current readable projection remains or the scope stays explicitly unavailable, and P1 is raised where required
+**And** a partial target can never be queried as current or used to repair canonical completeness.
+
+**Given** a production-shaped baseline dataset
+**When** rebuild timing is measured
+**Then** duration, source volume, target count, missing/extra rows, candidate/topology, and result are recorded against the provisional four-hour target
+**And** local/synthetic success cannot qualify NFR57 or A10 without fresh exact-candidate evidence.
+
+**Requirements:** FR54, FR56, FR91, FR95, ARCH-13, ARCH-17, ARCH-18, ARCH-19, ARCH-20, ARCH-33, ARCH-39, NFR7, NFR9a, NFR10, NFR11, NFR13, NFR15, NFR17, NFR18, NFR19, NFR32, NFR34, NFR36, NFR37, NFR39, NFR40, NFR49, NFR50, NFR50a, NFR51, NFR54, NFR57, NFR65, NFR70, UX-DR37, UX-DR40, UX-DR44, UX-DR63, UX-DR65.
+"""
+verify = "Tenant/partition, source/checkpoint watermark, target schema/derivation/redaction/retention versions, reason, expected projection revision, stable operation, and correlation are validated. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R4"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "12-10-rebuild-the-audit-investigation-projection-safely"
+
+[[entry]]
+id = 11
+type = "story"
+title = "Create a Credential-Free Replay-Only Composition Root"
+description = """
+Create a Credential-Free Replay-Only Composition Root.
+
+As an authorized QA or support engineer,
+I want replay to start only inside a structurally isolated composition,
+So that representative mailbox events cannot reach production credentials, resources, or mutation paths.
+
+**Acceptance Criteria:**
+
+**Given** the replay-only host is built
+**When** dependency registration is inspected
+**Then** it is a separate composition root that has no production credential providers, production resource locators, production DataProtection keys, production tenant context, or fallback to normal host configuration
+**And** architecture tests prevent importing the production composition root or resolving an effectful production adapter.
+
+**Given** an authorized replay request with consented, redacted, or synthetic fixtures
+**When** startup validates it
+**Then** an isolated replay tenant/run scope, immutable `replay_run_id`, dataset/version, purpose, requester, time bound, policy, expected scenarios, and output retention are established before any event is accepted
+**And** customer production events, unrestricted source captures, unknown fixtures, or missing replay authority are rejected.
+
+**Given** a production-looking secret, connection string, resource ID, tenant ID, hostname, certificate, or environment setting is present
+**When** replay startup scans its effective configuration and service graph
+**Then** startup fails before fixture access with a stable stop-ship reason
+**And** precedence, environment override, debug mode, or operator role cannot suppress the check.
+
+**Given** a valid replay event is submitted
+**When** it enters the host
+**Then** it receives replay tenant scope, `replay_run_id`, stable synthetic operation/correlation, source fixture provenance, redaction, retention, and non-production classification at the trusted boundary
+**And** those labels propagate through every derived state, result, diagnostic, and permitted test audit artifact.
+
+**Given** replay terminates, times out, or fails
+**When** cleanup runs
+**Then** isolated ephemeral resources and run credentials are disposed with a bounded cleanup receipt while labelled policy-permitted artifacts remain tenant-scoped
+**And** cleanup failure makes the run fail and prevents reuse of its environment.
+
+**Given** composition tests
+**When** production registration, locator, credential, key ring, tenant, fallback, fixture, or missing-label variants are injected
+**Then** every unsafe composition fails before replay and the valid graph is non-vacuously proven
+**And** passing unit mocks alone cannot satisfy replay isolation.
+
+**Requirements:** FR95, FR95a, ARCH-5, ARCH-9, ARCH-19, ARCH-20, ARCH-24, ARCH-33, ARCH-34, ARCH-35, ARCH-36, ARCH-37, ARCH-39, NFR1, NFR2, NFR3, NFR4, NFR5, NFR7, NFR10, NFR11, NFR12, NFR32, NFR34, NFR52, NFR68, NFR69, NFR70.
+"""
+verify = "It is a separate composition root that has no production credential providers, production resource locators, production DataProtection keys, production tenant context, or fallback to normal host configuration. Verify all remaining scenarios below."
+covers = ["R4", "R5"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "12-11-create-a-credential-free-replay-only-composition-root"
+
+[[entry]]
+id = 12
+type = "story"
+title = "Replace Every Replay Effect and Deny Undeclared Egress"
+description = """
+Replace Every Replay Effect and Deny Undeclared Egress.
+
+As a security engineer,
+I want every effectful replay dependency replaced and all undeclared network access denied,
+So that simulations can exercise workflows without external communication or production Project mutation.
+
+**Acceptance Criteria:**
+
+**Given** the canonical adapter and effect inventory
+**When** the replay composition is validated
+**Then** mail, model, tool, command-owner, file, state, queue, notification, audit, outbound, identity, and other declared effectful adapters each map to an explicit replay-safe replacement
+**And** a new or unresolved production adapter fails build/startup until its safe replacement and tests are registered.
+
+**Given** replay-safe adapters receive a call
+**When** they simulate a permitted success, failure, delay, duplicate, throttle, or conflict
+**Then** they return deterministic fixture-bound contracts and record a labelled internal observation with `replay_run_id`, operation, correlation, adapter, intended effect class, and outcome
+**And** they never call a sibling production owner, mailbox/provider, AI provider, notification route, filesystem target, or external ledger.
+
+**Given** replay networking starts
+**When** the egress policy is applied
+**Then** default deny permits only the enumerated isolated local endpoints required by the replay run
+**And** DNS, IP literal, redirect, proxy, loopback alias, IPv6, alternate port/protocol, or runtime-created client cannot escape that allowlist.
+
+**Given** outbound communication, Project/file/command mutation, AI invocation, or production-audit write is attempted
+**When** the corresponding adapter or network tripwire observes it
+**Then** the run stops with a stable security failure and records only safe replay diagnostics
+**And** no retry, fallback, credential acquisition, or alternate adapter proceeds.
+
+**Given** replay-labelled results are queried or measured
+**When** investigation and completeness defaults apply
+**Then** they are excluded from production audit, operational SLO, compliance, and success-measure claims unless explicitly shown as replay
+**And** inclusion never changes the production numerator, denominator, or readiness state.
+
+**Given** live topology tests
+**When** each adapter and egress bypass technique is exercised
+**Then** safe calls remain inside the replay resources and every undeclared effect is prevented before external observation
+**And** empty adapter inventories, mocked policies, skipped protocols, or disabled tripwires fail non-vacuously.
+
+**Requirements:** FR95, FR95a, ARCH-10, ARCH-12, ARCH-19, ARCH-23, ARCH-24, ARCH-30, ARCH-31, ARCH-33, ARCH-34, ARCH-37, ARCH-39, NFR3, NFR4, NFR5, NFR7, NFR8, NFR9, NFR10, NFR11, NFR14, NFR16, NFR29, NFR32, NFR34, NFR50a, NFR58, NFR59, NFR68, NFR69, NFR70.
+"""
+verify = "Mail, model, tool, command-owner, file, state, queue, notification, audit, outbound, identity, and other declared effectful adapters each map to an explicit replay-safe replacement. Verify all remaining scenarios below."
+covers = ["R4", "R5"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "12-12-replace-every-replay-effect-and-deny-undeclared-egress"
+
+[[entry]]
+id = 13
+type = "story"
+title = "Prove Production Resource Invariance Around Replay"
+description = """
+Prove Production Resource Invariance Around Replay.
+
+As a release governor,
+I want an independent before/after manifest for every protected production store and external ledger,
+So that a replay passes only when production resources are provably unchanged.
+
+**Acceptance Criteria:**
+
+**Given** an exact candidate and complete versioned protected-resource inventory
+**When** the gate-owned read-only verifier captures `ReplayInvarianceManifest v1` before replay
+**Then** every production store/resource ledger row records candidate, opaque resource ID, provider revision or snapshot token, SHA-256 canonical metadata/state digest, read time, verifier identity, and inventory version
+**And** replay cannot start if any declared resource is missing, unreadable, duplicated, mutable through the verifier, or lacks a stable comparison contract.
+
+**Given** volatile timestamps, telemetry, leases, or equivalent non-authoritative fields
+**When** canonical digests are calculated
+**Then** only an explicit reviewed versioned exclusion list removes them and the excluded field set/digest is recorded
+**And** replay/operator input cannot expand exclusions or hide an authoritative mutation.
+
+**Given** replay terminates successfully, fails, times out, or is cancelled
+**When** the independent verifier captures the post-manifest after cleanup
+**Then** inventory and every row must match the pre-manifest exactly under the same candidate, verifier, canonicalization, and exclusions
+**And** missing, unreadable, added, removed, revision-changed, digest-changed, or unverifiable resources fail invariance.
+
+**Given** an effect adapter, egress policy, cleanup, verifier, manifest signature, or equality check fails
+**When** the replay verdict is produced
+**Then** the result is stop-ship, identifies only safe affected resource classes/owners, and cannot be overridden by a passing scenario result
+**And** no M2, production, isolation, compliance, or replay-safe claim is published.
+
+**Given** production audit and external-send ledgers
+**When** replay-specific invariants are checked
+**Then** no replay-caused production audit envelope, Project/file/mail/tool/AI mutation, or external communication record exists
+**And** the expected absence is proven by the authoritative provider revision/digest rather than a ChatBot query alone.
+
+**Given** recurring/nightly and release probes
+**When** valid, added-resource, unreadable-resource, hidden-mutation, exclusion-drift, verifier-credential, cleanup-failure, and egress-attempt cases run
+**Then** only exact equality with complete readable inventory passes and evidence is bound to the exact candidate/run
+**And** stale, partial, local-only, or historical manifests cannot satisfy FR95a or M2.
+
+**Requirements:** FR95, FR95a, ARCH-10, ARCH-19, ARCH-20, ARCH-33, ARCH-34, ARCH-37, ARCH-39, NFR3, NFR4, NFR7, NFR10, NFR11, NFR12, NFR32, NFR34, NFR49, NFR50a, NFR58, NFR59, NFR65, NFR68, NFR69, NFR70.
+"""
+verify = "Every production store/resource ledger row records candidate, opaque resource ID, provider revision or snapshot token, SHA-256 canonical metadata/state digest, read time, verifier identity, and inventory version. Verify all remaining scenarios below."
+covers = ["R4", "R5"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "12-13-prove-production-resource-invariance-around-replay"
+
+[[entry]]
+id = 14
+type = "story"
+title = "Deliver Live Compliance Investigation and Data-Rights Operations"
+description = """
+Deliver Live Compliance Investigation and Data-Rights Operations.
+
+As an authorized compliance reviewer,
+I want accessible S9 investigation and O1 data-rights operations on live routes,
+So that I can investigate history and safely track export, erasure, hold, retention, support, and replay activity.
+
+**Acceptance Criteria:**
+
+**Given** an authorized reviewer opens S9 through the generated typed Client
+**When** the route loads and filters by tenant, actor, command, resource, decision, reason, correlation, time, or explicit replay inclusion
+**Then** a Fluent filter toolbar and paged data grid show permitted attributed events, projection freshness/pending state, source-versus-AI labels, redaction, correction/supersession links, outcome, and escalation
+**And** replay is excluded by default and remains visibly labelled when explicitly authorized and included.
+
+**Given** a permitted event is selected
+**When** the audit timeline opens
+**Then** it connects source, actor, candidates/evidence, policy, approval, command/owner outcome, correction, replay classification, redaction, and terminal state with one freshness indicator per evidence reference
+**And** missing/pending/redacted links remain explicit and no AI summary is styled as authoritative source evidence.
+
+**Given** a `compliance-admin` opens the pre-pilot O1 operations surface
+**When** export, erasure, legal-hold, or retention work is listed or selected
+**Then** requested data classes, authorized scope, owner-by-owner progress, policy/hold/redaction/backup constraints, operation identity, attempts/retry eligibility, predecessor/successor, and completed/partial/blocked/rejected/failed outcome are visible
+**And** Project/item detail remains redacted without separate current authority.
+
+**Given** a current `compliance-admin` with a validated request initiates or retries a data-rights command, places or releases a hold, or confirms export-result exposure under the required independent current TenantOwner approval
+**When** its form/review sheet is submitted
+**Then** exact scope, basis/justification, changed state, current A6 evidence, independent approver, expected revision, recipient/expiry where applicable, owner effects, and expected audit are shown and revalidated
+**And** self-approval, stale evidence, active hold conflict, unauthorized scope, or unavailable audit keeps the action focusable-disabled or returns the safe error summary without optimistic state.
+
+**Given** a support bundle is requested
+**When** preview and confirmation render
+**Then** included correlation/state/reason metadata and excluded restricted/secret categories, purpose, redaction result, recipient/share approval, expiry, and audit result are clear
+**And** external sharing remains approval-required and hidden source text cannot appear in copy, export, transcript, read-aloud, accessible names, or descriptions.
+
+**Given** loading, empty, projection-pending, stale, redacted, replay-included, correction, active/released hold, partial/blocked/rejected/failed/completed data-rights, retry, result-expiry, unauthorized, audit-unavailable, keyboard, screen-reader, 200% zoom, reflow, forced-colors, reduced-motion, phone/tablet/desktop, and English/French cases
+**When** live Playwright and manual accessibility checks run
+**Then** WCAG 2.2 AA, Fluent/FrontComposer, focus preservation/return, labelled tables/timeline, 44-pixel primary targets, safe microcopy, and equal-locale behavior pass
+**And** raw controls, infinite lists, stacked modals, hover-only actions, tooltip-only reasons, hidden-text leakage, forced scroll, and color/motion/toast-only meaning are absent.
+
+**Requirements:** FR54, FR56, FR58, FR65, FR75b, FR75f, FR75g, FR95, FR95a, ARCH-8, ARCH-15, ARCH-16, ARCH-26, ARCH-33, ARCH-41, NFR1, NFR2, NFR7, NFR10, NFR11, NFR24, NFR27, NFR32, NFR36, NFR38, NFR39, NFR40, NFR48, NFR49, NFR51, NFR53, NFR54, NFR60, NFR61, NFR62, NFR63, NFR64, NFR67, NFR70, UX-DR1, UX-DR2, UX-DR3, UX-DR4, UX-DR5, UX-DR7, UX-DR8, UX-DR9, UX-DR10, UX-DR11, UX-DR12, UX-DR13, UX-DR14, UX-DR15, UX-DR16, UX-DR17, UX-DR18, UX-DR19, UX-DR22, UX-DR23, UX-DR27, UX-DR28, UX-DR34, UX-DR35, UX-DR36, UX-DR37, UX-DR40, UX-DR42, UX-DR43, UX-DR44, UX-DR45, UX-DR46, UX-DR47, UX-DR48, UX-DR49, UX-DR60, UX-DR63, UX-DR65, UX-DR66, UX-DR67, UX-DR68, UX-DR69, UX-DR70.
+"""
+verify = "A Fluent filter toolbar and paged data grid show permitted attributed events, projection freshness/pending state, source-versus-AI labels, redaction, correction/supersession links, outcome, and escalation. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R3", "R4", "R5"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "12-14-deliver-live-compliance-investigation-and-data-rights-operat"
+
+[[entry]]
+id = 15
+type = "story"
+title = "Qualify Exact-Candidate Recovery Without Evidence Substitution"
+description = """
+Qualify Exact-Candidate Recovery Without Evidence Substitution.
+
+As a release governor,
+I want recovery completion and A10 operational evidence produced through disjoint, independently validated channels,
+So that M2 is blocked unless the exact candidate proves bounded loss, timely restoration, projection recovery, and cleanup.
+
+**Acceptance Criteria:**
+
+**Given** recovery evidence policy
+**When** its authority channels are inspected
+**Then** metadata-only `recovery-primary-diagnostics`, current-run story-completion `recovery-primary`, and retained scheduled/release A10 operational evidence have separate schemas, locators, retention, producers, validators, and permitted claims
+**And** no channel, narrative, screenshot, local run, inactive contract, or historical artifact can substitute for another.
+
+**Given** the pending Story 12.15 completion architecture
+**When** activation is evaluated
+**Then** one unique pull-request check identity, exactly one transition-declared current-run producer, immutable checksum-pinned tool/runtime references, fresh-runner destructive isolation, fixed planning/execution/restoration/cleanup/projection/attestation/validation/publication deadlines, and a repository-owned cleanup receipt must be independently verified
+**And** until all preconditions pass, `recovery-primary` has no completion authority and activation alone has no A10 authority.
+
+**Given** a completion-authority run for the exact candidate and approved policy
+**When** planning authorizes the destructive lane
+**Then** every active lane, selector, source/path/locator binding, skip flag, collision, scope digest, required class, tool checksum, and single-consumer rule is validated before infrastructure or faults start
+**And** any planning, no-test, timeout, production-resource, restoration, cleanup, projection, attestation, independent-validation, or publication failure keeps completion red.
+
+**Given** a fresh hosted operational qualification run
+**When** its four declared jobs exercise EventStore/source continuity, controlled-loss RPO, investigation-projection rebuild, and scoped dependency outage/recovery
+**Then** the bundle binds exact runtime digest, topology, evidence-policy version, run locator, producer, timestamps/freshness, fixtures/volume, persisted loss bounds, restoration/rebuild durations, affected-scope detection, cleanup, results, and independent validation
+**And** each job is non-vacuous, isolated, auditable, and required for the aggregate verdict.
+
+**Given** controlled loss is injected
+**When** recovery reaches a durable verified state
+**Then** RPO is derived from persisted EventStore/source commit bounds and must be positive and no more than the provisional 15-minute target with no residual silent loss
+**And** a constant zero, memory timestamp, inferred bound, missing before/after witness, or non-hosted result is ineligible.
+
+**Given** full-window or separately retained production-shaped recovery and projection workloads
+**When** restoration is timed
+**Then** source email, attachment, approval, command, policy, and audit recovery is measured against provisional RTO ≤4 hours and projection rebuild against ≤4 hours without mailbox re-ingestion
+**And** a runner ceiling unable to falsify four hours, extrapolation, partial restoration, or unreadable protected store cannot qualify either target.
+
+**Given** fault scenarios complete, fail, time out, or cancel
+**When** cleanup and postconditions run
+**Then** every harness mutation, ephemeral resource, fault, credential, lease, and test projection is restored/removed; canonical sanitized results, allowed independently validated reports, provenance sidecars, and one aggregate cleanup receipt are published to their authorized channels
+**And** raw live output stays outside retention and missing/duplicate/unexpected/non-complete cleanup evidence fails the run.
+
+**Given** A10 qualification is assessed
+**When** the fresh exact-candidate operational bundle, independent gate, freshness, controlled-loss, RTO-capable evidence, projection result, scoped-outage result, and cleanup all pass
+**Then** A10 alone may become supported under its governing decision while immutable provenance and claim limits are recorded
+**And** open A5, A6, A9a, A11-M1, A11-M2, A13, increment ordering, or any other mandatory gate still blocks M2 production/release-candidate readiness.
+
+**Given** candidate, policy, topology, tool/runtime, protected-store inventory, owner contract, or freshness changes
+**When** prior evidence is reconsidered
+**Then** affected A10 support becomes stale/provisional and must be reproduced and independently validated
+**And** the prior artifact remains historical without current qualification authority.
+
+**Requirements:** FR54, FR56, FR95, FR95a, ARCH-13, ARCH-19, ARCH-20, ARCH-24, ARCH-33, ARCH-34, ARCH-35, ARCH-36, ARCH-37, ARCH-39, ARCH-40, NFR3, NFR7, NFR9a, NFR10, NFR11, NFR12, NFR15, NFR15a, NFR17, NFR18, NFR19, NFR32, NFR34, NFR36, NFR41, NFR49, NFR49a, NFR50, NFR50a, NFR51, NFR54a, NFR56, NFR57, NFR58, NFR59, NFR65, NFR65a, NFR66, NFR68, NFR69, NFR70, UX-DR37, UX-DR39, UX-DR40, UX-DR44, UX-DR62, UX-DR63, UX-DR65, UX-DR68.
+"""
+verify = "Metadata-only `recovery-primary-diagnostics`, current-run story-completion `recovery-primary`, and retained scheduled/release A10 operational evidence have separate schemas, locators, retention, producers, validators, and permitted claims. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R4", "R5"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "12-15-qualify-exact-candidate-recovery-without-evidence-substituti"

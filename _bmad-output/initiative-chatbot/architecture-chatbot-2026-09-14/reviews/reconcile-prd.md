@@ -2,8 +2,8 @@
 
 ## Scope and verdict
 
-This final recheck compares only the current `../ARCHITECTURE-SPINE.md` with
-`../../../prds/prd-Hexalith.ChatBot-2026-05-28/prd.md`. Both were read in full. Claims sourced only from the
+This final recheck compares only the current `../architecture-chatbot-2026-09-14.md` with
+`../../prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md`. Both were read in full. Claims sourced only from the
 addendum, manifests, qualification reports, companion architectures, or implementation remain outside this
 PRD-authority review.
 
@@ -22,12 +22,12 @@ readiness.
 | R4 — admin-read audit threshold undefined | **Resolved** | AD-3 L103-L114 audits every tenant-admin dashboard read and explicitly removes a per-surface threshold |
 
 PRD authority: classifier and fail-closed contract
-([L1260-L1269](../../../prds/prd-Hexalith.ChatBot-2026-05-28/prd.md#L1260-L1269),
-[L1424-L1449](../../../prds/prd-Hexalith.ChatBot-2026-05-28/prd.md#L1424-L1449)); retry approval
-([L1451-L1454](../../../prds/prd-Hexalith.ChatBot-2026-05-28/prd.md#L1451-L1454)); audit-channel and
-completeness split ([L1025-L1031](../../../prds/prd-Hexalith.ChatBot-2026-05-28/prd.md#L1025-L1031),
-[L1500-L1505](../../../prds/prd-Hexalith.ChatBot-2026-05-28/prd.md#L1500-L1505)); admin audit
-([L1333-L1343](../../../prds/prd-Hexalith.ChatBot-2026-05-28/prd.md#L1333-L1343)).
+([L1260-L1269](../../prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md#L1260-L1269),
+[L1424-L1449](../../prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md#L1424-L1449)); retry approval
+([L1451-L1454](../../prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md#L1451-L1454)); audit-channel and
+completeness split ([L1025-L1031](../../prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md#L1025-L1031),
+[L1500-L1505](../../prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md#L1500-L1505)); admin audit
+([L1333-L1343](../../prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md#L1333-L1343)).
 
 ## Open release gates preserved
 
@@ -41,9 +41,9 @@ completeness split ([L1025-L1031](../../../prds/prd-Hexalith.ChatBot-2026-05-28/
 
 The spine also preserves the PRD's necessary-but-insufficient gate rule, strict M0 → M1 → M2 order, and permitted
 claims. Evidence: Current Release Status
-([L98-L103](../../../prds/prd-Hexalith.ChatBot-2026-05-28/prd.md#L98-L103)); sole increment gate
-([L274-L284](../../../prds/prd-Hexalith.ChatBot-2026-05-28/prd.md#L274-L284)); open assumptions
-([L1377-L1396](../../../prds/prd-Hexalith.ChatBot-2026-05-28/prd.md#L1377-L1396)).
+([L98-L103](../../prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md#L98-L103)); sole increment gate
+([L274-L284](../../prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md#L274-L284)); open assumptions
+([L1377-L1396](../../prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md#L1377-L1396)).
 
 ## Concise remediation history
 

@@ -1,0 +1,770 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Provision a Governed Mailbox Source and Ingestion Client"
+description = """
+Provision a Governed Mailbox Source and Ingestion Client.
+
+As an authorized tenant provisioning administrator,
+I want a narrowly scoped mailbox source and ingestion client established through governed commands,
+So that mailbox processing starts only with explicit tenant, mailbox, and machine authority.
+
+**Acceptance Criteria:**
+
+**Given** a tenant with two distinct current Tenants owners and no ChatBot mailbox configuration
+**When** the required `GrantChatBotAdminRole`, `ConfigureMailboxSource`, `UpdateTenantPolicy`, and `GrantServiceClientPermission` operations are proposed and independently approved as applicable
+**Then** each operation passes through CommandGateway with current owner evidence, exact scope, expected revision, separation of duty, and atomic canonical audit
+**And** direct database/state seeding, claims-only authorization, self-approval, or broad bootstrap workarounds are rejected.
+
+**Given** an approved controlled mailbox source
+**When** its configuration becomes active
+**Then** it identifies exactly one tenant, authorized M365/Exchange mailbox pattern, monitored folders/events, closed `strict|paranoid` participation mode, routing constraints, and immutable policy version
+**And** it grants no mailbox-content read, Project access, association-decision, or broader tenant authority to the configuring administrator.
+
+**Given** an approved `mailbox-ingestion-client` grant
+**When** the machine identity authenticates
+**Then** it is limited to one tenant and configured mailbox pattern with only `MailboxEvent.Receive`, `Message.Capture`, and `Attachment.Capture`
+**And** it never inherits human roles or permission to query Project content, decide association, invoke AI, or send communication.
+
+**Given** a mailbox-ingestion credential
+**When** its lifecycle is evaluated
+**Then** it expires within 90 days, is auto-rotated through the governed credential path, and can be revoked without fallback access
+**And** expired, revoked, over-scoped, under-scoped, tenant-mismatched, or case-mismatched credentials fail closed.
+
+**Given** current mailbox membership, delegation, provider permission, or tenant lifecycle evidence is missing, stale, malformed, or unavailable
+**When** source activation or intake authorization is evaluated
+**Then** the affected mailbox source remains inactive or degraded with a safe reason and owner/next action
+**And** unrelated mailbox and tenant scopes are not broadened or disabled.
+
+**Given** A6 or A13 evidence required for the exact persistence/bootstrap candidate is unaccepted
+**When** production activation or tenant-material capture is requested
+**Then** activation is blocked and no tenant-material email record is persisted
+**And** configuration metadata or synthetic tests cannot claim M0, onboarding, pilot, or compliance readiness.
+
+**Given** grant, revoke, rotation, activation, denial, or service-client failure
+**When** the operation completes or fails
+**Then** its canonical record includes principal, tenant, exact mailbox scope, permission set, expiry, approvers, policy, reason, correlation, and outcome
+**And** audit unavailability returns redacted `AuditUnavailable` with no grant, configuration, or protected-data return.
+
+**Requirements:** FR18, FR19, FR55, FR61, FR68, ARCH-11, ARCH-12, ARCH-13, ARCH-20, ARCH-21, ARCH-22, ARCH-23, ARCH-39, NFR1, NFR4, NFR5, NFR6, NFR7, NFR15a, NFR31, NFR35, NFR50.
+"""
+verify = "Each operation passes through CommandGateway with current owner evidence, exact scope, expected revision, separation of duty, and atomic canonical audit. Verify all remaining scenarios below."
+covers = ["R18", "R19"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "2-1-provision-a-governed-mailbox-source-and-ingestion-client"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Capture an Immutable Mailbox Source Record"
+description = """
+Capture an Immutable Mailbox Source Record.
+
+As a project contributor using an authorized mailbox,
+I want incoming email captured with its complete source identity and governance metadata,
+So that it can enter collaboration workflows without losing provenance or being filed prematurely.
+
+**Acceptance Criteria:**
+
+**Given** an active governed mailbox source and its authorized ingestion client
+**When** an M365/Exchange event is received through `CaptureMailboxEvent`
+**Then** the immutable source record preserves tenant, mailbox identity, provider message/event identity, internet message ID, conversation/thread identity, sender, recipients, received/sent source times, server-UTC capture time, subject/body provenance, and attachment references
+**And** no Project association or Project-visible artifact is inferred merely from receipt.
+
+**Given** provider-supplied authenticity and sender headers
+**When** the mailbox adapter parses the event
+**Then** it retains DMARC, DKIM, and SPF verdicts plus `Received`, `Authentication-Results`, `From`, `Reply-To`, `Sender`, and `X-Original-Sender` discrepancies as source metadata and finite review reason codes
+**And** it records external-sender and delegate/`principal_for` evidence without claiming ChatBot independently reverified provider verdicts.
+
+**Given** tenant policy requires consent or lawful-basis metadata for an external participant, retained content, attachments, or later AI processing
+**When** capture admission evaluates the message
+**Then** the applicable basis, purpose, policy version, retention class, and evidence reference are recorded before the protected data persists
+**And** missing required basis blocks the applicable persistence or processing without discarding safe intake diagnostics.
+
+**Given** an A6-approved data-class contract for each persisted email field
+**When** the source record is stored
+**Then** encryption, tenant partitioning, retention, legal hold, export/delete, backup, redaction, and surviving-metadata handling follow that exact contract
+**And** no plaintext message, participant, credential, or attachment data appears in logs, traces, errors, or support artifacts.
+
+**Given** the same provider event or message is delivered more than once
+**When** its canonical `tenant + mailbox + provider message/event identity` equivalence is evaluated
+**Then** one source record and one authoritative capture outcome exist
+**And** the duplicate returns the stored outcome and creates no duplicate Project message, attachment, task intent, approval, notification, or audit decision.
+
+**Given** authorization, tenant binding, mailbox permission, policy, audit readiness, required provider identity, or data protection cannot be resolved
+**When** capture is attempted
+**Then** the event fails closed into its declared retryable, review, quarantined, or terminal intake state
+**And** original provider identity and permitted recovery metadata remain available without exposing message content to an unauthorized actor.
+
+**Given** a captured message that is rejected, deferred, failed, skipped, quarantined, or awaiting review later
+**When** its source record is inspected by an authorized actor
+**Then** the original permitted email context and provenance remain intact under retention/redaction policy
+**And** derived workflow decisions never mutate the immutable source.
+
+**Requirements:** FR1, FR2, FR10, FR20, FR64, ARCH-10, ARCH-18, ARCH-19, ARCH-20, ARCH-23, ARCH-41, NFR3, NFR4, NFR9a, NFR12, NFR13a, NFR14, NFR15a, NFR17, NFR19, NFR31, NFR36, NFR50, NFR52, NFR53, NFR55.
+"""
+verify = "The immutable source record preserves tenant, mailbox identity, provider message/event identity, internet message ID, conversation/thread identity, sender, recipients, received/sent source times, server-UTC capture time, subject/body provenance, and attachment references. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R10", "R20", "R24"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "2-2-capture-an-immutable-mailbox-source-record"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Separate Immutable Mail Sources from Rebuildable Projections"
+description = """
+Separate Immutable Mail Sources from Rebuildable Projections.
+
+As an authorized workflow user,
+I want mailbox source evidence kept separate from derived association views,
+So that projections can be corrected or rebuilt without changing or re-ingesting the original email.
+
+**Acceptance Criteria:**
+
+**Given** a committed mailbox source event
+**When** association processing requires a read model
+**Then** an event-fed tenant-scoped projection is created with source identity, source version, provenance, derivation-contract version, schema version, redaction, retention, correlation, and current projection status
+**And** the immutable email source remains authoritative and unchanged.
+
+**Given** duplicate, delayed, or out-of-order source events
+**When** the projection handler processes them
+**Then** projection writes are idempotent and order-tolerant and use authoritative source version rather than arrival time
+**And** a stale event cannot overwrite a newer derived state.
+
+**Given** a projection record is first persisted
+**When** native-store and API isolation tests execute
+**Then** its trusted tenant partition, cache keys, cursor scope, topic subscription, and projection keys prevent cross-tenant access by construction
+**And** absence or failure of that proof blocks the projection and its machine-surface use.
+
+**Given** the projection is missing, stale, rebuilding, or unavailable
+**When** an authorized query or downstream command requests association context
+**Then** the response reports the safe current projection state, source version, correlation, and permitted next action
+**And** it never fabricates current data, treats the projection as owner authority, or exposes another tenant's source.
+
+**Given** an authorized projection-rebuild request
+**When** rebuilding from immutable sources and canonical events
+**Then** the resulting normalized projection matches a clean build for the same source/version set without mailbox re-ingestion
+**And** the baseline dataset can be rebuilt within the declared four-hour recovery target or reports a measured failure.
+
+**Given** a committed projection change
+**When** an advisory SignalR notification is emitted
+**Then** it carries only bounded tenant-grouped metadata compatible with the declared projection-change detail
+**And** every UI consumer re-queries the authoritative typed read model rather than trusting notification content.
+
+**Given** a source or projection failure
+**When** diagnostics are emitted
+**Then** metadata-only logs and traces preserve correlation, source/projection versions, state, and safe reason
+**And** no raw email, participant, evidence, or restricted Project detail is logged.
+
+**Requirements:** FR10, FR59, FR91, ARCH-17, ARCH-18, ARCH-19, ARCH-20, ARCH-26, NFR9a, NFR11, NFR17, NFR32, NFR34, NFR37, NFR38, NFR39, NFR50, NFR57.
+"""
+verify = "An event-fed tenant-scoped projection is created with source identity, source version, provenance, derivation-contract version, schema version, redaction, retention, correlation, and current projection status. Verify all remaining scenarios below."
+covers = ["R10", "R27"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "2-3-separate-immutable-mail-sources-from-rebuildable-projections"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Resolve Participants and Contain Unresolved Actors"
+description = """
+Resolve Participants and Contain Unresolved Actors.
+
+As an authorized association reviewer,
+I want email participants resolved to tenant-scoped Parties with unresolved cases clearly identified,
+So that external contributions can be retained without granting unverified actors Project authority.
+
+**Acceptance Criteria:**
+
+**Given** an immutable captured email
+**When** participant resolution runs
+**Then** sender and recipients are resolved through a ChatBot-owned `IParticipantDirectory` adapter against current Parties authority
+**And** ChatBot stores stable tenant-scoped Party IDs and source evidence references rather than copied owner PII.
+
+**Given** an internal or external participant with a current unambiguous owner match
+**When** `LinkOrResolveEmailParticipant` completes
+**Then** the immutable resolution outcome records participant type, owner version, evidence, policy snapshot, actor, time, confidence/disposition, and correlation
+**And** the outcome does not itself grant Project membership or broader action authority.
+
+**Given** a participant cannot be resolved safely
+**When** resolution completes
+**Then** the participant enters a visible `NeedsReview`, `Deferred`, `Rejected`, or `Quarantined` disposition with safe evidence and next actions
+**And** `MarkParticipantResolutionDisposition` and `ResumeParticipantResolutionReview` use expected revision and immutable predecessor/successor links.
+
+**Given** an unresolved external sender whose retained email is allowed by tenant participation and lawful-basis policy
+**When** the message enters association review
+**Then** the sender can contribute email context without receiving MVP portal access
+**And** the UI and records label the actor as unresolved/external without inferring an identity.
+
+**Given** an unresolved, unauthorized, revoked, or tenant-mismatched actor
+**When** it attempts to view Project candidates or files, create a task request, trigger a command, package AI context, or send communication
+**Then** the action is denied before resource access or mutation
+**And** the response and participant state reveal no forbidden Project or resource existence.
+
+**Given** current Parties or tenant owner evidence is unavailable, stale beyond its allowed bound, malformed, or contradictory
+**When** a trust-bearing resolution or authorization decision is requested
+**Then** processing fails closed into a safe review/degraded state
+**And** an event-fed local mirror may support redacted display only and cannot authorize the decision.
+
+**Given** native/API isolation and negative authorization tests with internal, external, unresolved, and cross-tenant actors
+**When** they execute
+**Then** no participant record, candidate, evidence, Project detail, or action crosses tenant/Project authority
+**And** resolution and denial records retain complete correlation and safe audit facts.
+
+**Requirements:** FR13, FR14, FR15, FR16, FR17, ARCH-10, ARCH-11, ARCH-17, ARCH-18, ARCH-19, NFR1, NFR2, NFR6, NFR7, NFR11, NFR17, NFR32, NFR50, NFR55, UX-DR20, UX-DR44.
+"""
+verify = "Sender and recipients are resolved through a ChatBot-owned `IParticipantDirectory` adapter against current Parties authority. Verify all remaining scenarios below."
+covers = ["R13", "R14", "R15", "R16", "R17"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "2-4-resolve-participants-and-contain-unresolved-actors"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Generate Deterministic Authorized Association Candidates"
+description = """
+Generate Deterministic Authorized Association Candidates.
+
+As an authorized association user,
+I want Project candidates ranked from deterministic explainable evidence,
+So that association decisions do not depend on hidden inference or expose unauthorized Projects.
+
+**Acceptance Criteria:**
+
+**Given** a captured message with permitted association evidence
+**When** the independently versioned `AssociationScorer` runs
+**Then** it evaluates only product-declared deterministic signals including explicit Project identifier, mailbox-routing rule, and conversation/thread identifier
+**And** it emits a finite normalized score, confidence band, ranked candidates, signal class/value, reason codes, evidence offsets/references, scorer version, and evaluation time.
+
+**Given** potential Projects from the owner directory
+**When** candidates are assembled
+**Then** tenant, actor, Project, and resource authorization is applied before ranking or response construction
+**And** unauthorized or cross-tenant Projects never appear in candidate rows, counts, evidence, confidence calculations, logs, telemetry, or errors.
+
+**Given** equivalent source evidence, policy snapshot, scorer version, and authorized Project set
+**When** scoring is repeated
+**Then** candidate ordering, scores, bands, reasons, and normalized machine-readable output are identical
+**And** deterministic evidence outranks and cannot be changed by any optional AI explanation.
+
+**Given** the association, task-intent, and action-risk kernels
+**When** architecture and artifact checks execute
+**Then** each has an independent model/version, score space, fixtures, and runtime implementation
+**And** no score, threshold, model artifact, or calibration output is shared implicitly among them.
+
+**Given** an AI-provider outage or live AI remains disabled by A5
+**When** association scoring runs
+**Then** deterministic candidate generation and human review remain available without a live AI call
+**And** the system does not infer A5 closure or degrade authorization safeguards.
+
+**Given** malformed, non-finite, incomplete, conflicting, or unavailable scoring input
+**When** the scorer evaluates it
+**Then** it produces a typed safe failure or review result with no automatic association
+**And** permitted original evidence remains linked for later resolution.
+
+**Given** the approved MVP workload baseline
+**When** candidate generation is measured
+**Then** it completes within p95 ten seconds or returns a retrievable pending/review status with operation identity and safe next action
+**And** evaluation records bind the exact consented/redacted/synthetic dataset, scorer version, thresholds, expected outcomes, and regression history.
+
+**Requirements:** FR3, FR11, FR16, FR59, FR92, ARCH-11, ARCH-18, ARCH-30, NFR1, NFR2, NFR22, NFR25, NFR32, NFR34, NFR68, NFR70.
+"""
+verify = "It evaluates only product-declared deterministic signals including explicit Project identifier, mailbox-routing rule, and conversation/thread identifier. Verify all remaining scenarios below."
+covers = ["R3", "R11", "R16"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "2-5-generate-deterministic-authorized-association-candidates"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Govern Association Rules and Confidence Thresholds"
+description = """
+Govern Association Rules and Confidence Thresholds.
+
+As an authorized policy administrator,
+I want association rules, evidence requirements, and confidence thresholds changed through bounded independent approval,
+So that automatic association remains calibrated, explainable, and resistant to unilateral weakening.
+
+**Acceptance Criteria:**
+
+**Given** a tenant with no custom association threshold version
+**When** the M0 association policy is resolved
+**Then** `association.t-high` defaults to `0.90` and `association.t-low` defaults to `0.60`
+**And** `T_low` affects ranking and presentation only and can never create an automatic-association disposition.
+
+**Given** an `UpdateTenantPolicy` proposal for association rules, required evidence, `T_high`, or `T_low`
+**When** schema validation runs
+**Then** `T_high` is within `[0.80,1.00]`, `T_low` is within `[0.50,T_high)`, and every rule/evidence field belongs to the closed schema
+**And** unknown, non-finite, contradictory, authority-expanding, or out-of-range values are rejected without a new policy version.
+
+**Given** a security-sensitive association-policy proposal
+**When** it is submitted and decided
+**Then** a current authorized `policy-admin` initiates it and a distinct current authorized administrator independently approves it with justification, exact changed values, scope, expected revision, and expiry
+**And** self-approval, service-client, worker, or AI-actor mutation is unavailable with a safe reason.
+
+**Given** a proposal lowering either threshold or materially changing evidence/rules
+**When** approval is evaluated
+**Then** it references a versioned evaluation run demonstrating the required precision of at least 95 percent, recall of at least 90 percent across reviewed and auto-associated cases, and zero critical unauthorized-Project false positives
+**And** missing, stale, mismatched, or failing calibration evidence blocks activation.
+
+**Given** an approved policy change
+**When** it activates
+**Then** it creates a new immutable prospective policy snapshot containing initiator, distinct approver, justification, schema and scorer compatibility, calibration evidence, and canonical audit
+**And** historical decisions continue to reference the policy and threshold versions originally used.
+
+**Given** a stale revision, expired approval, owner-evidence failure, separation-of-duty conflict, audit unavailability, or concurrent policy activation
+**When** the change is committed
+**Then** no policy version is created or modified and a typed safe conflict/failure is returned
+**And** the previously active valid policy remains effective.
+
+**Given** a rollback request
+**When** the prior values remain schema-valid and are independently approved
+**Then** rollback creates a new immutable version referencing the superseded version
+**And** no existing snapshot or association decision is destructively changed.
+
+**Requirements:** FR9, FR61, ARCH-17, ARCH-18, ARCH-21, ARCH-30, ARCH-41, NFR13, NFR15a, NFR23, NFR35, NFR50, NFR68, UX-DR35, UX-DR36.
+"""
+verify = "`association.t-high` defaults to `0.90` and `association.t-low` defaults to `0.60`. Verify all remaining scenarios below."
+covers = ["R9"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "2-6-govern-association-rules-and-confidence-thresholds"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Route Association Outcomes Without Silent Contamination"
+description = """
+Route Association Outcomes Without Silent Contamination.
+
+As a project contributor,
+I want uncertain or unsafe association outcomes routed to review,
+So that email is never silently placed into the wrong Project.
+
+**Acceptance Criteria:**
+
+**Given** one authorized candidate with score at or above the active `T_high`, every required deterministic evidence item present and fresh, no conflicting signal, and a valid current policy snapshot
+**When** `AssociateEmailToProject` evaluates the proposal at the expected revision
+**Then** the message may transition from `Received` or `Proposed` to `Associated` for that candidate
+**And** the event records scorer/evidence/policy versions, reason, actor/origin, operation identity, correlation, and canonical audit.
+
+**Given** a score below `T_high`, multiple materially conflicting candidates, missing required evidence, stale evidence, unresolved authorization, or no safe candidate
+**When** association disposition is determined
+**Then** the message transitions to `NeedsReview` and is not attached to a Project
+**And** `T_low` affects candidate ordering/presentation only and never changes that disposition to automatic association.
+
+**Given** a scorer error, non-finite output, malformed result, unavailable authorization dependency, or unauthorized evidence
+**When** disposition is determined
+**Then** the message fails closed to `NeedsReview` with an empty public candidate list and a finite safe reason code
+**And** suppressed candidates, raw scorer input, and restricted Project existence are absent from response and telemetry.
+
+**Given** an association attempt using stale expected revision, stale policy, stale owner authority, or an invalid lifecycle transition
+**When** the command reaches the commit boundary
+**Then** no association or Project projection changes and the attempt receives a typed conflict, denied, or degraded outcome
+**And** the rejected transition is separately audited with permitted actor, reason, state, and correlation facts.
+
+**Given** a message in `NeedsReview`, `Rejected`, `Deferred`, `Failed`, `Skipped`, or a pending operation state
+**When** an authorized actor retrieves it
+**Then** the original permitted email context and source evidence remain linked and inspectable under retention/redaction policy
+**And** the response identifies the safe next action without implying association completion.
+
+**Given** association processing exceeds the candidate-generation budget
+**When** the operation remains incomplete
+**Then** it returns a retrievable pending/review status with stable operation identity, safe reason, owner/next action, and correlation
+**And** later completion still validates the original or refreshed expected revision and current authority before commit.
+
+**Given** automated disposition tests
+**When** boundary, conflict, stale, unauthorized, no-candidate, and scorer-failure cases execute
+**Then** only the exact eligible case auto-associates and every other case remains outside Project context
+**And** persisted event/projection end state and canonical audit are asserted.
+
+**Requirements:** FR3, FR4, FR8, FR10, FR11, FR16, FR57, FR61, FR68, ARCH-7, ARCH-17, ARCH-30, NFR2, NFR7, NFR13, NFR15, NFR17, NFR25, NFR32, NFR39, NFR50, NFR70.
+"""
+verify = "The message may transition from `Received` or `Proposed` to `Associated` for that candidate. Verify all remaining scenarios below."
+covers = ["R3", "R4", "R8", "R10", "R11", "R16"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "2-7-route-association-outcomes-without-silent-contamination"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Record Association Decisions, Evidence, and Human Rationale"
+description = """
+Record Association Decisions, Evidence, and Human Rationale.
+
+As an authorized association reviewer,
+I want each decision captured with its evidence and optional rationale,
+So that the outcome is explainable, immutable, and safe to reconstruct.
+
+**Acceptance Criteria:**
+
+**Given** an association item in `NeedsReview`
+**When** an authorized reviewer submits `ConfirmEmailProjectAssociation`, `RejectEmailProjectAssociation`, or `DeferEmailProjectAssociation`
+**Then** the command uses the item's stable decision slot, expected revision, current tenant/Project authority, immutable source, evidence, scorer, and policy versions
+**And** it passes through the single CommandGateway and atomic canonical commit.
+
+**Given** a reviewer confirms one visible candidate
+**When** all authority and evidence remain current
+**Then** the item transitions to `Associated` with the selected Project and records the decision consequence
+**And** only the authorized selected candidate identifier—not suppressed alternatives—is included in the authoritative outcome.
+
+**Given** a reviewer rejects all candidates or defers the item from `NeedsReview`
+**When** the required reason and, for defer, owner and revisit condition are valid
+**Then** the exact `Rejected` or `Deferred` disposition, actor, time, reason, note reference, next-action state, and preserved original-email reference are committed
+**And** the message is not attached to any Project unless a later authorized successor decision does so.
+
+**Given** an association item in `Deferred`
+**When** the assigned authorized reviewer submits `ResumeEmailAssociationReview` after the revisit condition is met, evidence is refreshed, and the expected revision is current
+**Then** the item returns to `NeedsReview` without confirming, rejecting, or re-deferring it in the same decision
+**And** the reviewer must use a later current-revision command for any association decision.
+
+**Given** a user-origin request for worker-only `MarkEmailAssociationNeedsReview`
+**When** CommandGateway validates actor type and command exposure
+**Then** the request is denied and the command is absent from user UI, CLI, and human-delegated MCP actions
+**And** an authorized worker may invoke it only from `Received` through its declared lifecycle transition with canonical audit.
+
+**Given** an item in `Received` is a duplicate or matches a declared out-of-scope mailbox rule
+**When** an association worker or authorized reviewer submits `SkipEmailAssociation`
+**Then** the item transitions terminally to `Skipped` with its reason, actor, evidence, and original-email reference preserved
+**And** any later reprocessing creates an audit-linked successor workflow rather than mutating the skipped decision.
+
+**Given** source evidence supporting a decision
+**When** the decision commits
+**Then** permitted evidence references preserve signal class/value, confidence/band, reason, candidate-visibility rule, source and scorer versions, policy snapshot, freshness, redaction, decision actor/time, and correlation
+**And** retention and redaction boundaries remain attached to every reference.
+
+**Given** evidence is stale, expired, unauthorized, changed, unavailable, or inconsistent with the selected candidate
+**When** confirmation is attempted
+**Then** confirmation is disabled or rejected with the finite safe reason and refresh/review action
+**And** no stale decision, decision-slot outcome, or Project association is committed.
+
+**Given** the reviewer supplies an optional note or resolution rationale
+**When** the decision is recorded
+**Then** the note is appended as a non-authoritative annotation linked to the canonical workflow envelope with author, time, redaction, retention, and correlation
+**And** it cannot alter a source, decision, policy, evidence, audit fact, or repair a missing canonical envelope.
+
+**Given** concurrent, repeated, or stale human decisions
+**When** they target the same decision slot
+**Then** first commit wins, equivalent retries return the prior outcome, and non-equivalent attempts receive a typed conflict
+**And** the original and attempted outcomes remain reconstructable without in-place mutation.
+
+**Requirements:** FR5, FR6, FR8, FR10, FR11, FR60, FR62, FR90, ARCH-13, ARCH-17, ARCH-18, NFR13, NFR13a, NFR15, NFR36, NFR48, NFR50, NFR51, NFR54, NFR70, UX-DR25.
+"""
+verify = "The command uses the item's stable decision slot, expected revision, current tenant/Project authority, immutable source, evidence, scorer, and policy versions. Verify all remaining scenarios below."
+covers = ["R5", "R6", "R8", "R10", "R11", "R21", "R22"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "2-8-record-association-decisions-evidence-and-human-rationale"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Resolve Ambiguous Association in the Live Review Surface"
+description = """
+Resolve Ambiguous Association in the Live Review Surface.
+
+As an authorized association reviewer,
+I want to compare safe candidates and submit a clear association decision,
+So that I can resolve ambiguity without exposing or contaminating another Project.
+
+**Acceptance Criteria:**
+
+**Given** an authorized reviewer opens an ambiguous association item
+**When** the S2 route loads through the generated typed Client
+**Then** it displays the permitted original message context, ranked safe candidates, confidence/band, deterministic reasons, decision consequences, source provenance, and current workflow state
+**And** unauthorized candidates and evidence are absent from rows, counts, accessibility text, HTML, telemetry, and errors.
+
+**Given** two or more safe candidates
+**When** the candidate group renders
+**Then** it is one named Fluent radiogroup with one Tab stop; arrow keys change selection and announce position/count without committing
+**And** each option describes its safe Project identity, evidence, confidence, reason, and consequence without relying on color.
+
+**Given** the Association Review layout
+**When** primary and complementary information is arranged
+**Then** the candidate group and persistent decision bar remain jointly visible outside the accordion while complementary evidence uses the shared Fluent accordion
+**And** side-by-side comparison preserves labels and relationships at desktop and stacks safely at smaller widths.
+
+**Given** a selected candidate
+**When** the decision bar is announced or reviewed
+**Then** its accessible description repeats the selected safe Project and exposes Confirm, Reject all, or Defer only while the item is in `NeedsReview`
+**And** the reviewer can add an optional non-authoritative note without obscuring the decision consequence.
+
+**Given** the association item is `Deferred`
+**When** the decision bar renders
+**Then** it exposes Resume before any association decision and does not expose Confirm, Reject all, or Defer
+**And** escalation remains safe guidance or routing rather than a lifecycle transition.
+
+**Given** the reviewer submits a permitted decision
+**When** the command is admitted
+**Then** the UI uses the completed Story 2.8 typed command with stable decision slot and expected revision and displays its operation identity and authoritative outcome
+**And** it never applies an optimistic association before the admission/commit result.
+
+**Given** no safe candidate, below-threshold evidence, deterministic conflict, scorer error, stale/expired evidence, validation failure, retry/quarantine state, or terminal state
+**When** the route renders
+**Then** it shows the corresponding safe state, responsible role or next action, and only actions that are enabled, focusable-disabled-with-reason, or not-applicable-hidden
+**And** invalid confirmation focuses an error summary linked to the candidate/decision error while preserving selection and note.
+
+**Given** evidence freshness changes while the reviewer is reading
+**When** a reference becomes stale or expired
+**Then** exactly one timestamped `fresh|stale|expired` indicator per reference updates and expiry disables the affected decision with `evidence-expired`
+**And** the status is announced once without forced scroll or loss of focus.
+
+**Given** live-route accessibility and visual-conformance validation
+**When** S2 is exercised for loading, empty, every decision, unauthorized/redacted, degraded, conflict, retryable, terminal, keyboard, screen reader, zoom, phone/tablet, light/dark/forced-colors, reduced-motion, English, and French cases
+**Then** WCAG 2.2 AA and Fluent/FrontComposer governance checks pass non-vacuously
+**And** the user can identify the next action without reading raw audit logs.
+
+**Requirements:** FR4, FR5, FR6, FR10, FR11, FR12, FR16, FR57, FR66, ARCH-15, ARCH-16, NFR1, NFR2, NFR24, NFR48, NFR60, NFR61, NFR62, NFR63, NFR70, UX-DR2, UX-DR3, UX-DR5, UX-DR11, UX-DR12, UX-DR13, UX-DR15, UX-DR22, UX-DR24, UX-DR25, UX-DR28, UX-DR29, UX-DR44, UX-DR47, UX-DR57, UX-DR65, UX-DR66, UX-DR69.
+"""
+verify = "It displays the permitted original message context, ranked safe candidates, confidence/band, deterministic reasons, decision consequences, source provenance, and current workflow state. Verify all remaining scenarios below."
+covers = ["R4", "R5", "R6", "R10", "R11", "R12", "R16", "R26"]
+after = [8]
+hitl = true
+risk = "medium"
+v6_key = "2-9-resolve-ambiguous-association-in-the-live-review-surface"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Correct and Supersede a Project Association"
+description = """
+Correct and Supersede a Project Association.
+
+As an authorized Project owner,
+I want to correct a wrong email association without erasing the original decision,
+So that contaminated context is contained and the accountable history remains intact.
+
+**Acceptance Criteria:**
+
+**Given** a reversible existing association and current authority over the affected workflow and permitted target Project
+**When** the owner submits `CorrectEmailProjectAssociation` with the selected target, rationale, evidence, stable operation ID, decision slot, and expected revision
+**Then** the command is evaluated against current tenant/Project authority, policy, source, and evidence through CommandGateway
+**And** stale, unauthorized, unsupported, or irreversible cases are denied before state change with a safe reason.
+
+**Given** an eligible correction commits
+**When** the association aggregate transitions
+**Then** a new immutable correction decision supersedes the prior association, links predecessor/successor, records actor/time/rationale/evidence/policy/correlation, and enters `Correcting`
+**And** the original source and association decision remain unchanged and reconstructable.
+
+**Given** an item in `Correcting`
+**When** any Project-context read, file exposure, AI context packaging, task action, outbound communication, or governed execution references the association
+**Then** the system blocks authoritative use or marks the permitted view stale according to the declared contract
+**And** AI use and boundary effects remain blocked until all required stores acknowledge the corrected source version.
+
+**Given** concurrent corrections or a decision racing with another workflow transition
+**When** they target the same expected revision or decision slot
+**Then** first commit wins, equivalent duplicates return the stored outcome, and other attempts receive a typed conflict
+**And** no branch produces two current associations or mutates the original decision.
+
+**Given** tenant policy permits correction-derived association evidence in M1
+**When** an accepted correction is added to the scorer's learned-signal dataset
+**Then** it is versioned separately from M0 deterministic signals and carries source correction, policy, authorization, feature, weight/class, calibration, and redaction provenance
+**And** users can inspect exactly how it influenced a later candidate score.
+
+**Given** correction-derived evidence is disabled, stale, unauthorized, unexplained, uncalibrated, or conflicts with required deterministic evidence
+**When** later scoring runs
+**Then** that learned signal has no association influence and cannot enable silent automatic disposition
+**And** the exclusion or conflict is represented by a typed explainable reason.
+
+**Given** the live correction entry surface
+**When** eligibility, rationale validation, stale revision, permission denial, accepted correction, or initial `Correcting` state is exercised
+**Then** it preserves source evidence and form state, focuses linked errors, shows predecessor/successor identity and safe next action, and never implies propagation is complete
+**And** English/French keyboard and screen-reader checks pass on the live route.
+
+**Requirements:** FR7, FR8, FR60, FR63, FR90, FR96, ARCH-17, ARCH-18, ARCH-25, ARCH-30, NFR1, NFR13, NFR15, NFR16, NFR17, NFR47, NFR48, NFR50, NFR51, NFR60, NFR70, UX-DR34, UX-DR47, UX-DR59.
+"""
+verify = "The command is evaluated against current tenant/Project authority, policy, source, and evidence through CommandGateway. Verify all remaining scenarios below."
+covers = ["R7", "R8", "R21", "R23", "R29"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "2-10-correct-and-supersede-a-project-association"
+
+[[entry]]
+id = 11
+type = "story"
+title = "Coordinate Complete Correction Propagation"
+description = """
+Coordinate Complete Correction Propagation.
+
+As a Project owner who corrected an association,
+I want every affected derived store invalidated and acknowledged,
+So that stale Project context cannot be treated as current.
+
+**Acceptance Criteria:**
+
+**Given** an association has entered `Correcting`
+**When** its propagation plan is created
+**Then** the aggregate freezes a complete versioned impact manifest covering every affected ChatBot store, Conversations/Folders record, approved or executed action, appended message, converted intent, sent mail, external or tool effect, and file disclosure
+**And** each manifest item records owner, predecessor/source version, required acknowledgement or explicit irreversible-effect disposition, current state, operation identity, and correlation before propagation begins.
+
+**Given** a required store receives a correction activity
+**When** it invalidates and rebuilds its records
+**Then** the work is tenant-scoped, idempotent, source-version guarded, and records acknowledged store, old/new source versions, time, result, operation, and correlation
+**And** an older or duplicate activity cannot overwrite newer corrected data or produce a second acknowledgement outcome.
+
+**Given** a required manifest owner returns an acknowledgement or explicit irreversible-effect disposition
+**When** it commits at the expected correction revision
+**Then** the aggregate updates completed and remaining manifest items while retaining `Correcting` or `CorrectionDelayed`
+**And** only completion of every frozen manifest item transitions the item to `Corrected` and emits `AssociationCorrected`.
+
+**Given** an item remains `Correcting`
+**When** an authorized user views its status
+**Then** the response shows predecessor/successor association, every completed and remaining manifest item, acknowledgements or irreversible dispositions, measured progress, current estimate, owner, next action, and safe correlation
+**And** affected source and destination Project-context reads remain stale or blocked and AI context remains unavailable until `Corrected`.
+
+**Given** propagation exceeds p95 ten minutes in M0/M1 or the applicable p95 sixty-minute M2 target
+**When** acknowledgements remain outstanding
+**Then** `MarkAssociationCorrectionDelayed` moves the item to `CorrectionDelayed`, identifies the responsible owner and safe next action, and triggers a P2 incident
+**And** later valid acknowledgements can still complete the same immutable correction without clearing its incident history.
+
+**Given** a store failure, unavailable dependency, invalid acknowledgement, stale revision, poison activity, or exhausted retry
+**When** propagation cannot advance safely
+**Then** the affected store remains outstanding, false completion is impossible, and the item exposes a retryable, quarantined, delayed, or terminal safe state
+**And** unrelated tenant/store partitions continue where isolation permits.
+
+**Given** propagation audit is reconstructed
+**When** the correction history is queried
+**Then** it connects the original association, successor correction, propagation plan, every activity/acknowledgement, delays/incidents, retries, and final outcome
+**And** missing acknowledgement or audit evidence prevents completion authority.
+
+**Requirements:** FR7, FR8, FR59, FR60, FR66, FR91a, ARCH-17, ARCH-18, ARCH-25, ARCH-27, NFR13, NFR15, NFR17, NFR17a, NFR18, NFR19, NFR34, NFR39, NFR41, NFR50, NFR51, NFR70, UX-DR34, UX-DR59.
+"""
+verify = "The aggregate freezes a complete versioned impact manifest covering every affected ChatBot store, Conversations/Folders record, approved or executed action, appended message, converted intent, sent mail, external or tool effect, and file disclosure. Verify all remaining scenarios below."
+covers = ["R7", "R8", "R21", "R26", "R28"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "2-11-coordinate-complete-correction-propagation"
+
+[[entry]]
+id = 12
+type = "story"
+title = "Run Correction Propagation in the Supported Production Topology"
+description = """
+Run Correction Propagation in the Supported Production Topology.
+
+As a Project owner awaiting a correction,
+I want propagation executed by a durable hosted workflow,
+So that the corrected association becomes trustworthy despite retries, restarts, or dependency failures.
+
+**Acceptance Criteria:**
+
+**Given** the completed correction coordinator/activity contracts
+**When** the supported AppHost and container topology starts
+**Then** the Dapr Workflow runtime is explicitly registered, health-checked, and wired to the tenant-partitioned `chatbot-workflow-statestore`, required pub/sub, EventStore writer, and ChatBot-owned store adapters
+**And** no activity directly mutates Projects, Conversations, Folders, Memories, EventStore internals, or another owner's state.
+
+**Given** an admitted correction
+**When** the hosted workflow starts
+**Then** its durable instance identity derives from tenant and correction operation, and it carries correction/source versions, required stores, authority, policy, retry profile, correlation, and current aggregate revision
+**And** duplicate starts converge on the same authoritative workflow instance.
+
+**Given** a workflow activity fails transiently
+**When** retry policy applies
+**Then** approved Retry Profile v1 or a stricter declared profile enforces typed retryability, ceiling, jittered backoff, lease expiry, and poison/dead-letter handling
+**And** every repeat remains idempotent and cannot acknowledge an uncompleted store effect.
+
+**Given** the worker or Dapr sidecar restarts during propagation
+**When** the topology becomes healthy again
+**Then** the workflow resumes from durable state without losing completed acknowledgements or repeating their effects
+**And** user status retains workflow identity, retry count, last safe reason, remaining stores, estimate, and correlation.
+
+**Given** workflow runtime, state store, pub/sub, audit, EventStore, or projection dependency failure
+**When** admission or execution requires that dependency
+**Then** failure is confined to the narrowest tenant/workflow/store scope possible, false success is impossible, and Project/AI context remains blocked
+**And** unrelated partitions continue fairly without starvation from poison or delayed work.
+
+**Given** the workflow exceeds its correction SLO or exhausts retry
+**When** the operations-owned monitor invokes the declared transition
+**Then** the aggregate records `CorrectionDelayed` or the appropriate terminal/recovery state through CommandGateway
+**And** P2 escalation, owner, next action, and recovery command are visible without requiring Epic 11 dashboards.
+
+**Given** production-path acceptance is evaluated
+**When** a live `aspire run` test performs correction through success, restart, duplicate, transient failure, delay, and terminal failure scenarios
+**Then** it verifies workflow, aggregate, projection, acknowledgement, audit, and state-store end states—not only mocks or HTTP status
+**And** evidence names exact topology, dependency revisions, configuration, runner, time, and result while preserving all open release gates.
+
+**Requirements:** FR66, FR80, FR91a, ARCH-24, ARCH-25, ARCH-27, ARCH-28, ARCH-33, ARCH-37, ARCH-39, NFR15a, NFR17, NFR17a, NFR18, NFR19, NFR20, NFR30, NFR34, NFR37, NFR39, NFR41, NFR58, NFR59, NFR66.
+"""
+verify = "The Dapr Workflow runtime is explicitly registered, health-checked, and wired to the tenant-partitioned `chatbot-workflow-statestore`, required pub/sub, EventStore writer, and ChatBot-owned store adapters. Verify all remaining scenarios below."
+covers = ["R26", "R28"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "2-12-run-correction-propagation-in-the-supported-production-topol"
+
+[[entry]]
+id = 13
+type = "story"
+title = "Recover Mailbox and Association Work Without Duplicate Effects"
+description = """
+Recover Mailbox and Association Work Without Duplicate Effects.
+
+As an authorized reviewer or operator,
+I want failed mailbox and association work exposed with safe family-specific recovery,
+So that delivery faults can be resolved without duplicating or rewriting authoritative decisions.
+
+**Acceptance Criteria:**
+
+**Given** a mailbox intake, participant resolution, association, projection, or correction operation fails
+**When** its state is recorded
+**Then** it is classified as pending, review, retryable, failed, quarantined, skipped, or terminal with stable reason, retry count/ceiling, owner, next action, operation identity, and correlation
+**And** failure never silently discards the immutable source or reports an uncommitted effect as complete.
+
+**Given** retryable mailbox intake
+**When** `RetryMailboxIntake` is submitted at the current revision
+**Then** a linked immutable attempt follows the intake Retry Profile and converges on the existing source identity
+**And** it cannot create a second email source or downstream artifact.
+
+**Given** a failed or reviewable association
+**When** `ReprocessEmailAssociation`, `ResumeEmailAssociationReview`, or the applicable participant-resolution successor is submitted
+**Then** a new linked attempt uses current policy, owner authority, evidence freshness, scorer version, and expected revision
+**And** the original attempt and any immutable human decision remain unchanged.
+
+**Given** an explicit out-of-scope mailbox rule or an equivalent duplicate already has an authoritative outcome
+**When** intake or association is evaluated
+**Then** the item records `Skipped` with a finite reason and returns the prior outcome where applicable
+**And** no duplicate Project message, attachment, task intent, approval, command, notification, outbound send, or audit decision can be produced.
+
+**Given** a terminal `Rejected`, `Failed`, or `Skipped` workflow requires new evaluation
+**When** authorized reprocessing is allowed
+**Then** it creates the declared new workflow/attempt identity with predecessor and successor links
+**And** the terminal record is never reopened, overwritten, or retried in place.
+
+**Given** Graph revocation, expiry, throttling, partial access, delay/replay, subscription expiry, permission drift, dependency outage, lease expiry, or poison work
+**When** the worker handles the condition
+**Then** bounded backoff, ceiling, dead-letter/quarantine, manual recovery, and narrow-scope degradation follow the declared profile
+**And** unrelated tenants, mailboxes, Projects, and workflow partitions remain serviceable where isolation permits.
+
+**Given** a new artifact family later consumes the same mailbox source or association outcome
+**When** architecture and duplicate-registry tests run
+**Then** that family must declare stable identity, semantic equivalence, duplicate suppression, transition, retry/successor behavior, and end-state assertions before activation
+**And** absence of the registration fails the non-vacuous test rather than relying on this story's current-family coverage.
+
+**Given** authorized UI/API status for any retry or failure
+**When** it is retrieved
+**Then** the user sees terminality, stale/waiting/blocked state, safe next action, prior outcome, and retry eligibility without raw diagnostics or unauthorized Project detail
+**And** the same operation can be reconstructed from canonical audit and immutable links.
+
+**Requirements:** FR8, FR10, FR14, FR60, FR64, FR65, FR66, FR68, FR80, FR90, ARCH-17, ARCH-18, ARCH-27, NFR13, NFR13a, NFR14, NFR17, NFR18, NFR19, NFR20, NFR22, NFR30, NFR31, NFR39, NFR50, NFR51, NFR58, NFR70.
+"""
+verify = "It is classified as pending, review, retryable, failed, quarantined, skipped, or terminal with stable reason, retry count/ceiling, owner, next action, operation identity, and correlation. Verify all remaining scenarios below."
+covers = ["R8", "R10", "R14", "R21", "R24", "R25", "R26"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "2-13-recover-mailbox-and-association-work-without-duplicate-effec"

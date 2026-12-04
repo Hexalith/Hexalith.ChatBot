@@ -8,13 +8,13 @@ status: implemented
 scope: minor
 ---
 
-# Sprint Change Proposal - Move Root Submodules Under `references/`
+# Sprint Change Proposal - Move Root Submodules Under `references`
 
 ## 1. Issue Summary
 
 The repository had root-declared Hexalith submodules checked out directly under the repository root, for example `Hexalith.EventStore`, `Hexalith.FrontComposer`, and `Hexalith.AI.Tools`.
 
-Current repository instructions require root-declared submodules to live under `references/` and prohibit nested or recursive submodule initialization. The old layout created a mismatch between `.gitmodules`, agent instructions, planning artifacts, solution paths, and MSBuild root detection.
+Current repository instructions require root-declared submodules to live under `references` and prohibit nested or recursive submodule initialization. The old layout created a mismatch between `.gitmodules`, agent instructions, planning artifacts, solution paths, and MSBuild root detection.
 
 Evidence:
 
@@ -28,7 +28,7 @@ Evidence:
 
 ### Epic Impact
 
-Epic 1 Story 1.1b was directly affected because it defined the submodule dependency policy. It now needs to describe EventStore and sibling dependencies as root-declared submodules under `references/`, not as root-level working tree directories.
+Epic 1 Story 1.1b was directly affected because it defined the submodule dependency policy. It now needs to describe EventStore and sibling dependencies as root-declared submodules under `references`, not as root-level working tree directories.
 
 No new epic is required. No epic sequencing changes are required.
 
@@ -97,7 +97,7 @@ path = references/Hexalith.FrontComposer
 path = references/Hexalith.AI.Tools
 ```
 
-Rationale: Align root `.gitmodules` with the required `references/` layout.
+Rationale: Align root `.gitmodules` with the required `references` layout.
 
 ### Build Configuration
 
@@ -173,7 +173,7 @@ Route: Developer agent direct implementation.
 
 Completed implementation tasks:
 
-- Moved all 13 root-declared submodules into `references/`.
+- Moved all 13 root-declared submodules into `references`.
 - Updated `.gitmodules` paths.
 - Updated root instruction entry points and setup wording.
 - Updated `Directory.Build.props` root detection.
@@ -184,7 +184,7 @@ Completed implementation tasks:
 
 Success criteria:
 
-- `git submodule status` reports all root-declared submodules under `references/`.
+- `git submodule status` reports all root-declared submodules under `references`.
 - No root-level `Hexalith.*` submodule working directories remain.
 - Root-owned build/test/source files no longer reference old root-level submodule paths.
 - `git diff --check` is clean.
@@ -192,7 +192,7 @@ Success criteria:
 Validation notes:
 
 - `git diff --check` passed.
-- `git submodule status` reports all 13 submodules under `references/`.
+- `git submodule status` reports all 13 submodules under `references`.
 - `dotnet restore Hexalith.ChatBot.slnx -m:1 /nr:false` reached the moved paths but failed on existing sibling package metadata warnings treated as errors:
   - `NU1506` duplicate `PackageVersion` items in Conversations, Parties, and Projects.
 - `dotnet restore src/Hexalith.ChatBot.UI/Hexalith.ChatBot.UI.csproj -m:1 /nr:false` reached `references/Hexalith.FrontComposer` but failed on an existing Fluent UI package downgrade:

@@ -1,7 +1,7 @@
 # Normative Addendum Reconciliation — Final Authority Review
 
-**Reviewed artifact:** `../ARCHITECTURE-SPINE.md`  
-**Normative authority:** `../../../prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md`  
+**Reviewed artifact:** `../architecture-chatbot-2026-09-14.md`\
+**Normative authority:** `../../prd-Hexalith.ChatBot-2026-05-28/addendum.md`\
 **Review scope:** the current spine against the addendum only; implementation and other evidence were not independently revalidated.  
 **Final verdict:** **PASS — zero blocking findings, zero advisories, and zero recommended remediation.**
 

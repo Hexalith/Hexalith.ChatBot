@@ -1,0 +1,559 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Pin the Singular M1 Parity Contract"
+description = """
+Pin the Singular M1 Parity Contract.
+
+As a product and platform owner,
+I want one machine-readable versioned parity manifest,
+So that UI, CLI, and MCP implement exactly the agreed governed operations and outcomes.
+
+**Acceptance Criteria:**
+
+**Given** the M1 parity manifest
+**When** its operation families are inspected
+**Then** it contains exactly intake-status inspection, candidate review, confirm/reject/defer/correct association, attachment storage/status inspection, task-intent capture/status, AI-action approval decisions, approved-command execution, retry, operation status, and audit lookup
+**And** ingestion and attachment storage may remain event-driven while their status and governed decisions are represented equivalently.
+
+**Given** each parity row
+**When** its contract is validated
+**Then** it maps to the canonical OpenAPI/typed Client operation and declares allowed actor/session types, immutable origin, authorization/redaction, normalized input, states/transitions, safe reasons, idempotency/conflicts, audit result, and applicable UI/CLI/MCP exposure
+**And** no row invents a public command, owner target, or lifecycle state.
+
+**Given** the public operation catalog, per-surface exposure policy, MCP tags, AI allowlist, and owner executable mappings
+**When** synchronization checks run
+**Then** they remain distinct deny-by-default artifacts linked by explicit versioned mappings
+**And** catalog or MCP exposure never adds an AI-invocable allowlist member or implies an owner implementation exists.
+
+**Given** an operation is added, removed, renamed, or semantically changed in one surface
+**When** the manifest and generated-contract checks execute
+**Then** the build fails until an explicit compatible version/change decision and all required surface mappings/tests are present
+**And** silent reduction or expansion of the M1 exit set is rejected.
+
+**Given** the manifest includes a human decision or approved execution
+**When** its MCP actor policy is inspected
+**Then** only a current human-delegated MCP session with recorded user presence and `actorType=human` is eligible
+**And** AI, tool, mediator, execution, and generic service principals receive a structural denial.
+
+**Given** M0 release evidence or documentation
+**When** parity claims are scanned
+**Then** CLI and MCP are identified as M1 scope and thin test shims cannot satisfy production parity
+**And** no M1 exit or governed machine-surface adoption is claimed until every manifest row passes production-adapter conformance.
+
+**Given** the parity-manifest test
+**When** one required row, field, surface mapping, negative actor case, or outcome assertion is removed
+**Then** the test fails non-vacuously and identifies the missing contract
+**And** an empty manifest or zero executed cases cannot pass.
+
+**Requirements:** FR82, FR83, FR84, FR85, FR86, ARCH-15, ARCH-31, ARCH-32, ARCH-39, NFR32, NFR33, NFR65, NFR70, UX-DR53, UX-DR61, UX-DR70.
+"""
+verify = "It contains exactly intake-status inspection, candidate review, confirm/reject/defer/correct association, attachment storage/status inspection, task-intent capture/status, AI-action approval decisions, approved-command execution, retry, operation status, and audit lookup. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R3", "R4", "R5"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "5-1-pin-the-singular-m1-parity-contract"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Authenticate and Tenant-Bind the CLI User"
+description = """
+Authenticate and Tenant-Bind the CLI User.
+
+As an authorized CLI user,
+I want a tenant-scoped delegated session using the same typed service boundary as the UI,
+So that command-line access cannot bypass current human authority or governance.
+
+**Acceptance Criteria:**
+
+**Given** a user starts CLI authentication
+**When** the OAuth device flow completes
+**Then** the `cli-automation-client` session binds the exact Keycloak subject, source user, tenant, delegated scopes, grant evidence, issue/expiry times, and immutable `CLI` origin
+**And** no password, token, device code, refresh secret, or protected claim appears in command output, shell history guidance, logs, traces, audit, or support artifacts.
+
+**Given** a valid CLI session
+**When** an operation is submitted
+**Then** the CLI uses only the generated typed Client and current server-side tenant, membership, Project/resource, action, and policy authorization
+**And** it cannot access databases, actors, queues, mailbox/index/tenant stores, projections, or internal gateway stages directly.
+
+**Given** a delegated CLI credential
+**When** its lifetime is evaluated
+**Then** it expires within seven days and requires refresh through the governed flow
+**And** logout, revocation, user/tenant deactivation, permission change, or explicit grant revocation is recognized within the declared staleness limits.
+
+**Given** missing, expired, revoked, malformed, over-scoped, under-scoped, cross-tenant, or case-mismatched credential/owner evidence
+**When** the CLI calls any operation
+**Then** the request fails closed with the versioned existence-neutral safe code and nonzero documented exit status
+**And** no protected resource, prior output, or mutation is returned.
+
+**Given** a CLI user has a human product role
+**When** a parity operation is authorized
+**Then** the current human and owner-side resource authority is evaluated for that operation
+**And** the machine client itself never inherits or substitutes for the human role.
+
+**Given** a CLI request reaches CommandGateway
+**When** its command record and audit are inspected
+**Then** the canonical semantic tuple matches the equivalent UI/API intent and the adapter contributes only immutable `CLI` origin and delegated-session evidence
+**And** origin cannot be changed by downstream stages or user flags.
+
+**Requirements:** FR82, FR84, FR85, FR86, ARCH-8, ARCH-12, ARCH-15, ARCH-22, ARCH-32, NFR1, NFR2, NFR4, NFR5, NFR6, NFR7, NFR10, NFR32, NFR34, NFR67, UX-DR53, UX-DR61.
+"""
+verify = "The `cli-automation-client` session binds the exact Keycloak subject, source user, tenant, delegated scopes, grant evidence, issue/expiry times, and immutable `CLI` origin. Verify all remaining scenarios below."
+covers = ["R1", "R3", "R4", "R5"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "5-2-authenticate-and-tenant-bind-the-cli-user"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Inspect the Full Parity Set from the CLI"
+description = """
+Inspect the Full Parity Set from the CLI.
+
+As an authorized CLI user,
+I want machine-readable and human-readable inspection of governed workflow state,
+So that I can investigate and prepare decisions without a UI-only dependency.
+
+**Acceptance Criteria:**
+
+**Given** a valid tenant-bound CLI session
+**When** the user invokes intake status, candidate/evidence review, attachment storage/status, task-intent status, AI proposal/approval status, operation status, or audit lookup
+**Then** the CLI calls the corresponding canonical typed query such as `GetEmailAssociationStatus`, `ListProjectAssociationCandidates`, `GetProjectAssociationEvidence`, `GetAttachmentStorageStatus`, `GetTaskIntentStatus`, `GetAIActionProposal`, `GetApprovalStatus`, `GetWorkflowOperationStatus`, or `GetAuditHistory`
+**And** no CLI-specific read model, authorization, state, or reason mapping is introduced.
+
+**Given** an ambiguous association query
+**When** candidates are returned
+**Then** CLI output preserves the same safe ordered candidates, evidence snippets, confidence values/bands, reason codes, visibility rules, freshness, and current revision as UI/API
+**And** suppressed candidates cannot be inferred from totals, ordering gaps, verbose output, or errors.
+
+**Given** `--output json` or the equivalent machine-readable mode
+**When** any parity query succeeds or fails
+**Then** output follows the canonical camelCase schema with stable codes/IDs/states, UTC timestamps, opaque cursors, redaction, operation/correlation, and no decorative prose
+**And** human-readable mode preserves the same facts and safe outcome without becoming a second contract.
+
+**Given** a list result larger than one page
+**When** the user continues with the returned cursor
+**Then** the CLI passes the opaque tenant/query-scoped cursor unchanged and preserves stable server ordering
+**And** forged, expired, or cross-scope cursors fail safely.
+
+**Given** the user lacks tenant, Project, file, approval, command, or audit detail authority
+**When** a query runs
+**Then** output is existence-neutral and applies the same server-side redaction as UI/API
+**And** verbose/debug mode, exit messages, logs, or serialization cannot reveal the restricted detail.
+
+**Given** a query is long-running or the result is not ready
+**When** five seconds p95 is reached or a connection would exceed 30 seconds
+**Then** the CLI returns operation identity/current state, retry count, partial-output metadata, safe next action, terminal reason, and correlation for later polling
+**And** it does not hold the connection or falsely report completion.
+
+**Given** success, empty, unauthorized, degraded, retryable, terminal, pagination, and redaction fixtures for each read family
+**When** CLI integration tests run
+**Then** normalized contract output and server-side state match the UI/API arm
+**And** every manifest read row executes non-vacuously.
+
+**Requirements:** FR82, FR84, FR85, FR86, ARCH-15, ARCH-16, ARCH-32, ARCH-41, NFR1, NFR2, NFR10, NFR26, NFR27, NFR32, NFR34, NFR38, NFR39, NFR40, NFR67, UX-DR37, UX-DR53, UX-DR61, UX-DR65.
+"""
+verify = "The CLI calls the corresponding canonical typed query such as `GetEmailAssociationStatus`, `ListProjectAssociationCandidates`, `GetProjectAssociationEvidence`, `GetAttachmentStorageStatus`, `GetTaskIntentStatus`, `GetAIActionProposal`, `GetApprovalStatus`, `GetWorkflowOperationStatus`, or `GetAuditHistory`. Verify all remaining scenarios below."
+covers = ["R1", "R3", "R4", "R5"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "5-3-inspect-the-full-parity-set-from-the-cli"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Perform Governed Parity Decisions from the CLI"
+description = """
+Perform Governed Parity Decisions from the CLI.
+
+As an authorized CLI user,
+I want to submit the parity-set decisions and recoveries with explicit review context,
+So that command-line operations have the same governed effect as UI/API actions.
+
+**Acceptance Criteria:**
+
+**Given** a valid CLI session and current authorized item state
+**When** the user confirms, rejects, defers, or corrects association; captures task intent; approves, rejects, requests revision, or cancels an AI proposal; executes an approved command; or invokes a declared retry
+**Then** the CLI constructs only the corresponding canonical typed command with actor, tenant, target, stable operation ID, expected revision, decision slot where applicable, source attribution, policy/approval references, and correlation
+**And** every mutation enters the single CommandGateway through the generated Client.
+
+**Given** a human decision or boundary effect
+**When** the CLI prepares submission
+**Then** human-readable mode shows the same safe target, evidence/freshness, authority/effects, command/allowlist, consequences, and expected outcome required by the canonical review contract
+**And** non-interactive mode requires explicit complete inputs and never assumes confirmation from a missing prompt.
+
+**Given** an association decision
+**When** it commits through CLI
+**Then** candidate identity/order/evidence revision and normalized disposition match the equivalent UI/API input and the resulting event/state/audit are equivalent
+**And** the CLI cannot submit a suppressed candidate or bypass stale-evidence validation.
+
+**Given** an AI approval decision or approved execution
+**When** it is submitted
+**Then** current human authority and frozen proposal/effect context are revalidated and all six mandatory effects remain approval-required
+**And** the CLI client identity, automation mode, or flags cannot self-approve, weaken policy, or expand the AI allowlist.
+
+**Given** an attachment storage step remains event-driven
+**When** CLI parity is evaluated
+**Then** the CLI exposes its canonical status and governed retry/decision where supported without inventing a manual storage command
+**And** an owner action appears only if the parity manifest maps it to an existing public contract.
+
+**Given** repeated, conflicting, stale, unauthorized, invalid-state, denied, unsupported, degraded, retryable, or terminal submission
+**When** CommandGateway responds
+**Then** CLI output and exit status preserve the canonical operation, state, safe reason, redaction, idempotency/prior outcome, audit result, and next action
+**And** a transport retry cannot duplicate a decision or owner effect.
+
+**Given** CLI integration tests for every mutation row in the parity manifest
+**When** success, rejection, retry, conflict, revocation, and audit-unavailable cases execute
+**Then** normalized command records, event sequences, state-store/owner end state, immutable `CLI` origin, and canonical audit are asserted
+**And** a shim, mock-only result, or zero-case test cannot satisfy production CLI parity.
+
+**Requirements:** FR82, FR84, FR85, FR86, ARCH-12, ARCH-13, ARCH-15, ARCH-31, ARCH-32, NFR1, NFR7, NFR13, NFR15, NFR15a, NFR16, NFR18, NFR32, NFR34, NFR50, NFR67, NFR70, UX-DR32, UX-DR33, UX-DR53, UX-DR61.
+"""
+verify = "The CLI constructs only the corresponding canonical typed command with actor, tenant, target, stable operation ID, expected revision, decision slot where applicable, source attribution, policy/approval references, and correlation. Verify all remaining scenarios below."
+covers = ["R1", "R3", "R4", "R5"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "5-4-perform-governed-parity-decisions-from-the-cli"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Separate Human-Delegated and Tool-Scoped MCP Identity"
+description = """
+Separate Human-Delegated and Tool-Scoped MCP Identity.
+
+As an authorized MCP participant,
+I want the server to distinguish current human delegation from AI/tool identity,
+So that machine access cannot impersonate a person or make human decisions.
+
+**Acceptance Criteria:**
+
+**Given** a human begins an MCP-delegated session
+**When** authentication and presence validation complete
+**Then** `mcp-human-delegated-client` binds exact source user, `actorType=human`, current user-presence evidence, tenant, scopes, OAuth/delegation evidence, issue/expiry, and immutable `MCP` origin
+**And** the session lasts no more than one hour and terminates on logout, revocation, lost presence, or authority loss.
+
+**Given** an AI or tool obtains MCP access
+**When** `mcp-tool-client` is issued
+**Then** it binds the exact tenant, AI/tool actor, tool-scoped grant, allowed query/proposal/eligible-low-risk set, issue/expiry, and immutable origin
+**And** it lasts no more than 24 hours, requires refresh, and never carries `actorType=human` or a human-decision scope.
+
+**Given** either MCP identity calls the service
+**When** request context is constructed
+**Then** current server-side tenant, owner, Project/resource, action, session, presence, delegation, and exposure-policy authority is evaluated before any data access or command handling
+**And** claims, IDs, prompt text, or MCP tool metadata cannot broaden that authority.
+
+**Given** expired, revoked, malformed, over-scoped, under-scoped, cross-tenant, case-mismatched, presence-lost, or contradictory evidence
+**When** an MCP operation is attempted
+**Then** the call fails closed with an existence-neutral structured safe result and no protected data/effect
+**And** revocation/presence tests meet the declared staleness bound.
+
+**Given** an MCP credential or delegated token
+**When** logs, traces, audit, tool results, protocol errors, support artifacts, or test output are inspected
+**Then** secrets and bearer material are absent while safe actor/session/scope/expiry/correlation metadata remains
+**And** no debug mode reveals the credential or restricted claims.
+
+**Given** an MCP command reaches CommandGateway
+**When** its canonical record is inspected
+**Then** semantic command fields match an equivalent authorized UI/API intent and the adapter adds only immutable `MCP` origin plus actor/delegation/presence evidence
+**And** downstream stages cannot mutate origin or convert a tool actor into a human actor.
+
+**Requirements:** FR83, FR84, FR85, FR86, ARCH-11, ARCH-12, ARCH-15, ARCH-22, ARCH-32, NFR1, NFR2, NFR4, NFR5, NFR6, NFR7, NFR10, NFR32, NFR34, NFR67, UX-DR53, UX-DR61.
+"""
+verify = "`mcp-human-delegated-client` binds exact source user, `actorType=human`, current user-presence evidence, tenant, scopes, OAuth/delegation evidence, issue/expiry, and immutable `MCP` origin. Verify all remaining scenarios below."
+covers = ["R2", "R3", "R4", "R5"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "5-5-separate-human-delegated-and-tool-scoped-mcp-identity"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Expose the Restricted MCP Tool Surface"
+description = """
+Expose the Restricted MCP Tool Surface.
+
+As an authorized MCP tool or AI client,
+I want only the actor-visible query, proposal, and eligible low-risk capabilities,
+So that tool use cannot cross into human decisions or privileged administration.
+
+**Acceptance Criteria:**
+
+**Given** a valid `mcp-tool-client` session
+**When** the server publishes its MCP tools
+**Then** exposure is limited to the closed versioned actor-visible status/evidence queries plus `ProposeAIAction` and eligible `ExecuteLowRiskAssistance`
+**And** each tool delegates solely to the generated typed Client and its canonical server operation.
+
+**Given** association confirmation/rejection/deferral/correction, `ApproveAIAction`, `RejectAIAction`, `RequestAIActionRevision`, approved execution, outbound communication, policy, permission/grant, safety-control, queue-item, retention, or other administrative mutation
+**When** MCP tool exposure and runtime authorization are evaluated
+**Then** the capability is structurally absent or denied for AI/tool/service principals
+**And** prompt content, tenant policy, MCP tags, catalog membership, or delegated requester identity cannot enable it.
+
+**Given** an actor-visible query
+**When** the tool calls it
+**Then** authorization, ordering, evidence/freshness, state/reason, redaction, cursor, operation, and audit outcome are equivalent to UI/API for that actor and resource
+**And** tool descriptions, schemas, errors, counts, and results reveal no suppressed candidates or restricted detail.
+
+**Given** `ProposeAIAction` is exposed
+**When** the tool submits a request
+**Then** it can create only an immutable reviewable proposal under the originating human/Project authority and cannot approve or execute it
+**And** the audit chain retains the MCP tool/AI actor, source requester/delegation, tenant/Project, operation, and correlation.
+
+**Given** `ExecuteLowRiskAssistance` is exposed
+**When** the request is classified
+**Then** only a product-declared tenant-enabled read-only/no-external-effect subtype can execute and any boundary or indeterminate effect returns `approval-required`
+**And** MCP exposure does not add or modify an AI allowlist member.
+
+**Given** an expired/revoked grant, unauthorized resource, unsupported tool, schema mismatch, unsafe payload, audit failure, or provider outage
+**When** a tool call runs
+**Then** it returns the canonical structured safe outcome with no effect or restricted detail
+**And** transport/protocol error data contains no credentials, PII, prompts, source content, or raw exceptions.
+
+**Given** MCP tool integration and negative exposure tests
+**When** every allowed and forbidden row is exercised
+**Then** normalized commands/results, immutable origin, event/state/audit outcomes, and structural denials match the parity manifest
+**And** an empty tool list, shim, mock-only response, or omitted forbidden-case test cannot pass.
+
+**Requirements:** FR83, FR84, FR85, FR86, ARCH-8, ARCH-12, ARCH-15, ARCH-31, ARCH-32, NFR1, NFR2, NFR4, NFR7, NFR8, NFR10, NFR16, NFR32, NFR34, NFR50, NFR67, NFR70, UX-DR30, UX-DR50, UX-DR53, UX-DR61.
+"""
+verify = "Exposure is limited to the closed versioned actor-visible status/evidence queries plus `ProposeAIAction` and eligible `ExecuteLowRiskAssistance`. Verify all remaining scenarios below."
+covers = ["R2", "R3", "R4", "R5"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "5-6-expose-the-restricted-mcp-tool-surface"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Perform Human-Delegated Parity Decisions through MCP"
+description = """
+Perform Human-Delegated Parity Decisions through MCP.
+
+As a currently present authorized human using an MCP client,
+I want my permitted parity-set decisions submitted with explicit human delegation,
+So that MCP can assist my workflow without turning an AI or tool into the decision maker.
+
+**Acceptance Criteria:**
+
+**Given** a valid `mcp-human-delegated-client` session with current user presence and `actorType=human`
+**When** its tool/resource surface is listed
+**Then** it exposes the delegating human's authorized M1 parity queries and mutations according to the pinned manifest
+**And** exposure remains bounded by current tenant, Project/resource, role, action, delegation, and surface policy.
+
+**Given** a candidate review or other read operation
+**When** the human-delegated MCP client invokes it
+**Then** safe ordered data, evidence/freshness, state/reason, redaction, operation, cursor, and audit outcome match the equivalent UI/API actor request
+**And** presentation differences do not alter semantics or reveal suppressed data.
+
+**Given** an association decision/correction, AI approval/rejection/revision/cancellation, approved execution, or other human-decision mutation in the parity set
+**When** it is submitted
+**Then** current user presence and `actorType=human` are revalidated at that submission, and the canonical command records the delegating human as actor and `MCP` as immutable origin
+**And** complete expected revision, decision slot, frozen review context, operation identity, delegation evidence, and correlation are required.
+
+**Given** user presence is lost, session expired/revoked, the human logs out, or current authority changes
+**When** a human decision is attempted
+**Then** it is structurally denied before mutation with the safe presence/authority reason
+**And** a tool, AI, mediator, execution, or generic service principal cannot continue or resubmit it as the human.
+
+**Given** the same proposal originated through MCP or will be executed through an AI/service client
+**When** approval authority is evaluated
+**Then** only the current human actor may decide under their own authority
+**And** origin, proposal ownership, automation, or execution responsibility grants no self-approval path.
+
+**Given** repeated, conflicting, stale, unauthorized, invalid-state, denied, unsupported, audit-unavailable, or transport-ambiguous submission
+**When** the server responds
+**Then** the structured outcome preserves canonical state, safe reason, redaction, idempotency/prior result, operation, audit, and next action
+**And** no decision or owner effect is duplicated.
+
+**Given** human-delegated MCP integration tests for every eligible parity row
+**When** success, lost-presence, wrong-actor-type, revocation, conflict, retry, and denial cases execute
+**Then** normalized command, event sequence, state-store/owner end state, human actor, immutable `MCP` origin, and canonical audit match the manifest
+**And** production parity cannot pass using the restricted tool client or a test shim.
+
+**Requirements:** FR83, FR84, FR85, FR86, ARCH-12, ARCH-13, ARCH-15, ARCH-22, ARCH-32, NFR1, NFR2, NFR6, NFR7, NFR13, NFR15a, NFR16, NFR32, NFR34, NFR50, NFR67, NFR70, UX-DR32, UX-DR33, UX-DR53, UX-DR61.
+"""
+verify = "It exposes the delegating human's authorized M1 parity queries and mutations according to the pinned manifest. Verify all remaining scenarios below."
+covers = ["R2", "R3", "R4", "R5"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "5-7-perform-human-delegated-parity-decisions-through-mcp"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Preserve Immutable Origin on Canonically Normalized Commands"
+description = """
+Preserve Immutable Origin on Canonically Normalized Commands.
+
+As a security and audit reviewer,
+I want equivalent surface inputs normalized identically while retaining truthful origin,
+So that behavior is comparable without losing who or what submitted the operation.
+
+**Acceptance Criteria:**
+
+**Given** equivalent semantic intent from UI/API, CLI, MCP, worker, mailbox event, service client, or AI actor
+**When** its adapter constructs the typed command
+**Then** actor, tenant, target/resource IDs, operation, expected revision, decision slot, source/evidence, policy/approval, normalized payload, and correlation follow the one canonical normalization contract
+**And** key ordering, whitespace, Unicode normalization, identifier casing rules, time, and JSON serialization cannot produce surface-specific semantics.
+
+**Given** an adapter boundary
+**When** a command is created
+**Then** the adapter attaches exactly one immutable declared origin plus its required session/event/delegation evidence
+**And** user payload, command flags, prompts, forwarded headers, or later gateway stages cannot spoof, omit, or rewrite origin.
+
+**Given** two equivalent commands from different surfaces
+**When** the parity oracle compares them
+**Then** their semantic tuples and canonical request hashes match while their separately asserted origin fields have the expected values
+**And** the oracle does not byte-compare origin-bearing envelopes or discard origin to force a pass.
+
+**Given** a command is authorized, denied, conflicts, retries, or commits
+**When** events, idempotency, status, audit, logs, and traces are inspected
+**Then** immutable origin propagates from adapter boundary through the canonical outcome with correlation
+**And** redaction removes protected session/credential data without erasing actor class or safe origin attribution.
+
+**Given** an adapter attempts to call an aggregate/store directly or replicate authentication, tenant binding, authorization, risk, approval, idempotency, lifecycle, or audit logic
+**When** architecture tests run
+**Then** the build fails and identifies the forbidden dependency/stage
+**And** UI, CLI, and MCP production adapters remain typed-Client-only shells.
+
+**Given** a contract or normalization version changes
+**When** compatibility checks run
+**Then** additive-compatible changes preserve prior normalized meaning and breaking changes require explicit version, migration, and synchronized parity rows
+**And** mixed or unknown versions fail closed instead of normalizing approximately.
+
+**Requirements:** FR84, FR85, FR86, ARCH-8, ARCH-12, ARCH-15, ARCH-16, ARCH-32, ARCH-41, NFR4, NFR10, NFR13a, NFR32, NFR33, NFR34, NFR50, NFR70, UX-DR20, UX-DR53, UX-DR61.
+"""
+verify = "Actor, tenant, target/resource IDs, operation, expected revision, decision slot, source/evidence, policy/approval, normalized payload, and correlation follow the one canonical normalization contract. Verify all remaining scenarios below."
+covers = ["R3", "R4", "R5"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "5-8-preserve-immutable-origin-on-canonically-normalized-commands"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Prove Differential Conformance Across Production Surfaces"
+description = """
+Prove Differential Conformance Across Production Surfaces.
+
+As a release reviewer,
+I want every parity operation exercised through its production adapters,
+So that equivalent inputs are proven to reach equivalent governed outcomes.
+
+**Acceptance Criteria:**
+
+**Given** the pinned parity manifest
+**When** the differential suite enumerates cases
+**Then** every required read, decision, execution, retry, status, and audit row has positive and applicable unauthorized, redacted, stale, conflict, duplicate, retry, degraded, terminal, and audit-unavailable cases
+**And** each case declares its eligible UI/API, CLI, human-delegated MCP, and restricted MCP arms plus expected structural denials.
+
+**Given** equivalent authorized semantic input through eligible production adapters
+**When** a case executes in the supported topology
+**Then** normalized commands/queries, authorization result, ordered data, transitions, safe reason, redaction, idempotency/prior outcome, event sequence, state-store/owner end state, operation status, and canonical audit are equivalent
+**And** only the expected immutable origin and session/delegation evidence differ.
+
+**Given** ambiguous association candidate review
+**When** it runs across eligible surfaces
+**Then** safe candidate order, evidence snippets, confidence/bands, reason codes, visibility rules, freshness, and current revision match exactly
+**And** unauthorized candidates are absent from every result and diagnostic channel.
+
+**Given** a human decision through MCP
+**When** current presence and `actorType=human` are valid or invalid
+**Then** the human-delegated arm matches UI/CLI behavior when valid and receives the specified structural denial when invalid
+**And** restricted tool/AI/service arms are denied regardless of prompt or policy.
+
+**Given** an approved execution or retry produces an owner effect
+**When** transport failure, duplicate delivery, or concurrency is injected
+**Then** each surface converges on the same single owner-authoritative outcome and audit chain
+**And** no adapter repeats a committed effect or uses a surface-local recovery path.
+
+**Given** thin CLI/MCP test shims from M0
+**When** production conformance runs
+**Then** shims are excluded or removed and each required arm proves the actual shipping adapter and generated Client path
+**And** mock-only, HTTP-status-only, empty, skipped, or zero-assertion cases fail the suite.
+
+**Given** any manifest row, production arm, expected denial, normalization assertion, event/state end-state assertion, redaction check, or audit assertion is missing or divergent
+**When** M1 parity validation runs
+**Then** the parity gate fails with the exact row/surface/outcome difference
+**And** partial success cannot support an M1 exit or machine-surface adoption claim.
+
+**Given** all parity cases pass
+**When** release evidence is assembled
+**Then** it binds exact manifest/OpenAPI/client, UI/CLI/MCP/runtime revisions, topology, identities, policy/allowlist, fixtures, commands, runner, time, and results
+**And** open A5, A6, or A13 still blocks M1 readiness independently of parity success.
+
+**Requirements:** FR82, FR83, FR84, FR85, FR86, ARCH-15, ARCH-24, ARCH-31, ARCH-32, ARCH-33, ARCH-37, ARCH-39, NFR1, NFR2, NFR7, NFR11, NFR13, NFR15a, NFR16, NFR32, NFR34, NFR50, NFR65, NFR67, NFR70, UX-DR53, UX-DR61, UX-DR70.
+"""
+verify = "Every required read, decision, execution, retry, status, and audit row has positive and applicable unauthorized, redacted, stale, conflict, duplicate, retry, degraded, terminal, and audit-unavailable cases. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R3", "R4", "R5"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "5-9-prove-differential-conformance-across-production-surfaces"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Confirm Live Cross-Surface Attribution and Adoption"
+description = """
+Confirm Live Cross-Surface Attribution and Adoption.
+
+As an authorized workflow user or pilot reviewer,
+I want to see how an operation was normalized and attributed across surfaces,
+So that I can trust machine-surface use and recover safely from parity failures.
+
+**Acceptance Criteria:**
+
+**Given** an authorized parity-set operation from UI/API, CLI, or MCP
+**When** the S7 Cross-surface Attribution route loads
+**Then** it shows current/stale parity-contract version, normalized operation and target, user disposition, lifecycle state, pending/prior/conflict outcome, immutable actor/origin, safe redaction, idempotency, audit result, and correlation
+**And** source user, delegation, or presence evidence appears only to viewers authorized for that detail.
+
+**Given** equivalent operations from different surfaces
+**When** their records are compared
+**Then** the view presents equivalent semantic command/state/outcome fields and clearly identifies the expected origin difference
+**And** presentation differences never hide an authorization, redaction, transition, reason, idempotency, or audit divergence.
+
+**Given** adapter parity failure, stale manifest/client, lost MCP presence, expired CLI/MCP credential, structural tool denial, conflict, duplicate, retryable failure, or unsupported operation
+**When** S7 or the originating machine surface reports it
+**Then** the exact safe state, responsible surface/owner, and CLI/MCP recovery guidance are shown without raw diagnostics or restricted data
+**And** retry guidance uses the canonical operation/status path rather than a surface-local bypass.
+
+**Given** a pilot workflow uses CLI or MCP for one parity-set operation
+**When** governed machine-surface adoption is evaluated
+**Then** evidence proves the production adapter, current human/tool identity as applicable, typed Client, CommandGateway, authorization, approval, idempotency, owner effect, status, and canonical audit path
+**And** the workflow did not use a shim, direct store, broad credential, mock owner, or skipped parity assertion.
+
+**Given** no real eligible pilot workflow exists or any parity/gate evidence is missing, stale, partial, mismatched, or historical
+**When** SM15 or M1 exit is assessed
+**Then** adoption remains unproven and the route/report identifies the missing support rather than inferring readiness
+**And** open A5, A6, or A13 blocks the M1 claim even if S7 and conformance tests otherwise pass.
+
+**Given** live S7 acceptance
+**When** current, stale, success, pending, prior, conflict, denied, structural denial, adapter failure, redacted, degraded, retryable, terminal, keyboard, screen-reader, zoom, responsive, light/dark/forced-colors, reduced-motion, English, and French cases run
+**Then** WCAG 2.2 AA, focus, safe messaging, redaction, origin attribution, and equal-locale behavior pass
+**And** CLI/MCP outputs remain outside WCAG scope while preserving equivalent safe semantics.
+
+**Given** final Epic 5 release validation
+**When** the parity manifest and production adapters are inspected
+**Then** every singular M1 parity row is exposed exactly as authorized and the Fluent/FrontComposer live route tests are non-vacuous
+**And** the final offender, missing-row, skipped-arm, and unexplained-divergence lists are empty.
+
+**Requirements:** FR82, FR83, FR84, FR85, FR86, ARCH-15, ARCH-32, ARCH-37, ARCH-39, NFR2, NFR10, NFR26, NFR32, NFR34, NFR39, NFR40, NFR50, NFR60, NFR62, NFR65, NFR67, NFR70, UX-DR11, UX-DR12, UX-DR15, UX-DR20, UX-DR37, UX-DR44, UX-DR53, UX-DR61, UX-DR65, UX-DR67, UX-DR70.
+"""
+verify = "It shows current/stale parity-contract version, normalized operation and target, user disposition, lifecycle state, pending/prior/conflict outcome, immutable actor/origin, safe redaction, idempotency, audit result, and correlation. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R3", "R4", "R5"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "5-10-confirm-live-cross-surface-attribution-and-adoption"

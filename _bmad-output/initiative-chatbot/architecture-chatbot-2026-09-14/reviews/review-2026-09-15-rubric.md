@@ -1,7 +1,7 @@
 # Architecture Spine Reviewer Gate — Rubric Walker — 2026-09-15
 
-**Reviewed artifact:** `../ARCHITECTURE-SPINE.md`  
-**Permitted evidence:** `../../../sprint-change-proposal-2026-09-15.md` and `../../../architecture.md` only  
+**Reviewed artifact:** `../architecture-chatbot-2026-09-14.md`\
+**Permitted evidence:** `../../sprint-change-proposal-2026-09-15.md` and `../../architecture-chatbot-detailed/architecture-chatbot-detailed.md` only\
 **Final gate verdict (post-fix recheck):** **PASS — zero critical, high, medium, or low findings.**
 
 The feature-altitude spine is a complete and enforceable consistency contract. It carries the proposal's corrected classifier, association-correction, and increment-gate semantics; ratifies the companion's brownfield target without claiming unsupported runtime readiness; and covers the operational/environmental envelope rather than leaving it implicit.
@@ -11,7 +11,7 @@ The feature-altitude spine is a complete and enforceable consistency contract. I
 Command:
 
 ```text
-uv run .agents/skills/bmad-architecture/scripts/lint_spine.py --workspace _bmad-output/planning-artifacts/architecture/architecture-chatbot-2026-09-14
+uv run .agents/skills/bmad-architecture/scripts/lint_spine.py --workspace _bmad-output/initiative-chatbot/architecture-chatbot-2026-09-14
 ```
 
 Result: **PASS** — `ok: true`, `total_findings: 0`. No placeholder, duplicate AD ID, missing `Binds`/`Prevents`/`Rule`, or unpinned-stack finding was reported.

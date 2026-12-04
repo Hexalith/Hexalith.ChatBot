@@ -28,7 +28,7 @@ This document exists to help Hexalith.ChatBot implementers and technical reviewe
 consistently while distinguishing design completeness from release qualification.
 
 The closest structure model remains **Explanation (Conceptual)**. Exact current metrics from
-`uv run .agents/skills/bmad-review/scripts/word_metrics.py _bmad-output/planning-artifacts/architecture.md` are
+`uv run .agents/skills/bmad-review/scripts/word_metrics.py _bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md` are
 **12,199 words**, down 1,445 words (10.6%) from the initial 13,644-word review baseline.
 
 ## Final verdict

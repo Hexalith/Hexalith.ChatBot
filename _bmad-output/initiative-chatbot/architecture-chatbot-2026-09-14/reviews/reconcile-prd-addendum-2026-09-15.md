@@ -3,12 +3,12 @@
 ## Scope and verdict
 
 This review compares the finalized
-[`prd.md`](../../../prds/prd-Hexalith.ChatBot-2026-05-28/prd.md) and approved
-[`addendum.md`](../../../prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md) against both maintained architecture
+[`prd.md`](../../prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md) and approved
+[`addendum.md`](../../prd-Hexalith.ChatBot-2026-05-28/addendum.md) against both maintained architecture
 surfaces:
 
-- [`architecture.md`](../../../architecture.md)
-- [`ARCHITECTURE-SPINE.md`](../ARCHITECTURE-SPINE.md)
+- [`architecture.md`](../../architecture-chatbot-detailed/architecture-chatbot-detailed.md)
+- [`ARCHITECTURE-SPINE.md`](../architecture-chatbot-2026-09-14.md)
 
 The review is intentionally restricted to:
 
@@ -41,17 +41,17 @@ claim.
 ### B1 — `classifier-indeterminate` does not prohibit every durable idempotency state
 
 **Normative contract.** The addendum says the result creates no proposal **or durable idempotency state** and cannot
-be approved ([addendum.md L64-L70](../../../prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md#L64-L70)). The PRD
+be approved ([addendum.md L64-L70](../../prd-Hexalith.ChatBot-2026-05-28/addendum.md#L64-L70)). The PRD
 repeats that absolute prohibition in the classification table, FR39, and the fail-closed matrix
-([prd.md L1054-L1069](../../../prds/prd-Hexalith.ChatBot-2026-05-28/prd.md#L1054-L1069),
-[prd.md L1204-L1209](../../../prds/prd-Hexalith.ChatBot-2026-05-28/prd.md#L1204-L1209)). Only the separately typed,
+([prd.md L1054-L1069](../../prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md#L1054-L1069),
+[prd.md L1204-L1209](../../prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md#L1204-L1209)). Only the separately typed,
 redacted, non-mutating auditable-attempt record may be retained.
 
 **Architecture divergence.** Both architecture surfaces instead say the result creates no “durable domain or
 idempotency **success**”
-([architecture.md L746-L755](../../../architecture.md#L746-L755),
-[ARCHITECTURE-SPINE.md L194-L203](../ARCHITECTURE-SPINE.md#L194-L203)). The same weakened phrase is repeated in the
-detailed enforcement rule ([architecture.md L892-L898](../../../architecture.md#L892-L898)). This can be implemented
+([architecture.md L746-L755](../../architecture-chatbot-detailed/architecture-chatbot-detailed.md#L746-L755),
+[ARCHITECTURE-SPINE.md L194-L203](../architecture-chatbot-2026-09-14.md#L194-L203)). The same weakened phrase is repeated in the
+detailed enforcement rule ([architecture.md L892-L898](../../architecture-chatbot-detailed/architecture-chatbot-detailed.md#L892-L898)). This can be implemented
 as permission to persist a terminal failure in the idempotency store, which the normative source explicitly forbids.
 
 **Required correction.** In both surfaces, replace the weakened containment phrase with: “creates no proposal,
@@ -62,14 +62,14 @@ remediation creates a new linked operation and never resumes, reinterprets, or a
 ### B2 — Detailed architecture still assigns numeric confidence to every AI proposal
 
 **Normative contract.** `ActionRiskClassifier` is categorical and “does not emit a numeric confidence score”
-([addendum.md L60-L68](../../../prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md#L60-L68)). Its successful determinate
+([addendum.md L60-L68](../../prd-Hexalith.ChatBot-2026-05-28/addendum.md#L60-L68)). Its successful determinate
 output is only `low-risk|approval-required`; its proposal evidence uses the classifier version/input tuple and
 categorical result, not an association-style threshold band.
 
 **Architecture divergence.** The detailed architecture says every AI proposal must carry “its confidence”
-([architecture.md L283-L287](../../../architecture.md#L283-L287)) and then requires every proposal/candidate to carry
+([architecture.md L283-L287](../../architecture-chatbot-detailed/architecture-chatbot-detailed.md#L283-L287)) and then requires every proposal/candidate to carry
 `confidenceScore`, `thresholdBand`, and `kernelVersion`
-([architecture.md L879-L882](../../../architecture.md#L879-L882)). That stale cross-cutting shape conflicts with the
+([architecture.md L879-L882](../../architecture-chatbot-detailed/architecture-chatbot-detailed.md#L879-L882)). That stale cross-cutting shape conflicts with the
 otherwise-correct categorical risk-classifier section and invites a shared association/risk schema that the addendum
 forbids. The concise spine does not repeat this stale numeric-confidence rule.
 
@@ -95,9 +95,9 @@ Both surfaces correctly preserve:
   remediation rather than approval or resumption of the failed attempt.
 
 Evidence:
-[`architecture.md` L739-L773](../../../architecture.md#L739-L773),
-[`architecture.md` L864-L872](../../../architecture.md#L864-L872), and
-[`ARCHITECTURE-SPINE.md` L186-L218](../ARCHITECTURE-SPINE.md#L186-L218).
+[`architecture.md` L739-L773](../../architecture-chatbot-detailed/architecture-chatbot-detailed.md#L739-L773),
+[`architecture.md` L864-L872](../../architecture-chatbot-detailed/architecture-chatbot-detailed.md#L864-L872), and
+[`ARCHITECTURE-SPINE.md` L186-L218](../architecture-chatbot-2026-09-14.md#L186-L218).
 
 ### Association lifecycle and correction
 
@@ -115,11 +115,11 @@ source/destination AI context stays blocked until every item completes and the w
 SLO transitions to `CorrectionDelayed`, exposes owner/next safe action, and triggers P2.
 
 Evidence:
-[`architecture.md` L574-L583](../../../architecture.md#L574-L583),
-[`architecture.md` L667-L678](../../../architecture.md#L667-L678),
-[`architecture.md` L839-L842](../../../architecture.md#L839-L842),
-[`architecture.md` L907-L913](../../../architecture.md#L907-L913), and
-[`ARCHITECTURE-SPINE.md` L233-L254](../ARCHITECTURE-SPINE.md#L233-L254).
+[`architecture.md` L574-L583](../../architecture-chatbot-detailed/architecture-chatbot-detailed.md#L574-L583),
+[`architecture.md` L667-L678](../../architecture-chatbot-detailed/architecture-chatbot-detailed.md#L667-L678),
+[`architecture.md` L839-L842](../../architecture-chatbot-detailed/architecture-chatbot-detailed.md#L839-L842),
+[`architecture.md` L907-L913](../../architecture-chatbot-detailed/architecture-chatbot-detailed.md#L907-L913), and
+[`ARCHITECTURE-SPINE.md` L233-L254](../architecture-chatbot-2026-09-14.md#L233-L254).
 
 ### A9a / A11-M1 / A11-M2 increment gating
 
@@ -138,10 +138,10 @@ Both surfaces preserve the normative gate sequence and current open posture:
   table.
 
 Evidence:
-[`architecture.md` L66-L80](../../../architecture.md#L66-L80),
-[`architecture.md` L696-L708](../../../architecture.md#L696-L708),
-[`ARCHITECTURE-SPINE.md` L295-L330](../ARCHITECTURE-SPINE.md#L295-L330), and
-[`ARCHITECTURE-SPINE.md` L548-L562](../ARCHITECTURE-SPINE.md#L548-L562).
+[`architecture.md` L66-L80](../../architecture-chatbot-detailed/architecture-chatbot-detailed.md#L66-L80),
+[`architecture.md` L696-L708](../../architecture-chatbot-detailed/architecture-chatbot-detailed.md#L696-L708),
+[`ARCHITECTURE-SPINE.md` L295-L330](../architecture-chatbot-2026-09-14.md#L295-L330), and
+[`ARCHITECTURE-SPINE.md` L548-L562](../architecture-chatbot-2026-09-14.md#L548-L562).
 
 ## Acceptance condition
 
@@ -160,14 +160,14 @@ This reconciliation becomes **PASS** when B1 is corrected in both architecture s
 - **B1 resolved in both surfaces:** `classifier-indeterminate` now creates no proposal, durable domain state, durable
   idempotency state, approval action, or effect; the auditable-attempt record remains separate, and remediation still
   creates a new linked operation
-  ([architecture.md L747-L756](../../../architecture.md#L747-L756),
-  [architecture.md L871-L874](../../../architecture.md#L871-L874),
-  [architecture.md L895-L900](../../../architecture.md#L895-L900),
-  [ARCHITECTURE-SPINE.md L194-L203](../ARCHITECTURE-SPINE.md#L194-L203)).
+  ([architecture.md L747-L756](../../architecture-chatbot-detailed/architecture-chatbot-detailed.md#L747-L756),
+  [architecture.md L871-L874](../../architecture-chatbot-detailed/architecture-chatbot-detailed.md#L871-L874),
+  [architecture.md L895-L900](../../architecture-chatbot-detailed/architecture-chatbot-detailed.md#L895-L900),
+  [ARCHITECTURE-SPINE.md L194-L203](../architecture-chatbot-2026-09-14.md#L194-L203)).
 - **B2 resolved in the detailed surface:** confidence fields are now scoped to association candidates and task-intent
   results. AI-action proposals and `ActionRiskClassifier` results carry categorical class, classifier version, and
   input tuple; numeric confidence cannot authorize, downgrade, or recover a result
-  ([architecture.md L283-L288](../../../architecture.md#L283-L288),
-  [architecture.md L881-L885](../../../architecture.md#L881-L885)).
+  ([architecture.md L283-L288](../../architecture-chatbot-detailed/architecture-chatbot-detailed.md#L283-L288),
+  [architecture.md L881-L885](../../architecture-chatbot-detailed/architecture-chatbot-detailed.md#L881-L885)).
 - The rescan found no stale `Correction-delayed` state, no reintroduced `Proposed` association state, and no regression
   in the already-passing correction-manifest or A9a/A11-M1/A11-M2 increment-gate contracts.

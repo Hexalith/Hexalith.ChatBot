@@ -17,7 +17,7 @@ statusCarryForwardCount: 0
 
 This crosswalk implements Section 4.6 of the approved 2026-09-15 Sprint Change Proposal. It preserves discoverability of the superseded 116-story sprint decomposition without treating its identifiers, files, or statuses as the active backlog.
 
-`epics.md` is the canonical work breakdown. The regenerated `sprint-status.yaml` contains its exact 13 epic keys and 146 parser-derived story keys. Historical identifiers are evidence only. They do not authorize assignment, completion, release, or qualification claims.
+`../planning-artifacts/epics.md` is the canonical work breakdown. The regenerated `sprint-status.yaml` contains its exact 13 epic keys and 146 parser-derived story keys. Historical identifiers are evidence only. They do not authorize assignment, completion, release, or qualification claims.
 
 ## Status decision
 
@@ -82,8 +82,8 @@ The implementation-artifacts directory contains additional numbered stories, spe
 | Legacy `8-6-*` | Epic 2 | Partial evidence only. |
 | Legacy `9-1-*` through `9-13-*` and predecessor `12-14-*`/`12-15-*` | Epic 12 | Partial evidence only. |
 | Legacy UI Stories `10-*`, `12-*`, and `13-*`, plus associated review/spec files | Epic 13 | Partial evidence only. `spec-12-14-unblock-forced-colors-regression.md` is explicitly superseded. |
-| Legacy `11-1-*` through `11-7-*` DomainService host-adoption work | TE-1 | Unmapped to product stories. TE-1 remains complete only in `technical-enablers.md`. |
-| TE-2 contract, report, and specification | TE-2 | Unmapped to product stories. TE-2 remains in review only in `technical-enablers.md`. |
+| Legacy `11-1-*` through `11-7-*` DomainService host-adoption work | TE-1 | Unmapped to product stories. TE-1 remains complete only in `../planning-artifacts/technical-enablers.md`. |
+| TE-2 contract, report, and specification | TE-2 | Unmapped to product stories. TE-2 remains in review only in `../planning-artifacts/technical-enablers.md`. |
 | General maintenance specs, SDK/package updates, repository-instruction work, run-all-tests records, deferred-work records, contexts, documentation audits, retrospectives, and review prompts | None | Unmapped; retain for provenance and future targeted review. |
 
 ## Action-item disposition

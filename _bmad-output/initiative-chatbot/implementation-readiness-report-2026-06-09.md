@@ -10,17 +10,17 @@ stepsCompleted:
   - step-06-final-assessment
 includedDocuments:
   prd:
-    - _bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/prd.md
-    - _bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md
+    - _bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md
+    - _bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/addendum.md
   architecture:
-    - _bmad-output/planning-artifacts/architecture.md
+    - _bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md
   epics:
     - _bmad-output/planning-artifacts/epics.md
   ux:
-    - _bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md
-    - _bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md
-    - _bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/m1-m2-surface-elaboration.md
-    - _bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/epic10-chat-surface-elaboration.md
+    - _bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md
+    - _bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md
+    - _bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/m1-m2-surface-elaboration.md
+    - _bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/epic10-chat-surface-elaboration.md
 missingDocuments: []
 duplicateDocumentIssues: []
 discoveryNotes:
@@ -31,7 +31,7 @@ requirementExtraction:
   functionalRequirementsExtracted: 111
   nonFunctionalRequirementsExtracted: 77
   additionalRequirementSources:
-    - _bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md
+    - _bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/addendum.md
 epicCoverageValidation:
   prdFunctionalRequirements: 111
   claimedEpicCoverageEntries: 111
@@ -72,14 +72,14 @@ finalAssessment:
 ### PRD Files Found
 
 **Whole Documents:**
-- `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/prd.md` (191,986 bytes, modified 2026-06-09 17:27)
-- `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md` (22,783 bytes, modified 2026-06-09 21:54)
+- `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md` (191,986 bytes, modified 2026-06-09 17:27)
+- `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/addendum.md` (22,783 bytes, modified 2026-06-09 21:54)
 
 **Sharded Documents:**
 - None using the configured `*/index.md` sharded pattern.
 
 **Foldered Documents:**
-- Folder: `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/`
+- Folder: `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28`
   - `prd.md`
   - `addendum.md`
   - validation and review files present but not selected as primary assessment inputs
@@ -87,7 +87,7 @@ finalAssessment:
 ### Architecture Files Found
 
 **Whole Documents:**
-- `_bmad-output/planning-artifacts/architecture.md` (69,746 bytes, modified 2026-06-09 17:27)
+- `_bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md` (69,746 bytes, modified 2026-06-09 17:27)
 
 **Sharded Documents:**
 - None.
@@ -109,7 +109,7 @@ finalAssessment:
 - None using the configured `*/index.md` sharded pattern.
 
 **Foldered Documents:**
-- Folder: `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/`
+- Folder: `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28`
   - `DESIGN.md` (15,574 bytes, modified 2026-06-05 12:13)
   - `EXPERIENCE.md` (36,101 bytes, modified 2026-06-05 12:13)
   - `m1-m2-surface-elaboration.md` (4,253 bytes, modified 2026-06-05 12:13)
@@ -123,22 +123,22 @@ finalAssessment:
 
 ### Confirmed Documents For Assessment
 
-- PRD: `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/prd.md`
-- PRD addendum: `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md`
-- Architecture: `_bmad-output/planning-artifacts/architecture.md`
+- PRD: `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md`
+- PRD addendum: `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/addendum.md`
+- Architecture: `_bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md`
 - Epics and stories: `_bmad-output/planning-artifacts/epics.md`
 - UX design:
-  - `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md`
-  - `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md`
-  - `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/m1-m2-surface-elaboration.md`
-  - `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/epic10-chat-surface-elaboration.md`
+  - `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md`
+  - `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md`
+  - `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/m1-m2-surface-elaboration.md`
+  - `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/epic10-chat-surface-elaboration.md`
 
 ## Step 2: PRD Analysis
 
 ### Source Files Read
 
-- `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/prd.md` — read completely.
-- `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md` — read completely and treated as binding implementation context.
+- `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md` — read completely.
+- `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/addendum.md` — read completely and treated as binding implementation context.
 
 ### Functional Requirements
 
@@ -780,14 +780,14 @@ The epics document claims complete FR coverage. Coverage is not merely implied b
 
 Found. Selected UX inputs were read completely:
 
-- `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md`
-- `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md`
-- `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/m1-m2-surface-elaboration.md`
-- `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/epic10-chat-surface-elaboration.md`
+- `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md`
+- `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md`
+- `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/m1-m2-surface-elaboration.md`
+- `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/epic10-chat-surface-elaboration.md`
 
 Architecture was also read completely for UX-support validation:
 
-- `_bmad-output/planning-artifacts/architecture.md`
+- `_bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md`
 
 ### UX ↔ PRD Alignment
 
@@ -849,14 +849,14 @@ UX readiness is acceptable for implementation planning. The UX package has enoug
 
 #### CR-1: Required Epic 10 Story Is Blocked By An Unresolved Architecture Decision
 
-- **Where:** `epics.md` Story 10.6, `architecture.md` Frontend Architecture, `epic10-chat-surface-elaboration.md` Open dependency.
+- **Where:** `../planning-artifacts/epics.md` Story 10.6, `architecture-chatbot-detailed/architecture-chatbot-detailed.md` Frontend Architecture, `epic10-chat-surface-elaboration.md` Open dependency.
 - **Violation:** A required MVP readiness epic contains an explicitly blocked story: Story 10.6 cannot be assigned until the AI-response streaming transport ADR is accepted.
 - **Impact:** Epic 10 is required before MVP readiness sign-off, but the plan still contains an unresolved architecture decision on a required story path. This violates implementation readiness and creates a forward dependency on unplanned decision work.
 - **Recommendation:** Add an explicit assignable ADR/story before Story 10.6, or split Story 10.6 into `10.6a streaming transport ADR` and `10.6b streaming UX implementation`. Do not mark Epic 10 assignment-ready until the ADR exists and the chosen transport preserves `never trust payload` and fail-closed semantics.
 
 #### CR-2: Epic 7 Claims Disable/Quarantine/Rate-Limit Value But Enforcement Materialization Is Deferred Outside The Epic Plan
 
-- **Where:** `architecture.md` notes that control-state and rate-limit enforcement seams read from `AlwaysActive...` / `AlwaysUnlimited...` provider defaults and remain inert until a durable read-side projection plus periodic runtime trigger materializes; that work is described as deferred beyond Epic 8 retro action items. `epics.md` maps FR74/FR75 to Epic 7 stories 7.12-7.26.
+- **Where:** `architecture-chatbot-detailed/architecture-chatbot-detailed.md` notes that control-state and rate-limit enforcement seams read from `AlwaysActive...` / `AlwaysUnlimited...` provider defaults and remain inert until a durable read-side projection plus periodic runtime trigger materializes; that work is described as deferred beyond Epic 8 retro action items. `../planning-artifacts/epics.md` maps FR74/FR75 to Epic 7 stories 7.12-7.26.
 - **Violation:** The epic/story plan claims user-facing governance control coverage, but the architecture context says the enforcement path remains inert until missing work lands. That is a hidden forward dependency and makes stories 7.12-7.26 risk becoming UI/audit shells rather than effective controls.
 - **Impact:** FR74 and FR75 may appear covered while actual disable/quarantine/rate-limit enforcement is not implementation-ready. Tenant-admin safety controls could be accepted without affecting runtime behavior.
 - **Recommendation:** Add explicit assignable story coverage for durable control-state projection, runtime enforcement providers, periodic trigger/materialization, and tests proving disabled/quarantined/rate-limited subjects are actually blocked or throttled. Place it before 7.12-7.26 or as a prerequisite Epic 8 story, and update the FR coverage map.
@@ -886,7 +886,7 @@ UX readiness is acceptable for implementation planning. The UX package has enoug
 
 #### MA-4: ADR Prerequisites Are Documented But Not All Are Represented As Assignable Work
 
-- **Where:** `epics.md` architecture requirements notes list ADRs/spikes required before dependent work: WORM backing technology, audit/execute transactionality, M365/Graph specifics, saga, schema evolution/upcasting, etc.
+- **Where:** `../planning-artifacts/epics.md` architecture requirements notes list ADRs/spikes required before dependent work: WORM backing technology, audit/execute transactionality, M365/Graph specifics, saga, schema evolution/upcasting, etc.
 - **Issue:** Several decision prerequisites are called out as required before dependent work, but the epic plan does not consistently represent them as assignable stories or acceptance prerequisites.
 - **Impact:** Teams may discover blockers mid-story instead of planning them as implementation work.
 - **Recommendation:** Add explicit ADR/spike stories or acceptance criteria in the owning epics, especially before audit-store implementation, M365 intake, and production saga orchestration.

@@ -47,7 +47,7 @@ This is a host-layer reuse correction. It does not change PRD scope, product beh
 | 3.1 PRD conflicts | [N/A] Skip | No PRD change. Identity and authorization requirements remain unchanged. |
 | 3.2 Architecture conflicts | [x] Done | Architecture D8 and the ADR already require platform host-layer reuse. Add a small ADR/architecture note only if the team wants the security helper called out explicitly. |
 | 3.3 UI/UX conflicts | [N/A] Skip | No UI flow, component, or accessibility change. |
-| 3.4 Other artifacts | [!] Action-needed | Update `epics.md`, `sprint-status.yaml`, AppHost topology tests, and the AppHost project reference set after approval. |
+| 3.4 Other artifacts | [!] Action-needed | Update `../planning-artifacts/epics.md`, `sprint-status.yaml`, AppHost topology tests, and the AppHost project reference set after approval. |
 | 4.1 Direct Adjustment | [x] Viable | Low effort, low risk. Replace manual security composition with platform helper calls and update tests. |
 | 4.2 Potential Rollback | [N/A] Not viable | Reverting Story 11.6 would be disproportionate and would not solve security helper reuse. |
 | 4.3 PRD MVP Review | [N/A] Not viable | MVP scope is unaffected. |
@@ -305,7 +305,7 @@ Route to: Developer agent for direct implementation after approval.
 
 Implementation tasks:
 
-1. Add Story 11.7 to `epics.md`.
+1. Add Story 11.7 to `../planning-artifacts/epics.md`.
 2. Add Story 11.7 to `sprint-status.yaml` as `backlog`.
 3. Add the `Hexalith.EventStore.Aspire` project reference to ChatBot AppHost.
 4. Replace manual security setup in AppHost `Program.cs` with `AddHexalithEventStoreSecurity()`, `WithJwtBearerSecurity(...)`, and `WithEventStoreClientCredentials(...)`.

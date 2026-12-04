@@ -47,11 +47,11 @@ documentsUnderAssessment:
 
 | Type | File(s) | Size | Modified |
 |------|---------|------|----------|
-| **PRD** | `prds/prd-Hexalith.ChatBot-2026-05-28/prd.md` (+ `addendum.md`) | 191 KB (+19 KB) | 2026-05-28 |
-| **Architecture** | `architecture.md` | 64 KB | 2026-05-28 |
-| **Epics & Stories** | `epics.md` | 162 KB | 2026-05-29 |
-| **UX Design** | `ux-designs/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md` + `DESIGN.md` | 36 KB + 16 KB | 2026-05-28 |
-| **Product Brief** (context) | `product-brief-Hexalith.ChatBot.md` | 12 KB | 2026-05-10 |
+| **PRD** | `prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md` (+ `addendum.md`) | 191 KB (+19 KB) | 2026-05-28 |
+| **Architecture** | `architecture-chatbot-detailed/architecture-chatbot-detailed.md` | 64 KB | 2026-05-28 |
+| **Epics & Stories** | `../planning-artifacts/epics.md` | 162 KB | 2026-05-29 |
+| **UX Design** | `ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md` + `DESIGN.md` | 36 KB + 16 KB | 2026-05-28 |
+| **Product Brief** (context) | `product-brief-Hexalith.ChatBot/product-brief-Hexalith.ChatBot.md` | 12 KB | 2026-05-10 |
 
 ### Discovery Findings
 
@@ -146,7 +146,7 @@ documentsUnderAssessment:
 
 **Watch-items to carry into traceability validation:**
 - ⚠️ **NFR17a is physically located inside the Functional Requirements section** (line 1325, between FR91a and FR92) rather than in the NFR section. Content is fine; placement is a minor structural anomaly that could trip automated extraction.
-- ⚠️ **Large surface area** (111 FRs + 77 NFRs across 3 increments) — epic coverage completeness is the key risk to verify next; with `epics.md` modified more recently than the PRD, drift is plausible.
+- ⚠️ **Large surface area** (111 FRs + 77 NFRs across 3 increments) — epic coverage completeness is the key risk to verify next; with `../planning-artifacts/epics.md` modified more recently than the PRD, drift is plausible.
 - ⚠️ Several requirements defer concrete values to **pilot calibration** (`[ASSUMPTION]` tags) — epics/stories must not treat starter values as locked commitments.
 
 **Verdict:** PRD is complete, internally traceable, and implementation-grade. Proceeding to validate that the epics actually cover this requirement surface.
@@ -155,7 +155,7 @@ documentsUnderAssessment:
 
 ## Step 3 — Epic Coverage Validation
 
-**Source read:** `epics.md` Requirements Inventory (FRs + NFRs + Additional/Architecture + UX-DRs), the dedicated **FR Coverage Map**, and the **Epic List** with per-epic FR rollups (9 epics). The epics doc maintains its own complete mirror of all 111 FRs and 77 NFRs with `[M0/M1/M2]` increment tags, plus an explicit assertion that "every FR (and sub-FR) maps to exactly one primary epic."
+**Source read:** `../planning-artifacts/epics.md` Requirements Inventory (FRs + NFRs + Additional/Architecture + UX-DRs), the dedicated **FR Coverage Map**, and the **Epic List** with per-epic FR rollups (9 epics). The epics doc maintains its own complete mirror of all 111 FRs and 77 NFRs with `[M0/M1/M2]` increment tags, plus an explicit assertion that "every FR (and sub-FR) maps to exactly one primary epic."
 
 ### FR Coverage Matrix (by primary epic)
 
@@ -238,7 +238,7 @@ This is a UI-heavy, user-facing product (PRD enumerates 10 UI surfaces + 8 journ
 
 ### UX ↔ Architecture Alignment
 
-✅ **The architecture explicitly adopts the UX stack.** `architecture.md` §Frontend Architecture commits to **Blazor + Fluent UI v5 (RC) via FrontComposer, Fluxor state, REST commands/queries + SignalR projection-nudge** — exactly EXPERIENCE.md's stated foundation and DESIGN.md's token source.
+✅ **The architecture explicitly adopts the UX stack.** `architecture-chatbot-detailed/architecture-chatbot-detailed.md` §Frontend Architecture commits to **Blazor + Fluent UI v5 (RC) via FrontComposer, Fluxor state, REST commands/queries + SignalR projection-nudge** — exactly EXPERIENCE.md's stated foundation and DESIGN.md's token source.
 ✅ **M0 surfaces named in the architecture** (S1 conversation view, S2 association review, S3 AI approval) match the UX M0 set; the architecture's "conversation view is a read projection a future chat surface can write into via the same CommandGateway — no fake chat textbox" directly honors the UX "quiet operational workspace, not a chat feed" posture and the PRD's no-chat-in-M0 note.
 ✅ **SignalR projection-nudge ("re-query on nudge, never trust payload")** is the architectural mechanism behind the UX's eventual-consistency state patterns (projection-pending, partial-success).
 ✅ **Accessibility + localization carried through:** architecture commits to WCAG 2.2 AA per-increment, non-color status, and **EN + FR** — matching the UX accessibility floor and localization.
@@ -247,7 +247,7 @@ This is a UI-heavy, user-facing product (PRD enumerates 10 UI surfaces + 8 journ
 
 ### Alignment Issues / Warnings (all minor — none blocking)
 
-- ⚠️ **EN+FR localization lives in UX + Architecture but not in the PRD's formal NFR catalog.** UX-DR45 and `architecture.md` (line 367, "English + French") both require bilingual UI; the PRD only covers locale-aware *time/number* display (NFR36), not UI language. The requirement won't be missed in build (epics anchor it in Story 1.12), but the PRD lacks an authoritative localization NFR. **Recommendation:** add a localization NFR to the PRD (or explicitly confirm EN+FR scope there) so UX/architecture aren't carrying a requirement the PRD doesn't formally own.
+- ⚠️ **EN+FR localization lives in UX + Architecture but not in the PRD's formal NFR catalog.** UX-DR45 and `architecture-chatbot-detailed/architecture-chatbot-detailed.md` (line 367, "English + French") both require bilingual UI; the PRD only covers locale-aware *time/number* display (NFR36), not UI language. The requirement won't be missed in build (epics anchor it in Story 1.12), but the PRD lacks an authoritative localization NFR. **Recommendation:** add a localization NFR to the PRD (or explicitly confirm EN+FR scope there) so UX/architecture aren't carrying a requirement the PRD doesn't formally own.
 - ⚠️ **Surface-count modeling differs (10 PRD S-numbers vs 9 UX surfaces).** UX folds PRD S4/S6/S7/S10 into states/sub-views of its 9 surfaces and adds an explicit "Files and Context" surface. Non-conflicting — the epics' FR Coverage Map reconciles it — but story authors should treat the UX 9-surface model as the build unit and use PRD S-numbers as cross-reference, not assume a 1:1 surface-to-screen mapping.
 - ℹ️ **UX frontmatter `sources` cite the older `prd-validation-report.md` (2026-05-10)** alongside the final `prd.md`. Provenance-only; content is consistent with the final PRD. (Same stale-artifact family flagged in Step 1.)
 
@@ -349,5 +349,5 @@ This assessment identified **0 critical and 0 major issues, with 5 minor refinem
 
 **Assessment date:** 2026-05-29
 **Assessor:** Winston (Architect) — Implementation Readiness workflow
-**Documents assessed:** PRD `prd.md` + `addendum.md` · `architecture.md` · `epics.md` · UX `EXPERIENCE.md` + `DESIGN.md`
+**Documents assessed:** PRD `prd.md` + `addendum.md` · `architecture-chatbot-detailed/architecture-chatbot-detailed.md` · `../planning-artifacts/epics.md` · UX `EXPERIENCE.md` + `DESIGN.md`
 **Result:** ✅ READY — 0 critical · 0 major · 5 minor

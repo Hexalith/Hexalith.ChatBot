@@ -3,7 +3,7 @@
 - **Date:** 2026-07-17
 - **Author:** Jerome (via Correct Course workflow)
 - **Trigger:** The 2026-07-17 implementation-readiness assessment returned **NOT READY** with 12 issues: 3 critical, 4 major, 3 minor, and 2 UX/document-alignment issues.
-- **Evidence:** `implementation-readiness-report-2026-07-17.md`, the authoritative PRD and addendum, `architecture.md`, `epics.md`, the two core UX specifications, the M1/M2 and Epic 10 UX elaborations, and `sprint-status.yaml`.
+- **Evidence:** `implementation-readiness-report-2026-07-17.md`, the authoritative PRD and addendum, `architecture-chatbot-detailed/architecture-chatbot-detailed.md`, `../planning-artifacts/epics.md`, the two core UX specifications, the M1/M2 and Epic 10 UX elaborations, and `sprint-status.yaml`.
 - **Review mode:** Batch
 - **Scope classification:** **Major planning correction**. Product scope and the 111 functional requirements are unchanged. Existing code is preserved. The product epic hierarchy, acceptance contracts, evidence ownership, and sprint tracking require rebaselining before they can support implementation or release-readiness decisions.
 - **Approval state:** **Approved by Jerome and implemented on 2026-07-17.** The artifact and status changes were applied exactly as specified below.
@@ -62,11 +62,11 @@ The correction must repair the planning contract without discarding valid implem
 
 | Artifact | Required change |
 | --- | --- |
-| `epics.md` | Replace the epic inventory, repair ownership and ACs, remove numbered parent containers, add canonical story mapping and correct counts/citations. |
-| `architecture.md` | Correct 96/70 totals to 111/77, replace Epic 11 references with TE-1, align runtime ownership, and fix NFR citations. |
+| `../planning-artifacts/epics.md` | Replace the epic inventory, repair ownership and ACs, remove numbered parent containers, add canonical story mapping and correct counts/citations. |
+| `architecture-chatbot-detailed/architecture-chatbot-detailed.md` | Correct 96/70 totals to 111/77, replace Epic 11 references with TE-1, align runtime ownership, and fix NFR citations. |
 | UX package | Add a binding dated conformance addendum and `index.md` manifest covering Epic 12/13 rules and live-route evidence. |
 | `sprint-status.yaml` | Migrate canonical epic/story keys, retain legacy aliases in comments/mapping, and move only affected outcomes back to verification. |
-| `technical-enablers.md` | New ledger for TE-1, including the EventStore SDK prerequisite and behavior-preservation evidence. |
+| `../planning-artifacts/technical-enablers.md` | New ledger for TE-1, including the EventStore SDK prerequisite and behavior-preservation evidence. |
 | PRD and addendum | No requirement-content change. Only manifests/source lists may reference the approved rebaseline. |
 | Readiness report | No change; it remains dated evidence. |
 
@@ -246,7 +246,7 @@ Story 13.8 repeats these checks as cross-surface regression confirmation; it is 
 
 ## 8. Exact Artifact Edits After Approval
 
-### 8.1 `epics.md`
+### 8.1 `../planning-artifacts/epics.md`
 
 **Inventory before:**
 
@@ -282,7 +282,7 @@ Additional edits:
 - Retain valid `NFR6` citations where bounded policy/revocation staleness is actually intended; pair user-visible degraded/freshness behavior with `NFR42`/`NFR48` as applicable.
 - Refresh input-document manifest, alignment/completion timestamps, and count explanation.
 
-### 8.2 `architecture.md`
+### 8.2 `architecture-chatbot-detailed/architecture-chatbot-detailed.md`
 
 **Before:**
 
@@ -308,8 +308,8 @@ Also update the implementation sequence so correction hosting is owned by Epic 2
 
 Create:
 
-- `ux-designs/ux-Hexalith.ChatBot-2026-05-28/index.md`
-- `ux-designs/ux-Hexalith.ChatBot-2026-05-28/implementation-conformance-addendum-2026-07-17.md`
+- `ux-Hexalith.ChatBot-2026-05-28/index.md`
+- `ux-Hexalith.ChatBot-2026-05-28/implementation-conformance-addendum-2026-07-17.md`
 
 The addendum makes the following binding UX rules discoverable from the UX source of truth:
 
@@ -332,7 +332,7 @@ After approval:
 - Set `epic-1`, `epic-2`, canonical `epic-9`, and canonical `epic-13` to `in-progress` while their corrected evidence is reconciled.
 - Set Story 1.1c, new Story 2.9, Stories 9.1–9.6, and Stories 13.1–13.8 to `review` initially.
 - Promote a story to done only after its corrected primary-path evidence is linked.
-- Resolve current Epic 11's aggregate mismatch by removing it from product sprint tracking and recording TE-1 in `technical-enablers.md`; no implementation artifact is deleted.
+- Resolve current Epic 11's aggregate mismatch by removing it from product sprint tracking and recording TE-1 in `../planning-artifacts/technical-enablers.md`; no implementation artifact is deleted.
 - Re-run implementation readiness before release-readiness sign-off. A READY result is required before the corrected aggregate epics return to done.
 
 ## 9. Handoff and Success Criteria
@@ -347,7 +347,7 @@ After approval:
 
 ### Completion criteria
 
-1. `epics.md` contains 13 independently valuable product epics, 111 assignable stories, no numbered non-assignable containers, and no forward dependency required to make an earlier outcome functional.
+1. `../planning-artifacts/epics.md` contains 13 independently valuable product epics, 111 assignable stories, no numbered non-assignable containers, and no forward dependency required to make an earlier outcome functional.
 2. Epic 11 is absent from the product epic hierarchy and TE-1 preserves its complete platform/behavior evidence.
 3. The UI outcome is one canonical user-value epic whose surface stories have actor/outcome statements and local live-route acceptance.
 4. The canonical counts and all requirement citations match 111 FR / 77 NFR identifiers.
@@ -357,7 +357,7 @@ After approval:
 
 ## 10. Approval Result
 
-Jerome approved edits to `epics.md`, `architecture.md`, the UX package, sprint tracking, and technical-enabler tracking on 2026-07-17.
+Jerome approved edits to `../planning-artifacts/epics.md`, `architecture-chatbot-detailed/architecture-chatbot-detailed.md`, the UX package, sprint tracking, and technical-enabler tracking on 2026-07-17.
 
 - **Decision:** Approved
 - **Approved by:** Jerome
@@ -366,7 +366,7 @@ Jerome approved edits to `epics.md`, `architecture.md`, the UX package, sprint t
 
 ## 11. Implementation Result
 
-- Canonical `epics.md` inventory validates at 13 product epics and 111 assignable stories.
+- Canonical `../planning-artifacts/epics.md` inventory validates at 13 product epics and 111 assignable stories.
 - Canonical story IDs and `sprint-status.yaml` story IDs match exactly; YAML parsing succeeds.
 - Affected Epics 1, 2, 9, and 13 and their specified evidence gates are in verification status.
 - TE-1 is recorded outside product sprint tracking with all seven historical evidence links.

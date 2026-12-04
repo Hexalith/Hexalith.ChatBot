@@ -14,7 +14,7 @@ Repository and history:
 
 - `ARCHITECTURE-SPINE.md` and adjacent `.memlog.md`.
 - Declared sources: `story-evidence-policy.json`, `.github/workflows/ci.yml`, `docs/story-evidence-integrity.md`, and Story 12.15.
-- Declared companions: `_bmad-output/planning-artifacts/architecture.md` and `docs/adrs/live-recovery-validation-drivers.md`.
+- Declared companions: `_bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md` and `docs/adrs/live-recovery-validation-drivers.md`.
 - Current `global.json`, `.github/scripts/install-dapr-cli.sh`, `src/Hexalith.ChatBot.AppHost/Hexalith.ChatBot.AppHost.csproj`, the shared package catalog, and the StoryEvidenceGate planner/attestor/validator/sanitizer types.
 - `git status`, branch/remotes, recent history, blame, and the version-changing commits `c829ab6`, `a8b6765`, `3101dec`, `13195ef`, and `397507b`. The unrelated untracked `orient-extract.md` was left untouched.
 - Public GitHub Actions history: [latest CI runs](https://api.github.com/repos/Hexalith/Hexalith.ChatBot/actions/workflows/ci.yml/runs?per_page=30) and sampled `story-evidence-integrity` jobs through [run 34752405983](https://github.com/Hexalith/Hexalith.ChatBot/actions/runs/34752405983/job/103711409524). No sampled post-finalization run executed the transition planner or recovery producer; the spine's hosted-run Deferred item therefore remains unresolved and correctly must not be presented as proven.

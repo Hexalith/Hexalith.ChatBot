@@ -30,16 +30,16 @@ All canonical artifacts resolve unambiguously (one source per type; no whole-vs-
 
 | Type | Canonical source | Size | Modified |
 |------|------------------|------|----------|
-| PRD | `prds/prd-Hexalith.ChatBot-2026-05-28/prd.md` | 192 KB | 2026-06-09 |
-| PRD addendum (binding) | `prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md` | 22.8 KB | 2026-06-09 |
-| Architecture | `architecture.md` | 70 KB | 2026-06-09 |
-| Epics & Stories | `epics.md` (10 epics / 121 stories) | 218 KB | 2026-06-09 |
+| PRD | `prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md` | 192 KB | 2026-06-09 |
+| PRD addendum (binding) | `prd-Hexalith.ChatBot-2026-05-28/addendum.md` | 22.8 KB | 2026-06-09 |
+| Architecture | `architecture-chatbot-detailed/architecture-chatbot-detailed.md` | 70 KB | 2026-06-09 |
+| Epics & Stories | `../planning-artifacts/epics.md` (10 epics / 121 stories) | 218 KB | 2026-06-09 |
 | UX — Design spine | `ux-designs/.../DESIGN.md` | 15.6 KB | 2026-06-05 |
 | UX — Experience spine | `ux-designs/.../EXPERIENCE.md` | 36 KB | 2026-06-05 |
 | UX — M1/M2 elaboration | `ux-designs/.../m1-m2-surface-elaboration.md` | 4.3 KB | 2026-06-05 |
 | UX — Epic 10 elaboration | `ux-designs/.../epic10-chat-surface-elaboration.md` | 4.4 KB | 2026-06-09 |
 
-**Supporting (informative, not assessment targets):** `index.md`, `product-brief-Hexalith.ChatBot.md`, 5 prior readiness reports (05-29 → 06-09), 9 sprint-change proposals (latest: `…06-09-readiness-alignment.md`, `…06-09-readiness-blockers.md`, `…06-09-packages.md`).
+**Supporting (informative, not assessment targets):** `index.md`, `product-brief-Hexalith.ChatBot/product-brief-Hexalith.ChatBot.md`, 5 prior readiness reports (05-29 → 06-09), 9 sprint-change proposals (latest: `…06-09-readiness-alignment.md`, `…06-09-readiness-blockers.md`, `…06-09-packages.md`).
 
 **Discovery result:** ✅ No missing required documents. ✅ No duplicate-format conflicts. Output written to `-pass-2` to preserve the existing 2026-06-09 report.
 
@@ -125,7 +125,7 @@ The plan is **strongly reuse-oriented** and explicitly anti-boilerplate:
 - Governed-write principle is preserved end-to-end: **no fake/freeform chat textbox** — every message is admitted via CommandGateway; risky requests become Epic 4 approval-required proposals (`Project.AppendConversationMessage`).
 
 ### UX ↔ Architecture alignment: ✅ supported (and reuse-positive)
-- `architecture.md` §Frontend Architecture (lines 378–402) backs every UX surface on the **platform UI substrate**: Blazor + Fluent UI v5 (RC, via **FrontComposer** — Roslyn source-gen, Fluxor, REST commands/queries + SignalR projection-nudge, contract-first annotations).
+- `architecture-chatbot-detailed/architecture-chatbot-detailed.md` §Frontend Architecture (lines 378–402) backs every UX surface on the **platform UI substrate**: Blazor + Fluent UI v5 (RC, via **FrontComposer** — Roslyn source-gen, Fluxor, REST commands/queries + SignalR projection-nudge, contract-first annotations).
 - **FrontComposer Shell adoption is the headline reuse win (Epic 10, Story 10.1):** `Hexalith.ChatBot.UI` composes through `FrontComposerShell` via `AddHexalithFrontComposerQuickstart()` → `AddHexalithDomain<TMarker>()`, consuming the **FrontComposer submodule read-only** — exactly the startup wiring the FrontComposer project-context prescribes. No custom UI shell, no bespoke design system. This also closes the Story 1.14 temporary token-alias bridge.
 - Performance/responsiveness UX needs are backed by NFR24 (p95 ≤ 2s user-facing) and the SignalR-nudge "re-query, never trust payload" model.
 
@@ -138,7 +138,7 @@ The plan is **strongly reuse-oriented** and explicitly anti-boilerplate:
 
 ## Step 5 — Epic Quality Review
 
-Two independent sub-agent sweeps (epic-quality enforcer + reuse/anti-boilerplate auditor) read `epics.md` and `architecture.md` in full; their load-bearing claims were then **verified directly against the platform code**. Findings below are evidence-backed (every item traces to a quote, a file reference, or a verified grep).
+Two independent sub-agent sweeps (epic-quality enforcer + reuse/anti-boilerplate auditor) read `../planning-artifacts/epics.md` and `architecture-chatbot-detailed/architecture-chatbot-detailed.md` in full; their load-bearing claims were then **verified directly against the platform code**. Findings below are evidence-backed (every item traces to a quote, a file reference, or a verified grep).
 
 ### 5.1 Epic structure & story quality — verdict: **Ready-with-fixes** (no critical defects)
 
@@ -173,7 +173,7 @@ Architecture specifies a starter (a new Hexalith module scaffolded by convention
 The platform ships a **domain-centric SDK** (`Hexalith.EventStore.DomainService`, **verified to exist and be usable today** — `AddEventStoreDomainService()`/`UseEventStoreDomainService()` are implemented, and the EventStore AppHost already composes `tenants` and `sample` via `AddEventStoreDomainModule(...)`). The EventStore `CLAUDE.md` "Domain-Module Authoring" rule is explicit: a domain module **must not** ship its own `AppHost`/`Aspire`/`ServiceDefaults`, the host `Program.cs` should be **~2 lines**, queries implement `IDomainQueryHandler`, projections `IDomainProjectionHandler`, cursors `IQueryCursorCodec`, telemetry/health via `AddEventStoreDomainTelemetry`/`AddEventStoreDomainStateStoreHealthCheck`; *"if a capability is missing, add it to the platform (SDK/Client/Aspire/ServiceDefaults), not the domain."*
 
 Verified facts against that bar:
-- **The planning artifacts never mention the SDK.** `DomainService`, `AddEventStoreDomainService`, `AddEventStoreDomainModule`, "domain-centric", "2-line host" appear **0 times** in `architecture.md`, `epics.md`, and the addendum. The host-reuse decision was never made in the plan.
+- **The planning artifacts never mention the SDK.** `DomainService`, `AddEventStoreDomainService`, `AddEventStoreDomainModule`, "domain-centric", "2-line host" appear **0 times** in `architecture-chatbot-detailed/architecture-chatbot-detailed.md`, `../planning-artifacts/epics.md`, and the addendum. The host-reuse decision was never made in the plan.
 - **The implemented module bypasses the SDK.** `Hexalith.ChatBot.Server` references EventStore **`.Client` + `.Contracts` only** (not `.DomainService`, not `.Server`). **Zero** SDK-contract usages (`IDomainQueryHandler`/`IDomainProjectionHandler`/`IReadModelStore`/`IQueryCursorCodec`/`AddEventStoreDomainTelemetry`) exist anywhere in ChatBot `src`. The host is a **1221-line hand-rolled `Program.cs`** with a custom `MapChatBotDomainServiceEndpoints()` and ~15 inline `MapGet/MapPost` query endpoints.
 - The module ships its own **`AppHost` + `Aspire` + `ServiceDefaults`** (11 src projects, 47 in the solution), contradicting the "must not ship" rule.
 

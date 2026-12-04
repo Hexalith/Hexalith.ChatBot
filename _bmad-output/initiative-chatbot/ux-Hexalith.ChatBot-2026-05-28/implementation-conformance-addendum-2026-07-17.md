@@ -9,7 +9,7 @@ sources:
   - EXPERIENCE.md
   - m1-m2-surface-elaboration.md
   - epic10-chat-surface-elaboration.md
-  - ../../architecture.md
+  - ../architecture-chatbot-detailed/architecture-chatbot-detailed.md
 ---
 
 # UX Implementation Conformance Addendum — 2026-07-17

@@ -1,7 +1,7 @@
 # Sprint Change Proposal Reconciliation — 2026-09-15
 
-**Input:** `../../../sprint-change-proposal-2026-09-15.md`  
-**Surfaces:** `../../../architecture.md` and `../ARCHITECTURE-SPINE.md`  
+**Input:** `../../sprint-change-proposal-2026-09-15.md`\
+**Surfaces:** `../../architecture-chatbot-detailed/architecture-chatbot-detailed.md` and `../architecture-chatbot-2026-09-14.md`\
 **Scope:** Approved proposal §§4.2 and 6, limited to requirements owned by the two architecture surfaces.  
 **Verdict:** **PASS — no omitted, weakened, or divergent architecture requirement found.**
 

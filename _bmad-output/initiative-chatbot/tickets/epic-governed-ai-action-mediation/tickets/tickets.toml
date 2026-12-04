@@ -1,0 +1,760 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Capture Complete Task Intent from Authorized Evidence"
+description = """
+Capture Complete Task Intent from Authorized Evidence.
+
+As an authorized Project contributor,
+I want actionable conversation intent captured with its exact source evidence,
+So that a reviewer can evaluate the request without losing context or treating detection as execution authority.
+
+**Acceptance Criteria:**
+
+**Given** a permitted source message classified as `request-information`, `request-action`, or `request-decision` by the qualified `TaskIntentDetector`
+**When** `CaptureTaskIntent` is admitted
+**Then** it creates one immutable task-intent aggregate containing tenant, Project, requester, source message/version, a factual summary of no more than 280 characters, action kind, exact evidence offsets/excerpts, detector version, confidence, detection time, state, policy/redaction/retention, operation, and correlation
+**And** `actionable` is stored only as the grouping of those three labels, never as a fifth detector label or risk result.
+
+**Given** the evidence offsets and summary
+**When** the command is validated
+**Then** every offset resolves inside the exact authorized immutable source version and the summary remains supported by those excerpts
+**And** out-of-range, stale, redacted, mismatched, or unsupported evidence is rejected before persistence.
+
+**Given** an informational classification
+**When** task-intent capture is considered
+**Then** no actionable task-intent aggregate or proposal is created
+**And** the informational conversation marker remains available without invoking action-risk classification.
+
+**Given** a missing, invalid, unqualified, failed, or non-contract detector artifact/output
+**When** capture is requested
+**Then** the item returns `detector-unavailable` and enters authorized review without calling `ActionRiskClassifier`
+**And** no proposal, domain mutation beyond the safe attempt record, or idempotency success is written.
+
+**Given** duplicate or concurrent capture for the same tenant/source/detector version and semantic intent
+**When** the commands are processed
+**Then** one authoritative task-intent record exists and equivalent requests return its outcome
+**And** non-equivalent conflicts receive a typed response without overwriting the original.
+
+**Given** task-intent data first persists
+**When** native-store/API isolation and data-class checks execute
+**Then** the record is physically tenant/Project partitioned and covered by approved protection, retention, redaction, export/delete, backup, and erasure controls
+**And** unavailable proof blocks persistence and machine-surface use.
+
+**Given** the versioned intent-evaluation partition
+**When** M0 or M1 qualification is evaluated
+**Then** measured informational/actionable precision and recall meet at least `80%/75%` for M0 and `90%/85%` for M1 against the exact deployed detector version
+**And** failing or mismatched evidence blocks the applicable claim without affecting non-AI workflow availability.
+
+**Requirements:** FR35, FR55a, FR59, FR60, FR68, FR90, ARCH-18, ARCH-19, ARCH-20, ARCH-30, NFR2, NFR9a, NFR13, NFR15a, NFR22, NFR32, NFR34, NFR50, NFR52, NFR68.
+"""
+verify = "It creates one immutable task-intent aggregate containing tenant, Project, requester, source message/version, a factual summary of no more than 280 characters, action kind, exact evidence offsets/excerpts, detector version, confidence, detection time, state, policy/redaction/retention, operation, and correlation. Verify all remaining scenarios below."
+covers = ["R1"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "4-1-capture-complete-task-intent-from-authorized-evidence"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Record Terminal Task-Intent Dispositions"
+description = """
+Record Terminal Task-Intent Dispositions.
+
+As an authorized task-intent reviewer,
+I want to close non-actionable or already resolved intent with an accountable disposition,
+So that it does not continue toward an AI proposal while its evaluation history remains visible.
+
+**Acceptance Criteria:**
+
+**Given** a captured task intent in a reviewable state
+**When** an authorized reviewer submits `MarkTaskIntentDisposition`
+**Then** the only terminal dispositions are `not-actionable`, `duplicate`, `already-handled`, and `out-of-scope`
+**And** the command carries decision slot, expected revision, actor, tenant/Project, source/evidence versions, reason, optional note, policy, operation, and correlation.
+
+**Given** a `duplicate` disposition
+**When** it is validated
+**Then** it identifies an authorized existing predecessor task-intent or governed outcome that represents the same request
+**And** the predecessor link is retained without disclosing an unauthorized subject or merging the two immutable records.
+
+**Given** any terminal disposition commits
+**When** the task-intent state changes
+**Then** the original detector output, full source reference, summary, action kind, evidence offsets, version, confidence, reviewer, time, rationale, and prior states remain unchanged and reconstructable
+**And** no AI-action proposal, risk classification, command execution, task creation, or external effect occurs.
+
+**Given** a reviewer lacks current Project/review authority or the evidence, source, policy, decision slot, or expected revision is stale
+**When** disposition is submitted
+**Then** the operation is denied or conflicts before mutation with an existence-neutral safe reason
+**And** the task intent remains in its prior state.
+
+**Given** concurrent or repeated dispositions
+**When** they target the same decision slot
+**Then** first commit wins, an equivalent repeat returns the stored outcome, and a non-equivalent repeat receives the recorded terminal result or typed conflict
+**And** terminal state is never reopened or edited in place.
+
+**Given** an authorized conversation or task-intent status view
+**When** a terminal disposition is displayed
+**Then** it shows disposition, reviewer/time, permitted rationale/evidence, predecessor where applicable, terminality, and safe next action
+**And** optional annotations remain non-authoritative and cannot alter the decision or repair missing audit.
+
+**Requirements:** FR36, FR38, FR60, FR62, FR90, ARCH-17, ARCH-18, NFR1, NFR2, NFR13, NFR15, NFR36, NFR50, NFR51, NFR70, UX-DR26, UX-DR44, UX-DR65.
+"""
+verify = "The only terminal dispositions are `not-actionable`, `duplicate`, `already-handled`, and `out-of-scope`. Verify all remaining scenarios below."
+covers = ["R2", "R4"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "4-2-record-terminal-task-intent-dispositions"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Review Captured Task Intent and Source Evidence"
+description = """
+Review Captured Task Intent and Source Evidence.
+
+As an authorized task-intent reviewer,
+I want the complete captured intent and source evidence in one review surface,
+So that I can close unsupported intent without acting from a summary alone.
+
+**Acceptance Criteria:**
+
+**Given** a captured task intent and current review authority
+**When** the reviewer opens its live detail route
+**Then** the typed view shows full permitted source message, ≤280-character summary, action kind, highlighted evidence offsets/excerpts, detector version, confidence, detection time/state, source version, policy/redaction, operation, and correlation
+**And** authoritative source evidence is expanded and visually distinct from detector-derived interpretation.
+
+**Given** the task intent remains reviewable
+**When** available actions render
+**Then** `not-actionable`, `duplicate`, `already-handled`, and `out-of-scope` dispositions use the completed Story 4.2 command contract
+**And** proposal conversion is not rendered or advertised until its own command path is implemented.
+
+**Given** the reviewer selects a terminal disposition
+**When** required rationale, duplicate predecessor, authority, evidence freshness, or revision validation fails
+**Then** a linked error summary receives focus, valid input and selection are preserved, and the exact safe unavailable reason is reachable
+**And** no optimistic terminal state is shown before the authoritative result.
+
+**Given** a valid terminal disposition is submitted
+**When** CommandGateway returns its outcome
+**Then** the route displays immutable disposition, reviewer/time, note/evidence links, terminality, operation status, and safe next action
+**And** it does not imply risk classification, approval, proposal, or execution occurred.
+
+**Given** source/evidence is stale, expired, corrected, redacted, unavailable, or outside current Project authority
+**When** the route renders or a decision is submitted
+**Then** affected actions are focusable-disabled with safe reasons or omitted when not applicable, and no restricted content is returned
+**And** evidence expiry is announced once and requires refresh before a dependent decision.
+
+**Given** live-route acceptance
+**When** loading, empty, unauthorized/redacted, detector-unavailable, validation, conflict, degraded, terminal, keyboard, screen-reader, zoom, responsive, light/dark/forced-colors, reduced-motion, English, and French cases run
+**Then** WCAG 2.2 AA, focus, source precedence, safe messaging, and equal-locale behavior pass
+**And** raw controls, tooltip-only reasons, hidden source leakage, and color/motion-only meaning are absent.
+
+**Requirements:** FR35, FR36, FR38, FR57, FR60, ARCH-15, NFR1, NFR2, NFR24, NFR48, NFR60, NFR61, NFR62, NFR63, NFR64, NFR70, UX-DR3, UX-DR11, UX-DR12, UX-DR13, UX-DR15, UX-DR22, UX-DR25, UX-DR26, UX-DR44, UX-DR47, UX-DR65, UX-DR67.
+"""
+verify = "The typed view shows full permitted source message, ≤280-character summary, action kind, highlighted evidence offsets/excerpts, detector version, confidence, detection time/state, source version, policy/redaction, operation, and correlation. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R4"]
+after = [2]
+hitl = true
+risk = "low"
+v6_key = "4-3-review-captured-task-intent-and-source-evidence"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Classify Action Risk with an Independent Categorical Kernel"
+description = """
+Classify Action Risk with an Independent Categorical Kernel.
+
+As an authorized user requesting AI assistance,
+I want the requested effect classified by a deterministic governed contract,
+So that low-risk eligibility and mandatory approval are decided consistently rather than inferred from task intent.
+
+**Acceptance Criteria:**
+
+**Given** an authorized supported action request and a valid deployed `ActionRiskClassifier`
+**When** classification runs
+**Then** the versioned categorical kernel reads the pinned AI allowlist entry, effect surface, tenant policy snapshot, requester authority, and Project/file/recipient/tool scopes
+**And** its closed outcomes are `low-risk`, `approval-required`, or `classifier-indeterminate`, with classifier version and complete labelled input tuple whenever classification is determinate.
+
+**Given** the request modifies state, exposes files, sends externally, creates or assigns tasks, invokes an external tool, or acts on behalf of a participant
+**When** the effect surface is classified
+**Then** the result is structurally `approval-required`
+**And** tenant policy, requester role, explanation, prior approval, or model output has no path to downgrade any of the six effect classes.
+
+**Given** a product-declared read-only/no-external-effect subtype that the tenant has explicitly enabled
+**When** its authority, scope, policy, context, and allowlist metadata are complete and current
+**Then** it may classify `low-risk`
+**And** catalog membership or a generic read label alone does not make a subtype eligible.
+
+**Given** valid classifier machinery but missing tags, unknown effect surface, or undeclared authority class
+**When** classification runs
+**Then** the product outcome is `classifier-indeterminate`
+**And** no proposal, approval action, durable idempotency state, model/tool invocation, or effect is created; remediation requires a new linked request.
+
+**Given** a missing, invalid, unqualified, failed, or non-contract classifier artifact/output
+**When** classification is requested
+**Then** it returns `classifier-indeterminate`, writes no proposal, approval action, domain mutation, or durable idempotency state, and records only the separately authorized auditable attempt
+**And** approval cannot override it and the system cannot silently substitute `approval-required`, `low-risk`, or an AI-generated classification.
+
+**Given** authorization, evidence, audit, or product support fails before classification
+**When** the request is evaluated
+**Then** the user disposition is respectively safe `denied` or `unsupported` and the classifier is not invoked
+**And** disposition remains distinct from any internal classifier result.
+
+**Given** an optional M1 AI explanation or a reviewer disagreement
+**When** it is recorded
+**Then** the explanation cannot change the deterministic class, and the disagreement chain records classifier version/input, original class, reviewer/product decision, and resolution
+**And** normal approval authorizes one proposal but never reclassifies a mandatory effect.
+
+**Given** the exact deployed classifier and versioned evaluation partition
+**When** quality is measured
+**Then** evaluation misclassification is no greater than one percent and sampled-production reviewer disagreement is no greater than two percent
+**And** those measurements remain separate from audit completeness and fail the applicable qualification when exceeded.
+
+**Requirements:** FR39, FR40, FR41, FR46, ARCH-18, ARCH-30, ARCH-31, NFR7, NFR8, NFR15a, NFR16, NFR22, NFR32, NFR47, NFR50, NFR68, UX-DR30, UX-DR50.
+"""
+verify = "The versioned categorical kernel reads the pinned AI allowlist entry, effect surface, tenant policy snapshot, requester authority, and Project/file/recipient/tool scopes. Verify all remaining scenarios below."
+covers = ["R5", "R6", "R7", "R12"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "4-4-classify-action-risk-with-an-independent-categorical-kernel"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Convert Reviewed Task Intent into a Governed Proposal"
+description = """
+Convert Reviewed Task Intent into a Governed Proposal.
+
+As an authorized task-intent reviewer,
+I want a captured request converted into an immutable AI-action proposal,
+So that any possible effect can be reviewed without losing its source or executing prematurely.
+
+**Acceptance Criteria:**
+
+**Given** a captured task intent remains reviewable and its source/evidence is current
+**When** an authorized reviewer submits `ProposeAIAction`
+**Then** the command links the proposal to the exact task-intent aggregate, immutable source/version, detector output, reviewer, stable operation ID, expected revision, current authority, and policy
+**And** a terminally disposed, stale, corrected, unauthorized, or already converted intent cannot create another proposal.
+
+**Given** the proposed action request
+**When** pre-classification disposition and `ActionRiskClassifier` run
+**Then** authorization/evidence/audit/allowlist failure yields `denied`, unsupported product operation yields `unsupported`, and supported input records the exact `low-risk|approval-required` classifier result/version/input tuple
+**And** task-intent confidence or label is never reused as action risk.
+
+**Given** classification is missing, invalid, unqualified, failed, unknown, or indeterminate
+**When** proposal conversion is attempted
+**Then** the outcome is `classifier-indeterminate` with no proposal, approval action, durable idempotency state, or effect
+**And** remediation requires a new linked request with fresh classification inputs.
+
+**Given** a supported proposal is created
+**When** its immutable record commits
+**Then** it freezes requester/origin, tenant/Project, source intent/request, target product command and allowlist version, effect classes, resources/files and proposed redaction manifest, recipients/sender/delegation where applicable, tools, classifier tuple, policy snapshot, reversibility, expected post-state/events, required authority, approval requirement, proposal revision, expiry, operation, and correlation
+**And** unavailable fields are explicitly not applicable rather than silently omitted.
+
+**Given** one or more of the six mandatory boundary effects
+**When** the proposal is constructed
+**Then** its approval requirement is immutable and cannot be downgraded by tenant policy, reviewer, client, AI actor, or later editing
+**And** the proposal enters `AwaitingApproval` without invoking a provider, exposing file content, mutating Project state, creating a task, invoking a tool, acting on behalf, or sending externally.
+
+**Given** a product-declared low-risk request
+**When** proposal conversion is attempted
+**Then** the user is directed to the separate `ExecuteLowRiskAssistance` path, while a determinate boundary effect alone may create an `AwaitingApproval` proposal
+**And** no low-risk record can conceal a boundary-crossing effect.
+
+**Given** repeated or concurrent conversion attempts
+**When** they use the task intent's authoritative conversion slot
+**Then** one immutable proposal is created, equivalent requests return it, and non-equivalent attempts receive a typed conflict
+**And** the original task intent remains linked and unchanged.
+
+**Given** the task-intent review surface after this story
+**When** conversion is currently permitted
+**Then** it exposes a governed Convert action with source/effect summary and consequence, uses the typed Client, and shows admitted/approval-required/denied/unsupported/failure before implying AI work
+**And** validation failure preserves review context and focuses the linked error summary.
+
+**Requirements:** FR36, FR37, FR39, FR41, FR45, FR46, FR55, FR60, FR90, ARCH-12, ARCH-17, ARCH-18, ARCH-31, NFR1, NFR13, NFR15a, NFR16, NFR47, NFR48, NFR50, NFR70, UX-DR26, UX-DR30, UX-DR31, UX-DR32, UX-DR47, UX-DR50.
+"""
+verify = "The command links the proposal to the exact task-intent aggregate, immutable source/version, detector output, reviewer, stable operation ID, expected revision, current authority, and policy. Verify all remaining scenarios below."
+covers = ["R2", "R3", "R5", "R7", "R11", "R12"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "4-5-convert-reviewed-task-intent-into-a-governed-proposal"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Execute Eligible Read-Only Assistance Without External Effect"
+description = """
+Execute Eligible Read-Only Assistance Without External Effect.
+
+As an authorized Project contributor,
+I want eligible read-only assistance returned through the governed pipeline,
+So that I can receive useful help without creating an unreviewed Project or external effect.
+
+**Acceptance Criteria:**
+
+**Given** the exact immutable allowlist version contains `ChatBot.ExecuteLowRiskAssistance`, the tenant has enabled its declared subtype, and the classifier returns `low-risk`
+**When** an authorized requester submits the command with stable operation ID, canonical request hash, Project scope, explicit safe context, policy, classifier, and expected revision
+**Then** CommandGateway revalidates every input and may invoke only the configured governed AI-provider adapter for that subtype
+**And** generic catalog membership, freeform tool requests, or unlisted subtypes remain ineligible.
+
+**Given** A5 lacks the accepted provider contract, negative evidence, or current qualification for the exact candidate
+**When** live assistance is requested
+**Then** the command returns the safe provider-disabled/unavailable result without an external call or success record
+**And** synthetic adapter tests cannot claim live-AI, onboarding, pilot, or M1 readiness.
+
+**Given** an eligible request and A5-approved provider
+**When** the context package is assembled and invoked
+**Then** it is tenant/Project scoped, purpose-bound, policy-redacted, retention-governed, provider-reuse restricted, and records source/evidence/model/policy/redaction versions before invocation
+**And** unauthorized sources, files, secrets, credentials, or hidden prompt content are excluded.
+
+**Given** the provider returns a successful read-only response
+**When** the result commits
+**Then** it is attributed with AI actor, model/version, source/evidence provenance, completion state, operation, policy, redaction, canonical audit, and correlation
+**And** it may persist only its request/result bookkeeping and never a Project message, file, task, outbound communication, tool effect, acted-on-behalf result, or AI-action proposal.
+
+**Given** processing discovers a determinate state mutation, file exposure, external communication, task creation/assignment, tool invocation, or acting-on-behalf effect
+**When** the request is evaluated before or during invocation
+**Then** no effect or partial result is committed and the outcome is `approval-required`
+**And** the user must create a separate immutable proposal through `ProposeAIAction`; this command cannot materialize one implicitly.
+
+**Given** processing encounters an unknown effect or missing, invalid, unqualified, failed, or indeterminate classifier input
+**When** the request is evaluated before invocation
+**Then** the outcome is `classifier-indeterminate` with no provider call, proposal, approval action, durable idempotency state, partial result, or effect
+**And** remediation creates a new linked request rather than resuming or approving this attempt.
+
+**Given** repeated equivalent requests or a transport retry
+**When** the stable operation ID and canonical request hash are checked
+**Then** the stored response/outcome is returned without another provider call
+**And** a conflicting request returns `idempotency-conflict` without exposing prior content.
+
+**Given** provider timeout, throttling, unsafe output, malformed response, policy drift, redaction failure, or audit unavailability
+**When** assistance cannot complete safely
+**Then** the operation exposes a typed failed/retryable/denied state with no committed partial Project content
+**And** association review, human decisions, retry, and audit queries continue without live AI calls.
+
+**Requirements:** FR40, FR43, FR44, FR46, FR55, FR59, FR68, FR80, FR90, ARCH-10, ARCH-18, ARCH-30, ARCH-31, ARCH-39, NFR4, NFR7, NFR8, NFR9, NFR10, NFR13, NFR16, NFR22, NFR32, NFR50, NFR68, UX-DR23, UX-DR30, UX-DR50.
+"""
+verify = "CommandGateway revalidates every input and may invoke only the configured governed AI-provider adapter for that subtype. Verify all remaining scenarios below."
+covers = ["R6", "R9", "R10", "R12"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "4-6-execute-eligible-read-only-assistance-without-external-effec"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Establish Mandatory Approval for Every Boundary Effect"
+description = """
+Establish Mandatory Approval for Every Boundary Effect.
+
+As an authorized human reviewer,
+I want every boundary-crossing AI proposal routed into an immutable approval subject,
+So that no risky effect can execute from policy, classification, or automation alone.
+
+**Acceptance Criteria:**
+
+**Given** an immutable proposal containing state mutation, file exposure, external communication, task creation/assignment, external-tool invocation, or acting on behalf
+**When** approval routing evaluates it
+**Then** exactly one approval subject and authoritative decision slot are created in `AwaitingApproval`
+**And** the proposal's mandatory-approval flag cannot be changed, bypassed, grouped away, or downgraded by tenant policy, surface, service client, AI actor, or reviewer.
+
+**Given** the approval subject
+**When** its review contract is assembled
+**Then** it includes requester/origin, tenant/Project, source request/task intent, target command and immutable allowlist version, files/resources and redaction/freshness, recipients, sender/delegation, tools, classifier input/version/result, policy snapshot, reversibility, expected post-state/events, proposal and operation identities, expiry, required reviewer authority, and current state
+**And** non-applicable fields are explicitly identified rather than omitted ambiguously.
+
+**Given** evidence references, authority, policy, allowlist, or proposal content may age
+**When** approval availability is queried
+**Then** each required reference has one timestamped freshness state and the contract returns `enabled`, `disabled-with-reason`, or `not-applicable-hidden` for every decision
+**And** expired evidence disables approval with `evidence-expired` and a safe refresh/revision action.
+
+**Given** an actor is considered as reviewer
+**When** eligibility is determined
+**Then** current tenant, Project, resource, command, effect, and any separation-of-duty authority are checked against owner evidence
+**And** UI roles, global-admin labels, stale mirrors, machine identities, and AI actors cannot grant human approval authority.
+
+**Given** a proposal is `AwaitingApproval`
+**When** any executor, worker, UI/API, CLI, MCP, or AI actor attempts the proposed effect
+**Then** execution is denied before context/file access or owner command dispatch
+**And** the proposal remains visibly pending and cannot resemble completed work.
+
+**Given** proposal fields need to change
+**When** a reviewer or requester attempts an in-place edit
+**Then** the original proposal remains immutable and the contract requires a revision successor with new identity, expected revision, reclassification, policy/evidence snapshot, and approval slot
+**And** the original approval subject cannot authorize the changed effect.
+
+**Given** concurrent routing, duplicate proposal delivery, or approval-record persistence failure
+**When** the subject is created
+**Then** stable proposal identity produces one decision slot and one current approval subject or no committed state
+**And** canonical audit/idempotency/policy references commit atomically with the record.
+
+**Requirements:** FR41, FR42, FR44, FR45, FR55, FR61, FR68, FR90, ARCH-13, ARCH-17, ARCH-18, ARCH-31, NFR1, NFR13, NFR15a, NFR16, NFR47, NFR48, NFR50, NFR70, UX-DR30, UX-DR31, UX-DR32, UX-DR33, UX-DR50, UX-DR52.
+"""
+verify = "Exactly one approval subject and authoritative decision slot are created in `AwaitingApproval`. Verify all remaining scenarios below."
+covers = ["R7", "R8", "R10", "R11"]
+after = []
+hitl = true
+risk = "high"
+v6_key = "4-7-establish-mandatory-approval-for-every-boundary-effect"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Decide an AI Action Proposal Without Changing Its Scope"
+description = """
+Decide an AI Action Proposal Without Changing Its Scope.
+
+As an authorized human reviewer,
+I want to approve, reject, request revision, or cancel a frozen AI-action proposal,
+So that my decision is precise, current, and cannot authorize a different effect.
+
+**Acceptance Criteria:**
+
+**Given** an `AwaitingApproval` proposal and an eligible current reviewer
+**When** `ApproveAIAction`, `RejectAIAction`, `RequestAIActionRevision`, or permitted `CancelAIAction` is submitted
+**Then** the command carries proposal and decision-slot identity, expected revision, reviewer authority, exact frozen context hash, evidence/policy/allowlist versions, rationale where required, operation, and correlation
+**And** it passes through CommandGateway and the atomic canonical boundary.
+
+**Given** the reviewer chooses Approve
+**When** authority, tenant/Project, resources/files/redaction/freshness, recipients/sender/delegation, tool scope, classifier tuple, policy, allowlist, proposal content, expiry, and expected revision remain valid
+**Then** the proposal transitions once to `Approved` for exactly its frozen effect and records reviewer/time and execution eligibility
+**And** approval does not execute the effect, alter its classification, or authorize a changed command/resource/input.
+
+**Given** the reviewer chooses Reject
+**When** the decision commits
+**Then** the proposal transitions once to `Rejected` with safe reason/rationale and no execution eligibility
+**And** the source intent, proposal, evidence, classifier result, and decision remain immutable and inspectable.
+
+**Given** the reviewer requests revision
+**When** the decision commits
+**Then** the current proposal becomes terminal `RevisionRequested` and records the requested changes
+**And** any revised content requires a new linked proposal, reclassification, context/evidence/policy snapshot, revision, and decision slot.
+
+**Given** cancellation is requested by an actor authorized for the current state
+**When** it wins the proposal revision race
+**Then** the proposal becomes terminal `Cancelled` with no execution eligibility
+**And** cancellation after execution has committed returns the stored executed outcome and never reverses or conceals the effect.
+
+**Given** stale/expired evidence, revoked authority, policy or allowlist drift, changed resources, proposal expiry, audit unavailability, or invalid state
+**When** any decision is attempted
+**Then** it is disabled or denied with the specific safe reason and required next action and no decision/effect commits
+**And** unavailable approval remains focusable with its explanation in UI contracts.
+
+**Given** concurrent or repeated decisions
+**When** they target the one decision slot
+**Then** first commit wins, equivalent retries return the stored decision, and later non-equivalent attempts receive current terminal outcome or typed conflict
+**And** exactly one authoritative human decision and canonical audit chain exist.
+
+**Requirements:** FR42, FR44, FR45, FR46, FR55, FR61, FR68, FR90, ARCH-13, ARCH-17, NFR1, NFR13, NFR15, NFR15a, NFR16, NFR36, NFR47, NFR48, NFR50, NFR51, NFR70, UX-DR32, UX-DR33, UX-DR50, UX-DR51.
+"""
+verify = "The command carries proposal and decision-slot identity, expected revision, reviewer authority, exact frozen context hash, evidence/policy/allowlist versions, rationale where required, operation, and correlation. Verify all remaining scenarios below."
+covers = ["R8", "R10", "R11", "R12"]
+after = []
+hitl = true
+risk = "high"
+v6_key = "4-8-decide-an-ai-action-proposal-without-changing-its-scope"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Review and Preview the Frozen AI Action"
+description = """
+Review and Preview the Frozen AI Action.
+
+As an authorized human reviewer,
+I want one complete proposal and effect preview before deciding,
+So that I understand the authority, data, recipients, command, and expected outcome I am authorizing.
+
+**Acceptance Criteria:**
+
+**Given** an authorized reviewer opens an AI-action proposal
+**When** the live S3 route loads through the generated typed Client
+**Then** a visibly pending proposal panel programmatically links the source request/task intent, Project, context manifest, action disposition, classifier details, and approval record
+**And** pending, approved-awaiting-execution, rejected, revision-requested, cancelled, expired, invalidated, and unavailable states cannot resemble completed work.
+
+**Given** complete review authority
+**When** approval context renders
+**Then** it shows requester/origin, Project, target command and allowlist version, files/resources and redaction/freshness, recipients, sender/delegation, tools, classifier version/input/result, policy snapshot, reversibility, proposal/operation identity, expected post-state, canonical audit events, and reviewer authority
+**And** fields not applicable to the proposal are explicitly labelled as such.
+
+**Given** outbound communication, file access, command execution, or an AI-generated change is proposed
+**When** the preview is displayed
+**Then** the exact frozen content/effect, affected resources, authority, redactions, freshness, and expected outcome are visible before approval
+**And** preview performs no file exposure beyond the reviewer's current authority and no external or owner effect.
+
+**Given** action classification is shown
+**When** the reviewer inspects it
+**Then** the prominent user disposition is `allowed-read-only`, `approval-required`, `classifier-indeterminate`, `denied`, or `unsupported`, with the subordinate determinate `low-risk|approval-required` classifier output/version/input labelled separately where applicable
+**And** task-intent confidence and action risk are never conflated.
+
+**Given** the outcome is `classifier-indeterminate`
+**When** the review route renders
+**Then** no proposal or approval controls are shown and the safe remediation/new-request action is identified
+**And** the surface never disguises the outcome as reviewable `approval-required` work.
+
+**Given** Approve, Reject, Request revision, or Cancel is available
+**When** controls render
+**Then** they use the completed Story 4.8 typed commands; unavailable approval remains focusable with a programmatically associated safe explanation
+**And** submission preserves context/focus, prevents pending duplicate submit, and shows the authoritative operation outcome without optimistic execution.
+
+**Given** evidence expires or authority, policy, allowlist, file, recipient, sender, tool, or proposal revision drifts while the route is open
+**When** the state refreshes or a decision is submitted
+**Then** the affected action is disabled/denied with the exact safe reason and a fresh proposal/decision path
+**And** one freshness indicator per evidence reference is announced once without forced scroll.
+
+**Given** live S3 acceptance
+**When** loading, complete review, insufficient authority, drift, every decision, denied, unsupported, degraded, conflict, terminal, keyboard, screen-reader, zoom, responsive, light/dark/forced-colors, reduced-motion, English, and French cases run
+**Then** WCAG 2.2 AA, source/effect linkage, focus, redaction, and equal-locale checks pass
+**And** no raw controls, hidden source text, stacked modal, tooltip-only reason, or color/motion-only status exists.
+
+**Requirements:** FR42, FR44, FR45, FR46, ARCH-15, ARCH-16, NFR1, NFR2, NFR24, NFR47, NFR48, NFR60, NFR61, NFR62, NFR63, NFR70, UX-DR3, UX-DR7, UX-DR11, UX-DR12, UX-DR13, UX-DR15, UX-DR22, UX-DR25, UX-DR30, UX-DR31, UX-DR32, UX-DR33, UX-DR44, UX-DR47, UX-DR48, UX-DR50, UX-DR51, UX-DR58, UX-DR65, UX-DR67, UX-DR69.
+"""
+verify = "A visibly pending proposal panel programmatically links the source request/task intent, Project, context manifest, action disposition, classifier details, and approval record. Verify all remaining scenarios below."
+covers = ["R8", "R10", "R11", "R12"]
+after = [8]
+hitl = true
+risk = "high"
+v6_key = "4-9-review-and-preview-the-frozen-ai-action"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Execute the Exact Approved Allowlisted Command Once"
+description = """
+Execute the Exact Approved Allowlisted Command Once.
+
+As an authorized requester with a human-approved proposal,
+I want the exact frozen command executed through its owning service once,
+So that the approved outcome reaches the Project conversation without scope drift or duplicate effect.
+
+**Acceptance Criteria:**
+
+**Given** an immutable current `Approved` proposal targeting `Project.AppendConversationMessage`
+**When** `ExecuteApprovedProjectCommand` reaches execution admission
+**Then** it revalidates requester and reviewer authority, tenant/Project/conversation, frozen content, files/redaction/freshness, recipients/sender/delegation if present, command and allowlist version, classifier/effects, policy, proposal revision, idempotency, and audit readiness immediately before dispatch
+**And** any drift blocks execution and requires a new proposal/decision rather than editing the approved record.
+
+**Given** A13 has not accepted the exact Conversations `AppendMessageCommand` v1 / `MessageAppended` producer mapping with compatible authority, expected-revision/guard, lifetime idempotency, atomic audit, retention, ACL, and fencing evidence
+**When** execution is attempted
+**Then** the request returns the safe A13-blocked outcome with no owner call or message effect
+**And** the legacy `Project.` product prefix is never treated as Project ownership or permission to invent a target.
+
+**Given** the exact A13 mapping is accepted and all checks pass
+**When** execution begins
+**Then** ChatBot atomically records orchestration intent and the narrowly delegated `ai-action-mediator-client` submits exactly one owner command carrying trusted tenant, authorized requester Party, correlation/causation, stable operation/message identity, governed-AI author, approved frozen text, bounded provenance, and accepted concurrency fields
+**And** the client grant is limited to that requester, Project, proposal, approval, and command and expires on use, revocation, or five minutes.
+
+**Given** Conversations commits `MessageAppended`
+**When** the owner outcome is reconciled
+**Then** the committed owner event/revision is authoritative and the proposal/execution status records one linked completed effect and canonical audit outcome
+**And** the conversation projection displays the attributed approved AI message without ChatBot dual-writing owner state.
+
+**Given** the owner effect committed but response or event delivery was interrupted
+**When** retry/reconciliation occurs
+**Then** the stored owner identity/revision is recovered as the same logical operation and the message is not submitted again as uncommitted work
+**And** pending status remains truthful until the authoritative result is observed.
+
+**Given** the allowlist contains any unknown member or the request targets outbound send, identity/role/policy/allowlist mutation, grants, administration, destructive file work, task effect, external tool, or unrestricted downstream command
+**When** AI execution is requested
+**Then** execution is denied as unsupported/not allowlisted without target resolution or effect
+**And** tenant policy cannot add the member or override the denial.
+
+**Given** success, duplicate, owner conflict, authorization denial, timeout/uncertainty, audit failure, and malformed owner response tests
+**When** the live supported topology executes them
+**Then** normalized result translation, event sequence, state-store end state, owner revision, canonical audit, and exactly-once effect are asserted
+**And** no mock-only or metadata-preparation result can satisfy execution acceptance.
+
+**Requirements:** FR41, FR43, FR44, FR45, FR46, FR55, FR59, FR68, FR80, FR81a, FR90, ARCH-10, ARCH-13, ARCH-14, ARCH-17, ARCH-31, ARCH-39, NFR1, NFR7, NFR13, NFR15a, NFR16, NFR19, NFR32, NFR34, NFR50, NFR70, UX-DR32, UX-DR51.
+"""
+verify = "It revalidates requester and reviewer authority, tenant/Project/conversation, frozen content, files/redaction/freshness, recipients/sender/delegation if present, command and allowlist version, classifier/effects, policy, proposal revision, idempotency, and audit readiness immediately before dispatch. Verify all remaining scenarios below."
+covers = ["R7", "R9", "R10", "R11", "R12"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "4-10-execute-the-exact-approved-allowlisted-command-once"
+
+[[entry]]
+id = 11
+type = "story"
+title = "Inspect and Recover AI Mediation Outcomes Safely"
+description = """
+Inspect and Recover AI Mediation Outcomes Safely.
+
+As an authorized requester or reviewer,
+I want to inspect proposals, decisions, executions, refusals, and failures as one linked history,
+So that I can understand the outcome and retry only work that is safe to repeat.
+
+**Acceptance Criteria:**
+
+**Given** an authorized AI-action subject
+**When** its history is queried
+**Then** the typed result links source intent/request, classifier input/version/result, proposal versions, approval decisions, execution attempts, owner outcomes, denials/refusals, failures/retries, model/source provenance, operation identities, and canonical audit/correlation
+**And** immutable records remain ordered and attributable without in-place repair.
+
+**Given** an unsafe, unauthorized, policy-blocked, approval-missing, non-allowlisted, unsupported, malformed, or dependency-unavailable request
+**When** mediation refuses it
+**Then** the user receives the versioned existence-neutral disposition and one safe retry/escalate/dismiss/request-access action
+**And** no target command, protected resource, external effect, or raw diagnostic detail is exposed.
+
+**Given** an approved execution failed before the owner effect committed and the failure is explicitly retryable
+**When** an authorized actor submits `RetryApprovedAIActionExecution`
+**Then** a new immutable attempt links to the original proposal/approval/execution, uses current expected revision and Retry Profile, and revalidates all authority/policy/evidence/allowlist/effect/audit facts
+**And** repeating the retry command returns the same successor attempt rather than creating multiple retries.
+
+**Given** the owner effect committed or its commit status is uncertain
+**When** retry is requested
+**Then** the system reconciles the owner outcome and never repeats the request as uncommitted work
+**And** committed results return the stored outcome while uncertainty remains pending with owner and safe next action.
+
+**Given** AI provider failure or outage
+**When** proposal/approval/retry/audit operations that need no live AI are used
+**Then** they remain available with existing frozen content and evidence as authorized
+**And** no live call is fabricated, no safety gate is weakened, and only the affected AI scope degrades.
+
+**Given** execution or retry reaches an invalid lifecycle state, stale decision, exhausted ceiling, poison work, or terminal failure
+**When** the operation is handled
+**Then** the transition rejects before mutation or enters its declared terminal/quarantine state with reason, attempts, owner, next action, and correlation
+**And** unrelated tenant/Project work continues where isolation permits.
+
+**Given** the S3 route receives an advisory status update
+**When** it refreshes the authoritative record
+**Then** pending, approved, executing, completed, denied, unsupported, failed, retryable, cancelled, invalidated, and terminal outcomes display inline with attribution and safe recovery
+**And** no toast, color, motion, or partial content alone communicates final outcome.
+
+**Requirements:** FR44, FR46, FR55, FR59, FR65, FR66, FR68, FR80, FR90, ARCH-14, ARCH-17, ARCH-26, NFR2, NFR13, NFR15, NFR17, NFR18, NFR19, NFR22, NFR32, NFR34, NFR39, NFR40, NFR41, NFR50, NFR51, NFR58, NFR70, UX-DR31, UX-DR37, UX-DR44, UX-DR45, UX-DR65.
+"""
+verify = "The typed result links source intent/request, classifier input/version/result, proposal versions, approval decisions, execution attempts, owner outcomes, denials/refusals, failures/retries, model/source provenance, operation identities, and canonical audit/correlation. Verify all remaining scenarios below."
+covers = ["R10", "R12"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "4-11-inspect-and-recover-ai-mediation-outcomes-safely"
+
+[[entry]]
+id = 12
+type = "story"
+title = "Invalidate AI Work When Association or Authority Changes"
+description = """
+Invalidate AI Work When Association or Authority Changes.
+
+As an authorized requester or reviewer,
+I want pending AI work invalidated when its Project context or authority changes,
+So that stale approval cannot execute against corrected or unauthorized evidence.
+
+**Acceptance Criteria:**
+
+**Given** AI task-intent, proposal, approval, context-package, or pending-execution records reference association-derived context
+**When** their stores are introduced
+**Then** each registers its source-version-guarded invalidation/rebuild and acknowledgement contract with the Story 2.11 correction registry
+**And** missing registration fails architecture tests before the store can activate.
+
+**Given** an association enters `Correcting` or `CorrectionDelayed`
+**When** any referenced AI request, context package, proposal, approval, or execution is queried or used
+**Then** current Project-context use and execution are blocked immediately and the item shows correcting state, source-version mismatch, owner, and next action
+**And** no cached projection, prior approval, or service-client grant can override the block.
+
+**Given** an unexecuted proposal or approval consumed the old association
+**When** its correction activity runs
+**Then** it becomes immutable `Invalidated`, records the correction/predecessor link and affected evidence, and acknowledges only after its derived data and delegated grants are revoked or rebuilt
+**And** a new action requires fresh detection/review as applicable, classification, proposal, policy/evidence, approval, and operation identity.
+
+**Given** an owner effect already committed before correction
+**When** correction propagation evaluates it
+**Then** the effect remains in immutable history and is never falsely erased or retried
+**And** audit and conversation context link the effect to the later correction and any separately governed compensating/superseding action.
+
+**Given** authority, policy, allowlist, evidence freshness, file, recipient, sender, tool, or owner contract changes without association correction
+**When** an approved action is about to execute
+**Then** immediate revalidation blocks drift and records the precise safe invalidation/failure reason
+**And** the old approval cannot authorize a refreshed or altered effect.
+
+**Given** all affected AI stores complete invalidation/rebuild for the corrected source version
+**When** they acknowledge propagation
+**Then** completion follows the existing correction aggregate's required-store contract and AI context remains blocked until the final acknowledgement
+**And** delayed handling preserves the p95 target, P2 escalation, progress, and incident history.
+
+**Given** live S3 and conversation views
+**When** invalidation, correction progress, delayed propagation, completed correction, or a committed pre-correction effect renders
+**Then** predecessor/successor, stale/current state, affected proposal/execution, acknowledged/remaining stores, owner, and safe re-proposal action are visible as authorized
+**And** the UI never implies that correction reverses an irreversible or externally committed effect.
+
+**Requirements:** FR7, FR44, FR46, FR60, FR63, FR91a, ARCH-17, ARCH-18, ARCH-25, NFR13, NFR16, NFR17, NFR17a, NFR34, NFR47, NFR48, NFR50, NFR51, NFR70, UX-DR25, UX-DR31, UX-DR32, UX-DR34, UX-DR51, UX-DR59.
+"""
+verify = "Each registers its source-version-guarded invalidation/rebuild and acknowledgement contract with the Story 2.11 correction registry. Verify all remaining scenarios below."
+covers = ["R10", "R12"]
+after = ["2.11"]
+hitl = false
+risk = "low"
+v6_key = "4-12-invalidate-ai-work-when-association-or-authority-changes"
+
+[[entry]]
+id = 13
+type = "story"
+title = "Complete the Live Governed AI Mediation Journey"
+description = """
+Complete the Live Governed AI Mediation Journey.
+
+As an authorized Project contributor or reviewer,
+I want one coherent live journey from detected intent through safe outcome,
+So that I can understand and control AI assistance without bypassing authority or approval.
+
+**Acceptance Criteria:**
+
+**Given** captured actionable intent
+**When** the user follows the live task-intent and S3 routes
+**Then** source review, terminal dispositions, governed conversion, action disposition/classification, proposal preview, human decisions, execution status, history, retry, and correction invalidation use their completed typed contracts
+**And** each transition displays authoritative operation/state before enabling its next action.
+
+**Given** an eligible read-only/no-external-effect subtype
+**When** A5, authority, context, policy, classifier, and allowlist prerequisites pass
+**Then** the user receives an attributed result with model/source provenance and completion state through `ExecuteLowRiskAssistance`
+**And** any discovered determinate boundary effect returns `approval-required` without an effect or implicit proposal.
+
+**Given** classifier input or output is missing, invalid, unqualified, failed, unknown, or indeterminate
+**When** the live journey evaluates the request
+**Then** it returns `classifier-indeterminate` with no proposal, approval action, durable idempotency state, provider/tool call, or effect
+**And** the user receives safe remediation guidance for a new linked request.
+
+**Given** each of state mutation, file exposure, external communication, task creation/assignment, external-tool invocation, and acting on behalf
+**When** its end-to-end fixture is submitted
+**Then** it creates an immutable proposal and cannot execute without one current authorized human approval for the exact frozen effect
+**And** automated tests prove no tenant policy, actor, classifier explanation, surface, or retry downgrades the requirement.
+
+**Given** an approved exact allowlisted command and an accepted owner mapping
+**When** execution succeeds, duplicates, conflicts, becomes uncertain, fails, or is retried
+**Then** the route shows the owner-authoritative state, exact-once outcome, operation/attempt lineage, safe reason, audit result, and next action
+**And** only `Project.AppendConversationMessage` and `ChatBot.ExecuteLowRiskAssistance` can be AI-invocable in M1, with their distinct risk and execution contracts.
+
+**Given** denied, unsupported, `classifier-indeterminate`, provider-outage, approval-missing, evidence-expired, authority/policy/allowlist drift, correcting, invalidated, cancelled, failed, retryable, or terminal state
+**When** the journey renders
+**Then** the user sees the versioned disposition, state, owner, and one safe action without raw diagnostics or protected-resource confirmation
+**And** human review, existing-proposal decisions, retry, and audit remain available during AI-provider outage where no live call is required.
+
+**Given** source evidence, AI summary/result, proposal, approval, and owner outcome appear together
+**When** they render
+**Then** source remains expanded and authoritative, generated content stays labelled/provenance-first, pending work cannot resemble completion, and all actors/origins are attributed
+**And** copy/export/read-aloud/accessibility output preserves the same redaction and authority distinctions.
+
+**Given** live acceptance across task-intent and S3 surfaces
+**When** success, loading, empty, validation, insufficient authority, every decision, drift, execution progress/outcome, denial, unsupported, outage, degraded, conflict, retry, correction, keyboard, screen-reader, zoom, responsive, light/dark/forced-colors, reduced-motion, English, and French cases run
+**Then** WCAG 2.2 AA, focus, safe messaging, Fluent/FrontComposer, redaction, and equal-locale checks pass non-vacuously
+**And** no raw controls, freeform ungoverned execution, stacked modals, hidden source leakage, or color/motion/toast-only meaning exists.
+
+**Given** increment qualification evidence
+**When** the journey is assessed for M0 or M1
+**Then** it binds exact runtime, source, provider, detector/classifier, policy, allowlist, owner mapping, dataset, topology, test, runner, time, and independent-verification provenance
+**And** open A5, A6, A13, or exact A9a evidence blocks the claim even when synthetic end-to-end tests pass.
+
+**Requirements:** FR35, FR36, FR37, FR38, FR39, FR40, FR41, FR42, FR43, FR44, FR45, FR46, ARCH-15, ARCH-31, ARCH-33, ARCH-37, ARCH-39, NFR1, NFR2, NFR7, NFR8, NFR9, NFR10, NFR13, NFR15a, NFR16, NFR17, NFR22, NFR24, NFR32, NFR34, NFR39, NFR40, NFR47, NFR48, NFR50, NFR60, NFR61, NFR62, NFR63, NFR65, NFR68, NFR70, UX-DR3, UX-DR6, UX-DR7, UX-DR11, UX-DR12, UX-DR13, UX-DR15, UX-DR20, UX-DR22, UX-DR23, UX-DR25, UX-DR26, UX-DR30, UX-DR31, UX-DR32, UX-DR33, UX-DR37, UX-DR44, UX-DR45, UX-DR47, UX-DR48, UX-DR50, UX-DR51, UX-DR54, UX-DR58, UX-DR65, UX-DR67, UX-DR68, UX-DR69.
+"""
+verify = "Source review, terminal dispositions, governed conversion, action disposition/classification, proposal preview, human decisions, execution status, history, retry, and correction invalidation use their completed typed contracts. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10", "R11", "R12"]
+after = []
+hitl = false
+risk = "high"
+v6_key = "4-13-complete-the-live-governed-ai-mediation-journey"

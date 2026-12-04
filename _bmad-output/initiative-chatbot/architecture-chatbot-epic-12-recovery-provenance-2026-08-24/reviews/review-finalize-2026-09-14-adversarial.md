@@ -6,7 +6,7 @@
 
 **Evidence inspected:**
 
-- `../ARCHITECTURE-SPINE.md`
+- `../architecture-chatbot-epic-12-recovery-provenance-2026-08-24.md`
 - `.github/workflows/ci.yml`
 - `story-evidence-policy.json`
 - `docs/story-evidence-integrity.md`
@@ -14,7 +14,7 @@
 - `tools/Hexalith.ChatBot.StoryEvidenceGate/RecoveryTrxSanitizer.cs`
 - `tools/Hexalith.ChatBot.StoryEvidenceGate/ProvenanceAttestor.cs`
 - `tools/Hexalith.ChatBot.StoryEvidenceGate/TrxEvidenceReader.cs`
-- current recovery producers and cleanup seams under `tests/Hexalith.ChatBot.IntegrationTests/Recovery/`
+- current recovery producers and cleanup seams under `tests/Hexalith.ChatBot.IntegrationTests/Recovery`
 
 ## Verdict
 

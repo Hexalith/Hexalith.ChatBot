@@ -38,7 +38,7 @@ implementation_state: applied-and-verified (Release build clean, 0 warnings / 0 
 | 2.4 Future epic validity | [x] Done | No epic affected by the version bump. |
 | 2.5 Priority/order | [N/A] | None. |
 | 3.1 PRD conflicts | [N/A] | None. |
-| 3.2 Architecture conflicts | [x] Done | None. Stack versions in `architecture.md` reference major lines (net10, Aspire 13.4.x, FluentUI v5) that remain accurate. No ADR needed for a patch bump. |
+| 3.2 Architecture conflicts | [x] Done | None. Stack versions in `architecture-chatbot-detailed/architecture-chatbot-detailed.md` reference major lines (net10, Aspire 13.4.x, FluentUI v5) that remain accurate. No ADR needed for a patch bump. |
 | 3.3 UI/UX conflicts | [N/A] | None. FluentUI stays on `5.0.0-rc.3-26138.1` (no change). |
 | 3.4 Other artifacts | [x] Done | `Directory.Packages.props` (8 lines) + AppHost `.csproj` SDK attribute (1 line). No test or sprint-status edits. |
 | 4.1 Direct Adjustment | [x] Viable | Edit pinned versions only. Effort Low; risk Low. |

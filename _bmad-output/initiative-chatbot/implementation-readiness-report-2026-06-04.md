@@ -8,15 +8,15 @@ stepsCompleted:
   - step-06-final-assessment
 selectedDocuments:
   prd:
-    - _bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/prd.md
-    - _bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md
+    - _bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md
+    - _bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/addendum.md
   architecture:
-    - _bmad-output/planning-artifacts/architecture.md
+    - _bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md
   epics:
     - _bmad-output/planning-artifacts/epics.md
   ux:
-    - _bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md
-    - _bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md
+    - _bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md
+    - _bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md
 missingDocuments:
   - none
 discoveryIssues:
@@ -39,7 +39,7 @@ completedAt: "2026-06-04"
 - None found
 
 **Sharded Documents:**
-- `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/`
+- `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28`
   - `prd.md` (191,478 bytes, modified 2026-05-31 15:52)
   - `addendum.md` (22,495 bytes, modified 2026-06-03 07:04)
   - Supporting review, validation, reconciliation, and decision-log files are present.
@@ -48,7 +48,7 @@ completedAt: "2026-06-04"
 ### Architecture Files Found
 
 **Whole Documents:**
-- `_bmad-output/planning-artifacts/architecture.md` (68,275 bytes, modified 2026-06-03 10:20)
+- `_bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md` (68,275 bytes, modified 2026-06-03 10:20)
 
 **Sharded Documents:**
 - None found
@@ -67,7 +67,7 @@ completedAt: "2026-06-04"
 - None found
 
 **Sharded Documents:**
-- `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/`
+- `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28`
   - `DESIGN.md` (15,515 bytes, modified 2026-05-30 11:24)
   - `EXPERIENCE.md` (36,042 bytes, modified 2026-05-30 11:24)
   - Supporting accessibility, review, validation, and decision-log files are present.
@@ -80,12 +80,12 @@ completedAt: "2026-06-04"
 
 ### Confirmed Files For Assessment
 
-- `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/prd.md`
-- `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md`
-- `_bmad-output/planning-artifacts/architecture.md`
+- `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md`
+- `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/addendum.md`
+- `_bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md`
 - `_bmad-output/planning-artifacts/epics.md`
-- `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md`
-- `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md`
+- `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md`
+- `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md`
 
 ## PRD Analysis
 
@@ -93,8 +93,8 @@ completedAt: "2026-06-04"
 
 Source files read:
 
-- `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/prd.md`
-- `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md`
+- `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md`
+- `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/addendum.md`
 
 Extracted 111 FR identifiers from the PRD: FR1-FR96 plus sub-requirements FR48a-FR48d, FR55a, FR75a-FR75g, FR81a, FR91a, and FR95a.
 
@@ -679,8 +679,8 @@ The provisional PRD traceability blocker is resolved: the confirmed PRD and epic
 
 Found. UX documentation exists in the confirmed nested UX bundle:
 
-- `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md` (visual identity and Fluent UI / FrontComposer semantic narrowing)
-- `_bmad-output/planning-artifacts/ux-designs/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md` (information architecture, behavior, states, interactions, accessibility, responsive behavior, and flows)
+- `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md` (visual identity and Fluent UI / FrontComposer semantic narrowing)
+- `_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md` (information architecture, behavior, states, interactions, accessibility, responsive behavior, and flows)
 
 The strict Step 1 search patterns do not discover this nested bundle automatically, but the corrected assessment inventory now includes it.
 
@@ -852,7 +852,7 @@ The package is still not ready to move into Phase 4 implementation as-is. The re
 
 ### Recommended Next Steps
 
-1. Split Story 1.1 and Story 7.27 in `epics.md` before sprint assignment.
+1. Split Story 1.1 and Story 7.27 in `../planning-artifacts/epics.md` before sprint assignment.
 2. Add or identify the Dapr Workflow runtime binding story required by Story 2.8.
 3. Add the M1/M2 PRD S4-S10 to UX surface mapping and story-specific acceptance criteria.
 4. Refresh UX metadata and revalidate against `addendum.md` before M1/M2 implementation.

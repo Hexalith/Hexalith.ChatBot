@@ -5,9 +5,9 @@ status: in-review
 created: 2026-05-28
 updated: 2026-09-16
 sources:
-  - ../../prds/prd-Hexalith.ChatBot-2026-05-28/prd.md
-  - ../../prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md
-  - ../../product-brief-Hexalith.ChatBot.md
+  - ../prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md
+  - ../prd-Hexalith.ChatBot-2026-05-28/addendum.md
+  - ../product-brief-Hexalith.ChatBot/product-brief-Hexalith.ChatBot.md
 supplementalSources:
   - m1-m2-surface-elaboration.md
   - epic10-chat-surface-elaboration.md

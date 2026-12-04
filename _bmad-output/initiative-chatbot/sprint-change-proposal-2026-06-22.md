@@ -58,7 +58,7 @@ In `Hexalith.ChatBot.UI` (42 `.razor` files):
 
 - **Hexalith UX — Component sources & reuse:** *"Module UI must always use the FrontComposer technical module and Blazor Fluent UI V5 components"* and *"avoid raw CSS/HTML when an equivalent component already exists"* (`hexalith-ux-instructions.md`). `FcPageHeader`/`FcPageLayout`/`FluentDataGrid` exist and are unused.
 - **Hexalith UX — Page sections:** *"page-like surfaces with two or more sibling titled content sections must group those sections in a single `FluentAccordion`."* ChatBot uses **0** accordions across 23 raw `<section>`s.
-- **UX-DR1 / UX-DR2** (`epics.md`): the Fluent → FrontComposer visual chain; "do not invent a custom chatbot design system." The custom system survives at the **layout** layer.
+- **UX-DR1 / UX-DR2** (`../planning-artifacts/epics.md`): the Fluent → FrontComposer visual chain; "do not invent a custom chatbot design system." The custom system survives at the **layout** layer.
 
 ---
 
@@ -81,8 +81,8 @@ In `Hexalith.ChatBot.UI` (42 `.razor` files):
 
 ### Artifact Conflicts (documents needing updates)
 
-- **`epics.md`** — UX-DR1/DR2 need a **page-composition** sub-criterion (compose via `FcPageLayout`/`FcPageHeader`, no hand-rolled page chrome); add the new remediation epic; retroactive notes on 10.1/12.1/12.8/12.9.
-- **`architecture.md`** — extend the "ChatBot UI Fluent-only conformance" section to **"FrontComposer layout composition"** (require `FcPageLayout`/`FcPageHeader`; name the extended guard; carve-outs target none).
+- **`../planning-artifacts/epics.md`** — UX-DR1/DR2 need a **page-composition** sub-criterion (compose via `FcPageLayout`/`FcPageHeader`, no hand-rolled page chrome); add the new remediation epic; retroactive notes on 10.1/12.1/12.8/12.9.
+- **`architecture-chatbot-detailed/architecture-chatbot-detailed.md`** — extend the "ChatBot UI Fluent-only conformance" section to **"FrontComposer layout composition"** (require `FcPageLayout`/`FcPageHeader`; name the extended guard; carve-outs target none).
 - **`sprint-status.yaml`** — add the new epic + stories.
 - **Tests** — extend `ChatBotFluentConformanceTests` (or add a sibling guard) mirroring `Hexalith.Tenants.UI.Tests/DomainUiFluentConformanceTests`; the re-verification story must screenshot the **real** app.
 
@@ -125,7 +125,7 @@ In `Hexalith.ChatBot.UI` (42 `.razor` files):
 
 ## Section 4 — Detailed Change Proposals
 
-### 4.A New Epic + Stories (append to `epics.md`; register in `sprint-status.yaml`)
+### 4.A New Epic + Stories (append to `../planning-artifacts/epics.md`; register in `sprint-status.yaml`)
 
 > **Epic 13: ChatBot UI FrontComposer Layout Composition Remediation**
 > *Added by `sprint-change-proposal-2026-06-22.md`. Closes the page-level composition gap left open when Epic 10 adopted the FrontComposer shell and Epic 12 migrated leaf controls, but pages continued to hand-roll chrome with `.chatbot-*` CSS that collides with the shell. Increment: M2 release-readiness quality closure.*
@@ -148,16 +148,16 @@ In `Hexalith.ChatBot.UI` (42 `.razor` files):
 
 **Guard allowlist seed (offenders):** 6 pages with `chatbot-page-header` (`ProjectWorkspace`, `GovernedOperations`, `OperationalDashboards`, `ComplianceAuditInvestigation`, `AssociationReview`, `ProjectConversation`), 2 `chatbot-page` wrappers, 3 `chatbot-command-bar`, 25 `chatbot-definition-list` components.
 
-### 4.B UX-DR amendments (`epics.md`)
+### 4.B UX-DR amendments (`../planning-artifacts/epics.md`)
 
-- **UX-DR1 — append:** *"Conformance is **page-composition-level**: every routable page composes through FrontComposer `FcPageLayout` + `FcPageHeader`; hand-rolled page chrome (`.chatbot-page-header`/`.chatbot-page`/`.chatbot-command-bar`) and `<dl>` data dumps for primary content are prohibited and fail the build via the ChatBot layout-composition governance guard. Carve-outs are allowlisted in `architecture.md`."*
+- **UX-DR1 — append:** *"Conformance is **page-composition-level**: every routable page composes through FrontComposer `FcPageLayout` + `FcPageHeader`; hand-rolled page chrome (`.chatbot-page-header`/`.chatbot-page`/`.chatbot-command-bar`) and `<dl>` data dumps for primary content are prohibited and fail the build via the ChatBot layout-composition governance guard. Carve-outs are allowlisted in `architecture-chatbot-detailed/architecture-chatbot-detailed.md`."*
 - **UX-DR2 — append:** *"Primary data renders through Fluent data components (`FluentDataGrid`, structured `FluentStack`/`FluentText`), not monospace `<dl>` rows. Sibling titled sections group in `FluentAccordion` per the Hexalith UX Page-sections rule."*
 
-### 4.C Epic 10/12 story notes (`epics.md`)
+### 4.C Epic 10/12 story notes (`../planning-artifacts/epics.md`)
 
 - Add to 10.1, 12.1, 12.8, 12.9: *"Page-level FrontComposer composition (FcPageLayout/FcPageHeader) and Fluent data presentation were out of this story's scope and are completed by Epic 13 (`sprint-change-proposal-2026-06-22.md`). Story 12.9's visual reverification used static fixtures, not the live render; Epic 13.9 re-verifies the real app."*
 
-### 4.D Architecture amendment (`architecture.md`)
+### 4.D Architecture amendment (`architecture-chatbot-detailed/architecture-chatbot-detailed.md`)
 
 - Rename/extend the "ChatBot UI Fluent-only conformance" subsection to **"ChatBot UI FrontComposer layout composition + Fluent-only conformance"**: require `FcPageLayout`/`FcPageHeader` composition, ban hand-rolled page chrome and `<dl>` data dumps, name the extended `ChatBotFluentConformanceTests` guard, reference `Hexalith.Tenants.UI` as the canonical pattern, list carve-outs (target: none).
 
@@ -184,7 +184,7 @@ In `Hexalith.ChatBot.UI` (42 `.razor` files):
 ## Section 5 — Implementation Handoff
 
 - **Scope classification:** **Moderate→Major** — backlog reorganization (new Epic 13 + 9 stories) + architecture/UX-DR amendments + guard hardening + a verification-method correction. No fundamental product replan.
-- **Route to:** Product Owner / Developer (backlog reorg + dev), light Architect touch for the guard design and `architecture.md` section.
+- **Route to:** Product Owner / Developer (backlog reorg + dev), light Architect touch for the guard design and `architecture-chatbot-detailed/architecture-chatbot-detailed.md` section.
 - **Deliverables:** this proposal; the Epic 13 stories + AC amendments; the extended layout-composition guard; the retired layout CSS; **real-render** screenshots + green a11y/visual gate.
 - **Success criteria:**
   1. `FcPageLayout` and `FcPageHeader` used on **all 6** routable pages; **zero** hand-rolled `.chatbot-page-header`/`.chatbot-page`/`.chatbot-command-bar`.

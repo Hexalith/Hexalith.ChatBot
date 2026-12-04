@@ -1,19 +1,22 @@
 ---
+type: "spec"
+title: "Hexalith.ChatBot"
+created: "2026-12-04"
 id: SPEC-Hexalith.ChatBot
 companions:
   - authority-and-contracts.md
   - planning-follow-up.md
-  - ../../planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/prd.md
-  - ../../planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md
-  - ../../planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/source-manifest.md
-  - ../../planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/qualification-evidence.md
-  - ../../planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/reconcile-full-sibling-a13-2026-09-14.md
-  - ../../planning-artifacts/architecture/architecture-chatbot-2026-09-14/ARCHITECTURE-SPINE.md
-  - ../../planning-artifacts/architecture.md
+  - ../prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md
+  - ../prd-Hexalith.ChatBot-2026-05-28/addendum.md
+  - ../prd-Hexalith.ChatBot-2026-05-28/source-manifest.md
+  - ../prd-Hexalith.ChatBot-2026-05-28/qualification-evidence.md
+  - ../prd-Hexalith.ChatBot-2026-05-28/reconcile-full-sibling-a13-2026-09-14.md
+  - ../architecture-chatbot-2026-09-14/architecture-chatbot-2026-09-14.md
+  - ../architecture-chatbot-detailed/architecture-chatbot-detailed.md
 sources: []
 ---
 
-> **Canonical reading set.** `SPEC.md` and every file listed under `companions:` must be read together under the roles in `authority-and-contracts.md`. The finalized PRD and approved addendum remain authoritative for product decisions; the final architecture spine remains authoritative for implementation consistency. This kernel summarizes those authorities and routes readers to them without redefining them.
+> **Canonical reading set.** `spec-Hexalith.ChatBot.md` and every file listed under `companions:` must be read together under the roles in `authority-and-contracts.md`. The finalized PRD and approved addendum remain authoritative for product decisions; the final architecture spine remains authoritative for implementation consistency. This kernel summarizes those authorities and routes readers to them without redefining them.
 
 The finalized planning artifacts establish planning consistency only. They do not establish implementation status or pilot, qualification, production, or release readiness.
 
@@ -76,4 +79,4 @@ Enterprise project teams need to turn email-based external collaboration into au
 
 ## Success signal
 
-`SPEC.md` and its companions enable a downstream planner, implementer, or reviewer to locate the exact product and architecture authorities; preserve every AD-1 through AD-19 decision and M0–M2 contract; detect delivery-artifact drift before acting; and reject any readiness claim whose complete PRD gate evidence is not current and approved.
+`spec-Hexalith.ChatBot.md` and its companions enable a downstream planner, implementer, or reviewer to locate the exact product and architecture authorities; preserve every AD-1 through AD-19 decision and M0–M2 contract; detect delivery-artifact drift before acting; and reject any readiness claim whose complete PRD gate evidence is not current and approved.

@@ -12,8 +12,8 @@ prepared_at: 2026-06-09
 approved_by: Jerome
 approved_at: 2026-06-09
 implementation_state: planning-artifacts-applied
-source_report: "_bmad-output/planning-artifacts/implementation-readiness-report-2026-06-09.md"
-supersedes_open_items_from: "_bmad-output/planning-artifacts/sprint-change-proposal-2026-06-09-readiness-alignment.md"
+source_report: "_bmad-output/initiative-chatbot/implementation-readiness-report-2026-06-09.md"
+supersedes_open_items_from: "_bmad-output/initiative-chatbot/sprint-change-proposal-2026-06-09-readiness-alignment.md"
 decisions:
   review_mode: Batch
   cr2_placement: "New consolidated Epic 8 story (Story 8.7)"
@@ -28,10 +28,10 @@ decisions:
 The 2026-06-09 implementation readiness assessment was **re-run** after the earlier `sprint-change-proposal-2026-06-09-readiness-alignment.md` (approved 21:48) corrected the stale epic metadata and Epic 10 sequencing. The deeper re-run (report timestamped 22:12) confirms the planning package is unusually strong — **111/111 FR coverage, UX aligned, testable BDD acceptance criteria** — and is **NOT READY** for only **two structural reasons**. Both share the same shape: *correct, tested logic was shipped, but its runtime activation or its enabling decision was deferred with no assignable story owning the gap.*
 
 **CR-1 — Story 10.6 is blocked by an unresolved architecture decision.**
-`architecture.md` §Frontend Architecture marks the AI-response streaming transport an **open decision** ("resolve before Story 10.6"). The readiness-alignment proposal marked Story 10.6 *blocked*, but never converted the decision into **assignable work**. A required-for-MVP-readiness epic therefore still contains a story that cannot start, with the unblocking decision floating outside the plan.
+`architecture-chatbot-detailed/architecture-chatbot-detailed.md` §Frontend Architecture marks the AI-response streaming transport an **open decision** ("resolve before Story 10.6"). The readiness-alignment proposal marked Story 10.6 *blocked*, but never converted the decision into **assignable work**. A required-for-MVP-readiness epic therefore still contains a story that cannot start, with the unblocking decision floating outside the plan.
 
 **CR-2 — Epic 7's disable/quarantine/rate-limit controls (FR74/FR75) may be inert shells.**
-`architecture.md` lines 199–204 state plainly: Epic 7 wired and unit-tested the control floor over a shared `GovernedOperationAggregate`, but the control-state and rate-limit enforcement seams **read from `AlwaysActive…`/`AlwaysUnlimited…` provider defaults** and stay **inert until a durable read-side projection materializes tenant control state plus a periodic runtime trigger**. The Epic 8 retrospective made this **Action Item #1** ("create a dedicated 'wire the observability + control-floor runtime' story for early Epic 9") and **Action Item #2** (wire the periodic trigger). **Epic 9 then closed `done` without ever creating that story.** As a result, stories 7.12–7.26 are marked `done` while the actual enforcement they describe does not yet affect runtime behavior, and **no assignable story owns the materialization.**
+`architecture-chatbot-detailed/architecture-chatbot-detailed.md` lines 199–204 state plainly: Epic 7 wired and unit-tested the control floor over a shared `GovernedOperationAggregate`, but the control-state and rate-limit enforcement seams **read from `AlwaysActive…`/`AlwaysUnlimited…` provider defaults** and stay **inert until a durable read-side projection materializes tenant control state plus a periodic runtime trigger**. The Epic 8 retrospective made this **Action Item #1** ("create a dedicated 'wire the observability + control-floor runtime' story for early Epic 9") and **Action Item #2** (wire the periodic trigger). **Epic 9 then closed `done` without ever creating that story.** As a result, stories 7.12–7.26 are marked `done` while the actual enforcement they describe does not yet affect runtime behavior, and **no assignable story owns the materialization.**
 
 ### Evidence
 
@@ -47,7 +47,7 @@ This is a backlog/plan correction (add the two missing owning stories + align th
 
 | Item | Status | Finding |
 | --- | --- | --- |
-| 1.1 Triggering story | [N/A] | Trigger is a readiness re-run, not a failed story. Impacted artifacts: `epics.md`, `architecture.md`, `sprint-status.yaml`, `docs/adrs/`. |
+| 1.1 Triggering story | [N/A] | Trigger is a readiness re-run, not a failed story. Impacted artifacts: `../planning-artifacts/epics.md`, `architecture-chatbot-detailed/architecture-chatbot-detailed.md`, `sprint-status.yaml`, `docs/adrs`. |
 | 1.2 Core problem | [x] Done | Issue type: *misrepresented completeness* — tested logic shipped with runtime activation / enabling decision deferred and unowned. |
 | 1.3 Evidence | [x] Done | Readiness report Step 5; architecture.md:199-204 & 393-397; Epic 8 retro AI#1/#2; sprint-status. |
 | 2.1 Current epic completable? | [x] Done | Epic 8 (`in-progress`) can absorb the enforcement-activation story cleanly; Epic 10 (`backlog`) can absorb the 10.6 split. No `done` epic must reopen. |
@@ -56,9 +56,9 @@ This is a backlog/plan correction (add the two missing owning stories + align th
 | 2.4 Obsolete / new epics | [x] Done | None obsolete. Gap is two stories, not an epic. |
 | 2.5 Re-sequence / priority | [x] Done | Story 8.7 should land before MVP readiness sign-off (it backs FR74/FR75 + 9.2). Story 10.6b stays gated behind 10.6a. M0→M1→M2 order unchanged. |
 | 3.1 PRD conflicts | [N/A] | No PRD conflict; FR74/FR75/FR67 unchanged. The gap is enforcement *activation*, not requirement definition. |
-| 3.2 Architecture conflicts | [!] Action | `architecture.md` describes the inert floor + open streaming decision but assigns neither to an owning story. Edit to name Story 8.7 and Story 10.6a as owners. |
+| 3.2 Architecture conflicts | [!] Action | `architecture-chatbot-detailed/architecture-chatbot-detailed.md` describes the inert floor + open streaming decision but assigns neither to an owning story. Edit to name Story 8.7 and Story 10.6a as owners. |
 | 3.3 UI/UX conflicts | [x] Done | UX (UX-DR32) requires the streaming Stop/Cancel that 10.6b delivers; resolved by making the transport ADR (10.6a) assignable. 2 UX warnings already covered by cross-cutting guidance (line 593-595). |
-| 3.4 Other artifacts | [!] Action | `sprint-status.yaml` add Story 8.7; split 10.6 → 10.6a/10.6b. `docs/adrs/` gains the streaming ADR target (10.6a deliverable). |
+| 3.4 Other artifacts | [!] Action | `sprint-status.yaml` add Story 8.7; split 10.6 → 10.6a/10.6b. `docs/adrs` gains the streaming ADR target (10.6a deliverable). |
 | 4.1 Direct Adjustment | [x] Viable | Add 2 stories + targeted edits. Effort Low-Medium; risk Low. **Selected.** |
 | 4.2 Rollback | [N/A] | No code rollback helps; the shipped logic is correct. |
 | 4.3 MVP Review | [N/A] | MVP scope unchanged; this restores honesty about runtime activation, not scope. |
@@ -90,14 +90,14 @@ This is a backlog/plan correction (add the two missing owning stories + align th
 
 ### Artifact Conflicts
 
-- `epics.md`: frontmatter `storyCount`; FR74/FR75 coverage-map annotations; Epic List Epic 8 entry; Epic 8 body (+ Story 8.7); Epic 10 body (10.6 → 10.6a/10.6b).
-- `architecture.md`: control-floor note (199-204) and streaming open-decision note (393-397) — name the owning stories.
+- `../planning-artifacts/epics.md`: frontmatter `storyCount`; FR74/FR75 coverage-map annotations; Epic List Epic 8 entry; Epic 8 body (+ Story 8.7); Epic 10 body (10.6 → 10.6a/10.6b).
+- `architecture-chatbot-detailed/architecture-chatbot-detailed.md`: control-floor note (199-204) and streaming open-decision note (393-397) — name the owning stories.
 - `sprint-status.yaml`: add `8-7-…`; split `10-6-…` into `10-6a-…` + `10-6b-…`.
-- `docs/adrs/`: ADR target named (created by Story 10.6a, not by this proposal).
+- `docs/adrs`: ADR target named (created by Story 10.6a, not by this proposal).
 
 ### Technical Impact
 
-No production code change in this proposal — it adds plan items and aligns descriptions. **No submodule operations** (all edits are under `_bmad-output/` and `docs/`; per project policy, no submodule init/update is performed). The only runtime-affecting gate: Story 10.6b must not start until 10.6a's ADR is accepted, and FR74/FR75 enforcement is not "production-real" until Story 8.7 passes.
+No production code change in this proposal — it adds plan items and aligns descriptions. **No submodule operations** (all edits are under `_bmad-output` and `docs`; per project policy, no submodule init/update is performed). The only runtime-affecting gate: Story 10.6b must not start until 10.6a's ADR is accepted, and FR74/FR75 enforcement is not "production-real" until Story 8.7 passes.
 
 ## 4. Recommended Approach
 
@@ -107,7 +107,7 @@ Rejected: **Rollback** (the shipped Epic 7/8 logic is correct — nothing to rev
 
 ## 5. Detailed Change Proposals
 
-### 5.1 `epics.md` Edits
+### 5.1 `../planning-artifacts/epics.md` Edits
 
 **5.1.1 — Frontmatter story count**
 
@@ -219,7 +219,7 @@ So that Story 10.6b implements progressive rendering on a decided, safe transpor
 
 **Acceptance Criteria:**
 
-**Given** the open decision in `architecture.md` §Frontend Architecture
+**Given** the open decision in `architecture-chatbot-detailed/architecture-chatbot-detailed.md` §Frontend Architecture
 **When** the ADR is authored
 **Then** it records the chosen transport — extend the SignalR projection-nudge model vs introduce a dedicated streaming channel — with rationale, the rejected alternative, and consequences, saved as `docs/adrs/ai-response-streaming-transport.md`.
 
@@ -251,7 +251,7 @@ So that I can interrupt generation safely.
 ```
 Rationale: Splits the unresolved ADR from the UX implementation (CR-1's recommended fix), so the ADR is assignable and 10.6b has a concrete dependency rather than a floating blocker.
 
-### 5.2 `architecture.md` Edits
+### 5.2 `architecture-chatbot-detailed/architecture-chatbot-detailed.md` Edits
 
 **5.2.1 — Control-floor note (lines 199-204)**
 
@@ -326,8 +326,8 @@ with:
 | --- | --- |
 | **MA-1** Epic 1 technical-foundation framing | Accepted as-is (greenfield starter). Sprint-planning discipline: every Epic 1 foundation story must name its link to the Story 1.9 value anchor. No artifact edit. |
 | **MA-2** Epic 10 mixes capability + migration | Already mitigated — Epic 10 header (line 2798-2800) frames it explicitly as the M2 release-readiness closure with governed-chat value. Keep; no split. |
-| **MA-3** Story 2.8 → 8.6 saga boundary | **Already resolved in `epics.md`** — Story 2.8 carries an explicit Ownership note deferring production-saga readiness to Story 8.6. Add a one-line `sprint-status.yaml` comment above `8-6-…` making the gate visible at story-creation. |
-| **MA-4** ADR prerequisites not all assignable | Streaming ADR → now Story 10.6a (assignable). Production saga/Dapr Workflow → Story 8.6 (assignable, `backlog`). WORM backing + audit two-phase ADRs already exist in `docs/adrs/`. Remaining (M365/Graph specifics, schema evolution/upcasting) belong to already-`done` epics; record as a planning note that any future re-open cites the ADR as an acceptance prerequisite. No new story required now. |
+| **MA-3** Story 2.8 → 8.6 saga boundary | **Already resolved in `../planning-artifacts/epics.md`** — Story 2.8 carries an explicit Ownership note deferring production-saga readiness to Story 8.6. Add a one-line `sprint-status.yaml` comment above `8-6-…` making the gate visible at story-creation. |
+| **MA-4** ADR prerequisites not all assignable | Streaming ADR → now Story 10.6a (assignable). Production saga/Dapr Workflow → Story 8.6 (assignable, `backlog`). WORM backing + audit two-phase ADRs already exist in `docs/adrs`. Remaining (M365/Graph specifics, schema evolution/upcasting) belong to already-`done` epics; record as a planning note that any future re-open cites the ADR as an acceptance prerequisite. No new story required now. |
 | **MA-5** Spine-only UX import discipline | Already covered by cross-cutting guidance (`epics.md:593-595`). Sprint-planning checklist item: every UI/surface story cites the relevant UX-DR + surface-state table + accessibility floor + M1/M2 gate row. No artifact edit. |
 | **MI-1** Parent containers (1.1, 7.27) | **Already resolved** — both carry the strengthened "parent planning container only" marker. Verify they stay out of sprint-status candidate lists. |
 | **MI-2** Technical story titles | Sprint-story discipline: preserve the user/operator/security outcome in story-file titles. No epic edit. |
@@ -341,17 +341,17 @@ with:
 
 | Recipient | Responsibility |
 | --- | --- |
-| Product Owner / Developer | Apply §5.1 (`epics.md`) and §5.3 (`sprint-status.yaml`) edits. |
-| Solution Architect (Winston) | Author `docs/adrs/ai-response-streaming-transport.md` (Story 10.6a) and own the Story 8.7 control-plane runtime-activation design. Apply §5.2 (`architecture.md`) edits. |
+| Product Owner / Developer | Apply §5.1 (`../planning-artifacts/epics.md`) and §5.3 (`sprint-status.yaml`) edits. |
+| Solution Architect (Winston) | Author `docs/adrs/ai-response-streaming-transport.md` (Story 10.6a) and own the Story 8.7 control-plane runtime-activation design. Apply §5.2 (`architecture-chatbot-detailed/architecture-chatbot-detailed.md`) edits. |
 | Developer (Amelia) | Implement Story 8.7 (projection + periodic trigger + seam replacement) and Story 10.6b (against the accepted ADR). |
 | Test Architect (Murat) | Author the enforcement-proof tests for Story 8.7 (block-after-disable, throttle-after-limit, no-`AlwaysActive…`-on-wired-path guard) and re-run `bmad-check-implementation-readiness` to confirm CR-1 and CR-2 are closed. |
 
 ## 7. Success Criteria
 
-- `epics.md` frontmatter reports `storyCount: 121` with `readinessBlockersResolvedAt: "2026-06-09"`.
+- `../planning-artifacts/epics.md` frontmatter reports `storyCount: 121` with `readinessBlockersResolvedAt: "2026-06-09"`.
 - Story 8.7 exists in Epic 8 with enforcement-proof ACs; FR74/FR75 coverage-map entries name Story 8.7 as the enforcement-activation owner.
 - Story 10.6 is split into assignable 10.6a (ADR) + blocked-on-10.6a 10.6b; `docs/adrs/ai-response-streaming-transport.md` is named as the 10.6a deliverable.
-- `architecture.md` no longer describes the inert control floor or the streaming decision as ownerless.
+- `architecture-chatbot-detailed/architecture-chatbot-detailed.md` no longer describes the inert control floor or the streaming decision as ownerless.
 - `sprint-status.yaml` carries `8-7-…`, `10-6a-…`, `10-6b-…`, refreshed `last_updated`, and the 2.8→8.6 gate comment.
 - A follow-up `bmad-check-implementation-readiness` run reports **no critical findings** (CR-1 and CR-2 closed); majors/minors are dispositioned as planning actions above.
 

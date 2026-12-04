@@ -1,0 +1,688 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Govern the Closed ChatBot Admin-Role Hierarchy"
+description = """
+Govern the Closed ChatBot Admin-Role Hierarchy.
+
+As a current tenant owner,
+I want ChatBot admin roles granted, changed, or revoked through independent governed approval,
+So that administrative scope is explicit and never becomes implicit Project superuser access.
+
+**Acceptance Criteria:**
+
+**Given** the closed admin-role catalog
+**When** roles and scopes are inspected
+**Then** `tenant-admin` is exactly the union of the proper `mailbox-admin`, `policy-admin`, `compliance-admin`, and `operations-admin` subsets defined by policy
+**And** no custom role, wildcard scope, global-admin inheritance, or UI label can add authority.
+
+**Given** an admin grant mutation
+**When** it is submitted
+**Then** only `GrantChatBotAdminRole`, `ChangeChatBotAdminRole`, or `RevokeChatBotAdminRole` may mutate it
+**And** direct state/database seeding, claims-only grants, generic policy writes, or alternate bootstrap paths are rejected.
+
+**Given** one of the three commands
+**When** admission evaluates it
+**Then** a current Tenants `TenantOwner` initiates, a distinct current authorized `TenantOwner` independently approves, the role/scope is closed and exact, and expected revision, justification, expiry where applicable, owner evidence, operation, and audit readiness are valid
+**And** service clients, workers, AI/tool actors, or the same owner cannot initiate-and-approve.
+
+**Given** a valid grant or change commits
+**When** the new role becomes active
+**Then** it creates a new immutable version linked to predecessor with exact principal, tenant, role, scopes, initiator, approver, owner evidence, policy, effective/expiry time, operation, and canonical audit
+**And** it grants no Project, mailbox-content, per-item evidence, file, association-decision, or owner-context authority outside the explicit scope.
+
+**Given** a valid revoke commits
+**When** the grant becomes `Revoked`
+**Then** new administrative access is denied within revocation bounds and in-flight sensitive mutations revalidate current authority
+**And** the revoked grant and its history remain immutable and reconstructable.
+
+**Given** stale/unavailable/malformed owner evidence, self-approval, closed-scope violation, stale revision, conflicting reuse, expired decision, audit unavailability, or unsupported role
+**When** mutation is attempted
+**Then** no grant version changes and the safe outcome identifies the permitted remediation
+**And** the prior valid grant state remains authoritative.
+
+**Given** M0 bootstrap versus M1 role management
+**When** surface exposure is validated
+**Then** M0 permits only required provisioning automation under these same commands/approvals and M1 may expose the bounded editor
+**And** neither path can bypass open A13 owner mapping or claim tenant/Project authority from local metadata alone.
+
+**Requirements:** FR75a, FR75g, FR90, ARCH-11, ARCH-13, ARCH-17, ARCH-21, ARCH-39, NFR1, NFR2, NFR6, NFR7, NFR13, NFR15a, NFR35, NFR50, NFR67, NFR70, UX-DR35, UX-DR36, UX-DR44.
+"""
+verify = "`tenant-admin` is exactly the union of the proper `mailbox-admin`, `policy-admin`, `compliance-admin`, and `operations-admin` subsets defined by policy. Verify all remaining scenarios below."
+covers = ["R4", "R10"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "7-1-govern-the-closed-chatbot-admin-role-hierarchy"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Separate Aggregate Admin Visibility from Project Detail"
+description = """
+Separate Aggregate Admin Visibility from Project Detail.
+
+As a bounded tenant administrator,
+I want aggregate operational visibility without implicit Project content access,
+So that I can understand tenant health while Project confidentiality remains enforced.
+
+**Acceptance Criteria:**
+
+**Given** a current `tenant-admin` or applicable scoped admin without Project authority
+**When** tenant-wide operational summaries are queried
+**Then** the response may contain aggregate queue depth/age/owner role, health/status enums, freshness, and aggregate metrics permitted by that scope
+**And** it contains no Project name/ID mapping, item/message/participant identity, candidate/evidence content, filename, proposal content, detailed audit reason, or per-item link.
+
+**Given** the same admin requests per-item detail
+**When** authorization runs
+**Then** current tenant membership plus exact Project/resource authority is required before projection, cache, cursor, audit, or owner-context access
+**And** admin role, aggregate visibility, global-admin status, debug mode, or possession of an opaque item ID cannot satisfy it.
+
+**Given** an admin also has current Project authority
+**When** per-item detail is requested
+**Then** the response is limited to the intersection of admin and Project/resource scopes and applies field-level redaction
+**And** loss or revocation of Project authority removes detail access within the required staleness bound while aggregate scope may remain.
+
+**Given** aggregate counts or groups are small enough to risk re-identification
+**When** aggregation policy is applied
+**Then** the result suppresses, combines, or reports unavailable according to the closed privacy threshold without leaking through totals or deltas
+**And** policy/version/freshness are visible to the authorized admin.
+
+**Given** pagination, filtering, sorting, export, copy, accessible descriptions, telemetry, or support output for aggregate admin data
+**When** it is produced
+**Then** opaque tenant-scoped cursors and the same redaction/aggregation rules apply in every channel
+**And** a filter cannot be used as an existence oracle for a Project or item.
+
+**Given** cross-tenant, no-Project-authority, revoked-authority, small-group, malformed-cursor, and debug-mode tests
+**When** native/API and live surface checks run
+**Then** aggregate views remain useful while per-item Project identity/evidence/file/audit detail leakage is zero
+**And** every qualifying admin read is attributed and audited according to its scope.
+
+**Requirements:** FR75b, FR75g, ARCH-11, ARCH-19, ARCH-41, NFR1, NFR2, NFR6, NFR9a, NFR10, NFR11, NFR27, NFR38, NFR45, NFR50, NFR67, UX-DR35, UX-DR38, UX-DR39, UX-DR44, UX-DR49, UX-DR67.
+"""
+verify = "The response may contain aggregate queue depth/age/owner role, health/status enums, freshness, and aggregate metrics permitted by that scope. Verify all remaining scenarios below."
+covers = ["R5", "R10"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "7-2-separate-aggregate-admin-visibility-from-project-detail"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Operate Only Mailbox, Client, or Opaque Queue Partitions"
+description = """
+Operate Only Mailbox, Client, or Opaque Queue Partitions.
+
+As a bounded operations administrator,
+I want to pause or resume broad work partitions without seeing Project detail,
+So that I can contain degradation without becoming a workflow-item operator.
+
+**Acceptance Criteria:**
+
+**Given** a current admin with the applicable mailbox/client/operations scope but no Project authority
+**When** `PauseMailboxSource`, `ResumeMailboxSource`, `PauseQueuePartition`, or the declared client-work-source partition operation is submitted
+**Then** the target is identified only by tenant-scoped mailbox/client/opaque partition identity and current version
+**And** the command contains no Project name, message, participant, evidence, file, proposal, or item content.
+
+**Given** a valid pause command
+**When** it commits through CommandGateway
+**Then** new work admission/claim for that exact source or partition stops according to the closed pause contract while in-flight work follows its safe lease/lifecycle rule
+**And** unrelated tenant/mailbox/client/partition work continues where isolation permits.
+
+**Given** a valid resume command
+**When** current authority, remediation evidence, expected revision, policy, dependencies, and audit readiness pass
+**Then** only the exact paused source/partition resumes and its immutable pause/resume history remains
+**And** resume cannot release a separate disabled/quarantined/rate-limited safety control owned by Epic 9.
+
+**Given** the admin requests investigation without Project authority
+**When** the request is recorded
+**Then** it uses a content-free opaque identifier, scope, safe symptom/reason, time, requester, operation, and correlation
+**And** any detailed evidence retrieval is separately authorized to a reviewer with current Project scope.
+
+**Given** the same admin attempts to retry, requeue, quarantine, dismiss, decide, correct, approve, or otherwise mutate an individual Project workflow item
+**When** authorization runs
+**Then** the operation is denied unless current Project authority and the original requester's authority/revision/policy/audit requirements are independently satisfied
+**And** admin role alone cannot elevate the per-item action.
+
+**Given** an emergency per-item override is requested
+**When** MVP contracts are evaluated
+**Then** no such command or bypass exists and the result identifies the normal authorized escalation path
+**And** a future override would require an explicit versioned contract, independent approval, reason, bounded scope, and expiry.
+
+**Given** every pause, resume, investigation, denial, and qualifying status read
+**When** audit is reconstructed
+**Then** it records admin identity, exact scope, affected opaque sources/partitions, prior/new state, policy, time, reason, operation, and correlation without Project content
+**And** audit unavailability returns redacted `AuditUnavailable` and commits no operation.
+
+**Requirements:** FR75c, FR75g, FR80, ARCH-17, ARCH-27, ARCH-28, NFR1, NFR2, NFR7, NFR13, NFR15a, NFR20, NFR30, NFR38, NFR39, NFR50, NFR70, UX-DR35, UX-DR38, UX-DR44, UX-DR64.
+"""
+verify = "The target is identified only by tenant-scoped mailbox/client/opaque partition identity and current version. Verify all remaining scenarios below."
+covers = ["R6", "R10"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "7-3-operate-only-mailbox-client-or-opaque-queue-partitions"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Enforce the Closed Versioned Tenant Policy Schema"
+description = """
+Enforce the Closed Versioned Tenant Policy Schema.
+
+As an authorized policy administrator,
+I want tenant policy changes constrained by a closed versioned schema,
+So that configuration cannot create new authority or weaken mandatory safety invariants.
+
+**Acceptance Criteria:**
+
+**Given** the Tenant Policy Schema
+**When** a row is inspected
+**Then** it declares stable key, value type/range/enumeration, safe default or explicit no-default block, initiating role, required independent co-approver, security sensitivity, increment, dependencies, and cross-knob invariants
+**And** unknown keys, wildcard structures, freeform executable values, or tenant-defined authority/command classes are impossible.
+
+**Given** an `UpdateTenantPolicy` request
+**When** schema and authority validation run
+**Then** the initiating admin may change only rows naming their current role and every security-sensitive row requires its named distinct current authorized co-approver, justification, expected revision, and evidence
+**And** service clients, workers, AI/tool actors, UI labels, or `tenant-admin` shorthand cannot bypass row-specific requirements.
+
+**Given** a policy value is unset
+**When** it is resolved
+**Then** the exact schema safe default applies only where declared
+**And** A6-dependent protection/retention or A5-dependent live-AI rows with no approved default block the applicable persistence/invocation.
+
+**Given** proposed values are unknown, malformed, out of range, mutually inconsistent, authority-expanding, allowlist-expanding, approval-weakening, isolation-weakening, or retention-invalid
+**When** the snapshot is validated
+**Then** the complete change is rejected atomically and the prior valid policy remains active
+**And** no partial row update or permissive fallback occurs.
+
+**Given** a valid approved policy change
+**When** it commits
+**Then** a new immutable prospective snapshot records exact changed values, schema version, initiator, co-approver, justification, dependency evidence, effective time, predecessor, operation, and canonical audit
+**And** historical decisions and commands retain their original snapshot references.
+
+**Given** rollback is requested
+**When** prior values remain valid under the current schema and receive required approval
+**Then** a new immutable snapshot reintroduces those values prospectively
+**And** neither prior snapshots nor historical outcomes are modified.
+
+**Given** concurrent changes, stale revision, expired approval, owner-evidence failure, audit unavailability, or schema-version mismatch
+**When** activation is attempted
+**Then** no snapshot changes and the safe conflict/failure plus remediation is returned
+**And** configuration caches invalidate within the declared bounds without temporarily broadening access.
+
+**Requirements:** FR52, FR61, FR75a, FR75d, FR75g, ARCH-17, ARCH-18, ARCH-21, ARCH-31, ARCH-39, NFR1, NFR6, NFR7, NFR13, NFR15a, NFR23, NFR35, NFR50, NFR70, UX-DR35, UX-DR36, UX-DR44.
+"""
+verify = "It declares stable key, value type/range/enumeration, safe default or explicit no-default block, initiating role, required independent co-approver, security sensitivity, increment, dependencies, and cross-knob invariants. Verify all remaining scenarios below."
+covers = ["R2", "R4", "R7", "R10"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "7-4-enforce-the-closed-versioned-tenant-policy-schema"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Configure Low-Risk Eligibility and Approval Routing Safely"
+description = """
+Configure Low-Risk Eligibility and Approval Routing Safely.
+
+As an authorized policy administrator,
+I want to enable declared low-risk subtypes and route approvals within closed bounds,
+So that tenant workflow can adapt without changing product risk or authority rules.
+
+**Acceptance Criteria:**
+
+**Given** a product-declared read-only/no-external-effect subtype in the immutable AI catalog
+**When** an authorized policy admin proposes enabling or disabling it
+**Then** `UpdateTenantPolicy` validates the exact subtype/catalog/classifier compatibility, tenant/Project applicability, schema row, current authority, required independent approval, expected revision, justification, and qualification evidence
+**And** a tenant cannot create a subtype, edit its effect metadata, or make a non-eligible operation low risk.
+
+**Given** state mutation, file exposure, outbound communication, task creation/assignment, external-tool invocation, or acting on behalf
+**When** any low-risk or approval-routing policy is validated
+**Then** the effect remains structurally mandatory-approval
+**And** no routing target, timeout, fallback, role, aggregation, or tenant setting can downgrade, auto-approve, or skip the human decision.
+
+**Given** an approval-routing change
+**When** it is proposed
+**Then** it selects only closed reviewer roles/scopes, escalation owners, age thresholds, and notification routes allowed by schema
+**And** routing conveys work but never grants reviewer authority, Project access, self-approval, or execution scope.
+
+**Given** the requester, originating AI/tool/service principal, mediator, executor, or an actor lacking current effect/Project authority appears in a route
+**When** eligibility is resolved
+**Then** that actor remains unable to approve regardless of routing
+**And** the item exposes a safe no-eligible-reviewer/escalation state rather than weakening approval.
+
+**Given** a valid approved configuration commits
+**When** later classification or approval routing runs
+**Then** it references the exact immutable policy/catalog/classifier/routing versions and records the selected route without changing the action classification
+**And** already created proposals retain their frozen versions unless explicitly invalidated by policy drift.
+
+**Given** unknown subtype, allowlist expansion, effect mismatch, missing qualification, stale revision, expired approval, audit failure, or invalid route
+**When** configuration is attempted
+**Then** no policy version activates and the prior valid configuration remains
+**And** the safe outcome names the responsible role or remediation without exposing restricted users/Projects.
+
+**Given** schema and integration tests
+**When** every declared low-risk subtype, disabled state, six mandatory effects, reviewer route, self-approval, no-reviewer, drift, and invalid setting is exercised
+**Then** only the eligible safe cases execute without approval and every boundary case remains reviewable or denied
+**And** tenant configuration never changes the AI allowlist membership.
+
+**Requirements:** FR40, FR41, FR52, FR61, FR75d, FR75g, ARCH-18, ARCH-30, ARCH-31, NFR1, NFR7, NFR8, NFR13, NFR15a, NFR16, NFR35, NFR46, NFR47, NFR50, NFR70, UX-DR30, UX-DR32, UX-DR35, UX-DR36, UX-DR50, UX-DR52.
+"""
+verify = "`UpdateTenantPolicy` validates the exact subtype/catalog/classifier compatibility, tenant/Project applicability, schema row, current authority, required independent approval, expected revision, justification, and qualification evidence. Verify all remaining scenarios below."
+covers = ["R2", "R7", "R10"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "7-5-configure-low-risk-eligibility-and-approval-routing-safely"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Configure Mailbox Patterns and Provider Connections Within Scope"
+description = """
+Configure Mailbox Patterns and Provider Connections Within Scope.
+
+As an authorized mailbox administrator,
+I want to configure monitored mailbox patterns, routing, and provider connections,
+So that ingestion uses explicit least-privilege sources without granting me message or Project access.
+
+**Acceptance Criteria:**
+
+**Given** a current `mailbox-admin` for one tenant/mailbox scope
+**When** `ConfigureMailboxSource` is submitted
+**Then** it may define only schema-authorized mailbox/alias/folder patterns, routing rules, event/subscription settings, and secret-manager credential references within that scope
+**And** it cannot include raw credentials, arbitrary executable routing, wildcard tenant access, Project content, association decisions, or outbound authority.
+
+**Given** a provider credential connection
+**When** it is validated
+**Then** least-privilege OAuth/application mode, mailbox target/restriction, required permissions, tenant, expiry/rotation/revocation, and provider evidence are checked without returning the secret
+**And** over-scoped, expired, revoked, wrong-tenant, permission-drifted, or inaccessible credentials fail closed.
+
+**Given** a mailbox pattern or routing change
+**When** schema validation runs
+**Then** overlaps, ambiguous tenant ownership, unsafe catch-all patterns, unsupported folders/events, conflicting routes, and authority expansion are rejected atomically
+**And** the prior valid version remains active.
+
+**Given** a proposed authenticity-policy change
+**When** a mailbox admin initiates it
+**Then** it follows the exact Tenant Policy Schema row and requires the named independent current `policy-admin` approval and justification
+**And** no mailbox-only command or provider setting can introduce a permissive mode or bypass `strict|paranoid` behavior.
+
+**Given** a valid configuration activates
+**When** mailbox workers resolve it
+**Then** a new immutable version records tenant/mailbox scope, normalized patterns/routes, provider connection reference/status, policy, initiator/approver as applicable, effective time, predecessor, expected revision, operation, and canonical audit
+**And** workers use only that version and exact service-client grant.
+
+**Given** a mailbox admin queries configuration
+**When** the response is assembled
+**Then** it shows patterns, routes, provider permission/connection health, freshness, degraded state, and safe next action but no message content, participant evidence, Project candidates, or association decisions
+**And** copy/export/logs/accessibility content preserve credential and data redaction.
+
+**Given** authorization, provider validation, policy approval, expected revision, or audit readiness fails
+**When** configuration is attempted
+**Then** no version or credential binding changes and the safe failure is recorded
+**And** unrelated mailbox scopes remain active where isolation permits.
+
+**Requirements:** FR18, FR19, FR51, FR53, FR61, FR75e, FR75g, ARCH-10, ARCH-17, ARCH-22, ARCH-23, NFR1, NFR2, NFR4, NFR5, NFR6, NFR7, NFR13, NFR15a, NFR31, NFR35, NFR50, NFR70, UX-DR35, UX-DR41, UX-DR44, UX-DR60, UX-DR67.
+"""
+verify = "It may define only schema-authorized mailbox/alias/folder patterns, routing rules, event/subscription settings, and secret-manager credential references within that scope. Verify all remaining scenarios below."
+covers = ["R1", "R3", "R8", "R10"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "7-6-configure-mailbox-patterns-and-provider-connections-within-s"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Inspect Mailbox Permission and Processing Health"
+description = """
+Inspect Mailbox Permission and Processing Health.
+
+As an authorized mailbox administrator,
+I want current mailbox permission and processing health without message access,
+So that I can repair integration degradation within my scope.
+
+**Acceptance Criteria:**
+
+**Given** a current mailbox admin requests one authorized mailbox source
+**When** its status is queried through the typed Client
+**Then** the result shows configured pattern/version, connection and permission status, OAuth/application mode, required-versus-observed scopes, application-access restriction where applicable, credential expiry/rotation/revocation state, subscription expiry, permission drift, routing/worker state, freshness, health enum, affected scope, owner, and safe next action
+**And** it contains no email content, sender/recipient PII, Project candidate/detail, attachment metadata, or association decision.
+
+**Given** provider permission is revoked, expired, throttled, partial, delayed, subscription-expired, or drifted
+**When** health is evaluated
+**Then** the exact mailbox scope reports `degraded|failed|unknown` with stable safe reason and remediation while new processing fails closed as required
+**And** unrelated mailboxes and tenants remain healthy where isolation permits.
+
+**Given** status evidence is stale or the provider cannot be queried
+**When** the view loads
+**Then** it shows the last observed time, `stale|expired|unknown` state, affected dependency, responsible owner, and safe refresh/escalation action
+**And** it never infers healthy from missing evidence.
+
+**Given** the viewer lacks the exact mailbox/admin scope
+**When** status is requested
+**Then** the response is existence-neutral and reveals neither mailbox configuration nor health
+**And** aggregate tenant health remains separately governed by aggregate visibility rules.
+
+**Given** configuration/permission status is copied, exported, logged, announced, or placed in a support artifact
+**When** redaction runs
+**Then** secret values, tokens, mailbox content, protected identities, and provider raw errors are excluded while safe state/reason/correlation remains
+**And** no debug mode bypasses the rule.
+
+**Given** a qualifying mailbox-admin status read
+**When** audit is available
+**Then** admin identity, scope used, mailbox/source identifiers, fields/classes accessed, time, result, and correlation are recorded
+**And** audit unavailability returns redacted `AuditUnavailable` and no protected status detail.
+
+**Given** live component acceptance
+**When** healthy, degraded, failed, unknown, stale, revoked, permission-drift, subscription-expiry, unauthorized, loading, keyboard, screen-reader, forced-colors, reduced-motion, English, and French states run
+**Then** state/freshness/owner/next action remain understandable without color, tooltip, or raw diagnostics
+**And** focus and redaction behavior pass non-vacuously.
+
+**Requirements:** FR53, FR67, FR75e, FR75g, ARCH-23, ARCH-28, NFR1, NFR2, NFR4, NFR10, NFR31, NFR37, NFR38, NFR39, NFR40, NFR41, NFR42, NFR43, NFR50, NFR60, NFR62, NFR70, UX-DR35, UX-DR39, UX-DR41, UX-DR44, UX-DR62, UX-DR65, UX-DR67.
+"""
+verify = "The result shows configured pattern/version, connection and permission status, OAuth/application mode, required-versus-observed scopes, application-access restriction where applicable, credential expiry/rotation/revocation state, subscription expiry, permission drift, routing/worker state, freshness, health enum, affected scope, owner, and safe next action. Verify all remaining scenarios below."
+covers = ["R3", "R8", "R10"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "7-7-inspect-mailbox-permission-and-processing-health"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Bound Compliance Administration and Retention Changes"
+description = """
+Bound Compliance Administration and Retention Changes.
+
+As an authorized compliance administrator,
+I want redacted tenant audit and governed investigation/retention initiation,
+So that I can fulfill compliance duties without operating Project workflows or directly changing owner data.
+
+**Acceptance Criteria:**
+
+**Given** a current `compliance-admin` without Project authority
+**When** tenant audit or aggregate compliance status is queried
+**Then** the response is tenant-scoped and redacts Project names/IDs, participants, message/file content, evidence detail, proposal content, and precise workflow reasons according to policy
+**And** current Project authority is required separately for unredacted per-item evidence.
+
+**Given** a validated data-subject or compliance request within the approved A6 and NFR49a–b operating contract
+**When** a current `compliance-admin` initiates an export, erasure, legal-hold, or retention workflow
+**Then** the request is restricted to that closed workflow family and records the validated request, declared data classes, tenant scope, source-owner guards, expected revision, stable operation identity, policy, redaction, recipient binding where applicable, and canonical audit
+**And** execution remains unavailable until an independent current TenantOwner who also holds the `compliance-admin` grant approves the exact frozen request.
+
+**Given** the independently approved compliance request
+**When** ChatBot coordinates it
+**Then** each authoritative source owner validates its current guard and performs or refuses its bounded operation while ChatBot tracks acknowledgements and outcomes
+**And** ChatBot never directly mutates owner data or treats orchestration intent as owner completion.
+
+**Given** a compliance admin triggers an investigation
+**When** the request commits
+**Then** it records tenant scope, content-free subject/filter identifiers, lawful purpose, requester, policy, evidence window, operation, and correlation and routes it to the authorized investigation workflow
+**And** it grants no ability to retry, requeue, quarantine, dismiss, approve, correct, or otherwise mutate an individual Project item.
+
+**Given** a retention-window change within the closed A6/NFR49a–b policy bounds
+**When** a compliance admin proposes it
+**Then** the exact schema row requires an independent current TenantOwner with the `compliance-admin` grant, justification, affected data classes/scope, legal-hold precedence, source-owner guards, expected revision, and current A6 evidence
+**And** missing/invalid bounds, self-approval, stale evidence, or authority expansion blocks the change.
+
+**Given** a valid approved retention change
+**When** it activates
+**Then** a new immutable prospective policy version is created and owner contexts remain responsible for retention/export/delete/hold enforcement and acknowledgements
+**And** ChatBot neither rewrites historical audit nor directly mutates Projects, Conversations, Folders, Parties, EventStore, backups, or owner stores.
+
+**Given** a hold, surviving-metadata rule, backup propagation requirement, or tamper-evidence constraint conflicts with the proposed retention change
+**When** policy validation runs
+**Then** the operation is blocked with the exact safe reason and responsible owner/action
+**And** compliance scope cannot override legal hold, append-only audit, isolation, or fail-closed invariants.
+
+**Given** a compliance admin attempts a Project workflow action or unredacted detail query without Project authority
+**When** authorization runs
+**Then** association, conversation, Project, attachment, task-intent, AI-action, approval, outbound, file, and every other collaboration-item mutation/read is denied before data access with no resource-existence leak
+**And** the separate auditable-attempt path records the bounded denial metadata.
+
+**Given** every compliance read, investigation, proposal, approval, denial, and policy activation
+**When** audit is reconstructed
+**Then** it includes admin identity, scope used, affected classes/items at the permitted granularity, time, decision, policy, approvals, redaction, outcome, and correlation
+**And** audit unavailability returns no protected result and commits no change.
+
+**Requirements:** FR58, FR75b, FR75d, FR75f, FR75g, ARCH-10, ARCH-11, ARCH-17, ARCH-20, ARCH-21, ARCH-39, NFR1, NFR2, NFR7, NFR12, NFR15a, NFR35, NFR49, NFR49a, NFR52, NFR53, NFR54, NFR55, NFR67, NFR70, UX-DR35, UX-DR36, UX-DR42, UX-DR44.
+"""
+verify = "The response is tenant-scoped and redacts Project names/IDs, participants, message/file content, evidence detail, proposal content, and precise workflow reasons according to policy. Verify all remaining scenarios below."
+covers = ["R5", "R7", "R9", "R10"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "7-8-bound-compliance-administration-and-retention-changes"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Audit Every Administrative Operation and Qualifying Read"
+description = """
+Audit Every Administrative Operation and Qualifying Read.
+
+As a security and compliance reviewer,
+I want every administrative use attributable to its exact scope,
+So that elevated access cannot operate through an unaudited path.
+
+**Acceptance Criteria:**
+
+**Given** the closed admin command/query catalog
+**When** audit-obligation enumeration runs
+**Then** every role grant/change/revoke, policy/mailbox/service configuration, partition operation, compliance action, rejected change, denial, restricted read, and operational-dashboard read above the aggregation threshold is registered
+**And** an unregistered admin route, direct store access, debug endpoint, or skipped category fails the build.
+
+**Given** an administrative mutation
+**When** it commits
+**Then** domain event, idempotency, policy/approval references, and canonical envelope atomically include admin identity/type, current role/scope used, tenant, affected resources/items at permitted granularity, command, decision/reason, expected revision, source evidence, redaction, prior/new state, time, operation, correlation, and outcome
+**And** completeness is 100 percent with no skip-audit branch.
+
+**Given** a qualifying admin read or rejected/non-mutating attempt
+**When** it is authorized, denied, or fails
+**Then** the separate auditable-attempt record includes identity, role/scope, query/action, requested/returned field classes, affected count/scope, aggregation/redaction decision, time, reason, correlation, and outcome
+**And** it is not misrepresented as a domain mutation or replaced by telemetry.
+
+**Given** audit readiness is unavailable
+**When** an admin mutation, protected read, dashboard read, or rejected change is attempted
+**Then** the operation returns redacted `AuditUnavailable`, returns no protected data, writes no domain/idempotency state, and raises the operations/security readiness signal
+**And** `tenant-admin`, local development, support, or emergency labels provide no bypass.
+
+**Given** audit or dashboard data is viewed by an admin
+**When** its own access record is written
+**Then** recursion is bounded by the declared audit-access event contract while preserving who accessed which scope and when
+**And** failure to record that access withholds the protected result rather than looping or silently succeeding.
+
+**Given** the admin-audit completeness suite
+**When** it executes every catalog row and representative success/denial/conflict/failure/read outcome
+**Then** 100 percent of mutations and sampled sensitive attempts contain every required field and pass tenant/redaction checks
+**And** empty enumerations, telemetry-only evidence, or missing route coverage fail non-vacuously.
+
+**Given** hash-link/checkpoint evidence remains A6/A13-gated
+**When** admin audit is described or released
+**Then** canonical completeness can be claimed only at its proven level and tamper-evidence/onboarding claims remain blocked until the owning gates close
+**And** operational projection completeness never repairs a missing canonical record.
+
+**Requirements:** FR55, FR57, FR75g, ARCH-13, ARCH-16, ARCH-17, ARCH-28, ARCH-37, ARCH-39, NFR2, NFR4, NFR7, NFR10, NFR15a, NFR35, NFR38, NFR49, NFR49a, NFR50, NFR50a, NFR51, NFR65, NFR70.
+"""
+verify = "Every role grant/change/revoke, policy/mailbox/service configuration, partition operation, compliance action, rejected change, denial, restricted read, and operational-dashboard read above the aggregation threshold is registered. Verify all remaining scenarios below."
+covers = ["R10"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "7-9-audit-every-administrative-operation-and-qualifying-read"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Administer Tenant Policy and Mailboxes on the Live S5 Surface"
+description = """
+Administer Tenant Policy and Mailboxes on the Live S5 Surface.
+
+As an authorized bounded administrator,
+I want one clear surface for only my role, policy, mailbox, and permission scopes,
+So that I can configure the tenant without being presented as a Project superuser.
+
+**Acceptance Criteria:**
+
+**Given** a current `tenant-admin`, `policy-admin`, `mailbox-admin`, `compliance-admin`, or `operations-admin`
+**When** S5 loads through the generated typed Client
+**Then** bounded-scope badges and labelled data grids distinguish union/subset role, aggregate see-only, partition-operate, mailbox, policy, compliance, and per-Project powers
+**And** only commands, rows, fields, and detail currently authorized for that actor are exposed.
+
+**Given** role grant/change/revoke, policy update, mailbox configuration, or permission change is initiated
+**When** its form and review flow render
+**Then** exact changed values, scope, proposer, required distinct approver, justification, policy/schema version, expected revision, expiry/conflict, dependencies/evidence, and expected audit outcome are visible
+**And** self-approval is focusable-disabled with its safe reason and no client-side role selection can broaden the closed schema.
+
+**Given** a proposal is approved, rejected, cancelled, expired, conflicted, degraded, or terminally failed
+**When** the route updates
+**Then** it shows immutable proposal/decision lineage, active version, effective time, owner, and safe next action without optimistic activation
+**And** rollback creates a new approved version rather than editing history.
+
+**Given** a mailbox configuration or permission view
+**When** it renders
+**Then** patterns, routing, connection/permission health, freshness, owner, and remediation appear without credentials, mailbox content, participants, Project candidates, or association decisions
+**And** authenticity-policy changes show the required independent policy-admin approval.
+
+**Given** aggregate operational data and per-item data coexist
+**When** the admin navigates
+**Then** aggregate counts/health remain redacted at the declared threshold and per-item Project identity/evidence/file/audit detail requires current Project authority
+**And** filters, URLs, counts, export/copy, markup, and accessible descriptions cannot elevate scope.
+
+**Given** loading, empty, validation, unauthorized/redacted, stale authority, proposal, distinct approval, conflict, expiry, rejection, cancellation, active version, degraded provider permission, rollback, audit-unavailable, or terminal state
+**When** S5 renders
+**Then** state, owner, unavailable reason, and safe next action remain inline and valid form/filter context is preserved
+**And** no raw diagnostic or protected detail appears.
+
+**Given** live S5 acceptance
+**When** role-specific, keyboard, screen-reader, focus-return, zoom, responsive, light/dark/forced-colors, reduced-motion, English, and French scenarios run
+**Then** WCAG 2.2 AA, Fluent/FrontComposer, scope, separation-of-duty, redaction, and equal-locale checks pass
+**And** raw controls, stacked modals, hover-only critical actions, infinite lists, tooltip-only reasons, and color/motion/toast-only meaning are absent.
+
+**Requirements:** FR51, FR52, FR53, FR75a, FR75b, FR75c, FR75d, FR75e, FR75f, FR75g, ARCH-15, NFR1, NFR2, NFR24, NFR27, NFR35, NFR38, NFR39, NFR40, NFR60, NFR61, NFR62, NFR63, NFR70, UX-DR2, UX-DR3, UX-DR5, UX-DR7, UX-DR10, UX-DR11, UX-DR12, UX-DR13, UX-DR15, UX-DR35, UX-DR36, UX-DR38, UX-DR41, UX-DR44, UX-DR46, UX-DR47, UX-DR48, UX-DR49, UX-DR60, UX-DR64, UX-DR65, UX-DR66, UX-DR67, UX-DR69.
+"""
+verify = "Bounded-scope badges and labelled data grids distinguish union/subset role, aggregate see-only, partition-operate, mailbox, policy, compliance, and per-Project powers. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "7-10-administer-tenant-policy-and-mailboxes-on-the-live-s5-surfac"
+
+[[entry]]
+id = 11
+type = "story"
+title = "Govern Service-Client Grants and Revocation"
+description = """
+Govern Service-Client Grants and Revocation.
+
+As an authorized tenant administrator,
+I want service clients granted exact expiring permissions through policy and audit,
+So that machine identities can perform only their declared integration work and be revoked safely.
+
+**Acceptance Criteria:**
+
+**Given** the closed service-client class catalog
+**When** M0 and M1 classes are inspected
+**Then** M0 contains only `mailbox-ingestion-client`, `audit-projection-client`, `background-retry-client`, and `ai-action-mediator-client`, while M1 adds only `cli-automation-client`, `mcp-human-delegated-client`/tool client as separately defined, and `ai-action-execution-client`
+**And** every class has exact tenant/resource/actor scope, command/query set, delegation requirements, maximum expiry, and revocation semantics.
+
+**Given** `GrantServiceClientPermission`
+**When** admission evaluates it
+**Then** an authorized admin, current owner authority, approved policy, exact client subject/class/scope/operations/resources, expiry, delegation evidence, expected revision, justification, operation, and audit readiness are required
+**And** the first M0 grant additionally requires two distinct current Tenants owners and any gate-required Security approval.
+
+**Given** a valid grant commits
+**When** it becomes `Active`
+**Then** a new immutable version records tenant, principal, class, exact permissions/resources, originating user/Project/proposal where applicable, issue/expiry, initiator/approver, policy, credential reference, operation, and canonical audit
+**And** the service client inherits no human, tenant-admin, Project, approval, or wildcard authority.
+
+**Given** `RevokeServiceClientPermission`, expiry, user-presence loss, or one-use completion applies
+**When** the grant lifecycle transitions
+**Then** the current grant becomes immutable `Revoked`, `Expired`, or consumed and new admission is denied within the required bound
+**And** it can never reactivate; later access requires a new linked grant version and applicable approvals.
+
+**Given** a service client attempts an operation outside exact tenant, resource, actor, command/query, delegation, approval, or lifetime scope
+**When** authorization runs
+**Then** it receives a structural existence-neutral denial with no protected result/effect
+**And** no human role, broad OAuth/API permission, shared credential, or policy label broadens the grant.
+
+**Given** S5 service-client administration
+**When** active, expiring, expired, revoked, consumed, degraded, conflict, unauthorized, or audit-unavailable states render
+**Then** the grid shows safe principal/class/scope/operations/resources, expiry, policy, approvers, state, last use, owner, and next action without secret values
+**And** grant/revoke controls follow the typed command, distinct approval, focus, and redaction requirements.
+
+**Given** grant/revoke/expiry and negative-scope tests for every class
+**When** they execute
+**Then** current authorization, exact permissions, immutable lifecycle, revocation latency, operation outcome, and canonical audit are asserted
+**And** unknown classes, excess permissions, invalid expiry, self-approval, stale revision, audit failure, and direct seeding all fail closed.
+
+**Requirements:** FR19, FR53, FR75a, FR75d, FR75g, ARCH-17, ARCH-21, ARCH-22, NFR1, NFR2, NFR4, NFR5, NFR6, NFR7, NFR13, NFR15a, NFR35, NFR50, NFR67, NFR70, UX-DR35, UX-DR36, UX-DR44, UX-DR60, UX-DR67.
+"""
+verify = "M0 contains only `mailbox-ingestion-client`, `audit-projection-client`, `background-retry-client`, and `ai-action-mediator-client`, while M1 adds only `cli-automation-client`, `mcp-human-delegated-client`/tool client as separately defined, and `ai-action-execution-client`. Verify all remaining scenarios below."
+covers = ["R3", "R4", "R7", "R10"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "7-11-govern-service-client-grants-and-revocation"
+
+[[entry]]
+id = 12
+type = "story"
+title = "Prove the Bounded Administration Safety Matrix"
+description = """
+Prove the Bounded Administration Safety Matrix.
+
+As a security and release reviewer,
+I want every administrative role and boundary proven through end-to-end tests,
+So that no configuration or operational path turns an administrator into a hidden Project superuser.
+
+**Acceptance Criteria:**
+
+**Given** `tenant-admin`, `mailbox-admin`, `policy-admin`, `compliance-admin`, `operations-admin`, TenantOwner without ChatBot grant, global admin, Project roles, service clients, workers, AI/tool actors, CLI, and MCP identities
+**When** the authorization matrix is generated from the closed contracts
+**Then** every role/scope has explicit permitted resources/actions and explicit forbidden operations
+**And** an unclassified actor/action/resource row fails the test rather than inheriting a permissive default.
+
+**Given** positive administrative cases
+**When** role grants, policy changes, low-risk/routing configuration, mailbox configuration/health, service-client grants, aggregate reads, partition operations, and compliance initiation execute
+**Then** each uses current owner authority, exact scope, required distinct approval, expected revision, immutable version, CommandGateway, and canonical audit
+**And** persisted end state matches only the requested bounded change.
+
+**Given** forbidden cases
+**When** admins attempt per-Project detail/mutation without Project authority, mailbox-content read, association decision, approval self-dealing, custom policy/role/client class, AI allowlist expansion, six-effect downgrade, direct owner-store mutation, workflow-item operation, or debug bypass
+**Then** each fails before protected read or mutation with an existence-neutral safe result
+**And** no surface, machine credential, claim, or aggregate view changes the denial.
+
+**Given** cross-tenant identifiers, caches, cursors, filters, queues, role grants, policy versions, mailbox/client resources, and audit queries
+**When** native/API isolation cases execute
+**Then** leakage and cross-tenant mutation are zero and partitioning derives from trusted context
+**And** tenant-admin union scope remains confined to its own tenant and does not grant Project content.
+
+**Given** revocation, owner-evidence staleness, user-presence loss, permission drift, approval expiry, concurrent change, audit outage, or degraded dependency
+**When** every affected admin command/query is exercised
+**Then** sensitive mutations and protected reads fail within the declared staleness bounds, prior valid state remains authoritative, and safe owner/next action is visible
+**And** unrelated scopes continue where isolation permits.
+
+**Given** live S5 and component conformance
+**When** every admin role, loading/empty, proposal/approval, active/revoked/expired, conflict, validation, unauthorized/redacted, degraded, rollback, audit-unavailable, keyboard, screen-reader, zoom, responsive, theme, motion, and locale state runs
+**Then** WCAG 2.2 AA, Fluent/FrontComposer, bounded-scope, focus, redaction, and equal-locale tests pass non-vacuously
+**And** final raw-control, legacy-layout, hidden-data, missing-role-row, and unauthorized-action lists are empty.
+
+**Given** admin release evidence
+**When** M1 readiness is assessed
+**Then** evidence binds exact RBAC/owner mapping, policy schema, service-client catalog, runtime, source revisions, topology, tests, runner, time, results, and independent approvals
+**And** open A5/A6/A13, stale sibling contracts, or a material owner/RBAC drift blocks the claim and triggers the required architect source re-check.
+
+**Requirements:** FR51, FR52, FR53, FR75a, FR75b, FR75c, FR75d, FR75e, FR75f, FR75g, ARCH-11, ARCH-12, ARCH-13, ARCH-19, ARCH-21, ARCH-22, ARCH-23, ARCH-32, ARCH-33, ARCH-37, ARCH-39, ARCH-40, NFR1, NFR2, NFR4, NFR6, NFR7, NFR9a, NFR11, NFR13, NFR15a, NFR16, NFR32, NFR35, NFR38, NFR50, NFR60, NFR61, NFR62, NFR65, NFR67, NFR70, UX-DR11, UX-DR12, UX-DR15, UX-DR35, UX-DR36, UX-DR44, UX-DR60, UX-DR65, UX-DR67, UX-DR70.
+"""
+verify = "Every role/scope has explicit permitted resources/actions and explicit forbidden operations. Verify all remaining scenarios below."
+covers = ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10"]
+after = []
+hitl = false
+risk = "medium"
+v6_key = "7-12-prove-the-bounded-administration-safety-matrix"

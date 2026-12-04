@@ -86,9 +86,9 @@ Story records most relevant to the trigger:
 | Artifact | Required action | Current state |
 | --- | --- | --- |
 | `README.md` | Add concrete runtime topology and local validation guidance. | Applied. |
-| `_bmad-output/planning-artifacts/architecture.md` | Replace shorthand/obsolete topology wording with actual DAPR component names and ACL split. | Applied. |
-| `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/prd.md` | Treat `Skipped` as M0 and align FR81a pipeline wording with implemented audit split. | Applied. |
-| `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md` | Align Shared Command Pipeline wording with pre-commit audit gate plus post-commit audit emission. | Applied. |
+| `_bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md` | Replace shorthand/obsolete topology wording with actual DAPR component names and ACL split. | Applied. |
+| `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md` | Treat `Skipped` as M0 and align FR81a pipeline wording with implemented audit split. | Applied. |
+| `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/addendum.md` | Align Shared Command Pipeline wording with pre-commit audit gate plus post-commit audit emission. | Applied. |
 | `src/Hexalith.ChatBot.Contracts/openapi/hexalith.chatbot.v1.yaml` | Verify lifecycle/surface-origin contract. | No update required; audit says it already matched implementation. |
 | DAPR ACL files | Verify local vs production posture. | No update required; audit says files already documented the distinction. |
 | `_bmad-output/implementation-artifacts/sprint-status.yaml` | Update only if story/epic structure changed. | No update required. |
@@ -152,7 +152,7 @@ Rationale: Epic 2 and later developers need accurate local setup guidance and mu
 
 ### 5.2 Architecture Topology
 
-Artifact: `_bmad-output/planning-artifacts/architecture.md`
+Artifact: `_bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md`
 
 OLD:
 
@@ -168,7 +168,7 @@ Rationale: DAPR component names are runtime contracts. Future AppHost, test, and
 
 ### 5.3 PRD Lifecycle Scope
 
-Artifact: `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/prd.md`
+Artifact: `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md`
 
 OLD:
 
@@ -186,8 +186,8 @@ Rationale: `Skipped` is implemented and tested in Epic 1 and reused by Epic 2 du
 
 Artifacts:
 
-- `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/prd.md`
-- `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/addendum.md`
+- `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md`
+- `_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/addendum.md`
 
 OLD:
 

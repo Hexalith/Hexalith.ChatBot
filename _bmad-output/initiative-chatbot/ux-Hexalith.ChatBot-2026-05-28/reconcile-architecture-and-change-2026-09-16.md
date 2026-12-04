@@ -5,8 +5,8 @@ created: "2026-09-16"
 updated: "2026-09-16"
 scope: "Current architecture spine and approved 2026-09-15 planning-authority correction reconciled into the maintained UX contracts"
 sources:
-  - ../../architecture/architecture-chatbot-2026-09-14/ARCHITECTURE-SPINE.md
-  - ../../sprint-change-proposal-2026-09-15.md
+  - ../architecture-chatbot-2026-09-14/architecture-chatbot-2026-09-14.md
+  - ../sprint-change-proposal-2026-09-15.md
   - .memlog.md
   - DESIGN.md
   - EXPERIENCE.md
