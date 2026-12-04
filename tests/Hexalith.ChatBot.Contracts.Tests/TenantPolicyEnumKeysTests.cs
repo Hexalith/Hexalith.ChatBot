@@ -11,19 +11,29 @@ public sealed class TenantPolicyEnumKeysTests
 {
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
 
-    [Fact]
-    public void PolicyMapRoundTripsUsingDeclaredEnumKeys()
+    [Theory]
+    [InlineData(AiActionRiskActionClass.ModifiesState, "modifies-state")]
+    [InlineData(AiActionRiskActionClass.ExposesFiles, "exposes-files")]
+    [InlineData(AiActionRiskActionClass.SendsExternal, "sends-external")]
+    [InlineData(AiActionRiskActionClass.CreatesTasks, "creates-tasks")]
+    [InlineData(AiActionRiskActionClass.InvokesTools, "invokes-tools")]
+    [InlineData(AiActionRiskActionClass.ActsOnBehalf, "acts-on-behalf")]
+    public void PolicyMapRoundTripsUsingDeclaredEnumKeys(AiActionRiskActionClass enabled, string wireName)
     {
-        TenantPolicyValue value = TenantPolicySchema.DefaultM0Values.Single(
-            item => item.KnobId == TenantPolicyKnobIds.AiActionLowRiskAllowed);
+        Dictionary<AiActionRiskActionClass, bool> expected = TenantPolicySchema.RequiredAiActionClasses
+            .ToDictionary(static actionClass => actionClass, actionClass => actionClass == enabled);
+        TenantPolicyValue value = new(TenantPolicyKnobIds.AiActionLowRiskAllowed, AiActionLowRiskAllowed: expected);
         string json = JsonSerializer.Serialize(value, Options);
         using JsonDocument document = JsonDocument.Parse(json);
         JsonElement map = document.RootElement.GetProperty("aiActionLowRiskAllowed");
-        map.GetProperty("modifies-state").GetBoolean().ShouldBeFalse();
-        map.EnumerateObject().Count().ShouldBe(TenantPolicySchema.RequiredAiActionClasses.Count);
+        map.EnumerateObject().Select(static item => item.Name).ShouldBe(
+            ["modifies-state", "exposes-files", "sends-external", "creates-tasks", "invokes-tools", "acts-on-behalf"],
+            ignoreOrder: true);
+        map.EnumerateObject().Where(static item => item.Value.GetBoolean()).ShouldHaveSingleItem().Name.ShouldBe(wireName);
 
         TenantPolicyValue restored = JsonSerializer.Deserialize<TenantPolicyValue>(json, Options).ShouldNotBeNull();
-        restored.AiActionLowRiskAllowed.ShouldNotBeNull().Keys.ShouldBe(TenantPolicySchema.RequiredAiActionClasses);
+        restored.KnobId.ShouldBe(value.KnobId);
+        restored.AiActionLowRiskAllowed.ShouldNotBeNull().ShouldBe(expected, ignoreOrder: true);
         TenantPolicySchema.Validate(new([restored])).IsValid.ShouldBeTrue();
     }
 
@@ -33,12 +43,16 @@ public sealed class TenantPolicyEnumKeysTests
     [InlineData("unknown-action")]
     public void PolicyMapRejectsUndefinedEnumKeys(string key)
     {
-        string json = $$"""{"{{key}}":false}""";
-        Should.Throw<JsonException>(() => JsonSerializer.Deserialize<Dictionary<AiActionRiskActionClass, bool>>(json, Options));
+        string json = $$$"""{"knobId":"{{{TenantPolicyKnobIds.AiActionLowRiskAllowed}}}","aiActionLowRiskAllowed":{"{{{key}}}":false}}""";
+        Should.Throw<JsonException>(() => JsonSerializer.Deserialize<TenantPolicyValue>(json, Options));
     }
 
     [Fact]
     public void PolicyMapRejectsWritingAnUndefinedEnumKey()
-        => Should.Throw<JsonException>(() => JsonSerializer.Serialize(
-            new Dictionary<AiActionRiskActionClass, bool> { [(AiActionRiskActionClass)100] = false }, Options));
+    {
+        TenantPolicyValue value = new(TenantPolicyKnobIds.AiActionLowRiskAllowed,
+            AiActionLowRiskAllowed: new Dictionary<AiActionRiskActionClass, bool> { [(AiActionRiskActionClass)100] = false });
+
+        Should.Throw<JsonException>(() => JsonSerializer.Serialize(value, Options));
+    }
 }

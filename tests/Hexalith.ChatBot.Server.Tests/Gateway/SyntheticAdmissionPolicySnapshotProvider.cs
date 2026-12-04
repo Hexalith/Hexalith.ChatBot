@@ -3,8 +3,9 @@ using Hexalith.ChatBot.Server.Governance.AiMediation;
 namespace Hexalith.ChatBot.Server.Tests.Gateway;
 
 /// <summary>Supplies explicitly synthetic evidence for admission regression tests.</summary>
-/// <param name="snapshot">The unavailable, stale, or foreign synthetic snapshot.</param>
-internal sealed class SyntheticAdmissionPolicySnapshotProvider(TenantAiPolicySnapshot? snapshot) : ITenantAiPolicySnapshotProvider
+/// <param name="snapshot">The synthetic snapshot, when available.</param>
+/// <param name="failure">An optional fixture dependency failure.</param>
+internal sealed class SyntheticAdmissionPolicySnapshotProvider(TenantAiPolicySnapshot? snapshot, Exception? failure = null) : ITenantAiPolicySnapshotProvider
 {
     /// <summary>Gets the number of evidence reads, proving admission reached policy resolution.</summary>
     public int ReadCount { get; private set; }
@@ -14,6 +15,6 @@ internal sealed class SyntheticAdmissionPolicySnapshotProvider(TenantAiPolicySna
     {
         cancellationToken.ThrowIfCancellationRequested();
         ReadCount++;
-        return ValueTask.FromResult(snapshot);
+        return failure is null ? ValueTask.FromResult(snapshot) : throw failure;
     }
 }

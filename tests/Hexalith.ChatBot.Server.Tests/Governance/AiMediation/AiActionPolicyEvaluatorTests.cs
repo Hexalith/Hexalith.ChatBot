@@ -54,7 +54,13 @@ public sealed class AiActionPolicyEvaluatorTests
         restrictions[AiActionRiskActionClass.ModifiesState] = true;
 
         snapshot.AssistanceKinds.ShouldBe(["summarize-visible-context"]);
-        snapshot.LowRiskAllowedByActionClass.ShouldNotBeNull()[AiActionRiskActionClass.ModifiesState].ShouldBeFalse();
+        IReadOnlyDictionary<AiActionRiskActionClass, bool> capturedRestrictions = snapshot.LowRiskAllowedByActionClass.ShouldNotBeNull();
+        capturedRestrictions[AiActionRiskActionClass.ModifiesState].ShouldBeFalse();
+        IList<string> capturedKinds = snapshot.AssistanceKinds.ShouldBeAssignableTo<IList<string>>();
+        Should.Throw<NotSupportedException>(() => capturedKinds[0] = "other-kind");
+        IDictionary<AiActionRiskActionClass, bool> dictionary =
+            capturedRestrictions.ShouldBeAssignableTo<IDictionary<AiActionRiskActionClass, bool>>();
+        Should.Throw<NotSupportedException>(() => dictionary[AiActionRiskActionClass.ModifiesState] = true);
         DefaultAiActionPolicyEvaluator evaluator = new(new FixedProvider(snapshot));
         AiActionPolicyDecision decision = await evaluator.EvaluateAsync(Request(), TestContext.Current.CancellationToken);
         decision.Kind.ShouldBe(AiActionPolicyDecisionKind.LowRiskExecuteAllowed);
@@ -147,38 +153,49 @@ public sealed class AiActionPolicyEvaluatorTests
         decision.PolicyVersion.ShouldBe(1);
     }
 
-    [Fact]
-    public async Task MissingPackageOrRiskyClassificationShouldRouteToApproval()
+    [Theory]
+    [InlineData("package-id", "missing_context_package")]
+    [InlineData("package-version", "missing_context_package")]
+    [InlineData("effect-surface", "risk_not_low_risk")]
+    [InlineData("risk", "risk_not_low_risk")]
+    [InlineData("project-authorization", "missing_project_authorization")]
+    public async Task PrePolicyChecksShouldRouteToApprovalWithoutReadingPolicy(string missing, string reason)
     {
-        DefaultAiActionPolicyEvaluator evaluator = new(new FixedProvider(new(
-            "tenant-alpha",
-            1,
-            "policy-snap-001",
-            LowRiskAllowed: true,
-            "read-only",
-            ["summarize-visible-context"],
-            IsFresh: true,
-            IsValid: true)));
-
-        AiActionPolicyDecision missingPackage = await evaluator.EvaluateAsync(
-            Request(contextPackageId: string.Empty),
-            TestContext.Current.CancellationToken);
-        AiActionPolicyDecision risky = await evaluator.EvaluateAsync(
-            Request(riskClass: AiActionRiskClass.ApprovalRequired),
-            TestContext.Current.CancellationToken);
-        AiActionPolicyDecision missingAuthorization = await evaluator.EvaluateAsync(
-            Request(hasProjectAuthorization: false),
-            TestContext.Current.CancellationToken);
-
-        missingPackage.ReasonCode.ShouldBe("missing_context_package");
-        risky.ReasonCode.ShouldBe("risk_not_low_risk");
-        missingAuthorization.ReasonCode.ShouldBe("missing_project_authorization");
-        foreach (AiActionPolicyDecision decision in new[] { missingPackage, risky, missingAuthorization })
+        int reads = 0;
+        DefaultAiActionPolicyEvaluator evaluator = new(new FixedProvider(null, onRead: () => reads++));
+        AiActionPolicyEvaluationRequest request = missing switch
         {
-            decision.PolicySnapshotId.ShouldBe("unavailable");
-            decision.TenantId.ShouldBeNull();
-            decision.PolicyVersion.ShouldBeNull();
-        }
+            "package-id" => Request() with { ContextPackageId = string.Empty },
+            "package-version" => Request() with { ContextPackageVersion = string.Empty },
+            "effect-surface" => Request() with { EffectSurface = "project-conversation" },
+            "risk" => Request(riskClass: AiActionRiskClass.ApprovalRequired),
+            "project-authorization" => Request(hasProjectAuthorization: false),
+            _ => throw new ArgumentOutOfRangeException(nameof(missing)),
+        };
+
+        AiActionPolicyDecision decision = await evaluator.EvaluateAsync(request, TestContext.Current.CancellationToken);
+
+        reads.ShouldBe(0);
+        decision.Kind.ShouldBe(AiActionPolicyDecisionKind.LowRiskRoutedToApproval);
+        decision.ReasonCode.ShouldBe(reason);
+        decision.PolicySnapshotId.ShouldBe("unavailable");
+        decision.TenantId.ShouldBeNull();
+        decision.PolicyVersion.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task PreCanceledCallerMustNotReadPolicy()
+    {
+        int reads = 0;
+        DefaultAiActionPolicyEvaluator evaluator = new(new FixedProvider(null, onRead: () => reads++));
+        using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        caller.Cancel();
+
+        OperationCanceledException canceled = await Should.ThrowAsync<OperationCanceledException>(
+            () => evaluator.EvaluateAsync(Request(), caller.Token).AsTask());
+
+        canceled.CancellationToken.ShouldBe(caller.Token);
+        reads.ShouldBe(0);
     }
 
     [Fact]
@@ -231,6 +248,8 @@ public sealed class AiActionPolicyEvaluatorTests
         missingSnapshot.Kind.ShouldBe(AiActionPolicyDecisionKind.Blocked);
         missingSnapshot.ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
         missingSnapshot.PolicySnapshotId.ShouldBe("unavailable");
+        missingSnapshot.TenantId.ShouldBeNull();
+        missingSnapshot.PolicyVersion.ShouldBeNull();
     }
 
     [Fact]
@@ -258,13 +277,18 @@ public sealed class AiActionPolicyEvaluatorTests
         decision.PolicySnapshotId.ShouldBe("unavailable");
     }
 
-    [Fact]
-    public async Task SurfaceMismatchMustKeepTheExactResolvedReference()
+    [Theory]
+    [InlineData("read-only", "other-kind")]
+    [InlineData("project-conversation", "summarize-visible-context")]
+    [InlineData("read-only", null)]
+    public async Task SurfaceMismatchMustKeepTheExactResolvedReference(string surface, string? kind)
     {
-        DefaultAiActionPolicyEvaluator evaluator = new(new FixedProvider(new("tenant-alpha", 1, "policy-snap-001", true, "read-only", ["other-kind"], true, true)));
+        DefaultAiActionPolicyEvaluator evaluator = new(new FixedProvider(new(
+            "tenant-alpha", 1, "policy-snap-001", true, surface, kind is null ? [] : [kind], true, true)));
 
         AiActionPolicyDecision decision = await evaluator.EvaluateAsync(Request(), TestContext.Current.CancellationToken);
 
+        decision.Kind.ShouldBe(AiActionPolicyDecisionKind.LowRiskRoutedToApproval);
         decision.ReasonCode.ShouldBe("policy_surface_mismatch");
         decision.TenantId.ShouldBe("tenant-alpha");
         decision.PolicyVersion.ShouldBe(1);
@@ -283,6 +307,11 @@ public sealed class AiActionPolicyEvaluatorTests
         decision.Kind.ShouldBe(AiActionPolicyDecisionKind.Blocked);
         decision.ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
         decision.PolicySnapshotId.ShouldBe("unavailable");
+        decision.TenantId.ShouldBeNull();
+        decision.PolicyVersion.ShouldBeNull();
+        string safe = System.Text.Json.JsonSerializer.Serialize(decision);
+        safe.ShouldNotContain("bad/kind");
+        safe.ShouldNotContain("bad/surface");
     }
 
     [Fact]
@@ -359,6 +388,7 @@ public sealed class AiActionPolicyEvaluatorTests
         {
             AiActionPolicyDecision decision = await evaluator.EvaluateAsync(Request(), TestContext.Current.CancellationToken);
             decision.Kind.ShouldBe(AiActionPolicyDecisionKind.Blocked);
+            decision.ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
             decision.PolicySnapshotId.ShouldBe("unavailable");
             decision.TenantId.ShouldBeNull();
             decision.PolicyVersion.ShouldBeNull();

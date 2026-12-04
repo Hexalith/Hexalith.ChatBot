@@ -1,14 +1,12 @@
-using System.Security.Claims;
-using System.Text.Json;
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text;
+using System.Text.Json;
 
-using Hexalith.ChatBot.Client.Generated;
 using Hexalith.ChatBot.Contracts.Commands;
-using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Server.Acceptance;
-using Hexalith.ChatBot.Server.Authentication;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Authorization;
 using Hexalith.ChatBot.Server.Gateway;
@@ -18,21 +16,27 @@ using Hexalith.ChatBot.Server.Gateway.Stages;
 using Hexalith.ChatBot.Server.Gateway.Status;
 using Hexalith.ChatBot.Server.Governance.AiMediation;
 using Hexalith.ChatBot.Server.Governance.Policy;
-using Hexalith.ChatBot.Server.Lifecycle.StateModel;
+using Hexalith.ChatBot.Server.Tests.Audit;
+using Hexalith.ChatBot.Server.Tests.TrustedAuthority;
 using Hexalith.ChatBot.Tests.TrustedAuthority;
 using Hexalith.EventStore.Contracts.Commands;
 using Hexalith.EventStore.Contracts.Results;
-using Hexalith.ChatBot.Server.Tests.TrustedAuthority;
-using Hexalith.EventStore.DomainService;
 
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 
 using Shouldly;
+
+using CommandOperationConcurrency = Hexalith.ChatBot.Client.Generated.CommandOperationConcurrency;
+using ContractApproveTenantPolicyChange = Hexalith.ChatBot.Contracts.Commands.ApproveTenantPolicyChange;
+using ContractSetAssociationConfidenceThresholds = Hexalith.ChatBot.Contracts.Commands.SetAssociationConfidenceThresholds;
+using ContractSubmitTenantPolicyChange = Hexalith.ChatBot.Contracts.Commands.SubmitTenantPolicyChange;
+using ProblemDetails = Hexalith.ChatBot.Client.Generated.ProblemDetails;
+using ProblemDetailsClientAction = Hexalith.ChatBot.Client.Generated.ProblemDetailsClientAction;
 
 namespace Hexalith.ChatBot.Server.Tests.Gateway;
 
@@ -66,7 +70,7 @@ public sealed partial class CommandGatewayTests
         }
         RecordingDispatcher dispatcher = new();
         RecordingAuditWriter audit = new();
-        InMemoryCoarseIdempotencyStore reservations = new(new FixedClock());
+        SyntheticPolicyReservationRecorder reservations = new(new FixedClock());
         InMemoryOperationStatusStore status = new();
         RecordingAuthorizationFailureCounter counter = new();
         ChatBotGatewayResult result = await Gateway(dispatcher, auditWriter: audit, idempotencyStore: reservations, operationStatusStore: status, authorizationFailureCounter: counter)
@@ -75,14 +79,13 @@ public sealed partial class CommandGatewayTests
         result.IsAccepted.ShouldBeFalse();
         result.Problem.ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.DependencyDegraded);
         dispatcher.DispatchCount.ShouldBe(0);
+        reservations.AdmissionCalls.ShouldBe(0);
         reservations.RecordCount.ShouldBe(0);
         audit.Envelopes.ShouldBeEmpty();
-        audit.AuthorizationFailures.ShouldHaveSingleItem().ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
+        AssertSyntheticPolicyAudit(audit, command, ChatBotRefusalReasonCodes.PolicySnapshotUnavailable, BoundTenant);
         counter.RecordedTenants.ShouldBeEmpty();
         (await status.TryGetAsync(BoundTenant, submission.Request.CommandId, TestContext.Current.CancellationToken)).ShouldBeNull();
-        string safe = JsonSerializer.Serialize(result);
-        safe.ShouldNotContain("policy-snapshot-current");
-        safe.ShouldNotContain("old-fingerprint");
+        AssertSyntheticPolicyRedaction(JsonSerializer.Serialize(result), command, BoundTenant);
     }
 
     [Theory]
@@ -92,6 +95,7 @@ public sealed partial class CommandGatewayTests
     [InlineData("approval", true, false)]
     [InlineData("thresholds", false, false)]
     [InlineData("thresholds", true, false)]
+    [InlineData("submit", false, true)]
     [InlineData("submit", true, true)]
     [InlineData("approval", true, true)]
     [InlineData("thresholds", true, true)]
@@ -114,23 +118,18 @@ public sealed partial class CommandGatewayTests
     {
         FixedClock clock = new();
         RecordingAuditWriter audit = new();
-        InMemoryCoarseIdempotencyStore reservations = new(clock);
+        RecordingDispatcher dispatcher = new();
+        SyntheticPolicyReservationRecorder reservations = new(clock);
         RecordingAuthorizationFailureCounter counter = new();
-        ChatBotCommandAdmissionPipeline pipeline = new(new ClaimsAuthenticationStage(), new ClaimsTenantBindingStage(), new PassThroughAuthorizationStage(),
-            new PassThroughRiskClassifier(), new PassThroughApprovalGate(), reservations, audit, new RecordingReplayIntentQueue(), new RecordingOperatorAlertSink(),
-            new InMemoryOperationStatusStore(), clock, new CommandSubmissionLifecycleTransitionGuard(), new PermissiveSpineCommandAllowlist(),
-            Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.Authorizer(clock), authorizationFailureCounter: counter);
         ClaimsPrincipal principal = workload
-            ? new(new ClaimsIdentity([new(ClaimTypes.NameIdentifier, "workload:eventstore"), new("eventstore:workload", "eventstore"),
-                new("eventstore:operation", "domain-service:process"), new("eventstore:surface", "service")], "EventStoreWorkload"))
+            ? SyntheticEventStoreWorkloadPrincipal()
             : SyntheticPolicyPrincipal(commandKind);
-        HttpContextAccessor accessor = new() { HttpContext = new DefaultHttpContext { User = principal } };
-        ChatBotRequestContextResolver resolver = new(accessor);
         DataProtectionChatBotAdmissionMarker marker = new(new EphemeralDataProtectionProvider());
         object command = SyntheticPolicyCommand(commandKind);
         string commandType = command.GetType().Name;
+        string aggregateId = SyntheticPolicyAggregateId(command);
         JsonElement payload = JsonSerializer.SerializeToElement(command);
-        string actor = workload ? "synthetic-actor" : resolver.ResolveCurrent()!.SubjectId;
+        string actor = workload ? "synthetic-actor" : ActorId;
         Dictionary<string, string> extensions = new() { ["actorId"] = actor, ["surfaceOrigin"] = "api" };
         if (workload)
         {
@@ -138,38 +137,46 @@ public sealed partial class CommandGatewayTests
             extensions[EventStoreGatewayVerifiedOrigin.ExtensionKey] = "chatbot";
             extensions[EventStoreGatewayVerifiedOrigin.ActorExtensionKey] = actor;
         }
+
+        string? signedMarker = null;
         if (signed)
         {
-            extensions[DataProtectionChatBotAdmissionMarker.ExtensionKey] = marker.Create("01ARZ3NDEKTSV4RRFFQ69G5FAY", BoundTenant, "policy-change-001", commandType,
+            signedMarker = marker.Create("01ARZ3NDEKTSV4RRFFQ69G5FAY", BoundTenant, aggregateId, commandType,
                 payload, CorrelationId, actor, "api", null);
+            extensions[DataProtectionChatBotAdmissionMarker.ExtensionKey] = signedMarker;
         }
-        CommandEnvelope envelope = new("01ARZ3NDEKTSV4RRFFQ69G5FAY", BoundTenant, "chatbot", "policy-change-001", commandType,
+
+        CommandEnvelope envelope = new("01ARZ3NDEKTSV4RRFFQ69G5FAY", BoundTenant, "chatbot", aggregateId, commandType,
             JsonSerializer.SerializeToUtf8Bytes(payload), CorrelationId, null, actor, extensions);
         marker.IsValid(envelope).ShouldBe(signed);
-        if (workload)
+        string reason = workload && !signed
+            ? ChatBotAuthorizationReasonCodes.AuthenticationDenied
+            : ChatBotRefusalReasonCodes.PolicySnapshotUnavailable;
+
+        using WebApplicationFactory<Program> factory = SyntheticPolicyHost(principal, clock, audit, reservations, dispatcher, marker, counter);
+        using HttpClient client = factory.CreateClient();
+        using HttpResponseMessage response = await client.PostAsJsonAsync("/process", new DomainServiceRequest(envelope, null), TestContext.Current.CancellationToken);
+
+        await AssertSyntheticSdkPolicyRejectionAsync(response, command, reason, signedMarker);
+        if (workload && !signed)
         {
-            RecordingDispatcher dispatcher = new();
-            using WebApplicationFactory<Program> factory = SyntheticPolicyHost(principal, clock, audit, reservations, dispatcher, marker, counter);
-            using HttpClient client = factory.CreateClient();
-            using HttpResponseMessage response = await client.PostAsJsonAsync("/process", new DomainServiceRequest(envelope, null), TestContext.Current.CancellationToken);
-            response.StatusCode.ShouldBe(HttpStatusCode.OK);
-            DomainServiceWireResult wire = (await response.Content.ReadFromJsonAsync<DomainServiceWireResult>(cancellationToken: TestContext.Current.CancellationToken))!;
-            wire.IsRejection.ShouldBeTrue();
-            wire.Events.ShouldHaveSingleItem().EventTypeName.ShouldBe(typeof(ChatBotDomainServiceAdmissionRejected).FullName);
-            dispatcher.DispatchCount.ShouldBe(0);
+            counter.RecordedTenants.ShouldBe(["unavailable"]);
         }
         else
         {
-            ChatBotDomainServiceAdmissionStage stage = new(pipeline, reservations, marker, resolver);
-            DomainServiceAdmissionResult result = await stage.EvaluateAsync(new(new DomainServiceRequest(envelope, null)), TestContext.Current.CancellationToken);
-            result.IsAccepted.ShouldBeFalse();
-            result.RejectionEvents.ShouldHaveSingleItem().ShouldBeOfType<ChatBotDomainServiceAdmissionRejected>()
-                .ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
+            counter.RecordedTenants.ShouldBeEmpty();
         }
-        audit.AuthorizationFailures.ShouldHaveSingleItem().ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
+
+        string auditTenant = workload && !signed ? "unavailable" : BoundTenant;
+        string auditActor = workload && !signed ? "anonymous" : actor;
+        audit.AuthorizationFailures.ShouldHaveSingleItem().ShouldBe(new ChatBotAuthorizationFailureAuditFact(
+            auditTenant, auditActor, commandType, reason, CorrelationId, null, "api"));
+        AssertSyntheticPolicyAudit(audit, command, reason, auditTenant, signedMarker);
         audit.Envelopes.ShouldBeEmpty();
+        reservations.AdmissionCalls.ShouldBe(0);
         reservations.RecordCount.ShouldBe(0);
-        counter.RecordedTenants.ShouldBeEmpty();
+        dispatcher.DispatchCount.ShouldBe(0);
+        await AssertNoSyntheticPolicyStatusAsync(factory, envelope.MessageId);
     }
 
     /// <summary>Pins the SDK policy gate before payload parsing with synthetic malformed input.</summary>
@@ -189,9 +196,10 @@ public sealed partial class CommandGatewayTests
         RecordingAuditWriter audit = new();
         RecordingAuthorizationFailureCounter counter = new();
         RecordingDispatcher dispatcher = new();
-        InMemoryCoarseIdempotencyStore reservations = new(clock);
-        string commandType = SyntheticPolicyCommand(commandKind).GetType().Name;
-        CommandEnvelope envelope = new("01ARZ3NDEKTSV4RRFFQ69G5FAY", BoundTenant, "chatbot", "policy-change-001", commandType,
+        SyntheticPolicyReservationRecorder reservations = new(clock);
+        object command = SyntheticPolicyCommand(commandKind);
+        string commandType = command.GetType().Name;
+        CommandEnvelope envelope = new("01ARZ3NDEKTSV4RRFFQ69G5FAY", BoundTenant, "chatbot", SyntheticPolicyAggregateId(command), commandType,
             "{ \"policySnapshotId\": \"restricted/policy-secret\" "u8.ToArray(), CorrelationId, null, ActorId,
             new Dictionary<string, string> { ["actorId"] = ActorId, ["surfaceOrigin"] = "api" });
         using WebApplicationFactory<Program> factory = SyntheticPolicyHost(SyntheticPolicyPrincipal(commandKind), clock, audit, reservations, dispatcher,
@@ -200,24 +208,17 @@ public sealed partial class CommandGatewayTests
 
         using HttpResponseMessage response = await client.PostAsJsonAsync("/process", new DomainServiceRequest(envelope, null), TestContext.Current.CancellationToken);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        DomainServiceWireResult wire = JsonSerializer.Deserialize<DomainServiceWireResult>(body, Program.QueryJsonOptions).ShouldNotBeNull();
-        wire.IsRejection.ShouldBeTrue();
-        DomainServiceWireEvent rejected = wire.Events.ShouldHaveSingleItem();
-        rejected.EventTypeName.ShouldBe(typeof(ChatBotDomainServiceAdmissionRejected).FullName);
-        JsonSerializer.Deserialize<ChatBotDomainServiceAdmissionRejected>(rejected.Payload)!.ReasonCode
-            .ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
+        await AssertSyntheticSdkPolicyRejectionAsync(response, command, ChatBotRefusalReasonCodes.PolicySnapshotUnavailable, "restricted/policy-secret");
         audit.AuthorizationFailures.ShouldHaveSingleItem().ShouldBe(new ChatBotAuthorizationFailureAuditFact(BoundTenant, ActorId,
             commandType, ChatBotRefusalReasonCodes.PolicySnapshotUnavailable, CorrelationId, null, "api"));
         counter.RecordedTenants.ShouldBeEmpty();
+        reservations.AdmissionCalls.ShouldBe(0);
         reservations.RecordCount.ShouldBe(0);
         dispatcher.DispatchCount.ShouldBe(0);
         audit.Envelopes.ShouldBeEmpty();
         IOperationStatusStore status = factory.Services.GetRequiredService<IOperationStatusStore>();
         (await status.TryGetAsync(BoundTenant, envelope.MessageId, TestContext.Current.CancellationToken)).ShouldBeNull();
-        body.ShouldNotContain("restricted/policy-secret");
-        JsonSerializer.Serialize(audit.AuthorizationFailures).ShouldNotContain("restricted/policy-secret");
+        AssertSyntheticPolicyAudit(audit, command, ChatBotRefusalReasonCodes.PolicySnapshotUnavailable, BoundTenant, "restricted/policy-secret");
     }
 
     [Theory]
@@ -242,91 +243,171 @@ public sealed partial class CommandGatewayTests
         FixedClock clock = new();
         RecordingDispatcher dispatcher = new();
         RecordingAuditWriter audit = new();
-        InMemoryCoarseIdempotencyStore reservations = new(clock);
+        RecordingAuthorizationFailureCounter counter = new();
+        SyntheticPolicyReservationRecorder reservations = new(clock);
         object command = SyntheticPolicyCommand(commandKind);
         SyntheticCommittedReceiptReader receipts = new(null);
-        using WebApplicationFactory<Program> factory = SyntheticPolicyHost(SyntheticPolicyPrincipal(commandKind), clock, audit, reservations, dispatcher)
+        using WebApplicationFactory<Program> factory = SyntheticPolicyHost(SyntheticPolicyPrincipal(commandKind), clock, audit, reservations, dispatcher,
+            authorizationFailureCounter: counter)
             .WithWebHostBuilder(builder => builder.ConfigureServices(services => services.AddSingleton<IChatBotCommittedReceiptReader>(receipts)));
         using HttpClient client = factory.CreateClient();
-        Dictionary<string, object> request = new()
-        {
-            ["commandId"] = "01ARZ3NDEKTSV4RRFFQ69G5FAY", ["commandType"] = command.GetType().Name,
-            ["command"] = command, ["requestSchemaVersion"] = "v1",
-        };
-        if (canonical) { request["concurrency"] = new { expectedRevision = 0, decisionSlotId = "synthetic-policy-slot" }; }
-        using HttpResponseMessage response = await client.PostAsJsonAsync("/api/v1/commands", request, TestContext.Current.CancellationToken);
+
+        using HttpResponseMessage response = await client.PostAsJsonAsync("/api/v1/commands", SyntheticPolicyHttpRequest(command, canonical), TestContext.Current.CancellationToken);
+
         response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
         string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         ProblemDetails problem = Newtonsoft.Json.JsonConvert.DeserializeObject<ProblemDetails>(body).ShouldNotBeNull();
         problem.Code.ShouldBe(ChatBotMessageCodes.DependencyDegraded);
         problem.Retryable.ShouldBeTrue();
         problem.ClientAction.ShouldBe(ProblemDetailsClientAction.RetryLater);
-        body.ShouldNotContain("policy-snapshot-current");
+        AssertSyntheticPolicyRedaction(body, command, BoundTenant);
         receipts.Reads.ShouldBeEmpty();
         dispatcher.DispatchCount.ShouldBe(0);
+        reservations.AdmissionCalls.ShouldBe(0);
         reservations.RecordCount.ShouldBe(0);
         audit.Envelopes.ShouldBeEmpty();
-        audit.AuthorizationFailures.ShouldHaveSingleItem().ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
+        AssertSyntheticPolicyAudit(audit, command, ChatBotRefusalReasonCodes.PolicySnapshotUnavailable, BoundTenant);
+        counter.RecordedTenants.ShouldBeEmpty();
+        await AssertNoSyntheticPolicyStatusAsync(factory, "01ARZ3NDEKTSV4RRFFQ69G5FAY");
     }
 
-    [Fact]
-    public async Task SyntheticPolicyDenialMustPreserveAuthenticationPrecedence()
-    {
-        RecordingDispatcher dispatcher = new();
-        RecordingAuditWriter audit = new();
-        RecordingAuthorizationFailureCounter counter = new();
-        ChatBotGatewayResult unauthenticated = await Gateway(dispatcher, auditWriter: audit, authorizationFailureCounter: counter)
-            .SubmitAsync(Submission(new ClaimsPrincipal(), TenantPolicyChangeCommand()), TestContext.Current.CancellationToken);
-        unauthenticated.IsAccepted.ShouldBeFalse();
-        audit.AuthorizationFailures.ShouldHaveSingleItem().ReasonCode.ShouldBe(ChatBotAuthorizationReasonCodes.AuthenticationDenied);
-        counter.RecordedTenants.ShouldHaveSingleItem().ShouldBe("unavailable");
-        dispatcher.DispatchCount.ShouldBe(0);
-    }
-
-    /// <summary>Preserves authorization denials before the unavailable policy-persistence guard.</summary>
     [Theory]
-    [InlineData("submit", false)]
-    [InlineData("submit", true)]
-    [InlineData("approval", false)]
-    [InlineData("approval", true)]
-    [InlineData("thresholds", false)]
-    [InlineData("thresholds", true)]
-    [InlineData("escalation", false)]
-    [InlineData("escalation", true)]
-    [InlineData("notification-routing", false)]
-    [InlineData("notification-routing", true)]
-    [InlineData("mailbox-configuration", false)]
-    [InlineData("mailbox-configuration", true)]
-    [InlineData("retention-configuration", false)]
-    [InlineData("retention-configuration", true)]
-    [InlineData("data-class-inventory", false)]
-    [InlineData("data-class-inventory", true)]
-    public async Task SyntheticPolicyDenialMustPreserveAuthorizationPrecedence(string commandKind, bool canonical)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task SyntheticPolicyDenialMustPreserveAuthenticationPrecedence(bool http, bool canonical)
     {
+        FixedClock clock = new();
         RecordingDispatcher dispatcher = new();
         RecordingAuditWriter audit = new();
         RecordingAuthorizationFailureCounter counter = new();
-        InMemoryCoarseIdempotencyStore reservations = new(new FixedClock());
+        SyntheticPolicyReservationRecorder reservations = new(clock);
         InMemoryOperationStatusStore status = new();
-        ChatBotCommandSubmission submission = Submission(SyntheticPolicyPrincipal(commandKind), SyntheticPolicyCommand(commandKind));
+        ClaimsPrincipal anonymous = new();
+        object command = SyntheticPolicyCommand("submit");
+        ChatBotCommandSubmission submission = Submission(anonymous, command);
         if (canonical)
         {
             submission.Request.Concurrency = new CommandOperationConcurrency { ExpectedRevision = 0, DecisionSlotId = "synthetic-policy-slot" };
         }
 
-        ChatBotGatewayResult result = await Gateway(dispatcher,
-            authorizationStage: new DenyingAuthorizationStage(ChatBotAuthorizationReasonCodes.AuthorizationDenied),
-            auditWriter: audit, idempotencyStore: reservations, operationStatusStore: status, authorizationFailureCounter: counter)
-            .SubmitAsync(submission, TestContext.Current.CancellationToken);
+        if (http)
+        {
+            using WebApplicationFactory<Program> factory = SyntheticPolicyHost(anonymous, clock, audit, reservations, dispatcher,
+                authorizationFailureCounter: counter);
+            using HttpClient client = factory.CreateClient();
+            using HttpResponseMessage response = await client.PostAsJsonAsync("/api/v1/commands", SyntheticPolicyHttpRequest(command, canonical),
+                TestContext.Current.CancellationToken);
 
-        result.IsAccepted.ShouldBeFalse();
-        result.Problem.ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.AuthorizationDenied);
-        audit.AuthorizationFailures.ShouldHaveSingleItem().ReasonCode.ShouldBe(ChatBotAuthorizationReasonCodes.AuthorizationDenied);
-        counter.RecordedTenants.ShouldHaveSingleItem().ShouldBe(BoundTenant);
+            response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+            string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            Newtonsoft.Json.JsonConvert.DeserializeObject<ProblemDetails>(body).ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.AuthenticationDenied);
+            AssertSyntheticPolicyRedaction(body, command, BoundTenant);
+            await AssertNoSyntheticPolicyStatusAsync(factory, "01ARZ3NDEKTSV4RRFFQ69G5FAY");
+        }
+        else
+        {
+            ChatBotGatewayResult result = await Gateway(dispatcher, authorizationStage: new ParticipantAuthorizationStage(clock: clock),
+                auditWriter: audit, idempotencyStore: reservations, operationStatusStore: status, authorizationFailureCounter: counter)
+                .SubmitAsync(submission, TestContext.Current.CancellationToken);
+
+            result.IsAccepted.ShouldBeFalse();
+            result.Problem.ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.AuthenticationDenied);
+            AssertSyntheticPolicyRedaction(JsonSerializer.Serialize(result), command, BoundTenant);
+            (await status.TryGetAsync(BoundTenant, submission.Request.CommandId, TestContext.Current.CancellationToken)).ShouldBeNull();
+        }
+
+        ChatBotAuthorizationFailureAuditFact fact = audit.AuthorizationFailures.ShouldHaveSingleItem();
+        fact.ReasonCode.ShouldBe(ChatBotAuthorizationReasonCodes.AuthenticationDenied);
+        fact.TenantId.ShouldBe("unavailable");
+        AssertSyntheticPolicyRedaction(JsonSerializer.Serialize(fact), command, BoundTenant);
+        counter.RecordedTenants.ShouldBe(["unavailable"]);
         audit.Envelopes.ShouldBeEmpty();
+        reservations.AdmissionCalls.ShouldBe(0);
         reservations.RecordCount.ShouldBe(0);
         dispatcher.DispatchCount.ShouldBe(0);
-        (await status.TryGetAsync(BoundTenant, submission.Request.CommandId, TestContext.Current.CancellationToken)).ShouldBeNull();
+    }
+
+    /// <summary>Preserves real admin-scope authorization denials before the unavailable policy-persistence guard.</summary>
+    [Theory]
+    [InlineData("submit", false, ChatBotAuthorizationReasonCodes.ThresholdPolicyUnauthorized, ChatBotMessageCodes.UnauthorizedThresholdUpdate)]
+    [InlineData("submit", true, ChatBotAuthorizationReasonCodes.ThresholdPolicyUnauthorized, ChatBotMessageCodes.UnauthorizedThresholdUpdate)]
+    [InlineData("approval", false, ChatBotAuthorizationReasonCodes.ThresholdPolicyUnauthorized, ChatBotMessageCodes.UnauthorizedThresholdUpdate)]
+    [InlineData("approval", true, ChatBotAuthorizationReasonCodes.ThresholdPolicyUnauthorized, ChatBotMessageCodes.UnauthorizedThresholdUpdate)]
+    [InlineData("thresholds", false, ChatBotAuthorizationReasonCodes.ThresholdPolicyUnauthorized, ChatBotMessageCodes.UnauthorizedThresholdUpdate)]
+    [InlineData("thresholds", true, ChatBotAuthorizationReasonCodes.ThresholdPolicyUnauthorized, ChatBotMessageCodes.UnauthorizedThresholdUpdate)]
+    [InlineData("escalation", false, ChatBotAuthorizationReasonCodes.EscalationPolicyUnauthorized, ChatBotMessageCodes.EscalationPolicyUnauthorized)]
+    [InlineData("escalation", true, ChatBotAuthorizationReasonCodes.EscalationPolicyUnauthorized, ChatBotMessageCodes.EscalationPolicyUnauthorized)]
+    [InlineData("notification-routing", false, ChatBotAuthorizationReasonCodes.NotificationRoutingUnauthorized, ChatBotMessageCodes.NotificationRoutingUnauthorized)]
+    [InlineData("notification-routing", true, ChatBotAuthorizationReasonCodes.NotificationRoutingUnauthorized, ChatBotMessageCodes.NotificationRoutingUnauthorized)]
+    [InlineData("mailbox-configuration", false, ChatBotAuthorizationReasonCodes.AuthorizationDenied, ChatBotMessageCodes.AuthorizationDenied)]
+    [InlineData("mailbox-configuration", true, ChatBotAuthorizationReasonCodes.AuthorizationDenied, ChatBotMessageCodes.AuthorizationDenied)]
+    [InlineData("retention-configuration", false, ChatBotAuthorizationReasonCodes.AuthorizationDenied, ChatBotMessageCodes.AuthorizationDenied)]
+    [InlineData("retention-configuration", true, ChatBotAuthorizationReasonCodes.AuthorizationDenied, ChatBotMessageCodes.AuthorizationDenied)]
+    [InlineData("data-class-inventory", false, ChatBotAuthorizationReasonCodes.AuthorizationDenied, ChatBotMessageCodes.AuthorizationDenied)]
+    [InlineData("data-class-inventory", true, ChatBotAuthorizationReasonCodes.AuthorizationDenied, ChatBotMessageCodes.AuthorizationDenied)]
+    public async Task SyntheticPolicyDenialMustPreserveAuthorizationPrecedence(string commandKind, bool canonical, string reason, string code)
+    {
+        FixedClock clock = new();
+        ClaimsPrincipal principal = AdminPrincipal("operations-admin");
+        RecordingDispatcher dispatcher = new();
+        RecordingAuditWriter audit = new();
+        RecordingAuthorizationFailureCounter counter = new();
+        SyntheticPolicyReservationRecorder reservations = new(clock);
+        object command = SyntheticPolicyCommand(commandKind);
+        using WebApplicationFactory<Program> factory = SyntheticPolicyHost(principal, clock, audit, reservations, dispatcher,
+            authorizationFailureCounter: counter)
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+                services.AddSingleton<IChatBotOwnerAuthorityProvider>(new RegressionOwnerAuthorityProvider(clock, principal))));
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.PostAsJsonAsync("/api/v1/commands", SyntheticPolicyHttpRequest(command, canonical),
+            TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Newtonsoft.Json.JsonConvert.DeserializeObject<ProblemDetails>(body).ShouldNotBeNull().Code.ShouldBe(code);
+        AssertSyntheticPolicyRedaction(body, command, BoundTenant);
+        AssertSyntheticPolicyAudit(audit, command, reason, BoundTenant);
+        counter.RecordedTenants.ShouldBe([BoundTenant]);
+        audit.Envelopes.ShouldBeEmpty();
+        reservations.AdmissionCalls.ShouldBe(0);
+        reservations.RecordCount.ShouldBe(0);
+        dispatcher.DispatchCount.ShouldBe(0);
+        await AssertNoSyntheticPolicyStatusAsync(factory, "01ARZ3NDEKTSV4RRFFQ69G5FAY");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SyntheticPolicyApprovalMustPassParticipantAuthorizationBeforeThePersistenceGate(bool canonical)
+    {
+        FixedClock clock = new();
+        RecordingDispatcher dispatcher = new();
+        RecordingAuditWriter audit = new();
+        RecordingAuthorizationFailureCounter counter = new();
+        SyntheticPolicyReservationRecorder reservations = new(clock);
+        ContractApproveTenantPolicyChange valid = (ContractApproveTenantPolicyChange)SyntheticPolicyCommand("approval");
+        ContractApproveTenantPolicyChange selfApproval = valid with { ApproverRef = valid.RequesterRef };
+        using WebApplicationFactory<Program> factory = SyntheticPolicyHost(SyntheticPolicyPrincipal("approval"), clock, audit, reservations,
+            dispatcher, authorizationFailureCounter: counter);
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.PostAsJsonAsync("/api/v1/commands", SyntheticPolicyHttpRequest(selfApproval, canonical),
+            TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Newtonsoft.Json.JsonConvert.DeserializeObject<ProblemDetails>(body).ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.UnauthorizedThresholdUpdate);
+        AssertSyntheticPolicyRedaction(body, selfApproval, BoundTenant);
+        AssertSyntheticPolicyAudit(audit, selfApproval, ChatBotAuthorizationReasonCodes.ThresholdPolicyUnauthorized, BoundTenant);
+        counter.RecordedTenants.ShouldBe([BoundTenant]);
+        audit.Envelopes.ShouldBeEmpty();
+        reservations.AdmissionCalls.ShouldBe(0);
+        reservations.RecordCount.ShouldBe(0);
+        dispatcher.DispatchCount.ShouldBe(0);
+        await AssertNoSyntheticPolicyStatusAsync(factory, "01ARZ3NDEKTSV4RRFFQ69G5FAY");
     }
 
     /// <summary>Exercises real policy evaluation through admission with synthetic unresolved evidence.</summary>
@@ -337,17 +418,33 @@ public sealed partial class CommandGatewayTests
     [InlineData("stale", true)]
     [InlineData("foreign", false)]
     [InlineData("foreign", true)]
+    [InlineData("invalid", false)]
+    [InlineData("invalid", true)]
+    [InlineData("non-positive-version", false)]
+    [InlineData("non-positive-version", true)]
+    [InlineData("mismatched-id", false)]
+    [InlineData("mismatched-id", true)]
+    [InlineData("throwing-provider", false)]
+    [InlineData("throwing-provider", true)]
     public async Task SyntheticUnresolvedPolicyMustBlockAdmissionBeforeReservationOrDispatch(string evidenceState, bool canonical)
     {
-        TenantAiPolicySnapshot? snapshot = evidenceState == "missing" ? null : new(
-            evidenceState == "foreign" ? "synthetic-foreign-tenant" : BoundTenant,
-            7, "policy-snap-001", LowRiskAllowed: true, "read-only", ["summarize-visible-context"],
-            IsFresh: evidenceState != "stale", IsValid: true);
-        SyntheticAdmissionPolicySnapshotProvider provider = new(snapshot);
+        const string providerDetail = "restricted-provider-failure";
+        const string foreignTenant = "synthetic-foreign-tenant";
+        const string mismatchedId = "synthetic-mismatched-policy";
+        TenantAiPolicySnapshot? snapshot = evidenceState is "missing" or "throwing-provider" ? null : new(
+            evidenceState == "foreign" ? foreignTenant : BoundTenant,
+            evidenceState == "non-positive-version" ? 0 : 7,
+            evidenceState == "mismatched-id" ? mismatchedId : "policy-snap-001",
+            LowRiskAllowed: true, "read-only", ["summarize-visible-context"],
+            IsFresh: evidenceState != "stale", IsValid: evidenceState != "invalid");
+        SyntheticAdmissionPolicySnapshotProvider provider = new(snapshot,
+            evidenceState == "throwing-provider" ? new IOException(providerDetail) : null);
+        FixedClock clock = new();
         RecordingDispatcher dispatcher = new();
         RecordingAuditWriter audit = new();
+        RecordingAttemptSink sink = new();
         RecordingAuthorizationFailureCounter counter = new();
-        InMemoryCoarseIdempotencyStore reservations = new(new FixedClock());
+        SyntheticPolicyReservationRecorder reservations = new(clock);
         InMemoryOperationStatusStore status = new();
         ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), LowRiskExecutionCommand());
         if (canonical)
@@ -358,7 +455,7 @@ public sealed partial class CommandGatewayTests
         ChatBotGatewayResult result = await Gateway(dispatcher, auditWriter: audit, idempotencyStore: reservations, operationStatusStore: status,
             riskClassifier: new SyntheticLowRiskPolicyRiskClassifier(),
             approvalGate: new AiActionApprovalGate(new DefaultAiActionPolicyEvaluator(provider)),
-            authorizationFailureCounter: counter)
+            clock: clock, authorizationFailureCounter: counter, attempts: new ChatBotAttemptRecorder(clock, sink))
             .SubmitAsync(submission, TestContext.Current.CancellationToken);
 
         provider.ReadCount.ShouldBe(1);
@@ -367,15 +464,26 @@ public sealed partial class CommandGatewayTests
         result.Problem.Status.ShouldBe(StatusCodes.Status403Forbidden);
         result.Problem.Retryable.ShouldBeFalse();
         dispatcher.DispatchCount.ShouldBe(0);
+        reservations.AdmissionCalls.ShouldBe(0);
         reservations.RecordCount.ShouldBe(0);
         audit.Envelopes.ShouldBeEmpty();
         audit.AuthorizationFailures.ShouldBeEmpty();
         counter.RecordedTenants.ShouldBeEmpty();
         (await status.TryGetAsync(BoundTenant, submission.Request.CommandId, TestContext.Current.CancellationToken)).ShouldBeNull();
-        string safe = JsonSerializer.Serialize(result);
-        safe.ShouldNotContain("synthetic-foreign-tenant");
-        safe.ShouldNotContain("policy-snap-001");
-        safe.ShouldNotContain("context-package-001");
+
+        ChatBotAttemptRecord attempt = sink.Records.ShouldHaveSingleItem();
+        attempt.Decision.ShouldBe(ChatBotAttemptKind.BlockedAi);
+        attempt.ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
+        attempt.Redaction.ShouldBe("metadata_only");
+        attempt.Outcome.ShouldBe("denied");
+        attempt.PolicyReference.ShouldBe(ChatBotAttemptRecorder.Unavailable);
+        attempt.DecisionSlotReference.ShouldBe(ChatBotAttemptRecorder.Unavailable);
+        attempt.TenantId.ShouldBe(BoundTenant);
+        string safe = JsonSerializer.Serialize(new { result, Attempt = attempt with { TenantId = ChatBotAttemptRecorder.Unavailable } });
+        foreach (string token in new[] { BoundTenant, foreignTenant, mismatchedId, providerDetail, "policy-snap-001", "context-package-001", "synthetic-ai-policy-slot" })
+        {
+            safe.ShouldNotContain(token, Case.Insensitive);
+        }
     }
 
     [Theory]
@@ -393,80 +501,106 @@ public sealed partial class CommandGatewayTests
     [InlineData("mismatched-user", true, ChatBotAuthorizationReasonCodes.AuthenticationDenied)]
     public async Task SyntheticSdkPolicyBindingFailuresMustRetainSafeReasonsWithoutEffects(string binding, bool signed, string reason)
     {
+        const string foreignTenant = "synthetic-foreign";
         FixedClock clock = new();
         RecordingAuditWriter audit = new();
+        RecordingAuthorizationFailureCounter counter = new();
         RecordingDispatcher dispatcher = new();
-        InMemoryCoarseIdempotencyStore reservations = new(clock);
+        SyntheticPolicyReservationRecorder reservations = new(clock);
         List<Claim> claims = [new("sub", "synthetic-actor"), new("eventstore:tenant", BoundTenant)];
-        if (binding == "missing-tenant") { claims.RemoveAll(static claim => claim.Type == "eventstore:tenant"); }
-        if (binding == "conflicting-tenant") { claims.Add(new("eventstore:tenant", "synthetic-foreign")); }
-        if (binding == "missing-subject") { claims.RemoveAll(static claim => claim.Type == "sub"); }
-        if (binding == "conflicting-subject") { claims.Add(new("sub", "synthetic-other")); }
+        switch (binding)
+        {
+            case "missing-tenant":
+                claims.RemoveAll(static claim => claim.Type == "eventstore:tenant");
+                break;
+            case "conflicting-tenant":
+                claims.Add(new("eventstore:tenant", foreignTenant));
+                break;
+            case "missing-subject":
+                claims.RemoveAll(static claim => claim.Type == "sub");
+                break;
+            case "conflicting-subject":
+                claims.Add(new("sub", "synthetic-other"));
+                break;
+        }
+
         ClaimsPrincipal principal = new(new ClaimsIdentity(claims, "synthetic-authenticated"));
         object command = SyntheticPolicyCommand("approval");
         JsonElement payload = JsonSerializer.SerializeToElement(command);
-        string tenant = binding == "mismatched-tenant" ? "synthetic-foreign" : BoundTenant;
+        string tenant = binding == "mismatched-tenant" ? foreignTenant : BoundTenant;
         string user = binding == "mismatched-user" ? "synthetic-other" : "synthetic-actor";
         DataProtectionChatBotAdmissionMarker marker = new(new EphemeralDataProtectionProvider());
         Dictionary<string, string> extensions = new() { ["actorId"] = user, ["surfaceOrigin"] = "api" };
+        string? signedMarker = null;
         if (signed)
         {
-            extensions[DataProtectionChatBotAdmissionMarker.ExtensionKey] = marker.Create("01ARZ3NDEKTSV4RRFFQ69G5FAY", tenant,
+            signedMarker = marker.Create("01ARZ3NDEKTSV4RRFFQ69G5FAY", tenant,
                 "policy-change-001", command.GetType().Name, payload, CorrelationId, user, "api", null);
+            extensions[DataProtectionChatBotAdmissionMarker.ExtensionKey] = signedMarker;
         }
+
         CommandEnvelope envelope = new("01ARZ3NDEKTSV4RRFFQ69G5FAY", tenant, "chatbot", "policy-change-001", command.GetType().Name,
             JsonSerializer.SerializeToUtf8Bytes(payload), CorrelationId, null, user, extensions);
         marker.IsValid(envelope).ShouldBe(signed);
-        using WebApplicationFactory<Program> factory = SyntheticPolicyHost(principal, clock, audit, reservations, dispatcher, marker);
+        using WebApplicationFactory<Program> factory = SyntheticPolicyHost(principal, clock, audit, reservations, dispatcher, marker, counter);
         using HttpClient client = factory.CreateClient();
         using HttpResponseMessage response = await client.PostAsJsonAsync("/process", new DomainServiceRequest(envelope, null), TestContext.Current.CancellationToken);
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        DomainServiceWireResult wire = (await response.Content.ReadFromJsonAsync<DomainServiceWireResult>(cancellationToken: TestContext.Current.CancellationToken))!;
-        wire.IsRejection.ShouldBeTrue();
-        DomainServiceWireEvent rejected = wire.Events.ShouldHaveSingleItem();
-        rejected.EventTypeName.ShouldBe(typeof(ChatBotDomainServiceAdmissionRejected).FullName);
-        JsonSerializer.Deserialize<ChatBotDomainServiceAdmissionRejected>(rejected.Payload)!.ReasonCode.ShouldBe(reason);
-        audit.AuthorizationFailures.ShouldHaveSingleItem().ReasonCode.ShouldBe(reason);
+
+        await AssertSyntheticSdkPolicyRejectionAsync(response, command, reason, signedMarker, foreignTenant, "synthetic-other");
+        string auditTenant = binding is "mismatched-tenant" or "mismatched-user" ? BoundTenant : "unavailable";
+        AssertSyntheticPolicyAudit(audit, command, reason, auditTenant, signedMarker, foreignTenant, "synthetic-other");
+        counter.RecordedTenants.ShouldBe([auditTenant]);
         audit.Envelopes.ShouldBeEmpty();
+        reservations.AdmissionCalls.ShouldBe(0);
         reservations.RecordCount.ShouldBe(0);
         dispatcher.DispatchCount.ShouldBe(0);
+        await AssertNoSyntheticPolicyStatusAsync(factory, envelope.MessageId, foreignTenant);
     }
 
     /// <summary>Denies untrusted signed-workload fallback metadata before any policy admission effect.</summary>
     [Theory]
     [InlineData("tampered-marker", false)]
+    [InlineData("missing-marker", false)]
     [InlineData("missing-gateway-origin", true)]
     [InlineData("conflicting-gateway-origin", true)]
+    [InlineData("mismatched-gateway-origin", true)]
     [InlineData("missing-bound-actor", true)]
     [InlineData("conflicting-bound-actor", true)]
+    [InlineData("mismatched-bound-actor", true)]
     [InlineData("missing-actor-id", false)]
     [InlineData("conflicting-actor-id", true)]
+    [InlineData("mismatched-actor-id", true)]
     [InlineData("missing-actor-type", true)]
     [InlineData("conflicting-actor-type", true)]
+    [InlineData("mismatched-actor-type", true)]
+    [InlineData("mismatched-service-client-id", true)]
     [InlineData("missing-surface-origin", false)]
     [InlineData("conflicting-surface-origin", true)]
+    [InlineData("mismatched-surface-origin", true)]
     public async Task SyntheticSignedWorkloadPolicyFallbackMustRejectTamperingAndAmbiguousBindings(string failure, bool validMarker)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(failure);
+        const string protectedInput = "restricted-policy-input";
+        const string protectedTask = "restricted/policy-secret";
         FixedClock clock = new();
         RecordingAuditWriter audit = new();
+        RecordingAuthorizationFailureCounter counter = new();
         RecordingDispatcher dispatcher = new();
-        InMemoryCoarseIdempotencyStore reservations = new(clock);
-        ClaimsPrincipal principal = new(new ClaimsIdentity([new(ClaimTypes.NameIdentifier, "workload:eventstore"),
-            new("eventstore:workload", "eventstore"), new("eventstore:operation", "domain-service:process"), new("eventstore:surface", "service")], "EventStoreWorkload"));
+        SyntheticPolicyReservationRecorder reservations = new(clock);
+        ClaimsPrincipal principal = SyntheticEventStoreWorkloadPrincipal();
         object command = SyntheticPolicyCommand("approval");
         JsonElement payload = JsonSerializer.SerializeToElement(command);
         DataProtectionChatBotAdmissionMarker marker = new(new EphemeralDataProtectionProvider());
-        string signedMarker = marker.Create("01ARZ3NDEKTSV4RRFFQ69G5FAY", BoundTenant, "policy-change-001", command.GetType().Name,
-            payload, CorrelationId, "synthetic-actor", "api", null);
         Dictionary<string, string> extensions = new()
         {
-            ["actorId"] = "synthetic-actor", ["actorType"] = "human", ["surfaceOrigin"] = "api",
-            [EventStoreGatewayVerifiedOrigin.ExtensionKey] = "chatbot", [EventStoreGatewayVerifiedOrigin.ActorExtensionKey] = "synthetic-actor",
-            [DataProtectionChatBotAdmissionMarker.ExtensionKey] = failure == "tampered-marker" ? "invalid-" + signedMarker : signedMarker,
-            ["taskId"] = "restricted/policy-secret",
+            ["actorId"] = "synthetic-actor",
+            ["actorType"] = "human",
+            ["surfaceOrigin"] = "api",
+            [EventStoreGatewayVerifiedOrigin.ExtensionKey] = "chatbot",
+            [EventStoreGatewayVerifiedOrigin.ActorExtensionKey] = "synthetic-actor",
+            ["taskId"] = protectedTask,
         };
-        if (failure != "tampered-marker")
+        if (failure is not ("tampered-marker" or "missing-marker"))
         {
             string key = failure[(failure.IndexOf('-') + 1)..] switch
             {
@@ -474,33 +608,54 @@ public sealed partial class CommandGatewayTests
                 "bound-actor" => EventStoreGatewayVerifiedOrigin.ActorExtensionKey,
                 "actor-id" => "actorId",
                 "actor-type" => "actorType",
+                "service-client-id" => "serviceClientId",
                 "surface-origin" => "surfaceOrigin",
                 _ => throw new ArgumentOutOfRangeException(nameof(failure)),
             };
-            if (failure.StartsWith("missing-", StringComparison.Ordinal)) { extensions.Remove(key); }
-            else { extensions.Add(key.ToUpperInvariant(), "restricted/policy-secret"); }
+            if (failure.StartsWith("missing-", StringComparison.Ordinal))
+            {
+                extensions.Remove(key);
+            }
+            else if (failure.StartsWith("mismatched-", StringComparison.Ordinal))
+            {
+                extensions[key] = protectedInput;
+            }
+            else
+            {
+                extensions.Add(key.ToUpperInvariant(), protectedInput);
+            }
         }
+
+        // Bind the mismatch itself when actorId or surfaceOrigin participates in the signature.
+        // This distinguishes a valid marker from valid workload authority.
+        string signedActor = failure == "mismatched-actor-id" ? protectedInput : "synthetic-actor";
+        string signedOrigin = failure == "mismatched-surface-origin" ? protectedInput : "api";
+        string signedMarker = marker.Create("01ARZ3NDEKTSV4RRFFQ69G5FAY", BoundTenant, "policy-change-001", command.GetType().Name,
+            payload, CorrelationId, signedActor, signedOrigin, null);
+        if (failure != "missing-marker")
+        {
+            extensions[DataProtectionChatBotAdmissionMarker.ExtensionKey] = failure == "tampered-marker" ? "invalid-" + signedMarker : signedMarker;
+        }
+
         CommandEnvelope envelope = new("01ARZ3NDEKTSV4RRFFQ69G5FAY", BoundTenant, "chatbot", "policy-change-001", command.GetType().Name,
             JsonSerializer.SerializeToUtf8Bytes(payload), CorrelationId, null, "synthetic-actor", extensions);
         marker.IsValid(envelope).ShouldBe(validMarker);
-        using WebApplicationFactory<Program> factory = SyntheticPolicyHost(principal, clock, audit, reservations, dispatcher, marker);
+        using WebApplicationFactory<Program> factory = SyntheticPolicyHost(principal, clock, audit, reservations, dispatcher, marker, counter);
         using HttpClient client = factory.CreateClient();
         using HttpResponseMessage response = await client.PostAsJsonAsync("/process", new DomainServiceRequest(envelope, null), TestContext.Current.CancellationToken);
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        DomainServiceWireResult wire = (await response.Content.ReadFromJsonAsync<DomainServiceWireResult>(cancellationToken: TestContext.Current.CancellationToken))!;
-        wire.IsRejection.ShouldBeTrue();
-        DomainServiceWireEvent rejected = wire.Events.ShouldHaveSingleItem();
-        rejected.EventTypeName.ShouldBe(typeof(ChatBotDomainServiceAdmissionRejected).FullName);
-        JsonSerializer.Deserialize<ChatBotDomainServiceAdmissionRejected>(rejected.Payload)!.ReasonCode.ShouldBe(ChatBotAuthorizationReasonCodes.AuthenticationDenied);
+
+        await AssertSyntheticSdkPolicyRejectionAsync(response, command, ChatBotAuthorizationReasonCodes.AuthenticationDenied,
+            signedMarker, protectedInput, protectedTask);
+        AssertSyntheticPolicyAudit(audit, command, ChatBotAuthorizationReasonCodes.AuthenticationDenied, "unavailable",
+            signedMarker, protectedInput, protectedTask);
         audit.AuthorizationFailures.ShouldHaveSingleItem().ShouldBe(new ChatBotAuthorizationFailureAuditFact("unavailable", "anonymous",
             command.GetType().Name, ChatBotAuthorizationReasonCodes.AuthenticationDenied, CorrelationId, null, "api"));
+        counter.RecordedTenants.ShouldBe(["unavailable"]);
         audit.Envelopes.ShouldBeEmpty();
+        reservations.AdmissionCalls.ShouldBe(0);
         reservations.RecordCount.ShouldBe(0);
         dispatcher.DispatchCount.ShouldBe(0);
-        string safe = JsonSerializer.Serialize(new { wire, audit.AuthorizationFailures });
-        safe.ShouldNotContain("restricted/policy-secret");
-        safe.ShouldNotContain(signedMarker);
-        safe.ShouldNotContain("policy-snapshot-current");
+        await AssertNoSyntheticPolicyStatusAsync(factory, envelope.MessageId);
     }
 
     /// <summary>Checks the real host keeps production policy unavailable and synthetic models unregistered.</summary>
@@ -512,8 +667,11 @@ public sealed partial class CommandGatewayTests
             builder.UseSetting(Story132AcceptanceServiceCollectionExtensions.EnabledConfigurationKey, "false");
             builder.ConfigureServices(services =>
             {
-                services.ShouldNotContain(static descriptor => descriptor.ServiceType == typeof(ImmutableTenantPolicySnapshot) ||
-                    descriptor.ServiceType == typeof(TenantPolicySnapshotHistory) || descriptor.ServiceType == typeof(TenantPolicySnapshotResolver));
+                services.Where(static descriptor => IsSyntheticPolicyModel(descriptor.ServiceType) ||
+                    (descriptor.IsKeyedService
+                        ? IsSyntheticPolicyModel(descriptor.KeyedImplementationType) || IsSyntheticPolicyModel(descriptor.KeyedImplementationInstance?.GetType())
+                        : IsSyntheticPolicyModel(descriptor.ImplementationType) || IsSyntheticPolicyModel(descriptor.ImplementationInstance?.GetType())))
+                    .ShouldBeEmpty();
                 foreach (ServiceDescriptor service in services.Where(static service => service.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService)).ToArray())
                 {
                     services.Remove(service);
@@ -538,18 +696,160 @@ public sealed partial class CommandGatewayTests
             services.AddSingleton(clock);
             services.AddSingleton<IChatBotOwnerAuthorityProvider>(new Hexalith.ChatBot.Tests.TrustedAuthority.SyntheticOwnerAuthorityProvider(clock));
             services.AddFixturePrincipalAuthentication().AddSingleton<IStartupFilter>(new TrustedAuthorityPrincipalStartupFilter(_ => principal));
-            services.AddSingleton<IAuthorizationStage>(new PassThroughAuthorizationStage());
             services.AddSingleton(dispatcher);
             services.AddSingleton(audit);
             services.AddSingleton(reservations);
             services.AddSingleton<IOperationStatusStore>(new InMemoryOperationStatusStore());
-            if (marker is not null) { services.AddSingleton(marker); }
-            if (authorizationFailureCounter is not null) { services.AddSingleton(authorizationFailureCounter); }
+            if (marker is not null)
+            {
+                services.AddSingleton(marker);
+            }
+
+            if (authorizationFailureCounter is not null)
+            {
+                services.AddSingleton(authorizationFailureCounter);
+            }
+
             foreach (ServiceDescriptor service in services.Where(static service => service.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService)).ToArray())
             {
                 services.Remove(service);
             }
         }));
+
+    private static bool IsSyntheticPolicyModel(Type? type)
+        => type == typeof(ImmutableTenantPolicySnapshot) || type == typeof(TenantPolicySnapshotHistory) ||
+            type == typeof(TenantPolicySnapshotResolver);
+
+    private static Dictionary<string, object> SyntheticPolicyHttpRequest(object command, bool canonical)
+    {
+        Dictionary<string, object> request = new()
+        {
+            ["commandId"] = "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+            ["commandType"] = command.GetType().Name,
+            ["command"] = command,
+            ["requestSchemaVersion"] = "v1",
+        };
+        if (canonical)
+        {
+            request["concurrency"] = new { expectedRevision = 0, decisionSlotId = "synthetic-policy-slot" };
+        }
+
+        return request;
+    }
+
+    private static async Task AssertSyntheticSdkPolicyRejectionAsync(HttpResponseMessage response, object command, string reason, params string?[] sensitive)
+    {
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+        DomainServiceWireResult wire = JsonSerializer.Deserialize<DomainServiceWireResult>(body, Program.QueryJsonOptions).ShouldNotBeNull();
+        wire.IsRejection.ShouldBeTrue();
+        wire.ResultPayload.ShouldBeNull();
+        wire.PostCommandStateJson.ShouldBeNull();
+        DomainServiceWireEvent rejected = wire.Events.ShouldHaveSingleItem();
+        rejected.EventTypeName.ShouldBe(typeof(ChatBotDomainServiceAdmissionRejected).FullName);
+        byte[] payload = rejected.Payload.ShouldNotBeNull();
+        JsonSerializer.Deserialize<ChatBotDomainServiceAdmissionRejected>(payload).ShouldNotBeNull().ReasonCode.ShouldBe(reason);
+        AssertSyntheticPolicyRedaction(body, command, [BoundTenant, .. sensitive]);
+        AssertSyntheticPolicyRedaction(Encoding.UTF8.GetString(payload), command, [BoundTenant, .. sensitive]);
+    }
+
+    private static async Task AssertNoSyntheticPolicyStatusAsync(WebApplicationFactory<Program> factory, string operationId, string? otherTenant = null)
+    {
+        IOperationStatusStore status = factory.Services.GetRequiredService<IOperationStatusStore>();
+        (await status.TryGetAsync(BoundTenant, operationId, TestContext.Current.CancellationToken).ConfigureAwait(true)).ShouldBeNull();
+        if (otherTenant is not null)
+        {
+            (await status.TryGetAsync(otherTenant, operationId, TestContext.Current.CancellationToken).ConfigureAwait(true)).ShouldBeNull();
+        }
+    }
+
+    private static void AssertSyntheticPolicyAudit(RecordingAuditWriter audit, object command, string reason, string tenant, params string?[] sensitive)
+    {
+        ChatBotAuthorizationFailureAuditFact fact = audit.AuthorizationFailures.ShouldHaveSingleItem();
+        fact.ReasonCode.ShouldBe(reason);
+        fact.TenantId.ShouldBe(tenant);
+        // A bound audit fact keeps its trusted tenant, but never copies it into free-form fields.
+        AssertSyntheticPolicyRedaction(JsonSerializer.Serialize(fact with { TenantId = "redacted" }), command, [BoundTenant, .. sensitive]);
+    }
+
+    private static void AssertSyntheticPolicyRedaction(string serialized, object command, params string?[] additionalTokens)
+    {
+        string?[] tokens = command switch
+        {
+            ContractSubmitTenantPolicyChange value => [value.PolicyChangeId, value.SourcePolicySnapshotId, value.ProposedPolicySnapshotId,
+                value.OldValueFingerprint, value.NewValueFingerprint, value.ReasonCode, value.RequesterRef, .. value.ChangedKnobIds],
+            ContractApproveTenantPolicyChange value => [value.PolicyChangeId, value.PendingPolicySnapshotId, value.ActivatedPolicySnapshotId,
+                value.RequesterRef, value.ApproverRef, value.ReasonCode, .. value.ChangedKnobIds],
+            ContractSetAssociationConfidenceThresholds value => [value.PolicyId, value.PolicyVersion, value.EvaluationRunReference],
+            SubmitEscalationPolicyChange value => [value.EscalationPolicyChangeId, value.SourceEscalationSnapshotId, value.ProposedEscalationSnapshotId,
+                value.OldEscalationFingerprint, value.NewEscalationFingerprint, value.ReasonCode, value.RequesterRef,
+                nameof(EscalationPolicyEntry.AgeThresholdSeconds), nameof(EscalationPolicyEntry.SeverityThreshold),
+                nameof(EscalationPolicyEntry.EscalationTargetRole), nameof(EscalationPolicyEntry.EscalationChannel)],
+            SubmitNotificationRoutingChange value => [value.RoutingChangeId, value.SourceRoutingSnapshotId, value.ProposedRoutingSnapshotId,
+                value.OldRoutingFingerprint, value.NewRoutingFingerprint, value.ReasonCode, value.RequesterRef],
+            SubmitMailboxConfigurationChange value => [value.ConfigurationChangeId, value.SourceConfigurationSnapshotId, value.ProposedConfigurationSnapshotId,
+                value.OldConfigurationFingerprint, value.NewConfigurationFingerprint, value.ReasonCode, value.RequesterRef,
+                .. value.ChangeSet.MonitoredPatterns.SelectMany(static pattern => new[] { pattern.MailboxId, pattern.SourceContext, pattern.ProviderConnectionRef, pattern.PatternRef }),
+                .. value.ChangeSet.RoutingRules.SelectMany(static rule => new[] { rule.RoutingRuleId, rule.SourceContext, rule.TargetRef, rule.ReasonCode }),
+                .. value.ChangeSet.ProviderConnections.SelectMany(static connection => new[] { connection.ProviderConnectionRef, connection.CredentialFingerprint, connection.PermissionEvidenceRef }),
+                .. value.ChangeSet.PermissionStatuses.SelectMany(static status => new[] { status.PermissionStatusRef, status.Permission, status.PermissionEvidenceRef, status.ReasonCode })],
+            SubmitRetentionConfigurationChange value => [value.RetentionChangeId, value.SourceRetentionSnapshotId, value.ProposedRetentionSnapshotId,
+                value.OldRetentionSnapshotFingerprint, value.NewRetentionSnapshotFingerprint, value.PolicySnapshotId, value.ReasonCode, value.RequesterRef,
+                .. value.ChangeSet.Windows.SelectMany(static window => new[] { window.RetentionClassId, window.RetentionWindowRef })],
+            SubmitDataClassInventoryChange value => [value.InventoryChangeId, value.SourceInventorySnapshotId, value.ProposedInventorySnapshotId,
+                value.OldInventorySnapshotFingerprint, value.NewInventorySnapshotFingerprint, value.PolicySnapshotId, value.ReasonCode, value.RequesterRef],
+            _ => throw new ArgumentOutOfRangeException(nameof(command)),
+        };
+        foreach (string token in tokens.Concat(additionalTokens).OfType<string>())
+        {
+            serialized.ShouldNotContain(token, Case.Insensitive);
+        }
+
+        // Match numeric values as whole JSON scalar tokens, not fragments of status or correlation metadata.
+        double[] numericTokens = command switch
+        {
+            ContractSubmitTenantPolicyChange value => [.. value.ChangeSet.Values.Select(static value => value.NumberValue).OfType<double>()],
+            ContractSetAssociationConfidenceThresholds value => [value.THigh, value.TLow],
+            SubmitEscalationPolicyChange value => [.. value.ChangeSet.Entries.Select(static entry => (double)entry.AgeThresholdSeconds)],
+            SubmitRetentionConfigurationChange value => [.. value.ChangeSet.Windows.Select(static window => (double)window.WindowDays)],
+            _ => [],
+        };
+        if (numericTokens.Length > 0)
+        {
+            using JsonDocument document = JsonDocument.Parse(serialized);
+            foreach (double number in SyntheticPolicyJsonNumbers(document.RootElement))
+            {
+                numericTokens.ShouldNotContain(number);
+            }
+        }
+    }
+
+    private static IEnumerable<double> SyntheticPolicyJsonNumbers(JsonElement element)
+        => element.ValueKind switch
+        {
+            JsonValueKind.Number => [element.GetDouble()],
+            JsonValueKind.Object => element.EnumerateObject().SelectMany(static property => SyntheticPolicyJsonNumbers(property.Value)),
+            JsonValueKind.Array => element.EnumerateArray().SelectMany(SyntheticPolicyJsonNumbers),
+            _ => [],
+        };
+
+    private static string SyntheticPolicyAggregateId(object command)
+        => command switch
+        {
+            ContractSubmitTenantPolicyChange value => value.PolicyChangeId,
+            ContractApproveTenantPolicyChange value => value.PolicyChangeId,
+            ContractSetAssociationConfidenceThresholds value => value.PolicyId,
+            SubmitEscalationPolicyChange value => value.EscalationPolicyChangeId,
+            SubmitNotificationRoutingChange value => value.RoutingChangeId,
+            SubmitMailboxConfigurationChange value => value.ConfigurationChangeId,
+            SubmitRetentionConfigurationChange value => value.RetentionChangeId,
+            SubmitDataClassInventoryChange value => value.InventoryChangeId,
+            _ => throw new ArgumentOutOfRangeException(nameof(command)),
+        };
+
+    private static ClaimsPrincipal SyntheticEventStoreWorkloadPrincipal()
+        => new(new ClaimsIdentity([new(ClaimTypes.NameIdentifier, "workload:eventstore"), new("eventstore:workload", "eventstore"),
+            new("eventstore:operation", "domain-service:process"), new("eventstore:surface", "service")], "EventStoreWorkload"));
 
     private static ClaimsPrincipal SyntheticPolicyPrincipal(string commandKind)
         => AdminPrincipal(commandKind switch
@@ -563,9 +863,9 @@ public sealed partial class CommandGatewayTests
         => commandKind switch
         {
             "submit" => TenantPolicyChangeCommand(),
-            "approval" => new Hexalith.ChatBot.Contracts.Commands.ApproveTenantPolicyChange("policy-change-001", "policy-snapshot-current", "policy-snapshot-proposed", 8,
-                [TenantPolicyKnobIds.AssociationTHigh], "synthetic", "admin-requester", "admin-approver", TenantPolicySchemaVersions.M0, CorrelationId),
-            "thresholds" => new Hexalith.ChatBot.Contracts.Commands.SetAssociationConfidenceThresholds("policy-change-001", 0.90, 0.60,
+            "approval" => new ContractApproveTenantPolicyChange("policy-change-001", "policy-snapshot-current", "policy-snapshot-proposed", 8,
+                [TenantPolicyKnobIds.AssociationTHigh], "synthetic-approval-reason", "admin-requester", "admin-approver", TenantPolicySchemaVersions.M0, CorrelationId),
+            "thresholds" => new ContractSetAssociationConfidenceThresholds("policy-change-001", 0.90, 0.60,
                 "synthetic-v1", "synthetic-evaluation", FixedClock.FixedUtcNow),
             "escalation" => EscalationPolicyChangeCommand(),
             "notification-routing" => NotificationRoutingChangeCommand(),

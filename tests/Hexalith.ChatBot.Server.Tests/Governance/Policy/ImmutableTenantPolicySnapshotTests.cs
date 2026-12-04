@@ -250,6 +250,80 @@ public sealed class ImmutableTenantPolicySnapshotTests
     }
 
     [Fact]
+    public void SyntheticHistoryMustRejectMailboxRoutingOrderChangesUnderTheSameIdentity()
+    {
+        TenantPolicyChangeSet originalValues = new([.. TenantPolicySchema.DefaultM0Values.Select(static value =>
+            value.KnobId == TenantPolicyKnobIds.MailboxRoutingRules
+                ? value with { StringListValue = ["synthetic-route-a", "synthetic-route-b"] }
+                : value)]);
+        TenantPolicyChangeSet reorderedValues = new([.. originalValues.Values.Select(static value =>
+            value.KnobId == TenantPolicyKnobIds.MailboxRoutingRules
+                ? value with { StringListValue = ["synthetic-route-b", "synthetic-route-a"] }
+                : value)]);
+        ImmutableTenantPolicySnapshot original = Snapshot(values: originalValues);
+        TenantPolicySnapshotHistory history = new();
+        history.TryAppend(original, out history, out _).ShouldBeTrue();
+
+        history.TryAppend(Snapshot(values: reorderedValues), out TenantPolicySnapshotHistory retained, out bool replay).ShouldBeFalse();
+
+        replay.ShouldBeFalse();
+        retained.ShouldBeSameAs(history);
+        retained.Snapshots.ShouldHaveSingleItem().ShouldBeSameAs(original);
+    }
+
+    [Fact]
+    public void SyntheticRollbackMustUseTheRollbackSourceSchema()
+    {
+        ImmutableTenantPolicySnapshot original = Snapshot();
+        ImmutableTenantPolicySnapshot next = Snapshot(id: "synthetic-next", version: 2, supersedes: original.SnapshotId,
+            schema: TenantPolicySchemaVersions.M1Preview, values: M1Values());
+        TenantPolicySnapshotHistory history = new();
+        history.TryAppend(original, out history, out _).ShouldBeTrue();
+        history.TryAppend(next, out history, out _).ShouldBeTrue();
+        ImmutableTenantPolicySnapshot wrongPredecessor = Snapshot(id: "synthetic-non-head", version: 3, supersedes: original.SnapshotId);
+        history.TryAppend(wrongPredecessor, out TenantPolicySnapshotHistory unchanged, out bool nonHeadReplay).ShouldBeFalse();
+        nonHeadReplay.ShouldBeFalse();
+        unchanged.ShouldBeSameAs(history);
+        unchanged.Snapshots.ShouldBe([original, next], ignoreOrder: false);
+
+        // A valid candidate matching the head's schema and values still cannot roll back to the M0 source.
+        ImmutableTenantPolicySnapshot mismatched = Snapshot(id: "synthetic-rollback", version: 3,
+            supersedes: next.SnapshotId, rollback: original.SnapshotId, schema: TenantPolicySchemaVersions.M1Preview, values: M1Values());
+
+        history.TryAppend(mismatched, out TenantPolicySnapshotHistory retained, out bool replay).ShouldBeFalse();
+
+        replay.ShouldBeFalse();
+        retained.ShouldBeSameAs(history);
+        retained.Snapshots.ShouldBe([original, next], ignoreOrder: false);
+        ImmutableTenantPolicySnapshot restored = Snapshot(id: mismatched.SnapshotId, version: 3,
+            supersedes: next.SnapshotId, rollback: original.SnapshotId, schema: original.SchemaVersion, values: original.Values);
+        history.TryAppend(restored, out TenantPolicySnapshotHistory rolledBack, out bool restoreReplay).ShouldBeTrue();
+        restoreReplay.ShouldBeFalse();
+        rolledBack.Snapshots.ShouldBe([original, next, restored], ignoreOrder: false);
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public void SyntheticResolutionMustTreatEffectiveTimeAsInclusive(int ticksAfterNow, bool resolved)
+    {
+        ImmutableTenantPolicySnapshot snapshot = Snapshot(effective: SyntheticNow.AddTicks(ticksAfterNow));
+        TenantPolicySnapshotHistory history = new();
+        history.TryAppend(snapshot, out history, out _).ShouldBeTrue();
+
+        ImmutableTenantPolicySnapshot? result = Resolve(history, snapshot.SnapshotId, snapshot.PolicyVersion);
+
+        if (resolved)
+        {
+            result.ShouldBeSameAs(snapshot);
+        }
+        else
+        {
+            result.ShouldBeNull();
+        }
+    }
+
+    [Fact]
     public void SyntheticReplacementAndRollbackMustPreserveHistoricalDecisionReferences()
     {
         TenantPolicySnapshotHistory history = new();

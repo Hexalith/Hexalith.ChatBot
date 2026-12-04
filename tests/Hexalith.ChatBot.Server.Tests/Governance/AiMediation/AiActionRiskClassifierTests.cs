@@ -20,10 +20,15 @@ public sealed class AiActionRiskClassifierTests
     [InlineData(AiActionRiskActionClass.ActsOnBehalf)]
     public void RiskyActionClassShouldRequireApproval(AiActionRiskActionClass actionClass)
     {
-        AiActionRiskClassificationRecord result = AiActionRiskClassifier.Classify(Input(actionClasses: [actionClass]));
+        AiActionRiskClassificationRecord result = AiActionRiskClassifier.Classify(Input(
+            intendedCommandName: AiActionCommandMetadataProvider.ExecuteLowRiskAssistanceCommandName,
+            actionClasses: [actionClass],
+            effectSurface: "read-only",
+            tenantPolicyClassification: "low-risk",
+            commandDefaultRisk: AiActionRiskClass.LowRisk));
 
         result.RiskClass.ShouldBe(AiActionRiskClass.ApprovalRequired);
-        result.RiskActionClasses.ShouldBe(new[] { AiActionRiskActionClass.ModifiesState, actionClass }.Distinct(), ignoreOrder: true);
+        result.RiskActionClasses.ShouldBe([actionClass], ignoreOrder: false);
         result.ReasonCode.ShouldBe("risky_action_class");
     }
 
@@ -112,6 +117,27 @@ public sealed class AiActionRiskClassifierTests
         result.ReasonCode.ShouldBe("indeterminate_undeclared_requester_authority");
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    public void MissingRequesterAuthorityMustFailClosedForOtherwiseLowRiskRead(string? authority)
+    {
+        AiActionRiskClassificationRecord result = AiActionRiskClassifier.Classify(Input(
+            intendedCommandName: AiActionCommandMetadataProvider.ExecuteLowRiskAssistanceCommandName,
+            actionClasses: [],
+            effectSurface: "read-only",
+            tenantPolicyClassification: "low-risk",
+            requesterAuthorityClass: authority,
+            commandDefaultRisk: AiActionRiskClass.LowRisk));
+
+        result.RiskClass.ShouldBe(AiActionRiskClass.ApprovalRequired);
+        result.IndeterminateReason.ShouldBe("missing_requester_authority");
+        result.ReasonCode.ShouldBe("indeterminate_missing_requester_authority");
+        result.RiskActionClasses.ShouldBeEmpty();
+        result.Rejected.ShouldBeFalse();
+    }
+
     [Fact]
     public void MissingMetadataShouldFailClosedWithIndeterminateReason()
     {
@@ -133,21 +159,32 @@ public sealed class AiActionRiskClassifierTests
     public void MixedRequestShouldRequireApprovalAndOrderContributingClassesDeterministically()
     {
         AiActionRiskClassificationRecord result = AiActionRiskClassifier.Classify(Input(
+            intendedCommandName: AiActionCommandMetadataProvider.ExecuteLowRiskAssistanceCommandName,
             actionClasses:
             [
+                AiActionRiskActionClass.ActsOnBehalf,
                 AiActionRiskActionClass.InvokesTools,
+                AiActionRiskActionClass.CreatesTasks,
+                AiActionRiskActionClass.SendsExternal,
                 AiActionRiskActionClass.ExposesFiles,
                 AiActionRiskActionClass.ModifiesState,
-            ]));
+            ],
+            effectSurface: "read-only",
+            tenantPolicyClassification: "low-risk",
+            commandDefaultRisk: AiActionRiskClass.LowRisk));
 
         result.RiskClass.ShouldBe(AiActionRiskClass.ApprovalRequired);
         result.RiskActionClasses.ShouldBe(
             [
                 AiActionRiskActionClass.ModifiesState,
                 AiActionRiskActionClass.ExposesFiles,
+                AiActionRiskActionClass.SendsExternal,
+                AiActionRiskActionClass.CreatesTasks,
                 AiActionRiskActionClass.InvokesTools,
+                AiActionRiskActionClass.ActsOnBehalf,
             ],
             ignoreOrder: false);
+        result.ReasonCode.ShouldBe("risky_action_class");
     }
 
     [Fact]
@@ -175,15 +212,27 @@ public sealed class AiActionRiskClassifierTests
         document.RootElement.GetProperty("riskClass").GetString().ShouldBe("approval-required");
     }
 
-    [Fact]
-    public void DisallowedMetadataShouldReturnRejectionWithoutInventingThirdRiskClass()
+    [Theory]
+    [InlineData("disallowed", "declared")]
+    [InlineData("unsupported", "declared")]
+    [InlineData("low-risk", "disallowed")]
+    [InlineData("low-risk", "unsupported")]
+    public void DisallowedMetadataShouldReturnRejectionWithoutInventingThirdRiskClass(string tenantPolicy, string allowlist)
     {
         AiActionRiskClassificationRecord result = AiActionRiskClassifier.Classify(Input(
-            tenantPolicyClassification: "unsupported"));
+            intendedCommandName: AiActionCommandMetadataProvider.ExecuteLowRiskAssistanceCommandName,
+            actionClasses: [],
+            effectSurface: "read-only",
+            tenantPolicyClassification: tenantPolicy,
+            commandDefaultRisk: AiActionRiskClass.LowRisk) with { AllowlistMetadataState = allowlist });
 
         result.RiskClass.ShouldBe(AiActionRiskClass.ApprovalRequired);
         result.Rejected.ShouldBeTrue();
         result.ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.UnsupportedAction);
+        result.IndeterminateReason.ShouldBeNull();
+        result.RiskActionClasses.ShouldBeEmpty();
+        result.InputTuple.TenantPolicyClassification.ShouldBe(tenantPolicy);
+        result.InputTuple.AllowlistMetadataState.ShouldBe(allowlist);
     }
 
     [Fact]

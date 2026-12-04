@@ -1050,6 +1050,8 @@ public sealed class ServerBootstrapApiTests
         const string route = "/health/chatbot/periodic-enforcement/m2";
         const string token = "fixture-m2-release-gate-token";
         int gateDependenciesResolved = 0;
+        InMemoryAuditWriter audit = new();
+        BoundaryAuthorizationFailureCounter failureCounter = new();
         using WebApplicationFactory<Program> factory = new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder =>
             {
@@ -1057,8 +1059,10 @@ public sealed class ServerBootstrapApiTests
                 _ = builder.UseSetting(ChatBotM2ReleaseGateAuthentication.TokenConfigurationKey, token);
                 _ = builder.UseSetting("ChatBot:UsePeriodicEnforcementRuntime", "false");
                 _ = builder.UseSetting("ChatBot:PeriodicEnforcement:UsePeriodicEnforcementRuntime", "false");
-                _ = builder.ConfigureServices(services =>
-                    services.AddSingleton<IPeriodicEnforcementStatusStore>(_ =>
+                _ = builder.ConfigureServices(services => services
+                    .AddSingleton<IAuditWriter>(audit)
+                    .AddSingleton<IAuthorizationFailureCounter>(failureCounter)
+                    .AddSingleton<IPeriodicEnforcementStatusStore>(_ =>
                     {
                         Interlocked.Increment(ref gateDependenciesResolved);
                         return new InMemoryPeriodicEnforcementStatusStore();
@@ -1067,11 +1071,19 @@ public sealed class ServerBootstrapApiTests
         using HttpClient client = factory.CreateClient();
         using HttpResponseMessage missing = await client.GetAsync(route, TestContext.Current.CancellationToken).ConfigureAwait(true);
         missing.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await missing.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true)).ShouldNotContain(token);
 
+        const string wrongToken = "wrong-fixture-token";
         using HttpRequestMessage wrongSecret = new(HttpMethod.Get, route);
-        wrongSecret.Headers.Add(ChatBotCompatibilityEndpointExtensions.M2ReleaseGateTokenHeader, "wrong-fixture-token");
+        wrongSecret.Headers.Add(ChatBotCompatibilityEndpointExtensions.M2ReleaseGateTokenHeader, wrongToken);
         using HttpResponseMessage wrong = await client.SendAsync(wrongSecret, TestContext.Current.CancellationToken).ConfigureAwait(true);
         wrong.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        string wrongBody = await wrong.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+        string wrongHeaders = wrong.Headers.ToString() + wrong.Content.Headers;
+        wrongBody.ShouldNotContain(wrongToken);
+        wrongBody.ShouldNotContain(token);
+        wrongHeaders.ShouldNotContain(wrongToken);
+        wrongHeaders.ShouldNotContain(token);
         AuthenticationHeaderValue applicationBearer = new("Bearer", ChatBotSignedBearerFixture.CreateToken("tenant-alpha"));
         using HttpRequestMessage applicationHealth = new(HttpMethod.Get, "/health/chatbot");
         applicationHealth.Headers.Authorization = applicationBearer;
@@ -1082,6 +1094,7 @@ public sealed class ServerBootstrapApiTests
         applicationGate.Headers.Authorization = applicationBearer;
         using HttpResponseMessage applicationGateResponse = await client.SendAsync(applicationGate, TestContext.Current.CancellationToken).ConfigureAwait(true);
         applicationGateResponse.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await applicationGateResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true)).ShouldNotContain(token);
         Volatile.Read(ref gateDependenciesResolved).ShouldBe(0);
 
         using HttpRequestMessage correctSecret = new(HttpMethod.Get, route);
@@ -1089,9 +1102,25 @@ public sealed class ServerBootstrapApiTests
         using HttpResponseMessage authorized = await client.SendAsync(correctSecret, TestContext.Current.CancellationToken).ConfigureAwait(true);
         authorized.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
         Volatile.Read(ref gateDependenciesResolved).ShouldBe(1);
-        JsonElement gate = await authorized.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken).ConfigureAwait(true);
+        string gateBody = await authorized.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+        gateBody.ShouldNotContain(token);
+        using JsonDocument gateDocument = JsonDocument.Parse(gateBody);
+        JsonElement gate = gateDocument.RootElement;
         gate.GetProperty("isStopShip").GetBoolean().ShouldBeTrue();
         gate.GetProperty("stopShipReasons").GetArrayLength().ShouldBeGreaterThan(0);
+        audit.AuthorizationFailures.ShouldBeEmpty();
+        failureCounter.Tenants.ShouldBeEmpty();
+
+        using HttpRequestMessage releaseGateOnlyHealth = new(HttpMethod.Get, "/health/chatbot");
+        releaseGateOnlyHealth.Headers.Add(ChatBotCompatibilityEndpointExtensions.M2ReleaseGateTokenHeader, token);
+        using HttpResponseMessage releaseGateOnlyHealthResponse = await client
+            .SendAsync(releaseGateOnlyHealth, TestContext.Current.CancellationToken).ConfigureAwait(true);
+
+        releaseGateOnlyHealthResponse.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        string healthDenial = await releaseGateOnlyHealthResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+        healthDenial.ShouldNotContain(token);
+        using JsonDocument healthProblem = JsonDocument.Parse(healthDenial);
+        healthProblem.RootElement.GetProperty("code").GetString().ShouldBe("authentication_denied");
     }
 
     [Fact]

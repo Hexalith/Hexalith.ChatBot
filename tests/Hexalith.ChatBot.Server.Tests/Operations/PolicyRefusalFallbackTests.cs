@@ -2,7 +2,6 @@ using System.Text.Json;
 
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Messages;
-using Hexalith.ChatBot.Server.Governance.AiMediation;
 using Hexalith.ChatBot.Server.Governance.Policy;
 using Hexalith.ChatBot.Server.Operations;
 using Hexalith.EventStore.Contracts.Commands;
@@ -12,7 +11,7 @@ using Shouldly;
 
 namespace Hexalith.ChatBot.Server.Tests.Operations;
 
-/// <summary>Pins refusal-only fallback behavior independently of the mandatory pre-parse admission gate.</summary>
+/// <summary>Pins the refusal-only fallbacks for escalation, mailbox, retention, and inventory policy changes.</summary>
 public sealed class PolicyRefusalFallbackTests
 {
     /// <summary>Both new and replayed aggregates refuse every unsupported policy DTO without changing state.</summary>
