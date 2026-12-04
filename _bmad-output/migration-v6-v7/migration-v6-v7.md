@@ -1,7 +1,7 @@
 ---
 type: migration
 title: "ChatBot BMad Method v6 to v7 staged migration"
-status: draft
+status: done
 created: 2026-12-04
 ---
 
@@ -870,4 +870,45 @@ These remain outside the migration scope. The inventory includes direct old path
 
 ## Verification record
 
-Pending the approved migration.
+Completed on 2026-12-04. BMad Method v7 uses [Hexalith.ChatBot](../initiative-chatbot/initiative-chatbot.md) as the active local initiative. The preserved v6 inputs remain authoritative for story-completion CI until the separate evidence-gate cutover. No story was promoted and no runtime capability or release gate was qualified by this migration.
+
+| Method checklist | Result |
+| --- | --- |
+| 1. Account for all original files | Passed. All 587 source files accounted for in the inventory above. Moved 87, made 59 scoped copies, and retained every legacy evidence input at its original path and bytes. |
+| 2. Document folders and target layout | Passed. Named PRD, architecture, UX and SPEC folders keep their companion sets and main documents or router. Initiative, empty backlog and empty global archive exist; the empty folders have `.gitkeep`. |
+| 3. Dated and numbered document versions | Passed. Kept all versions, with the old release decision log linked from the initiative instead of duplicated. |
+| 4. Status and source counts | Passed. `uv run _bmad/method/scripts/tickets.py --project-root "$PWD" status _bmad-output/initiative-chatbot` and the default active-initiative lookup agree on 13 epics and 147 stories. BMad reports 136 planned, 5 done, 5 review and 1 in progress; the separate backlog is empty. |
+| 5. Unique entries and joined plans | Passed. All 147 canonical keys and their criteria appear once. `tickets.py find` resolves all 11 plans to the expected folder. There are no epic story leaf files. |
+| 6. Status, type, history and baseline | Passed under the approved compatibility plan. The 11 build types and source-ledger statuses are retained in v7, all 11 recorded baseline commits resolve, and no completion was added. Story 8.1 remains in review while its old record stays unchanged. Superseded retrospectives remain indexed at their original paths; none is attached as a verdict on a current epic. |
+| 7. Requirement traceability | Passed. `tickets.py trace` is clean: 117 source FRs have valid initiative-to-epic-to-story coverage, and the 11 plans cite their applicable v7 IDs. |
+| 8. Pre-release SPEC folds | Not applicable. No 6.13 pre-release spec folders or epic-generating `stories.yaml` files existed. The two classic SPEC folders moved whole as companions and retain their original capabilities, memlogs and source roles. |
+| 9. Live paths and reference preservation | Passed with pre-existing exceptions below. Checked 2591 existing source reference occurrences and 239 rendered live Markdown destinations on disk. Archive snapshot bytes were untouched. Outside-store references are listed above and were not edited. |
+| 10. Active initiative and output config | Passed. The ignored local `_bmad/custom/config.user.toml` selects `initiative-chatbot`; the installer-managed output folder still resolves to this repository. |
+| 11. Module overrides | Passed. The tracked team override points core-tools at the relocated UX `DESIGN.md`. The base installer configuration and unrelated overrides were not edited. |
+| 12. Repository scope | Passed. Repo store stayed in ChatBot. Every moved tracked file reaches its pre-move commit via `git log --follow`. Migration commits contain no outside changes. |
+| 13. Backup and ignore rules | Passed. The complete backup at `.v6-v7-migration-backup-20261204-2113/` matched the source trees before the move and remains ignored and uncommitted. |
+| 14. Decisions and record | Passed. Approved scope, inventory, before/after story map, all baselines and disposition exceptions are recorded in this file. |
+
+### Compatibility proof
+
+- The existing Release StoryEvidenceGate CLI `detect` returned an empty transition list for each migration step and for the complete baseline-to-cutover range. The production `plan` command exited 0 on the same cutover range.
+- Existing Release test binaries ran against the migrated repository. Passed StoryEvidenceGate (344), Architecture ADR and addendum-path tests (20), Architecture admission profile check (1), Contracts addendum checks (2). No test failed, skipped or was not run in those selected lanes.
+- The migration-range whitespace check passed. The entire original implementation tree, technical-enabler ledger, policy, source, tests and CI files have no committed diff. Pre-existing unrelated working-tree edits were verified unchanged. Nothing was pushed.
+
+### Pre-existing unresolved references
+
+The following targets could not be resolved before the migration. They are historical references and were not rewritten to invented locations.
+
+- `_bmad-output/planning-artifacts/architecture.md` → `references/Hexalith.Commons/_bmad-output/project-context.md`
+- `_bmad-output/planning-artifacts/prds/prd-Hexalith.ChatBot-2026-05-28/prd-validation-report.md` → `D:/Hexalith.ChatBot/_bmad-output/planning-artifacts/product-brief-Hexalith.ChatBot.md`
+- `_bmad-output/planning-artifacts/sprint-change-proposal-2026-07-06.md` → `./Hexalith.AI.Tools/hexalith-llm-instructions.md`
+- `_bmad-output/planning-artifacts/sprint-change-proposal-2026-07-06.md` → `./references/Hexalith.AI.Tools/hexalith-llm-instructions.md`
+- `_bmad-output/planning-artifacts/sprint-change-proposal-2026-11-21.md` → `../story-evidence-integrity.md`
+
+### Cutover commits
+
+- `a0b39f1a` docs: record approved bmad v7 migration plan
+- `d8cb66f9` docs: relocate bmad planning and spec artifacts
+- `64ff68ce` docs: activate the bmad v7 initiative and ticket tree
+
+Sofia (`bmad-agent-po`) now owns initiative tickets, slicing and backlog planning. Use `bmad-build` for the next eligible entry or `bmad-code-review` for a historical plan; use `bmad-retrospective` for completed v7 epic work. The original implementation records and archived snapshots remain available for provenance. The ignored backup is the maintainer’s to remove once satisfied.
