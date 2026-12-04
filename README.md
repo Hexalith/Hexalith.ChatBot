@@ -144,9 +144,9 @@ continues to enforce its own permissions, tenant provisioning and project access
 ChatBot reuses the EventStore SDK's token acquisition, cache, and refresh with separate owner options and no signing-key
 fallback. Foreign destinations, redirects, insecure non-loopback HTTP and cross-tenant Project-context requests are denied.
 
-To retain an external/static setup, configure all three `ChatBot:Projects:Endpoint`, `ChatBot:Projects:ApiToken` and
-`ChatBot:Memories:ApiToken` values through AppHost user secrets or environment variables. Optionally set
-`ChatBot:Memories:Endpoint`; otherwise it uses the existing Memories resource. Any partial or mixed override stops startup.
+To retain an external/static setup, configure all four `ChatBot:Projects:Endpoint`, `ChatBot:Projects:ApiToken`,
+`ChatBot:Memories:Endpoint` and `ChatBot:Memories:ApiToken` values through AppHost user secrets or environment variables.
+Any partial or mixed override stops startup (`src/Hexalith.ChatBot.AppHost/Program.cs` requires all four values in external override mode).
 Use distinct static tokens for the two owners. Tokens must match each receiver's issuer/audience and tenant claims.
 Standalone Server deployments may instead configure
 `ChatBot:{Projects|Memories}:OwnerAuthentication` with `Authority`, `Issuer`, `TokenEndpoint`, `ClientId`, `ClientSecret`,

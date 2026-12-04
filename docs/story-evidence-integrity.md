@@ -1,8 +1,10 @@
 # Story Completion
 
-This policy defines how a ChatBot story or technical-enabler item reaches `done`. It replaces
-the TE-2 story-evidence integrity gate, retired on 2026-11-21 by
-`_bmad-output/planning-artifacts/sprint-change-proposal-2026-11-21.md`.
+This policy defines how a ChatBot story or technical-enabler item reaches `done`. The TE-2
+story-evidence integrity gate was marked for retirement on 2026-11-21 by
+`_bmad-output/planning-artifacts/sprint-change-proposal-2026-11-21.md`, but commit `9eddb5f9`
+restored the CI gate (`story-evidence-policy.json` and `StoryEvidenceGate`) until `Hexalith.CiCd`
+adoption lands; both this lifecycle policy and the active CI gate currently apply.
 
 ## Lifecycle
 
@@ -41,8 +43,9 @@ and current state, and leave run-by-run history to commits and CI run links.
 ## History
 
 TE-2 (`sprint-change-proposal-2026-08-03.md`) reconciled story status, File Lists, scoped diffs,
-TRX provenance and primary-path lanes mechanically in module CI. `bf0f44f` removed its tool,
-policy and scripts during the shared-CI migration, and the Hexalith baseline keeps story-evidence
-checks out of module CI. The evidence contracts and reports under
-`_bmad-output/implementation-artifacts/evidence/` remain as frozen history for the stories they
-completed. No new contracts are created.
+TRX provenance and primary-path lanes mechanically in module CI. `bf0f44ff` removed its tool,
+policy and scripts during the shared-CI migration, and `9eddb5f9` subsequently restored them in
+active `.github/workflows/ci.yml` while ChatBot awaits `Hexalith.CiCd` adoption. The Hexalith
+baseline keeps story-evidence checks out of module CI once `Hexalith.CiCd` is adopted. The
+evidence contracts and reports under `_bmad-output/implementation-artifacts/evidence/` remain as
+frozen history for the stories they completed. No new contracts are created.

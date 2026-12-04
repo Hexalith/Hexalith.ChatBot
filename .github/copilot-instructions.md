@@ -58,8 +58,7 @@ Before working in a Hexalith repository, locate, read, and follow
 
 ## Shared Entry Points
 
-- Keep `AGENTS.md`, `CLAUDE.md`, and `.github/copilot-instructions.md`
-  synchronized as normalized text when intentionally updating this shared
-  baseline.
-- Keep repository-specific instructions in repository documentation or
-  configuration, not in these universal entry points.
+- Keep the universal baseline above `<!-- bmad:context -->` aligned between
+  `AGENTS.md` and `.github/copilot-instructions.md` when intentionally updating
+  this shared baseline; `CLAUDE.md` imports `@AGENTS.md`.
+- For ChatBot-specific instructions, commands, and pitfalls, read `AGENTS.md`.
