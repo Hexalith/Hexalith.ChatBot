@@ -819,9 +819,13 @@ public sealed class CommandOperationContractTests
         CommandOperationReducer.Receive(Identity(commandType: "OtherOperation"), Input(), 4, "decision:alpha", original).Conflict.ShouldBe(CommandOperationConflict.OperationConflict);
         CommandOperationReducer.Receive(Identity(), Input(), 5, "decision:alpha", original).Conflict.ShouldBe(CommandOperationConflict.OperationConflict);
         CommandOperationReducer.Receive(Identity(), Input(), 4, "decision:beta", original).Conflict.ShouldBe(CommandOperationConflict.OperationConflict);
+        string retained = JsonSerializer.Serialize(original);
         CommandOperationResult occupied = CommandOperationReducer.Receive(Identity(ChatBotIdentity.NewUlid()), Input(), 4, "decision:alpha", occupiedDecision: original);
         occupied.Conflict.ShouldBe(CommandOperationConflict.DecisionConflict);
+        occupied.State.ShouldBeNull();
+        occupied.IsReplay.ShouldBeFalse();
         original.Revision.ShouldBe(0);
+        JsonSerializer.Serialize(original).ShouldBe(retained);
     }
 
     [Fact]
@@ -946,15 +950,30 @@ public sealed class CommandOperationContractTests
         invalid.State.ShouldBeSameAs(original);
     }
 
-    [Fact]
-    public void CommitShouldRequireExpectedOwnerRevisionAndCanonicalRevision()
+    [Theory]
+    [InlineData(0L, 1L, 9L)]
+    [InlineData(41L, 42L, 1L)]
+    public void CommitShouldRequireExpectedOwnerRevisionAndCanonicalRevision(long expectedOwnerRevision, long committedOwnerRevision,
+        long wrongOwnerRevision)
     {
-        CommandOperationState admitted = Advance(Received(), CommandExecutionState.Admitted);
-        CommandOperationReducer.Transition(admitted, 0, CommandExecutionState.Committed, "actor", CreatedAt.AddSeconds(2),
-            ChatBotMessageCodes.CommandAccepted, CorrelationId, 1).Conflict.ShouldBe(CommandOperationConflict.RevisionConflict);
-        CommandOperationReducer.Transition(admitted, 1, CommandExecutionState.Committed, "actor", CreatedAt.AddSeconds(2),
-            ChatBotMessageCodes.CommandAccepted, CorrelationId, 9).Conflict.ShouldBe(CommandOperationConflict.InvalidTransition);
-        admitted.Revision.ShouldBe(1);
+        CommandOperationState received = CommandOperationReducer.Receive(Identity(), Input(), expectedOwnerRevision).State.ShouldNotBeNull();
+        CommandOperationState admitted = Advance(received, CommandExecutionState.Admitted);
+        string retained = JsonSerializer.Serialize(admitted);
+
+        CommandOperationResult stale = CommandOperationReducer.Transition(admitted, 0, CommandExecutionState.Committed, "actor", CreatedAt.AddSeconds(2),
+            ChatBotMessageCodes.CommandAccepted, CorrelationId, committedOwnerRevision);
+        stale.Conflict.ShouldBe(CommandOperationConflict.RevisionConflict);
+        stale.State.ShouldBeSameAs(admitted);
+        CommandOperationResult wrongOwner = CommandOperationReducer.Transition(admitted, 1, CommandExecutionState.Committed, "actor", CreatedAt.AddSeconds(2),
+            ChatBotMessageCodes.CommandAccepted, CorrelationId, wrongOwnerRevision);
+        wrongOwner.Conflict.ShouldBe(CommandOperationConflict.InvalidTransition);
+        wrongOwner.State.ShouldBeSameAs(admitted);
+        JsonSerializer.Serialize(admitted).ShouldBe(retained);
+
+        CommandOperationState committed = Advance(admitted, CommandExecutionState.Committed, committedOwnerRevision);
+        committed.Concurrency.ExpectedRevision.ShouldBe(expectedOwnerRevision);
+        committed.CommittedRevision.ShouldBe(committedOwnerRevision);
+        committed.Revision.ShouldBe(2);
     }
 
     [Fact]
