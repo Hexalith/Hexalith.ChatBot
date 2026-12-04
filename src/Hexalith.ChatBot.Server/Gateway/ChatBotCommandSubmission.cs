@@ -17,10 +17,20 @@ namespace Hexalith.ChatBot.Server.Gateway;
 /// by an active "clear" step.
 /// </para>
 /// </summary>
+/// <param name="Principal">The submitted HTTP or transport principal, before trusted binding.</param>
+/// <param name="Request">The parsed command request.</param>
+/// <param name="CorrelationId">The resolved correlation identity.</param>
+/// <param name="TaskId">The resolved task identity, if present.</param>
+/// <param name="Origin">The surface that declared this command.</param>
+/// <param name="ReplayRunId">The replay/simulation run identity, if present.</param>
 internal sealed record ChatBotCommandSubmission(
     ClaimsPrincipal Principal,
     CommandSubmissionRequest Request,
     string CorrelationId,
     string? TaskId,
     ChatBotSurfaceOrigin Origin = ChatBotSurfaceOrigin.Api,
-    string? ReplayRunId = null);
+    string? ReplayRunId = null)
+{
+    /// <summary>The optional exact HTTP body digest for local policy-refusal qualification.</summary>
+    internal string? QualificationBodySha256 { get; init; }
+}

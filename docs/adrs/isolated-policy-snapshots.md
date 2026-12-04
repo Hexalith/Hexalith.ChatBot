@@ -116,6 +116,74 @@ the caller sees non-retryable HTTP 403 `refusal_blocked_action`. Admission calls
 does not establish durable recording because live attempt-sink binding remains open.
 The gateway 503 and the AI-path 403 differ intentionally.
 
+### Local observation of the HTTP policy gate
+
+For a disposable qualification run only, set `ChatBot:PolicyRefusalQualification:Enabled=true`
+(`ChatBot__PolicyRefusalQualification__Enabled=true` in the environment) on the
+ChatBot Server. The setting is off by default and is honored only in `Development`
+or `Testing`. The exact ChatBot Server process must make .NET diagnostic IPC
+available locally to the independent observer. Attach through that IPC with .NET
+EventPipe before sending the bound requests. Select the
+`Hexalith-ChatBot-PolicyRefusalQualification` provider at Informational level and
+match event ID `1` (`PolicyWriteRefused`) with `cause` equal to
+`policy-snapshot-unavailable`. Collect one matching `fingerprint` for each request
+in the run window. Do not infer the cause from a 503, a missing event, or a duplicate.
+
+The event occurs during its HTTP request, even if an observer reads the trace
+later. A future preflight successor must bind the EventPipe occurrence time to the
+submission window and distinguish it from the observer's trace-read time and the
+native backing-store after-capture window. The historical verifier requires its
+`observedAtUtc` in that later after-capture window. Do not relabel an earlier
+occurrence as a later observation to satisfy it or modify historical evidence.
+
+The provider emits only `fingerprint` and the fixed `cause`. It does not expose
+tenant, actor, command, correlation or task IDs, request contents, or the standalone
+body digest. It does not add a response field, log entry, production telemetry
+signal, or persisted record. The HTTP adapter streams a digest only with an active
+observer and a known, exact body length of 1 through 65,536 bytes. Bodies outside
+that budget or without a length still follow normal request handling. Earlier
+refusals and fallback dependency errors do not emit the event. The separate SDK
+`/process` path does not emit it.
+
+To match a request, independently recompute the `v1` fingerprint using the exact
+HTTP entity bytes as received by the contract parser (including any whitespace),
+the accepted command type and ID, the fixture's trusted tenant and actor IDs, and
+the **resolved** correlation and optional task IDs. Parsed command, correlation,
+and task ULIDs use their canonical uppercase values regardless of wire casing.
+Apply the gateway's existing resolution rules, including a command ID fallback for
+an invalid or missing correlation header and a null task ID for an invalid or
+missing task header. Do not change the body bytes to reflect these resolved values.
+In order, hash the following byte sequence with SHA-256:
+
+1. The ASCII bytes `hexalith.chatbot.policy-refusal.v1`, with no terminator.
+2. Command type, command ID, trusted tenant ID, trusted actor ID, resolved
+   correlation ID, and resolved task ID. Encode each as a signed 32-bit big-endian
+   UTF-8 byte length followed by its exact UTF-8 bytes, with no further normalization.
+   An absent task ID is length `-1` (`ff ff ff ff`) with no bytes following it.
+3. The 32 raw bytes of the SHA-256 digest of the exact request body. Do not hash a
+   reserialized command, HTTP headers, transfer framing, or the hex digest text.
+
+Encode the outer digest as 64 lowercase hex characters prefixed with `v1:`.
+This is a binding, not a signature or proof of the sender. For example, the following
+synthetic encoding vector is not an admissible policy body:
+
+| Field | Value |
+| --- | --- |
+| Command type | `SubmitTenantPolicyChange` |
+| Command ID | `01ARZ3NDEKTSV4RRFFQ69G5FAY` |
+| Trusted tenant ID | `tenant-alpha` |
+| Trusted actor ID | `actor-alpha` |
+| Resolved correlation ID | `01ARZ3NDEKTSV4RRFFQ69G5FAW` |
+| Resolved task ID | `01ARZ3NDEKTSV4RRFFQ69G5FAX` |
+| Body bytes in hex (`{"example":true}` plus LF) | `7b226578616d706c65223a747275657d0a` |
+| Body SHA-256 in hex | `d15be58e7eb7f9813a8f87e0f093475bdaeb61a22917641168ced318ca61b2e2` |
+| Fingerprint | `v1:e925e1bdda5804e01ff6157c064740611ab95bcd9912e4f95d3aac94e6ed0529` |
+
+This signal provides diagnostic readiness only. The historical refusal preflight
+guard remains in place. Story 1.6 stays in review, A6 stays open, and live policy
+writes stay disabled. AC5, AC6, and AC7 still need the independent native observations,
+current owner authority, and protection approval for the exact candidate.
+
 The internal snapshot, history fold, and resolver are explicitly synthetic. They
 have no DI registration, store, event subscription, or runtime persistence path.
 Snapshot construction copies nested lists and dictionaries, validates the closed

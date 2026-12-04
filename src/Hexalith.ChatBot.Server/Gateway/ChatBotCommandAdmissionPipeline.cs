@@ -42,7 +42,8 @@ internal sealed class ChatBotCommandAdmissionPipeline(
     IChatBotAdmissionEvidenceValidator? admissionEvidence = null,
     ChatBotCommandAdmissionCatalog? admissionCatalog = null,
     IChatBotCommittedReceiptReader? committedReceipts = null,
-    ChatBotAttemptRecorder? attempts = null)
+    ChatBotAttemptRecorder? attempts = null,
+    PolicyRefusalQualificationObservation? qualificationObservation = null)
 {
     /// <summary>Revalidates retained owner bounds immediately before SDK admission effects.</summary>
     public bool IsCurrent(ChatBotAuthorityPrincipal principal) => requestAuthorizer.IsCurrent(principal);
@@ -306,8 +307,15 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         context.SelectAdmissionProfile(profile.Value);
         if (TenantPolicyPersistenceGate.Denies(submission.Request.CommandType))
         {
-            return await DenyAsync(submission, binding.TenantId, actor.ActorId,
+            ChatBotCommandAdmissionDecision denied = await DenyAsync(submission, binding.TenantId, actor.ActorId,
                 ChatBotRefusalReasonCodes.PolicySnapshotUnavailable, cancellationToken, trusted, boundOperationId).ConfigureAwait(false);
+            // A fallback dependency denial is not the completed HTTP policy-gate refusal.
+            if (resolveCommittedReceipt && denied.ReasonCode == ChatBotRefusalReasonCodes.PolicySnapshotUnavailable)
+            {
+                qualificationObservation?.Observe(submission, binding.TenantId, actor.ActorId);
+            }
+
+            return denied;
         }
 
         // A replay compares the original semantic input, not today's revision or fresh policy admission.

@@ -2618,3 +2618,7 @@ archived: 2026-11-24
 - source_spec: `spec-1-6-persist-the-first-isolated-policy-snapshot.md`
   summary: Reconcile disagreeing resolved approval and owner proof versions before recording a later AI refusal's policy reference.
   evidence: The ChatBot approval/evidence owner should resolve the pre-existing synthetic inconsistency before enabling live policy attempt evidence. When the gate and owner proof claim the same snapshot with different versions, show that no exact reference from either is asserted unless authoritative evidence settles the mismatch. Verify matching and mismatched tuples through both origin forms and keep live A6 gating intact.
+
+- source_spec: `spec-a6-observe-policy-write-refusals.md`
+  summary: Exercise a separate-process EventPipe observer in the disposable policy-refusal launcher.
+  evidence: The focused suite uses a managed listener, which still receives events when runtime diagnostic IPC is disabled. Start the isolated qualification process, have an authorized local observer attach to its exact process and decode event 1 and the expected fingerprint, then record occurrence and collection times independently. This is diagnostic validation, not native A6 acceptance.

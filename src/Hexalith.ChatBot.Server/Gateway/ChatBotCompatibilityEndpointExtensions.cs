@@ -14,6 +14,7 @@ using Hexalith.ChatBot.Server.Gateway.Correlation;
 using Hexalith.ChatBot.Server.Gateway.Status;
 using Hexalith.ChatBot.Server.Lifecycle.Attachments;
 using Hexalith.ChatBot.Server.Lifecycle.Workflows;
+using Hexalith.ChatBot.Server.Observability;
 using Hexalith.ChatBot.Server.Operations;
 using Hexalith.ChatBot.Server.Operations.PeriodicEnforcement;
 using Hexalith.ChatBot.Server.Projections;
@@ -87,6 +88,7 @@ internal static class ChatBotCompatibilityEndpointExtensions
         // keeps the SDK fallback on all unclaimed routes without preempting ChatBot's typed safe outcomes.
         RouteGroupBuilder guardedRoutes = app.MapGroup("")
             .RequireAuthorization(ChatBotApplicationBoundaryPolicy.Name);
+        PolicyRefusalQualificationObservation? qualificationObservation = app.Services.GetService<PolicyRefusalQualificationObservation>();
         _ = guardedRoutes.MapPost(
             "/api/v1/commands",
             async (
@@ -95,8 +97,9 @@ internal static class ChatBotCompatibilityEndpointExtensions
                 IChatBotProblemDetailsFactory problemDetailsFactory,
                 CancellationToken cancellationToken) =>
             {
-                (Hexalith.ChatBot.Client.Generated.CommandSubmissionRequest? request, string? declaredOrigin) =
-                    await CommandSubmissionContractAdapter.ReadAsync(httpContext, cancellationToken).ConfigureAwait(false);
+                var (request, declaredOrigin, bodySha256) = await CommandSubmissionContractAdapter
+                    .ReadForQualificationAsync(httpContext, cancellationToken, qualificationObservation?.IsObservationEnabled() == true)
+                    .ConfigureAwait(false);
                 if (request is null)
                 {
                     ChatBotCorrelationContext invalidContext = httpContext.GetCorrelationContext();
@@ -115,7 +118,10 @@ internal static class ChatBotCompatibilityEndpointExtensions
                             correlationContext.CorrelationId,
                             correlationContext.TaskId,
                             origin,
-                            replayRunId),
+                            replayRunId)
+                        {
+                            QualificationBodySha256 = bodySha256,
+                        },
                         cancellationToken)
                     .ConfigureAwait(false);
 

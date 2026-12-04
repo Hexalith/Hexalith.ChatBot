@@ -1,7 +1,9 @@
 # Preserve the authored CRLF bytes in these files.
+docs/adrs/isolated-policy-snapshots.md whitespace=cr-at-eol
 src/Hexalith.ChatBot.UI/Components/Governed/ChatBotGovernedComposer.razor whitespace=cr-at-eol
 tests/Hexalith.ChatBot.Architecture.Tests/LiveRecoveryValidationArchitectureTests.cs whitespace=cr-at-eol
 tests/Hexalith.ChatBot.Server.Tests/Gateway/CommandGatewayTests.AuthorityExpiry.cs whitespace=cr-at-eol
+tests/Hexalith.ChatBot.Server.Tests/Gateway/PolicyPersistenceAdmissionTests.cs whitespace=cr-at-eol
 tests/Hexalith.ChatBot.UI.E2E.Tests/RealRenderCrossSurfaceE2ETests.cs whitespace=cr-at-eol
 tests/Hexalith.ChatBot.UI.E2E.Tests/VersionedSafeOutcomeBrowserTests.cs whitespace=cr-at-eol
 tests/Hexalith.ChatBot.UI.Tests/ConversationAccessibilityRenderingTests.cs whitespace=cr-at-eol

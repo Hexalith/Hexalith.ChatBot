@@ -8,6 +8,8 @@ using Hexalith.ChatBot.Client.Generated;
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.Server.Gateway.Correlation;
+using Hexalith.ChatBot.Server.Governance.Policy;
+using Hexalith.ChatBot.Server.Observability;
 using Hexalith.ChatBot.Server.Operations;
 
 namespace Hexalith.ChatBot.Server.Gateway;
@@ -75,25 +77,40 @@ internal static partial class CommandSubmissionContractAdapter
         .GroupBy(candidate => candidate.Name, StringComparer.Ordinal)
         .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
 
-    public static async Task<(CommandSubmissionRequest? Request, string? Origin)> ReadAsync(HttpContext context, CancellationToken cancellationToken)
+    /// <summary>Reads the existing wire contract without capturing request diagnostics.</summary>
+    public static async Task<(CommandSubmissionRequest? Request, string? Origin)> ReadAsync(
+        HttpContext context, CancellationToken cancellationToken)
     {
+        var (request, origin, _) = await ReadForQualificationAsync(context, cancellationToken, captureQualificationDigest: false).ConfigureAwait(false);
+        return (request, origin);
+    }
+
+    /// <summary>Reads the existing wire contract and optionally digests the exact body consumed by the parser.</summary>
+    internal static async Task<(CommandSubmissionRequest? Request, string? Origin, string? BodySha256)> ReadForQualificationAsync(
+        HttpContext context, CancellationToken cancellationToken, bool captureQualificationDigest)
+    {
+        ArgumentNullException.ThrowIfNull(context);
         if (!string.Equals(
             context.Request.ContentType?.Split(';', 2)[0].Trim(),
             "application/json",
             StringComparison.OrdinalIgnoreCase))
         {
-            return (null, null);
+            return (null, null, null);
         }
 
+        using PolicyRefusalBodyDigestStream? capture = captureQualificationDigest &&
+            context.Request.ContentLength is > 0 and <= PolicyRefusalQualificationObservation.MaximumBodyBytes
+            ? new(context.Request.Body, (int)context.Request.ContentLength.Value)
+            : null;
         JsonDocument document;
         try
         {
-            document = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: cancellationToken)
+            document = await JsonDocument.ParseAsync(capture ?? context.Request.Body, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (JsonException)
         {
-            return (null, null);
+            return (null, null, null);
         }
 
         using (document)
@@ -103,7 +120,7 @@ internal static partial class CommandSubmissionContractAdapter
                 JsonElement root = document.RootElement;
                 if (root.ValueKind != JsonValueKind.Object)
                 {
-                    return (null, null);
+                    return (null, null, null);
                 }
 
                 // Resolve correlation from a valid caller identity even when another field is malformed.
@@ -132,7 +149,7 @@ internal static partial class CommandSubmissionContractAdapter
                     !ValidConcurrency(root) ||
                     !ValidateKnownCommand(commandType, command))
                 {
-                    return (null, null);
+                    return (null, null, null);
                 }
 
                 string? origin = root.TryGetProperty("origin", out JsonElement originElement)
@@ -149,11 +166,11 @@ internal static partial class CommandSubmissionContractAdapter
                         ExpectedRevision = concurrency.GetProperty("expectedRevision").GetInt64(),
                         DecisionSlotId = concurrency.TryGetProperty("decisionSlotId", out JsonElement slot) ? slot.GetString() : null,
                     } : null,
-                }, origin);
+                }, origin, capture is not null && TenantPolicyPersistenceGate.Denies(commandType) ? capture.GetBodySha256() : null);
             }
             catch (Exception exception) when (exception is JsonException or (InvalidOperationException and not ObjectDisposedException))
             {
-                return (null, null);
+                return (null, null, null);
             }
         }
     }

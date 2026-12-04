@@ -71,6 +71,12 @@ _ = builder.Services
         + "EventStore compares them verbatim and refuses the whole named-projection capability on any mismatch.")
     .ValidateOnStart();
 _ = builder.Services.AddChatBotCommandGateway(builder.Configuration);
+if ((builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing")) &&
+    string.Equals(builder.Configuration[PolicyRefusalQualificationObservation.EnabledConfigurationKey], "true", StringComparison.OrdinalIgnoreCase))
+{
+    _ = builder.Services.AddSingleton<PolicyRefusalQualificationObservation>();
+}
+
 _ = builder.Services.AddScoped<ChatBotDomainServiceAdmissionStage>();
 _ = builder.Services.AddEventStoreDomainServiceTerminalRefusal<ChatBotDomainServiceAdmissionStage>(
     "chatbot", nameof(Hexalith.ChatBot.Contracts.Commands.ExecuteAdminQueueOperation),

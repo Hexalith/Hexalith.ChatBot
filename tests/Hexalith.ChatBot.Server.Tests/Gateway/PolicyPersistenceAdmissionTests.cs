@@ -769,15 +769,16 @@ public sealed partial class CommandGatewayTests
         factory.Services.GetService(typeof(TenantPolicySnapshotResolver)).ShouldBeNull();
     }
 
-    private static WebApplicationFactory<Program> SyntheticPolicyHost(ClaimsPrincipal principal, ISystemClock clock, IAuditWriter audit,
+    /// <summary>Starts the real HTTP gateway with synthetic owner authority and test collaborators.</summary>
+    internal static WebApplicationFactory<Program> SyntheticPolicyHost(ClaimsPrincipal principal, ISystemClock clock, IAuditWriter audit,
         IIdempotencyStore reservations, ICommandDispatcher dispatcher, IChatBotAdmissionMarker? marker = null,
-        IAuthorizationFailureCounter? authorizationFailureCounter = null)
+        IAuthorizationFailureCounter? authorizationFailureCounter = null, Func<ClaimsPrincipal>? selectPrincipal = null)
         => new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.ConfigureFiniteReceiver().ConfigureServices(services =>
         {
             SdkRouteFixtureAuthorization.AllowCanonicalRouteHandlers(services);
             services.AddSingleton(clock);
             services.AddSingleton<IChatBotOwnerAuthorityProvider>(new Hexalith.ChatBot.Tests.TrustedAuthority.SyntheticOwnerAuthorityProvider(clock));
-            services.AddFixturePrincipalAuthentication().AddSingleton<IStartupFilter>(new TrustedAuthorityPrincipalStartupFilter(_ => principal));
+            services.AddFixturePrincipalAuthentication().AddSingleton<IStartupFilter>(new TrustedAuthorityPrincipalStartupFilter(_ => selectPrincipal?.Invoke() ?? principal));
             services.AddSingleton(dispatcher);
             services.AddSingleton(audit);
             services.AddSingleton(reservations);
@@ -825,7 +826,8 @@ public sealed partial class CommandGatewayTests
         return client;
     }
 
-    private static Dictionary<string, object> SyntheticPolicyHttpRequest(object command, bool canonical)
+    /// <summary>Constructs the legacy or canonical HTTP request shape for a fixture command.</summary>
+    internal static Dictionary<string, object> SyntheticPolicyHttpRequest(object command, bool canonical)
     {
         Dictionary<string, object> request = new()
         {
@@ -1067,7 +1069,8 @@ public sealed partial class CommandGatewayTests
             _ => "policy-admin",
         });
 
-    private static object SyntheticPolicyCommand(string commandKind)
+    /// <summary>Creates a synthetic policy command without any protected values.</summary>
+    internal static object SyntheticPolicyCommand(string commandKind)
         => commandKind switch
         {
             "submit" => TenantPolicyChangeCommand(),
