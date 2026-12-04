@@ -298,12 +298,30 @@ public sealed class ImmutableTenantPolicySnapshotTests
         retained.ShouldBeSameAs(history);
         retained.Snapshots.ShouldBe(beforeConflict, ignoreOrder: false);
         retained.Snapshots[0].ShouldBeSameAs(original);
+
+        ImmutableTenantPolicySnapshot exactOrder = rollback
+            ? Snapshot(id: "synthetic-rollback", version: 3, supersedes: "synthetic-next", rollback: original.SnapshotId, values: originalValues)
+            : Snapshot(values: originalValues);
+
+        history.TryAppend(exactOrder, out TenantPolicySnapshotHistory accepted, out bool exactReplay).ShouldBeTrue();
+
+        exactReplay.ShouldBe(!rollback);
+        history.Snapshots.ShouldBe(beforeConflict, ignoreOrder: false);
+        if (rollback)
+        {
+            accepted.Snapshots.ShouldBe([.. beforeConflict, exactOrder], ignoreOrder: false);
+        }
+        else
+        {
+            accepted.ShouldBeSameAs(history);
+        }
     }
 
     [Theory]
     [InlineData(null)]
     [InlineData("synthetic-first")]
     [InlineData("synthetic-absent")]
+    [InlineData("synthetic-non-head")]
     public void SyntheticAppendMustSupersedeTheCurrentHead(string? supersedes)
     {
         ImmutableTenantPolicySnapshot original = Snapshot();
@@ -318,6 +336,14 @@ public sealed class ImmutableTenantPolicySnapshotTests
         replay.ShouldBeFalse();
         retained.ShouldBeSameAs(history);
         retained.Snapshots.ShouldBe([original, next], ignoreOrder: false);
+
+        ImmutableTenantPolicySnapshot followsHead = Snapshot(id: candidate.SnapshotId, version: 3, supersedes: next.SnapshotId);
+
+        history.TryAppend(followsHead, out TenantPolicySnapshotHistory appended, out bool replayedHead).ShouldBeTrue();
+
+        replayedHead.ShouldBeFalse();
+        history.Snapshots.ShouldBe([original, next], ignoreOrder: false);
+        appended.Snapshots.ShouldBe([original, next, followsHead], ignoreOrder: false);
     }
 
     [Fact]

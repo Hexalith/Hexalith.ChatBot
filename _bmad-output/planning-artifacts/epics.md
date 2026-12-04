@@ -965,10 +965,11 @@ So that the decision is reproducible and cannot be influenced by another tenant'
 **Then** the original decision continues to reference its original immutable snapshot
 **And** rollback or replacement applies prospectively through a new version.
 
-**Given** the first tenant-material derived store introduced by ChatBot
-**When** native-store isolation tests run with two tenants and adversarial keys, cursors, cache entries, and direct API calls
-**Then** physical partitioning derives only from trusted server tenant context and cross-tenant reads and writes are impossible
-**And** application-level filters are not accepted as the isolation mechanism.
+**Given** two test tenants share the same real backing store through EventStore and Dapr
+**When** independently witnessed runtime isolation checks exercise authorized access and cross-tenant cases across supported write, read, and derived paths
+**Then** EventStore enforces each logical tenant scope using trusted server tenant context
+**And** both tenants can write and read their own snapshots while cross-tenant reads disclose no protected data and denied writes leave persisted policy state unchanged
+**And** tenant-qualified keys or application query filters alone do not satisfy the isolation proof.
 
 **Given** the same store is unavailable or its isolation proof is absent, stale, or failing
 **When** a policy-backed command, machine surface, or multi-tenant use is attempted
@@ -981,6 +982,10 @@ So that the decision is reproducible and cannot be influenced by another tenant'
 **And** the evidence identifies the exact store, configuration, test run, and policy contract used.
 
 **Requirements:** FR55a, FR61, FR68, ARCH-17, ARCH-18, ARCH-19, ARCH-20, ARCH-36, ARCH-39, NFR3, NFR4, NFR7, NFR9a, NFR11, NFR12, NFR35, NFR52, NFR53, NFR55, NFR59.
+
+The [owner's policy-snapshot decision](../../docs/adrs/isolated-policy-snapshots.md#logical-tenant-boundary-on-shared-storage)
+supersedes ARCH-19's physical partition requirement for this story only. First-use
+runtime evidence and A6 remain mandatory.
 
 ### Story 1.7: Admit Commands Through the Single CommandGateway
 

@@ -84,6 +84,8 @@ public sealed class AiActionPolicyEvaluatorTests
         AiActionPolicyDecision decision = await evaluator.EvaluateAsync(Request(), TestContext.Current.CancellationToken);
 
         decision.Kind.ShouldBe(AiActionPolicyDecisionKind.Blocked);
+        decision.AllowsLowRiskExecution.ShouldBeFalse();
+        decision.SafeNextAction.ShouldBe("none");
         decision.ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
         decision.PolicySnapshotId.ShouldBe("unavailable");
         decision.TenantId.ShouldBeNull();
@@ -123,6 +125,7 @@ public sealed class AiActionPolicyEvaluatorTests
         AiActionPolicyDecision decision = await evaluator.EvaluateAsync(Request(), TestContext.Current.CancellationToken);
 
         decision.Kind.ShouldBe(AiActionPolicyDecisionKind.Blocked);
+        decision.AllowsLowRiskExecution.ShouldBeFalse();
         decision.ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
         decision.SafeNextAction.ShouldBe("none");
         decision.PolicySnapshotId.ShouldBe("unavailable");
@@ -208,6 +211,7 @@ public sealed class AiActionPolicyEvaluatorTests
     [Fact]
     public async Task PerActionClassPolicyCannotDowngradeMandatoryEffectsEvenWhenEnabled()
     {
+        int reads = 0;
         DefaultAiActionPolicyEvaluator evaluator = new(new FixedProvider(new(
             "tenant-alpha",
             1,
@@ -225,7 +229,7 @@ public sealed class AiActionPolicyEvaluatorTests
                 [AiActionRiskActionClass.CreatesTasks] = false,
                 [AiActionRiskActionClass.InvokesTools] = false,
                 [AiActionRiskActionClass.ActsOnBehalf] = false,
-            })));
+            }), onRead: () => reads++));
 
         AiActionPolicyDecision enabledEffect = await evaluator.EvaluateAsync(
             Request(actionClasses: ["modifies-state"]),
@@ -234,9 +238,13 @@ public sealed class AiActionPolicyEvaluatorTests
             Request(actionClasses: ["modifies-state", "exposes-files"]),
             TestContext.Current.CancellationToken);
 
+        reads.ShouldBe(0);
         enabledEffect.Kind.ShouldBe(AiActionPolicyDecisionKind.LowRiskRoutedToApproval);
         enabledEffect.ReasonCode.ShouldBe("risk_not_low_risk");
         enabledEffect.SafeNextAction.ShouldBe("review-ai-action");
+        enabledEffect.TenantId.ShouldBeNull();
+        enabledEffect.PolicyVersion.ShouldBeNull();
+        enabledEffect.PolicySnapshotId.ShouldBe("unavailable");
         mixedEffects.Kind.ShouldBe(AiActionPolicyDecisionKind.LowRiskRoutedToApproval);
         mixedEffects.ReasonCode.ShouldBe("risk_not_low_risk");
         mixedEffects.SafeNextAction.ShouldBe("review-ai-action");
@@ -255,6 +263,8 @@ public sealed class AiActionPolicyEvaluatorTests
             TestContext.Current.CancellationToken);
 
         missingSnapshot.Kind.ShouldBe(AiActionPolicyDecisionKind.Blocked);
+        missingSnapshot.AllowsLowRiskExecution.ShouldBeFalse();
+        missingSnapshot.SafeNextAction.ShouldBe("none");
         missingSnapshot.ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
         missingSnapshot.PolicySnapshotId.ShouldBe("unavailable");
         missingSnapshot.TenantId.ShouldBeNull();
@@ -311,13 +321,20 @@ public sealed class AiActionPolicyEvaluatorTests
     [InlineData("bad/surface", "summarize-visible-context")]
     [InlineData("read-only", "summarize-visible-context", "bad/kind")]
     [InlineData("read-only", "bad/kind", "summarize-visible-context")]
-    public async Task SyntheticUnsafeSnapshotTokensMustNotPermitExecution(string surface, params string[] kinds)
+    [InlineData("read-only", "summarize-visible-context", "bad/kind", "classify-within-visible-context")]
+    [InlineData("read-only", "summarize-visible-context", "")]
+    [InlineData("read-only", "summarize-visible-context", " ")]
+    [InlineData("read-only", "summarize-visible-context", null)]
+    public async Task SyntheticUnsafeSnapshotTokensMustNotPermitExecution(string surface, params string?[] kinds)
     {
-        DefaultAiActionPolicyEvaluator evaluator = new(new FixedProvider(new("tenant-alpha", 1, "policy-snap-001", true, surface, kinds, true, true)));
+        DefaultAiActionPolicyEvaluator evaluator = new(new FixedProvider(new(
+            "tenant-alpha", 1, "policy-snap-001", true, surface, [.. kinds.Select(static kind => kind!)], true, true)));
 
         AiActionPolicyDecision decision = await evaluator.EvaluateAsync(Request(), TestContext.Current.CancellationToken);
 
         decision.Kind.ShouldBe(AiActionPolicyDecisionKind.Blocked);
+        decision.AllowsLowRiskExecution.ShouldBeFalse();
+        decision.SafeNextAction.ShouldBe("none");
         decision.ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
         decision.PolicySnapshotId.ShouldBe("unavailable");
         decision.TenantId.ShouldBeNull();
@@ -337,10 +354,13 @@ public sealed class AiActionPolicyEvaluatorTests
 
         reads.ShouldBe(0);
         decision.Kind.ShouldBe(AiActionPolicyDecisionKind.Blocked);
+        decision.AllowsLowRiskExecution.ShouldBeFalse();
+        decision.SafeNextAction.ShouldBe("none");
         decision.ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
         decision.PolicySnapshotId.ShouldBe("unavailable");
         decision.TenantId.ShouldBeNull();
         decision.PolicyVersion.ShouldBeNull();
+        System.Text.Json.JsonSerializer.Serialize(decision).ShouldNotContain("bad/tenant");
     }
 
     [Theory]
@@ -356,10 +376,13 @@ public sealed class AiActionPolicyEvaluatorTests
 
         reads.ShouldBe(0);
         decision.Kind.ShouldBe(AiActionPolicyDecisionKind.Blocked);
+        decision.AllowsLowRiskExecution.ShouldBeFalse();
+        decision.SafeNextAction.ShouldBe("none");
         decision.ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
         decision.PolicySnapshotId.ShouldBe("unavailable");
         decision.TenantId.ShouldBeNull();
         decision.PolicyVersion.ShouldBeNull();
+        System.Text.Json.JsonSerializer.Serialize(decision).ShouldNotContain("malformed/id");
     }
 
     [Theory]
@@ -371,6 +394,8 @@ public sealed class AiActionPolicyEvaluatorTests
         DefaultAiActionPolicyEvaluator evaluator = new(new FixedProvider(new(tenant, version, id, true, "read-only", ["summarize-visible-context"], true, true)));
         AiActionPolicyDecision decision = await evaluator.EvaluateAsync(Request(), TestContext.Current.CancellationToken);
         decision.Kind.ShouldBe(AiActionPolicyDecisionKind.Blocked);
+        decision.AllowsLowRiskExecution.ShouldBeFalse();
+        decision.SafeNextAction.ShouldBe("none");
         decision.PolicySnapshotId.ShouldBe("unavailable");
         decision.TenantId.ShouldBeNull();
         decision.PolicyVersion.ShouldBeNull();
@@ -390,6 +415,7 @@ public sealed class AiActionPolicyEvaluatorTests
         decision.AllowsLowRiskExecution.ShouldBeFalse();
         reads.ShouldBe(0);
         decision.Kind.ShouldBe(AiActionPolicyDecisionKind.Blocked);
+        decision.SafeNextAction.ShouldBe("none");
         decision.ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
         decision.PolicySnapshotId.ShouldBe("unavailable");
         decision.TenantId.ShouldBeNull();
@@ -407,6 +433,8 @@ public sealed class AiActionPolicyEvaluatorTests
         {
             AiActionPolicyDecision decision = await evaluator.EvaluateAsync(Request(), TestContext.Current.CancellationToken);
             decision.Kind.ShouldBe(AiActionPolicyDecisionKind.Blocked);
+            decision.AllowsLowRiskExecution.ShouldBeFalse();
+            decision.SafeNextAction.ShouldBe("none");
             decision.ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
             decision.PolicySnapshotId.ShouldBe("unavailable");
             decision.TenantId.ShouldBeNull();
@@ -427,6 +455,8 @@ public sealed class AiActionPolicyEvaluatorTests
 
         TestContext.Current.CancellationToken.IsCancellationRequested.ShouldBeFalse();
         decision.Kind.ShouldBe(AiActionPolicyDecisionKind.Blocked);
+        decision.AllowsLowRiskExecution.ShouldBeFalse();
+        decision.SafeNextAction.ShouldBe("none");
         decision.ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
         decision.PolicySnapshotId.ShouldBe("unavailable");
         decision.TenantId.ShouldBeNull();

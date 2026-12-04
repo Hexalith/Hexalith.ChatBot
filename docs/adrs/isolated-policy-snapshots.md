@@ -2,9 +2,10 @@
 
 ## Status
 
-Partially implemented; Story 1.6 remains in progress. A6 and native
-isolation acceptance are incomplete. This decision does not authorize live policy
-persistence, onboarding, pilot data, compliance claims, or production readiness.
+Partially implemented. Story 1.6 remains in review. A6 protection and independent
+runtime proof of logical tenant isolation remain incomplete. This decision does
+not authorize live policy persistence, onboarding, pilot data, compliance claims,
+or production readiness.
 
 ## Context
 
@@ -13,6 +14,26 @@ in [`release-metadata.json`](../../release-metadata.json) requires accepted
 data-protection and owner-runtime evidence for the exact candidate.
 
 ## Decision
+
+### Logical tenant boundary on shared storage
+
+The story owner confirmed on 2026-12-04 that Story 1.6 uses a shared
+EventStore-backed store through Dapr. ChatBot stays storage-provider agnostic.
+No database, schema, or EventStore actor deployment is allocated per tenant for
+this design. This supersedes the earlier requirement for a physical tenant
+partition for policy snapshots only.
+
+EventStore must enforce the logical tenant boundary before reads or writes,
+using tenant identity derived from authenticated, authorized server context.
+Scope snapshot identity and version lookup, history and replay, projections,
+caches, cursors, and export or recovery readback to that same tenant. A
+caller-supplied tenant value cannot select another tenant's scope. Tenant-qualified
+keys help address records but do not grant access. Filtering results after
+retrieval is not an authorization boundary. Backing-store access remains limited
+to the EventStore path and separately authorized operations. This is not a claim
+that PostgreSQL or another provider enforces row isolation between tenants.
+
+### Current refusal behavior
 
 The gate covers commands that propose a replacement tenant policy or configuration
 snapshot, plus policy approval and direct threshold activation. Its eight members are:
@@ -88,7 +109,7 @@ unlike the gateway 503 below. The event carries no policy values.
 
 The gateway reports this denial as a retryable HTTP 503 `dependency_degraded` with
 `retryable: true` and `clientAction: retry-later` by design. Policy persistence keeps
-being denied until accepted A6 protection and native isolation evidence exist.
+being denied until A6 protection and runtime proof of logical isolation are accepted.
 An unresolved-policy AI decision retains `policy-snapshot-unavailable` internally;
 the caller sees non-retryable HTTP 403 `refusal_blocked_action`. Admission calls
 `ChatBotAttemptRecorder` for these blocked AI outcomes. That in-process invocation
@@ -126,16 +147,20 @@ and replay.
 
 ## Consequences
 
-Live persistence can be designed only after accepted data-class protection
-evidence and independently witnessed native isolation proof are available. Future
-evidence must bind the exact provider/candidate, trusted tenant-derived physical
-partition or namespace, supported write/read paths and ACLs, protection and key
-custody, redaction, retention/hold precedence, export/deletion, backup propagation,
-restoration and crypto-erasure obligations. Native adversarial tests must prove
-persisted end-state for two tenants, including cross-tenant writes/reads, replay,
-projections, caches, exports, backups and recovery. Missing, stale, failing, or
-unavailable proof or storage must deny before mutation. Prefixes, filters,
-admission markers, flags, and these synthetic tests cannot satisfy that gate.
+Before enabling live persistence, qualify the exact candidate using two test
+tenants on the same real backing store. Independently witness successful
+authorized writes and reads for both tenants, denied cross-tenant access, and
+the persisted end state after each. Bind the effective configuration, logical
+tenant mapping, access controls, and provider identity to the evidence. Cover
+replay, projections, caches, cursors, exports, backups, and recovery. Native
+evidence means observing the actual backing store, not requiring a physical
+tenant split. Missing, stale, or failing evidence or unavailable storage must
+deny before mutation. The
+[A6 acceptance addendum](../../_bmad-output/implementation-artifacts/evidence/story-1-6/policy-snapshot-a6/logical-isolation-acceptance.md)
+records the evidence requirements and preserves the protection, custody,
+retention, legal hold, export/deletion, backup, restore, and crypto-erasure gates.
+Keys, filters, admission markers, flags, and in-memory tests cannot establish
+runtime acceptance by themselves.
 
 The evaluator now fails closed: a missing, invalid or stale AI policy snapshot is
 `Blocked` (`policy-snapshot-unavailable`) instead of routed to approval, and early

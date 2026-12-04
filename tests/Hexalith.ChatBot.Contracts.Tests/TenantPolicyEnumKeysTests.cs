@@ -38,11 +38,15 @@ public sealed class TenantPolicyEnumKeysTests
     }
 
     [Theory]
+    [InlineData("0")]
     [InlineData("1")]
     [InlineData("ModifiesState")]
     [InlineData("unknown-action")]
     [InlineData("MODIFIES-STATE")]
+    [InlineData("Modifies-State")]
     [InlineData(" modifies-state ")]
+    [InlineData(" modifies-state")]
+    [InlineData("modifies-state ")]
     [InlineData("")]
     public void PolicyMapRejectsUndefinedEnumKeys(string key)
     {

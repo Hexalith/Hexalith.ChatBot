@@ -1070,18 +1070,23 @@ public sealed class ServerBootstrapApiTests
             });
         using HttpClient client = factory.CreateClient();
         string wrongToken = token[..^1] + "x";
+        wrongToken.ShouldNotBe(token);
+        string shortenedToken = token[..^1];
+        string caseVariantToken = token.ToUpperInvariant();
+        caseVariantToken.ShouldNotBe(token);
         AuthenticationHeaderValue applicationBearer = new("Bearer", ChatBotSignedBearerFixture.CreateToken("tenant-alpha"));
         string applicationToken = applicationBearer.Parameter.ShouldNotBeNull();
 
         using HttpResponseMessage missing = await client.GetAsync(route, TestContext.Current.CancellationToken).ConfigureAwait(true);
-        missing.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-        _ = await ReadWithoutCredentialReflectionAsync(missing).ConfigureAwait(true);
+        await AssertGateDenialAsync(missing).ConfigureAwait(true);
 
-        using HttpRequestMessage wrongSecret = new(HttpMethod.Get, route);
-        wrongSecret.Headers.Add(ChatBotCompatibilityEndpointExtensions.M2ReleaseGateTokenHeader, wrongToken);
-        using HttpResponseMessage wrong = await client.SendAsync(wrongSecret, TestContext.Current.CancellationToken).ConfigureAwait(true);
-        wrong.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-        _ = await ReadWithoutCredentialReflectionAsync(wrong).ConfigureAwait(true);
+        foreach (string credential in new[] { wrongToken, shortenedToken, caseVariantToken })
+        {
+            using HttpRequestMessage wrongSecret = new(HttpMethod.Get, route);
+            wrongSecret.Headers.Add(ChatBotCompatibilityEndpointExtensions.M2ReleaseGateTokenHeader, credential);
+            using HttpResponseMessage wrong = await client.SendAsync(wrongSecret, TestContext.Current.CancellationToken).ConfigureAwait(true);
+            await AssertGateDenialAsync(wrong).ConfigureAwait(true);
+        }
 
         using HttpRequestMessage applicationHealth = new(HttpMethod.Get, "/health/chatbot");
         applicationHealth.Headers.Authorization = applicationBearer;
@@ -1092,8 +1097,7 @@ public sealed class ServerBootstrapApiTests
         using HttpRequestMessage applicationGate = new(HttpMethod.Get, route);
         applicationGate.Headers.Authorization = applicationBearer;
         using HttpResponseMessage applicationGateResponse = await client.SendAsync(applicationGate, TestContext.Current.CancellationToken).ConfigureAwait(true);
-        applicationGateResponse.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-        _ = await ReadWithoutCredentialReflectionAsync(applicationGateResponse).ConfigureAwait(true);
+        await AssertGateDenialAsync(applicationGateResponse).ConfigureAwait(true);
         Volatile.Read(ref gateDependenciesResolved).ShouldBe(0);
 
         using HttpRequestMessage correctSecret = new(HttpMethod.Get, route);
@@ -1123,11 +1127,29 @@ public sealed class ServerBootstrapApiTests
         audit.AuthorizationFailures.ShouldBeEmpty();
         failureCounter.Tenants.ShouldBeEmpty();
 
+        async Task AssertGateDenialAsync(HttpResponseMessage response)
+        {
+            response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+            string body = await ReadWithoutCredentialReflectionAsync(response).ConfigureAwait(true);
+            body.ShouldBeEmpty();
+            string headers = (response.Headers.ToString() + response.Content.Headers)
+                .Replace("-", string.Empty, StringComparison.Ordinal)
+                .Replace("_", string.Empty, StringComparison.Ordinal);
+            foreach (string field in new[]
+            {
+                "m2SweepsEnabled", "evaluatorFailureCounts", "m2SweepStatuses", "stopShipReasons", "isStopShip",
+                "lastRanAtUtc", "lastSucceededAtUtc", "hasBreaches", "hasCoverage",
+            })
+            {
+                headers.ShouldNotContain(field, Case.Insensitive);
+            }
+        }
+
         async Task<string> ReadWithoutCredentialReflectionAsync(HttpResponseMessage response)
         {
             string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
             string headers = response.Headers.ToString() + response.Content.Headers;
-            foreach (string credential in new[] { token, wrongToken, applicationToken })
+            foreach (string credential in new[] { token, wrongToken, shortenedToken, caseVariantToken, applicationToken })
             {
                 body.ShouldNotContain(credential, Case.Insensitive);
                 headers.ShouldNotContain(credential, Case.Insensitive);

@@ -256,6 +256,9 @@ flowchart LR
   sovereign isolation. Store-native partition/ACL enforcement is used wherever supported, and an application predicate
   is never the sole control. Every store passes native-store and API negative isolation before first persistence/exposure
   and has A6-approved governance; a provider without native proof fails that gate.
+  For Story 1.6 policy snapshots only, the [owner's shared-store decision](../../../../docs/adrs/isolated-policy-snapshots.md#logical-tenant-boundary-on-shared-storage)
+  supersedes the physical partition requirement. EventStore enforces the logical tenant boundary through Dapr, and
+  independent runtime proof on the real shared store and A6 approval are still required.
   The ChatBot correction aggregate solely owns immutable manifest membership and lifecycle; owner contexts retain sole
   authority over their records/effects. Correction enters `Correcting` only after atomically freezing the complete impact
   manifest: every ChatBot-derived store;

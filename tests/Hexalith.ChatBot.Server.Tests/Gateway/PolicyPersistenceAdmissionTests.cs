@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
@@ -134,8 +135,10 @@ public sealed partial class CommandGatewayTests
     [InlineData("submit", false, true, true)]
     [InlineData("submit", false, true, true, "serviceClientId")]
     [InlineData("submit", false, true, true, "surfaceOrigin")]
+    [InlineData("submit", false, true, true, "actorType")]
+    [InlineData("submit", false, true, true, null, true)]
     public async Task SyntheticSdkPolicyWritesMustDenyEvenAnAuthenticSignedMarker(string commandKind, bool signed,
-        bool workload, bool serviceRelay = false, string? wrongCaseServiceExtension = null)
+        bool workload, bool serviceRelay = false, string? wrongCaseServiceExtension = null, bool conflictingServiceClientId = false)
     {
         FixedClock clock = new();
         RecordingAuditWriter audit = new();
@@ -151,6 +154,7 @@ public sealed partial class CommandGatewayTests
         string aggregateId = SyntheticPolicyAggregateId(command);
         JsonElement payload = JsonSerializer.SerializeToElement(command);
         const string serviceClient = "synthetic-policy-relay";
+        const string conflictingClient = "synthetic-conflicting-relay";
         string actor = serviceRelay ? "service-account-" + serviceClient : workload ? "synthetic-actor" : ActorId;
         string origin = serviceRelay ? "worker" : "api";
         Dictionary<string, string> extensions = new() { ["actorId"] = actor, ["surfaceOrigin"] = origin, ["taskId"] = TaskId };
@@ -159,7 +163,11 @@ public sealed partial class CommandGatewayTests
             // The authenticated EventStore relay can bind a service account without a ChatBot marker.
             extensions["actorType"] = "service";
             extensions["serviceClientId"] = serviceClient;
-            if (wrongCaseServiceExtension is not null)
+            if (conflictingServiceClientId)
+            {
+                extensions.Add("SERVICECLIENTID", conflictingClient);
+            }
+            else if (wrongCaseServiceExtension is not null)
             {
                 extensions.Add(wrongCaseServiceExtension.ToUpperInvariant(), extensions[wrongCaseServiceExtension]);
                 extensions.Remove(wrongCaseServiceExtension);
@@ -183,7 +191,7 @@ public sealed partial class CommandGatewayTests
         CommandEnvelope envelope = new("01ARZ3NDEKTSV4RRFFQ69G5FAY", BoundTenant, "chatbot", aggregateId, commandType,
             JsonSerializer.SerializeToUtf8Bytes(payload), CorrelationId, null, actor, extensions);
         marker.IsValid(envelope).ShouldBe(signed);
-        bool unbound = workload && !signed && (!serviceRelay || wrongCaseServiceExtension is not null);
+        bool unbound = workload && !signed && (!serviceRelay || wrongCaseServiceExtension is not null || conflictingServiceClientId);
         string reason = unbound
             ? ChatBotAuthorizationReasonCodes.AuthenticationDenied
             : ChatBotRefusalReasonCodes.PolicySnapshotUnavailable;
@@ -193,7 +201,7 @@ public sealed partial class CommandGatewayTests
         using HttpResponseMessage response = await client.PostAsJsonAsync("/process", new DomainServiceRequest(envelope, null), TestContext.Current.CancellationToken);
 
         await AssertSyntheticSdkPolicyRejectionAsync(response, envelope, command, reason, signedMarker,
-            serviceRelay ? actor : null, serviceRelay ? serviceClient : null);
+            serviceRelay ? actor : null, serviceRelay ? serviceClient : null, conflictingServiceClientId ? conflictingClient : null);
         if (unbound)
         {
             counter.RecordedTenants.ShouldBe(["unavailable"]);
@@ -204,7 +212,7 @@ public sealed partial class CommandGatewayTests
         }
 
         AssertSyntheticPolicyAudit(audit, command, reason, unbound ? "unavailable" : BoundTenant,
-            unbound ? "anonymous" : actor, TaskId, unbound ? "api" : origin, signedMarker);
+            unbound ? "anonymous" : actor, TaskId, unbound ? "api" : origin, signedMarker, conflictingServiceClientId ? conflictingClient : null);
         audit.Envelopes.ShouldBeEmpty();
         reservations.MutationCalls.ShouldBe(0);
         reservations.RecordCount.ShouldBe(0);
@@ -289,9 +297,12 @@ public sealed partial class CommandGatewayTests
         string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         ProblemDetails problem = Newtonsoft.Json.JsonConvert.DeserializeObject<ProblemDetails>(body).ShouldNotBeNull();
         problem.Code.ShouldBe(ChatBotMessageCodes.DependencyDegraded);
+        problem.Status.ShouldBe((int)HttpStatusCode.ServiceUnavailable);
+        problem.CorrelationId.ShouldBe(CorrelationId);
+        problem.TaskId.ShouldBe(TaskId);
         problem.Retryable.ShouldBeTrue();
         problem.ClientAction.ShouldBe(ProblemDetailsClientAction.RetryLater);
-        AssertSyntheticPolicyRedaction(body, command, BoundTenant);
+        AssertSyntheticPolicyResponseRedaction(response, body, command, BoundTenant);
         receipts.Reads.ShouldBeEmpty();
         dispatcher.DispatchCount.ShouldBe(0);
         reservations.MutationCalls.ShouldBe(0);
@@ -333,18 +344,19 @@ public sealed partial class CommandGatewayTests
 
             response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
             string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-            Newtonsoft.Json.JsonConvert.DeserializeObject<ProblemDetails>(body).ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.AuthenticationDenied);
-            AssertSyntheticPolicyRedaction(body, command, BoundTenant);
+            AssertAuthenticationDenied(Newtonsoft.Json.JsonConvert.DeserializeObject<ProblemDetails>(body).ShouldNotBeNull());
+            AssertSyntheticPolicyResponseRedaction(response, body, command, BoundTenant);
             await AssertNoSyntheticPolicyStatusAsync(factory, "01ARZ3NDEKTSV4RRFFQ69G5FAY");
         }
         else
         {
             ChatBotGatewayResult result = await Gateway(dispatcher, authorizationStage: new ParticipantAuthorizationStage(clock: clock),
-                auditWriter: audit, idempotencyStore: reservations, operationStatusStore: status, authorizationFailureCounter: counter)
+                auditWriter: audit, clock: clock, idempotencyStore: reservations, operationStatusStore: status,
+                commandAllowlist: new ChatBotSpineCommandAllowlist(), authorizationFailureCounter: counter)
                 .SubmitAsync(submission, TestContext.Current.CancellationToken);
 
             result.IsAccepted.ShouldBeFalse();
-            result.Problem.ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.AuthenticationDenied);
+            AssertAuthenticationDenied(result.Problem.ShouldNotBeNull());
             AssertSyntheticPolicyRedaction(JsonSerializer.Serialize(result), command, BoundTenant);
             await AssertNoSyntheticPolicyStatusAsync(status, submission.Request.CommandId);
         }
@@ -356,6 +368,14 @@ public sealed partial class CommandGatewayTests
         reservations.MutationCalls.ShouldBe(0);
         reservations.RecordCount.ShouldBe(0);
         dispatcher.DispatchCount.ShouldBe(0);
+
+        static void AssertAuthenticationDenied(ProblemDetails problem)
+        {
+            problem.Code.ShouldBe(ChatBotMessageCodes.AuthenticationDenied);
+            problem.Status.ShouldBe((int)HttpStatusCode.Unauthorized);
+            problem.Retryable.ShouldBeFalse();
+            problem.ClientAction.ShouldBe(ProblemDetailsClientAction.Authenticate);
+        }
     }
 
     /// <summary>Preserves real admin-scope authorization denials before the unavailable policy-persistence guard.</summary>
@@ -412,7 +432,7 @@ public sealed partial class CommandGatewayTests
         response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         Newtonsoft.Json.JsonConvert.DeserializeObject<ProblemDetails>(body).ShouldNotBeNull().Code.ShouldBe(code);
-        AssertSyntheticPolicyRedaction(body, command, BoundTenant);
+        AssertSyntheticPolicyResponseRedaction(response, body, command, BoundTenant);
         AssertSyntheticPolicyAudit(audit, command, reason, BoundTenant, ActorId, TaskId, "api");
         counter.RecordedTenants.ShouldBe([BoundTenant]);
         audit.Envelopes.ShouldBeEmpty();
@@ -444,7 +464,7 @@ public sealed partial class CommandGatewayTests
         response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         Newtonsoft.Json.JsonConvert.DeserializeObject<ProblemDetails>(body).ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.UnauthorizedThresholdUpdate);
-        AssertSyntheticPolicyRedaction(body, selfApproval, BoundTenant);
+        AssertSyntheticPolicyResponseRedaction(response, body, selfApproval, BoundTenant);
         AssertSyntheticPolicyAudit(audit, selfApproval, ChatBotAuthorizationReasonCodes.ThresholdPolicyUnauthorized, BoundTenant, ActorId, TaskId, "api");
         counter.RecordedTenants.ShouldBe([BoundTenant]);
         audit.Envelopes.ShouldBeEmpty();
@@ -619,7 +639,7 @@ public sealed partial class CommandGatewayTests
     [InlineData("conflicting-actor-type", true)]
     [InlineData("mismatched-actor-type", true)]
     [InlineData("mismatched-service-client-id", true)]
-    [InlineData("conflicting-service-client-id", true)]
+    [InlineData("wrong-case-service-client-id", true)]
     [InlineData("wrong-case-gateway-origin", true)]
     [InlineData("wrong-case-bound-actor", true)]
     [InlineData("wrong-case-actor-id", false)]
@@ -679,11 +699,6 @@ public sealed partial class CommandGatewayTests
             }
             else
             {
-                if (key == "serviceClientId")
-                {
-                    extensions.Add(key, "synthetic-other-client");
-                }
-
                 extensions.Add(key.ToUpperInvariant(), protectedInput);
             }
         }
@@ -707,9 +722,9 @@ public sealed partial class CommandGatewayTests
         using HttpResponseMessage response = await client.PostAsJsonAsync("/process", new DomainServiceRequest(envelope, null), TestContext.Current.CancellationToken);
 
         await AssertSyntheticSdkPolicyRejectionAsync(response, envelope, command, ChatBotAuthorizationReasonCodes.AuthenticationDenied,
-            signedMarker, protectedInput, protectedTask, "synthetic-other-client");
+            signedMarker, protectedInput, protectedTask);
         AssertSyntheticPolicyAudit(audit, command, ChatBotAuthorizationReasonCodes.AuthenticationDenied, "unavailable",
-            "anonymous", null, "api", signedMarker, protectedInput, protectedTask, "synthetic-other-client");
+            "anonymous", null, "api", signedMarker, protectedInput, protectedTask);
         counter.RecordedTenants.ShouldBe(["unavailable"]);
         audit.Envelopes.ShouldBeEmpty();
         reservations.MutationCalls.ShouldBe(0);
@@ -723,6 +738,10 @@ public sealed partial class CommandGatewayTests
     public async Task SyntheticPolicyModelsMustRemainUnregisteredAndProductionProviderUnavailableWhenAcceptanceIsDisabled()
     {
         IsSyntheticPolicyModel(typeof(ImmutableTenantPolicySnapshot[])).ShouldBeTrue();
+        IsSyntheticPolicyModel(typeof(List<ImmutableTenantPolicySnapshot>)).ShouldBeTrue();
+        // The modeled types are sealed or static, so use framework types to pin both traversal edges.
+        HasRelatedType(typeof(MemoryStream), static type => type == typeof(Stream)).ShouldBeTrue();
+        HasRelatedType(typeof(MemoryStream), static type => type == typeof(IDisposable)).ShouldBeTrue();
         using WebApplicationFactory<Program> factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseSetting(Story132AcceptanceServiceCollectionExtensions.EnabledConfigurationKey, "false");
@@ -780,10 +799,23 @@ public sealed partial class CommandGatewayTests
         }));
 
     private static bool IsSyntheticPolicyModel(Type? type)
-        => type == typeof(ImmutableTenantPolicySnapshot) || type == typeof(TenantPolicySnapshotHistory) ||
-            type == typeof(TenantPolicySnapshotResolver) ||
-            (type?.IsArray == true && IsSyntheticPolicyModel(type.GetElementType())) ||
-            (type?.IsGenericType == true && type.GetGenericArguments().Any(IsSyntheticPolicyModel));
+        => HasRelatedType(type, static candidate => candidate == typeof(ImmutableTenantPolicySnapshot) ||
+            candidate == typeof(TenantPolicySnapshotHistory) || candidate == typeof(TenantPolicySnapshotResolver));
+
+    private static bool HasRelatedType(Type? type, Func<Type, bool> matches)
+    {
+        HashSet<Type> seen = [];
+        return Visit(type);
+
+        // A type can appear in its own interface's generic arguments, as in IComparable<string>.
+        bool Visit(Type? candidate)
+            => candidate is not null && seen.Add(candidate) &&
+                (matches(candidate) ||
+                    (candidate.IsArray && Visit(candidate.GetElementType())) ||
+                    (candidate.IsGenericType && candidate.GetGenericArguments().Any(Visit)) ||
+                    Visit(candidate.BaseType) ||
+                    candidate.GetInterfaces().Any(Visit));
+    }
 
     private static HttpClient CreateSyntheticPolicyClient(WebApplicationFactory<Program> factory)
     {
@@ -829,8 +861,19 @@ public sealed partial class CommandGatewayTests
             ignoreOrder: true);
         JsonSerializer.Deserialize<ChatBotDomainServiceAdmissionRejected>(payload).ShouldNotBeNull().ShouldBe(
             new ChatBotDomainServiceAdmissionRejected(commandEnvelope.MessageId, commandEnvelope.CommandType, reason, commandEnvelope.CorrelationId));
-        AssertSyntheticPolicyRedaction(body, command, [BoundTenant, .. sensitive]);
+        AssertSyntheticPolicyResponseRedaction(response, body, command, [BoundTenant, .. sensitive]);
         AssertSyntheticPolicyRedaction(Encoding.UTF8.GetString(payload), command, [BoundTenant, .. sensitive]);
+    }
+
+    private static void AssertSyntheticPolicyResponseRedaction(HttpResponseMessage response, string body, object command,
+        params string?[] sensitive)
+    {
+        AssertSyntheticPolicyRedaction(body, command, sensitive);
+        // A valid Content-Length describes HTTP framing, not application policy data.
+        string headers = JsonSerializer.Serialize(response.Headers.Concat(response.Content.Headers.Where(static header =>
+            !header.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase) || header.Value.Count() != 1 ||
+            !long.TryParse(header.Value.Single(), NumberStyles.None, CultureInfo.InvariantCulture, out _))));
+        AssertSyntheticPolicyRedaction(headers, command, sensitive);
     }
 
     private static Task AssertNoSyntheticPolicyStatusAsync(WebApplicationFactory<Program> factory, string operationId, string? otherTenant = null)
@@ -861,18 +904,45 @@ public sealed partial class CommandGatewayTests
         Should.Throw<ShouldAssertException>(() =>
             AssertSyntheticPolicyRedaction("""{"context":[{"\u0065mail":false}]}""", SyntheticPolicyCommand("escalation")));
         Should.Throw<ShouldAssertException>(() =>
-            AssertSyntheticPolicyRedaction("""{"context":{"ageThresholdSeconds":null}}""", SyntheticPolicyCommand("escalation")));
+            AssertSyntheticPolicyRedaction("""{"context":{"\u0061geThresholdSeconds":null}}""", SyntheticPolicyCommand("escalation")));
+        Should.Throw<ShouldAssertException>(() =>
+            AssertSyntheticPolicyRedaction("""{"context":{"restricted\/policy-secret":null}}""", SyntheticPolicyCommand("escalation"), "restricted/policy-secret"));
     }
 
     [Theory]
-    [InlineData("escalation", "threshold 86400s", "threshold 186400s")]
-    [InlineData("retention-configuration", "window 365days", "window ref365days")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SyntheticPolicyResponseRedactionMustDistinguishApplicationHeadersFromFraming(bool contentHeader)
+    {
+        const int retentionDays = 365;
+        string body = """{"detail":"unavailable"}""".PadRight(retentionDays);
+        using HttpResponseMessage response = new(HttpStatusCode.ServiceUnavailable)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json"),
+        };
+        response.Content.Headers.ContentLength.ShouldBe(retentionDays);
+        object command = SyntheticPolicyCommand("retention-configuration");
+        HttpHeaders headers = contentHeader ? response.Content.Headers : response.Headers;
+        headers.Add("X-Synthetic-Window", "window ref365days");
+        AssertSyntheticPolicyResponseRedaction(response, body, command);
+
+        headers.Add("X-Synthetic-Window", "window 365days");
+        Should.Throw<ShouldAssertException>(() => AssertSyntheticPolicyResponseRedaction(response, body, command));
+    }
+
+    [Theory]
+    [InlineData("escalation", """{"detail":"threshold 86400s"}""", """{"detail":"threshold 186400s"}""")]
+    [InlineData("escalation", """{"detail":"threshold 86400s"}""", """{"detail":"queue-86400s"}""")]
+    [InlineData("escalation", """{"detail":"threshold 86400sec"}""", """{"detail":"threshold 86400section"}""")]
+    [InlineData("escalation", """{"detail":{"86400secs":null}}""", """{"detail":{"186400secs":null}}""")]
+    [InlineData("retention-configuration", """{"detail":"window 365days"}""", """{"detail":"window ref365days"}""")]
+    [InlineData("thresholds", """{"detail":{"0.90":false}}""", """{"detail":{"0.901":false}}""")]
+    [InlineData("thresholds", """{"detail":"threshold .60"}""", """{"detail":"threshold 1.60"}""")]
     public void SyntheticPolicyRedactionMustDistinguishWholeNumericTokensWithUnits(string commandKind, string leaked, string unrelated)
     {
         object command = SyntheticPolicyCommand(commandKind);
-        AssertSyntheticPolicyRedaction(JsonSerializer.Serialize(new { detail = unrelated }), command);
-        Should.Throw<ShouldAssertException>(() =>
-            AssertSyntheticPolicyRedaction(JsonSerializer.Serialize(new { detail = leaked }), command));
+        AssertSyntheticPolicyRedaction(unrelated, command);
+        Should.Throw<ShouldAssertException>(() => AssertSyntheticPolicyRedaction(leaked, command));
     }
 
     private static void AssertSyntheticPolicyRedaction(string serialized, object command, params string?[] additionalTokens)
@@ -903,12 +973,15 @@ public sealed partial class CommandGatewayTests
                 value.OldInventorySnapshotFingerprint, value.NewInventorySnapshotFingerprint, value.PolicySnapshotId, value.ReasonCode, value.RequesterRef],
             _ => throw new ArgumentOutOfRangeException(nameof(command)),
         };
+        using JsonDocument document = JsonDocument.Parse(serialized);
+        string[] outputStrings = SyntheticPolicyJsonStrings(document.RootElement, includePropertyNames: true).ToArray();
         foreach (string token in tokens.Concat(additionalTokens).OfType<string>())
         {
             serialized.ShouldNotContain(token, Case.Insensitive);
+            outputStrings.ShouldNotContain(value => value.Contains(token, StringComparison.OrdinalIgnoreCase),
+                $"Denied response or audit must not expose submitted token '{token}'");
         }
 
-        using JsonDocument document = JsonDocument.Parse(serialized);
         IEnumerable<string> entryTokens = command switch
         {
             SubmitEscalationPolicyChange value => SyntheticPolicyJsonStrings(JsonSerializer.SerializeToElement(value.ChangeSet.Entries)),
@@ -917,7 +990,6 @@ public sealed partial class CommandGatewayTests
             _ => [],
         };
         // Closed tokens such as "policy" and "failure" are not leaks when they form part of unrelated identifiers.
-        string[] outputStrings = SyntheticPolicyJsonStrings(document.RootElement, includePropertyNames: true).ToArray();
         foreach (string token in entryTokens.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             outputStrings.ShouldNotContain(value => Regex.IsMatch(value, $@"(?<![\w-]){Regex.Escape(token)}(?![\w-])",
@@ -943,11 +1015,20 @@ public sealed partial class CommandGatewayTests
     }
 
     private static IEnumerable<double> SyntheticPolicyJsonNumbers(JsonElement element)
-        => SyntheticPolicyJsonScalars(element).SelectMany(static scalar => scalar.ValueKind == JsonValueKind.Number
-            ? [scalar.GetDouble()]
-            : Regex.Matches(scalar.GetString()!, @"(?<![\w.])(?<number>[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:e[+-]?[0-9]+)?)(?:s|seconds?|d|days?)?(?!\w|\.[0-9])",
-                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
-                .Select(static match => double.Parse(match.Groups["number"].ValueSpan, NumberStyles.Float, CultureInfo.InvariantCulture)));
+        => element.ValueKind switch
+        {
+            JsonValueKind.Number => [element.GetDouble()],
+            JsonValueKind.String => SyntheticPolicyNumbersInText(element.GetString()!),
+            JsonValueKind.Object => element.EnumerateObject().SelectMany(static property =>
+                SyntheticPolicyNumbersInText(property.Name).Concat(SyntheticPolicyJsonNumbers(property.Value))),
+            JsonValueKind.Array => element.EnumerateArray().SelectMany(SyntheticPolicyJsonNumbers),
+            _ => [],
+        };
+
+    private static IEnumerable<double> SyntheticPolicyNumbersInText(string value)
+        => Regex.Matches(value, @"(?<![\w.+-])(?<number>[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:e[+-]?[0-9]+)?)(?:s|secs?|seconds?|d|days?)?(?!\w|\.[0-9])",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
+            .Select(static match => double.Parse(match.Groups["number"].ValueSpan, NumberStyles.Float, CultureInfo.InvariantCulture));
 
     private static IEnumerable<string> SyntheticPolicyJsonStrings(JsonElement element, bool includePropertyNames = false)
         => element.ValueKind switch
@@ -957,15 +1038,6 @@ public sealed partial class CommandGatewayTests
                 ? SyntheticPolicyJsonStrings(property.Value, includePropertyNames).Prepend(property.Name)
                 : SyntheticPolicyJsonStrings(property.Value)),
             JsonValueKind.Array => element.EnumerateArray().SelectMany(item => SyntheticPolicyJsonStrings(item, includePropertyNames)),
-            _ => [],
-        };
-
-    private static IEnumerable<JsonElement> SyntheticPolicyJsonScalars(JsonElement element)
-        => element.ValueKind switch
-        {
-            JsonValueKind.Number or JsonValueKind.String => [element],
-            JsonValueKind.Object => element.EnumerateObject().SelectMany(static property => SyntheticPolicyJsonScalars(property.Value)),
-            JsonValueKind.Array => element.EnumerateArray().SelectMany(SyntheticPolicyJsonScalars),
             _ => [],
         };
 
