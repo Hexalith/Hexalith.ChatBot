@@ -239,18 +239,35 @@ public sealed class ImmutableTenantPolicySnapshotTests
         history.TryAppend(Snapshot(), out history, out _).ShouldBeTrue();
         DateTimeOffset evidence = SyntheticNow.AddMinutes(-5);
         DateTimeOffset current = SyntheticNow;
-        if (boundary == "evidence-offset") { evidence = evidence.ToOffset(TimeSpan.FromHours(1)); }
-        if (boundary == "current-offset") { current = current.ToOffset(TimeSpan.FromHours(1)); }
-        if (boundary == "five-minutes-plus-tick") { evidence = evidence.AddTicks(-1); }
+        if (boundary == "evidence-offset")
+        {
+            evidence = evidence.ToOffset(TimeSpan.FromHours(1));
+        }
+        if (boundary == "current-offset")
+        {
+            current = current.ToOffset(TimeSpan.FromHours(1));
+        }
+        if (boundary == "five-minutes-plus-tick")
+        {
+            evidence = evidence.AddTicks(-1);
+        }
 
         ImmutableTenantPolicySnapshot? resolved = TenantPolicySnapshotResolver.Resolve([history], Context("synthetic-alpha"),
             "synthetic-first", 1, true, evidence, current);
-        if (allowed) { resolved.ShouldBeSameAs(history.Snapshots.Single()); }
-        else { resolved.ShouldBeNull(); }
+        if (allowed)
+        {
+            resolved.ShouldBeSameAs(history.Snapshots.Single());
+        }
+        else
+        {
+            resolved.ShouldBeNull();
+        }
     }
 
-    [Fact]
-    public void SyntheticHistoryMustRejectMailboxRoutingOrderChangesUnderTheSameIdentity()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SyntheticHistoryMustRejectMailboxRoutingOrderChangesOnReplayOrRollback(bool rollback)
     {
         TenantPolicyChangeSet originalValues = new([.. TenantPolicySchema.DefaultM0Values.Select(static value =>
             value.KnobId == TenantPolicyKnobIds.MailboxRoutingRules
@@ -264,11 +281,43 @@ public sealed class ImmutableTenantPolicySnapshotTests
         TenantPolicySnapshotHistory history = new();
         history.TryAppend(original, out history, out _).ShouldBeTrue();
 
-        history.TryAppend(Snapshot(values: reorderedValues), out TenantPolicySnapshotHistory retained, out bool replay).ShouldBeFalse();
+        if (rollback)
+        {
+            history.TryAppend(Snapshot(id: "synthetic-next", version: 2, supersedes: original.SnapshotId,
+                values: reorderedValues), out history, out _).ShouldBeTrue();
+        }
+
+        ImmutableTenantPolicySnapshot[] beforeConflict = history.Snapshots.ToArray();
+        ImmutableTenantPolicySnapshot candidate = rollback
+            ? Snapshot(id: "synthetic-rollback", version: 3, supersedes: "synthetic-next", rollback: original.SnapshotId, values: reorderedValues)
+            : Snapshot(values: reorderedValues);
+
+        history.TryAppend(candidate, out TenantPolicySnapshotHistory retained, out bool replay).ShouldBeFalse();
 
         replay.ShouldBeFalse();
         retained.ShouldBeSameAs(history);
-        retained.Snapshots.ShouldHaveSingleItem().ShouldBeSameAs(original);
+        retained.Snapshots.ShouldBe(beforeConflict, ignoreOrder: false);
+        retained.Snapshots[0].ShouldBeSameAs(original);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("synthetic-first")]
+    [InlineData("synthetic-absent")]
+    public void SyntheticAppendMustSupersedeTheCurrentHead(string? supersedes)
+    {
+        ImmutableTenantPolicySnapshot original = Snapshot();
+        ImmutableTenantPolicySnapshot next = Snapshot(id: "synthetic-next", version: 2, supersedes: original.SnapshotId);
+        TenantPolicySnapshotHistory history = new();
+        history.TryAppend(original, out history, out _).ShouldBeTrue();
+        history.TryAppend(next, out history, out _).ShouldBeTrue();
+        ImmutableTenantPolicySnapshot candidate = Snapshot(id: "synthetic-non-head", version: 3, supersedes: supersedes);
+
+        history.TryAppend(candidate, out TenantPolicySnapshotHistory retained, out bool replay).ShouldBeFalse();
+
+        replay.ShouldBeFalse();
+        retained.ShouldBeSameAs(history);
+        retained.Snapshots.ShouldBe([original, next], ignoreOrder: false);
     }
 
     [Fact]
@@ -280,11 +329,6 @@ public sealed class ImmutableTenantPolicySnapshotTests
         TenantPolicySnapshotHistory history = new();
         history.TryAppend(original, out history, out _).ShouldBeTrue();
         history.TryAppend(next, out history, out _).ShouldBeTrue();
-        ImmutableTenantPolicySnapshot wrongPredecessor = Snapshot(id: "synthetic-non-head", version: 3, supersedes: original.SnapshotId);
-        history.TryAppend(wrongPredecessor, out TenantPolicySnapshotHistory unchanged, out bool nonHeadReplay).ShouldBeFalse();
-        nonHeadReplay.ShouldBeFalse();
-        unchanged.ShouldBeSameAs(history);
-        unchanged.Snapshots.ShouldBe([original, next], ignoreOrder: false);
 
         // A valid candidate matching the head's schema and values still cannot roll back to the M0 source.
         ImmutableTenantPolicySnapshot mismatched = Snapshot(id: "synthetic-rollback", version: 3,

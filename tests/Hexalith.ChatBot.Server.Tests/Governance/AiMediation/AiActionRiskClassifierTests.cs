@@ -30,6 +30,8 @@ public sealed class AiActionRiskClassifierTests
         result.RiskClass.ShouldBe(AiActionRiskClass.ApprovalRequired);
         result.RiskActionClasses.ShouldBe([actionClass], ignoreOrder: false);
         result.ReasonCode.ShouldBe("risky_action_class");
+        result.Rejected.ShouldBeFalse();
+        result.IndeterminateReason.ShouldBeNull();
     }
 
     [Fact]

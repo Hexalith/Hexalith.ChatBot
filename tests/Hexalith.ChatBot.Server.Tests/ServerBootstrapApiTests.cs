@@ -1069,32 +1069,31 @@ public sealed class ServerBootstrapApiTests
                     }));
             });
         using HttpClient client = factory.CreateClient();
+        string wrongToken = token[..^1] + "x";
+        AuthenticationHeaderValue applicationBearer = new("Bearer", ChatBotSignedBearerFixture.CreateToken("tenant-alpha"));
+        string applicationToken = applicationBearer.Parameter.ShouldNotBeNull();
+
         using HttpResponseMessage missing = await client.GetAsync(route, TestContext.Current.CancellationToken).ConfigureAwait(true);
         missing.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-        (await missing.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true)).ShouldNotContain(token);
+        _ = await ReadWithoutCredentialReflectionAsync(missing).ConfigureAwait(true);
 
-        const string wrongToken = "wrong-fixture-token";
         using HttpRequestMessage wrongSecret = new(HttpMethod.Get, route);
         wrongSecret.Headers.Add(ChatBotCompatibilityEndpointExtensions.M2ReleaseGateTokenHeader, wrongToken);
         using HttpResponseMessage wrong = await client.SendAsync(wrongSecret, TestContext.Current.CancellationToken).ConfigureAwait(true);
         wrong.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-        string wrongBody = await wrong.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
-        string wrongHeaders = wrong.Headers.ToString() + wrong.Content.Headers;
-        wrongBody.ShouldNotContain(wrongToken);
-        wrongBody.ShouldNotContain(token);
-        wrongHeaders.ShouldNotContain(wrongToken);
-        wrongHeaders.ShouldNotContain(token);
-        AuthenticationHeaderValue applicationBearer = new("Bearer", ChatBotSignedBearerFixture.CreateToken("tenant-alpha"));
+        _ = await ReadWithoutCredentialReflectionAsync(wrong).ConfigureAwait(true);
+
         using HttpRequestMessage applicationHealth = new(HttpMethod.Get, "/health/chatbot");
         applicationHealth.Headers.Authorization = applicationBearer;
         using HttpResponseMessage applicationHealthResponse = await client.SendAsync(applicationHealth, TestContext.Current.CancellationToken).ConfigureAwait(true);
         applicationHealthResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        _ = await ReadWithoutCredentialReflectionAsync(applicationHealthResponse).ConfigureAwait(true);
 
         using HttpRequestMessage applicationGate = new(HttpMethod.Get, route);
         applicationGate.Headers.Authorization = applicationBearer;
         using HttpResponseMessage applicationGateResponse = await client.SendAsync(applicationGate, TestContext.Current.CancellationToken).ConfigureAwait(true);
         applicationGateResponse.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-        (await applicationGateResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true)).ShouldNotContain(token);
+        _ = await ReadWithoutCredentialReflectionAsync(applicationGateResponse).ConfigureAwait(true);
         Volatile.Read(ref gateDependenciesResolved).ShouldBe(0);
 
         using HttpRequestMessage correctSecret = new(HttpMethod.Get, route);
@@ -1102,8 +1101,7 @@ public sealed class ServerBootstrapApiTests
         using HttpResponseMessage authorized = await client.SendAsync(correctSecret, TestContext.Current.CancellationToken).ConfigureAwait(true);
         authorized.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
         Volatile.Read(ref gateDependenciesResolved).ShouldBe(1);
-        string gateBody = await authorized.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
-        gateBody.ShouldNotContain(token);
+        string gateBody = await ReadWithoutCredentialReflectionAsync(authorized).ConfigureAwait(true);
         using JsonDocument gateDocument = JsonDocument.Parse(gateBody);
         JsonElement gate = gateDocument.RootElement;
         gate.GetProperty("isStopShip").GetBoolean().ShouldBeTrue();
@@ -1117,10 +1115,26 @@ public sealed class ServerBootstrapApiTests
             .SendAsync(releaseGateOnlyHealth, TestContext.Current.CancellationToken).ConfigureAwait(true);
 
         releaseGateOnlyHealthResponse.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-        string healthDenial = await releaseGateOnlyHealthResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
-        healthDenial.ShouldNotContain(token);
+        releaseGateOnlyHealthResponse.Headers.WwwAuthenticate.ShouldContain(static challenge =>
+            challenge.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase));
+        string healthDenial = await ReadWithoutCredentialReflectionAsync(releaseGateOnlyHealthResponse).ConfigureAwait(true);
         using JsonDocument healthProblem = JsonDocument.Parse(healthDenial);
         healthProblem.RootElement.GetProperty("code").GetString().ShouldBe("authentication_denied");
+        audit.AuthorizationFailures.ShouldBeEmpty();
+        failureCounter.Tenants.ShouldBeEmpty();
+
+        async Task<string> ReadWithoutCredentialReflectionAsync(HttpResponseMessage response)
+        {
+            string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+            string headers = response.Headers.ToString() + response.Content.Headers;
+            foreach (string credential in new[] { token, wrongToken, applicationToken })
+            {
+                body.ShouldNotContain(credential, Case.Insensitive);
+                headers.ShouldNotContain(credential, Case.Insensitive);
+            }
+
+            return body;
+        }
     }
 
     [Fact]

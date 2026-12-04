@@ -41,6 +41,9 @@ public sealed class TenantPolicyEnumKeysTests
     [InlineData("1")]
     [InlineData("ModifiesState")]
     [InlineData("unknown-action")]
+    [InlineData("MODIFIES-STATE")]
+    [InlineData(" modifies-state ")]
+    [InlineData("")]
     public void PolicyMapRejectsUndefinedEnumKeys(string key)
     {
         string json = $$$"""{"knobId":"{{{TenantPolicyKnobIds.AiActionLowRiskAllowed}}}","aiActionLowRiskAllowed":{"{{{key}}}":false}}""";

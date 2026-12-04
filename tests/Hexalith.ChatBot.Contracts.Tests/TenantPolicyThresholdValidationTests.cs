@@ -50,8 +50,10 @@ public sealed class TenantPolicyThresholdValidationTests
     [Theory]
     [InlineData(double.NaN, 0.90, TenantPolicyKnobIds.AssociationTLow)]
     [InlineData(double.NegativeInfinity, 0.90, TenantPolicyKnobIds.AssociationTLow)]
+    [InlineData(double.PositiveInfinity, 0.90, TenantPolicyKnobIds.AssociationTLow)]
     [InlineData(0.85, double.NaN, TenantPolicyKnobIds.AssociationTHigh)]
     [InlineData(0.85, double.PositiveInfinity, TenantPolicyKnobIds.AssociationTHigh)]
+    [InlineData(0.85, double.NegativeInfinity, TenantPolicyKnobIds.AssociationTHigh)]
     public void NonFiniteThresholdIsRejectedInBothOrders(double low, double high, string invalidKnob)
     {
         TenantPolicyValue lowValue = new(TenantPolicyKnobIds.AssociationTLow, NumberValue: low);
