@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Collections.Concurrent;
 using System.Net.Http.Headers;
@@ -10,15 +11,17 @@ using System.Text.Json;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Testing;
-using CommunityToolkit.Aspire.Hosting.Dapr;
 
 using Hexalith.EventStore.Contracts.Commands;
 using Hexalith.EventStore.Client.Gateway;
+using Hexalith.EventStore.Contracts.Routing;
+using Hexalith.EventStore.ServiceDefaults.Routing;
 
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.DependencyInjection;
 
 using Shouldly;
 
@@ -30,7 +33,6 @@ namespace Hexalith.ChatBot.IntegrationTests;
 /// </summary>
 internal sealed class MemoriesProbeCommandGateway : IAsyncDisposable
 {
-    private const string ProbeAppId = "story-memories-owner-probe";
     private static readonly string ProbeRunId = Guid.NewGuid().ToString("N");
 
     // The fixed tenants support ChatBot's live read paths. Two fresh tenants force the owner workflow and its
@@ -47,9 +49,7 @@ internal sealed class MemoriesProbeCommandGateway : IAsyncDisposable
     private readonly string _clientSecret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private readonly string _adminPassword = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private readonly WebApplication _host;
-    private MemoriesProbeDomainTransport? _domain;
-    private readonly ConcurrentDictionary<string, string> _acceptedTenants = new(StringComparer.Ordinal);
-    private string? _serviceSubject;
+    private readonly ConcurrentDictionary<string, (string Tenant, string CommandType)> _acceptedCommandsById = new(StringComparer.Ordinal);
     private HttpClient? _eventStore;
     private HttpClient? _workloadEventStore;
     private int _acceptedCommands;
@@ -73,17 +73,18 @@ internal sealed class MemoriesProbeCommandGateway : IAsyncDisposable
     public string? LastRequestType => Volatile.Read(ref _lastRequestType);
 
 
-    public string OwnerModuleSha256 => _domain!.OwnerModuleSha256;
+    public string OwnerModuleSha256 { get; private set; } = string.Empty;
 
-    public string OwnerModulePath => _domain!.OwnerModulePath;
+    public string OwnerModulePath { get; private set; } = string.Empty;
 
-    public string OwnerModuleVersion => _domain!.OwnerModuleVersion;
+    public string OwnerModuleVersion { get; private set; } = string.Empty;
 
-    public string OwnerLibraryVersion => _domain!.OwnerLibraryVersion;
+    public string OwnerLibraryVersion { get; private set; } = string.Empty;
 
-    public string ServerAssemblyPath => _domain!.ServerAssemblyPath;
+    public string OwnerHostAssemblyPath { get; private set; } = string.Empty;
 
-    public int ReplayedCommands => _domain?.ReplayedCommands ?? 0;
+    /// <summary>Gets completed lifecycle update commands with a committed sequence, without interpreting event payloads.</summary>
+    public int CompletedLifecycleUpdates { get; private set; }
 
     public int PersistedCommands { get; private set; }
 
@@ -96,11 +97,6 @@ internal sealed class MemoriesProbeCommandGateway : IAsyncDisposable
         MemoriesProbeCommandGateway gateway = new(host);
         host.MapPost("/api/v1/commands", gateway.ForwardAsync);
         host.MapPost("/api/v1/commands/bound/workload", gateway.ForwardBoundAsync);
-        host.MapPost("/owner-process", (DomainServiceRequest request, HttpContext context) =>
-            context.Connection.RemoteIpAddress is not null && IPAddress.IsLoopback(context.Connection.RemoteIpAddress)
-                && gateway._serviceSubject is string subject && gateway._domain is MemoriesProbeDomainTransport domain
-                ? Results.Ok(domain.Process(request, subject))
-                : Results.StatusCode(StatusCodes.Status403Forbidden));
         try
         {
             await host.StartAsync(cancellationToken).ConfigureAwait(false);
@@ -115,21 +111,6 @@ internal sealed class MemoriesProbeCommandGateway : IAsyncDisposable
 
     public void Configure(IDistributedApplicationTestingBuilder builder)
     {
-        // EventStore 3.120 invokes registered domains through Dapr service discovery. Keep the probe's
-        // in-process HTTP handler, but give it an Aspire-managed sidecar so the registration is a real app ID.
-        // The executable is only a lifecycle anchor; its sidecar forwards to the already-running handler.
-        int appPort = new Uri(BaseAddress).Port;
-        _ = builder.AddExecutable("story-memories-owner-probe-host", "sleep", builder.AppHostDirectory, "infinity")
-            .WithDaprSidecar(new DaprSidecarOptions
-            {
-                AppId = ProbeAppId,
-                AppPort = appPort,
-                AppProtocol = "http",
-                AppChannelAddress = "127.0.0.1",
-                Config = Path.Combine(builder.AppHostDirectory, "DaprComponents", "accesscontrol.local.yaml"),
-                PlacementHostAddress = builder.Configuration["Dapr:PlacementHostAddress"],
-                SchedulerHostAddress = builder.Configuration["Dapr:SchedulerHostAddress"],
-            });
         IResource security = builder.Resources.Single(resource => resource.Name == "security");
         security.Annotations.Add(new EnvironmentCallbackAnnotation(context =>
         {
@@ -143,19 +124,6 @@ internal sealed class MemoriesProbeCommandGateway : IAsyncDisposable
             context.EnvironmentVariables["EventStore__CommandGateway__BaseAddress"] = BaseAddress;
             context.EnvironmentVariables["EventStoreIntegration__CommandGateway__BaseAddress"] = BaseAddress;
         }));
-        IResource eventStore = builder.Resources.Single(resource => resource.Name == "eventstore");
-        eventStore.Annotations.Add(new EnvironmentCallbackAnnotation(context =>
-        {
-            foreach (string tenant in ProvisionedTenants)
-            {
-                string registration = $"EventStore__DomainServices__Registrations__{tenant}|memories-tenants|v1__";
-                context.EnvironmentVariables[registration + "AppId"] = ProbeAppId;
-                context.EnvironmentVariables[registration + "MethodName"] = "owner-process";
-                context.EnvironmentVariables[registration + "TenantId"] = tenant;
-                context.EnvironmentVariables[registration + "Domain"] = "memories-tenants";
-                context.EnvironmentVariables[registration + "Version"] = "v1";
-            }
-        }));
     }
 
     public async Task ConnectAsync(DistributedApplication application, CancellationToken cancellationToken)
@@ -165,7 +133,7 @@ internal sealed class MemoriesProbeCommandGateway : IAsyncDisposable
             return;
         }
 
-        application.ResourceNotifications.TryGetCurrentState("memories", out ResourceEvent? ownerResource).ShouldBeTrue();
+        application.ResourceNotifications.TryGetCurrentState(LiveCatalogFixture.MemoriesOwnerResourceName, out ResourceEvent? ownerResource).ShouldBeTrue();
         ownerResource.ShouldNotBeNull();
         string executable = ownerResource.Snapshot.Properties.Single(property => property.Name == "executable.path").Value as string
             ?? throw new InvalidOperationException("The live owner executable path is required for exact module binding.");
@@ -175,21 +143,37 @@ internal sealed class MemoriesProbeCommandGateway : IAsyncDisposable
         string[] arguments = argumentsValue is IEnumerable<string> items ? items.ToArray()
             : throw new InvalidOperationException($"The live owner argument vector is required; found {argumentsValue.GetType().Name}.");
         arguments[0].ShouldBe("run");
-        arguments.ShouldContain("--no-build");
+        // The catalog observes the executable after Aspire starts this path-based project.
         int projectIndex = Array.IndexOf(arguments, "--project");
         int configurationIndex = Array.IndexOf(arguments, "--configuration");
         projectIndex.ShouldBeGreaterThanOrEqualTo(0);
         configurationIndex.ShouldBeGreaterThanOrEqualTo(0);
         string projectPath = arguments[projectIndex + 1];
-        Path.GetFileName(projectPath).ShouldBe("Hexalith.Memories.Server.csproj");
+        Path.GetFileName(projectPath).ShouldBe("Hexalith.Memories.DomainService.csproj");
         ownerResource.Snapshot.Properties.Single(property => property.Name == "project.path").Value.ShouldBe(projectPath);
         string configuration = arguments[configurationIndex + 1];
         string expectedConfiguration = typeof(MemoriesProbeCommandGateway).Assembly
             .GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration
             ?? throw new InvalidOperationException("The test build configuration is required for exact owner binding.");
-        configuration.ShouldBe(expectedConfiguration, "The owner transport must execute the current build's live owner module.");
-        string serverAssembly = Path.Combine(Path.GetDirectoryName(projectPath)!, "bin", configuration, "net11.0", "Hexalith.Memories.Server.dll");
-        _domain = new MemoriesProbeDomainTransport(serverAssembly);
+        configuration.ShouldBe(expectedConfiguration, "The owner receiver must execute the current build's live owner module.");
+        OwnerHostAssemblyPath = Path.Combine(Path.GetDirectoryName(projectPath)!, "bin", configuration, "net11.0", "Hexalith.Memories.DomainService.dll");
+        File.Exists(OwnerHostAssemblyPath).ShouldBeTrue();
+        OwnerModulePath = Path.Combine(Path.GetDirectoryName(OwnerHostAssemblyPath)!, "Hexalith.Memories.EventStore.dll");
+        using (FileStream module = File.OpenRead(OwnerModulePath))
+        {
+            OwnerModuleSha256 = Convert.ToHexStringLower(SHA256.HashData(module));
+        }
+
+        OwnerModuleVersion = AssemblyName.GetAssemblyName(OwnerModulePath).Version!.ToString();
+        using (JsonDocument dependencies = JsonDocument.Parse(File.ReadAllBytes(Path.ChangeExtension(OwnerHostAssemblyPath, ".deps.json"))))
+        {
+            string ownerLibrary = dependencies.RootElement.GetProperty("libraries").EnumerateObject().Single(static library =>
+                library.Name.StartsWith("Hexalith.Memories.EventStore/", StringComparison.Ordinal)).Name;
+            OwnerLibraryVersion = ownerLibrary.Split('/')[1];
+            dependencies.RootElement.GetProperty("targets").EnumerateObject().Any(target =>
+                target.Value.TryGetProperty(ownerLibrary, out JsonElement library)
+                && library.GetProperty("runtime").TryGetProperty("Hexalith.Memories.EventStore.dll", out _)).ShouldBeTrue();
+        }
 
         using HttpClient keycloak = new() { BaseAddress = application.GetEndpoint("security", "http"), Timeout = TimeSpan.FromSeconds(30) };
         using FormUrlEncodedContent adminForm = new(new Dictionary<string, string>
@@ -246,7 +230,6 @@ internal sealed class MemoriesProbeCommandGateway : IAsyncDisposable
         claims.RootElement.GetProperty("domains").GetString().ShouldBe("memories-tenants");
         claims.RootElement.GetProperty("permissions").GetString().ShouldBe("register-tenant update-tenant-lifecycle-status");
         claims.RootElement.TryGetProperty("global_admin", out _).ShouldBeFalse();
-        _serviceSubject = claims.RootElement.GetProperty("sub").GetString();
         HttpClient eventStore = application.CreateHttpClient("eventstore", "http");
         eventStore.Timeout = TimeSpan.FromSeconds(30);
         eventStore.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
@@ -254,14 +237,19 @@ internal sealed class MemoriesProbeCommandGateway : IAsyncDisposable
         {
             await AssertOwnerScopeDeniedAsync(eventStore, "tenant-outside-probe", "memories-tenants", cancellationToken).ConfigureAwait(false);
             await AssertOwnerScopeDeniedAsync(eventStore, "tenant-alpha", "chatbot", cancellationToken).ConfigureAwait(false);
-            _eventStore = eventStore;
-            // The EventStore workload boundary also requires its Dapr app-channel token. Invoke through
-            // Memories' real sidecar so the verified caller and channel are the production ones.
+            // Use the committed run binding and Memories' real Dapr sidecar. The
+            // original workload assertion and command proof still authorize the request.
+            LiveCatalogFixture fixture = application.Services.GetRequiredService<LiveCatalogFixture>();
+            RouteCatalogGenerationReadback binding = await fixture.ReadCommittedMemoriesOwnerBindingAsync(cancellationToken).ConfigureAwait(false);
             _workloadEventStore = new HttpClient
             {
                 BaseAddress = application.GetEndpoint("memories-dapr-cli", "http"),
                 Timeout = TimeSpan.FromSeconds(30),
             };
+            _workloadEventStore.DefaultRequestHeaders.Add(RouteCatalogInvocationHandler.RootHeader, binding.RootDigest);
+            _workloadEventStore.DefaultRequestHeaders.Add(RouteCatalogInvocationHandler.EpochHeader, binding.Epoch.ToString(CultureInfo.InvariantCulture));
+            _workloadEventStore.DefaultRequestHeaders.Add(RouteCatalogInvocationHandler.BindingHeader, binding.ActivationBindingDigest);
+            _eventStore = eventStore;
         }
         catch
         {
@@ -289,7 +277,9 @@ internal sealed class MemoriesProbeCommandGateway : IAsyncDisposable
         HttpClient eventStore = _eventStore ?? throw new InvalidOperationException("The real gateway is not connected.");
         using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromMinutes(1));
-        foreach ((string messageId, string tenant) in _acceptedTenants.OrderBy(static pair => pair.Key, StringComparer.Ordinal))
+        HashSet<string> registeredTenants = new(StringComparer.Ordinal);
+        HashSet<string> lifecycleUpdatedTenants = new(StringComparer.Ordinal);
+        foreach ((string messageId, (string tenant, string commandType)) in _acceptedCommandsById.OrderBy(static pair => pair.Key, StringComparer.Ordinal))
         {
             while (true)
             {
@@ -306,7 +296,20 @@ internal sealed class MemoriesProbeCommandGateway : IAsyncDisposable
                         status.AggregateId.ShouldBe(tenant);
                         status.Domain.ShouldBe("memories-tenants");
                         status.EventCount.GetValueOrDefault().ShouldBeGreaterThanOrEqualTo(1);
-                        status.CommittedEventSequence.GetValueOrDefault().ShouldBeGreaterThanOrEqualTo(1L);
+                        if (commandType == "register-tenant")
+                        {
+                            status.CommittedEventSequence.ShouldBe(1L);
+                            registeredTenants.Add(tenant);
+                        }
+                        else
+                        {
+                            // The lifecycle update must append after registration on the same owner stream.
+                            // Command status does not identify the resulting lifecycle value.
+                            status.CommittedEventSequence.GetValueOrDefault().ShouldBeGreaterThanOrEqualTo(2L);
+                            lifecycleUpdatedTenants.Add(tenant);
+                            CompletedLifecycleUpdates++;
+                        }
+
                         PersistedCommands++;
                         break;
                     }
@@ -322,7 +325,8 @@ internal sealed class MemoriesProbeCommandGateway : IAsyncDisposable
             }
         }
 
-        PersistedCommands.ShouldBeGreaterThanOrEqualTo(4);
+        registeredTenants.ShouldBe(ProvisionedTenants, ignoreOrder: true);
+        lifecycleUpdatedTenants.ShouldBe(ProvisionedTenants, ignoreOrder: true);
     }
 
     private static object ClaimMapper(string name, string value, string type)
@@ -414,7 +418,7 @@ internal sealed class MemoriesProbeCommandGateway : IAsyncDisposable
         if (response.StatusCode == HttpStatusCode.Accepted)
         {
             Interlocked.Increment(ref _acceptedCommands);
-            _acceptedTenants.TryAdd(messageId, tenant);
+            _acceptedCommandsById.TryAdd(messageId, (tenant, type));
         }
 
         return Results.Content(content, response.Content.Headers.ContentType?.ToString() ?? "application/json", statusCode: (int)response.StatusCode);

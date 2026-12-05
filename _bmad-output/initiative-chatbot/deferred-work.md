@@ -1,0 +1,3 @@
+- source_plan: `_bmad-output/initiative-chatbot/tickets/epic-first-safe-governed-action-command-spine/tickets/story-establish-stable-operation-identity-and-concurrency-contracts-plan.md`
+  summary: Reject out-of-catalog persisted audit statuses at the operation audit-history boundary.
+  evidence: The Story 1.9 mapper passes the persisted string through to an OpenAPI closed enum and the generated client rejects unknown values. The Story 1.9 audit-history owner should exercise authorized SDK and HTTP reads with a decodable row containing an unknown audit status and prove the result is typed, redacted, and does not change the stored row.

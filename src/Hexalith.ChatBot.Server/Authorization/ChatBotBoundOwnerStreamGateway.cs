@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -15,7 +16,9 @@ namespace Hexalith.ChatBot.Server.Authorization;
 internal sealed class ChatBotBoundOwnerStreamGateway(
     HttpClient http,
     IWorkloadAssertionIssuer issuer,
-    ChatBotStreamReadProofSource proofSource) : IEventStoreGatewayClient
+    ChatBotStreamReadProofSource proofSource,
+    IHttpContextAccessor? requestContext = null,
+    IConfiguration? configuration = null) : IEventStoreGatewayClient
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -53,7 +56,7 @@ internal sealed class ChatBotBoundOwnerStreamGateway(
 
     /// <summary>Reads only an explicitly bound owner evidence query.</summary>
     public async Task<SubmitQueryResponse> ReadOwnerAuthorityAsync(SubmitQueryRequest query, string principalId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool humanCaller = false)
     {
         ArgumentNullException.ThrowIfNull(query);
         ArgumentException.ThrowIfNullOrWhiteSpace(principalId);
@@ -74,6 +77,22 @@ internal sealed class ChatBotBoundOwnerStreamGateway(
         };
         message.Headers.TryAddWithoutValidation(EventStoreWorkloadAuthenticationDefaults.AssertionHeaderName, assertion);
         message.Headers.TryAddWithoutValidation("X-Hexalith-Bound-Owner-Query-Proof", proof);
+        if (humanCaller && configuration?.GetValue<bool>("ChatBot:OwnerAuthority:ForwardHumanBearer") == true)
+        {
+            HttpContext? context = requestContext?.HttpContext;
+            if (context?.User.Identity?.IsAuthenticated != true ||
+                !context.User.FindAll("sub").Select(static claim => claim.Value).SequenceEqual([principalId], StringComparer.Ordinal) ||
+                context.Request.Headers.Authorization is not { Count: 1 } values ||
+                !AuthenticationHeaderValue.TryParse(values[0], out AuthenticationHeaderValue? header) ||
+                !string.Equals(header.Scheme, "Bearer", StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrWhiteSpace(header.Parameter))
+            {
+                throw new InvalidOperationException("The original human authorization proof is unavailable.");
+            }
+
+            message.Headers.Authorization = header;
+        }
+
         using HttpResponseMessage response = await http.SendAsync(message, cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         SubmitQueryResponse? result = await response.Content.ReadFromJsonAsync<SubmitQueryResponse>(JsonOptions, cancellationToken).ConfigureAwait(false);

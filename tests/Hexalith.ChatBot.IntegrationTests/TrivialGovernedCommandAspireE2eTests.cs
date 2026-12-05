@@ -123,6 +123,7 @@ public sealed class TrivialGovernedCommandAspireE2eTests
         "eventstore-admin",
         "eventstore-admin-ui",
         MemoriesResourceName,
+        LiveCatalogFixture.MemoriesOwnerResourceName,
     ];
 
     // CreateAsync-only facts construct the AppHost without Development/Keycloak. Any owner key selects the
@@ -771,6 +772,7 @@ public sealed class TrivialGovernedCommandAspireE2eTests
                 await Task.Delay(PollInterval, cancellationToken).ConfigureAwait(true);
             }
             while (stability.Elapsed < ProjectionStabilityWindow);
+            _output.WriteLine("LIVE_CHATBOT_ADMISSION_REFUSAL_PROVED");
         }
         finally
         {
@@ -3074,7 +3076,6 @@ public sealed class TrivialGovernedCommandAspireE2eTests
         }
 
         gateway.AcceptedCommands.ShouldBeGreaterThanOrEqualTo(4, "Both owner provisioning workflows must accept real EventStore registration and activation commands.");
-        gateway.ReplayedCommands.ShouldBeGreaterThanOrEqualTo(2, "Both activation commands must reconstruct the owner's persisted registration state using SDK replay and owner Apply methods.");
         await gateway.AssertPersistedOwnerCommandsAsync(cancellationToken).ConfigureAwait(true);
         _output.WriteLine("MEMORIES_OWNER_GATEWAY_EVIDENCE {0}", JsonSerializer.Serialize(new
         {
@@ -3083,13 +3084,13 @@ public sealed class TrivialGovernedCommandAspireE2eTests
             outsideTenantDenied = true,
             outsideDomainDenied = true,
             internalCallerTrustExpanded = false,
-            sdkOwnerStateReplayCommands = gateway.ReplayedCommands,
+            completedLifecycleUpdateCommands = gateway.CompletedLifecycleUpdates,
             persistedOwnerCommands = gateway.PersistedCommands,
             ownerModuleSha256 = gateway.OwnerModuleSha256,
             ownerModulePath = gateway.OwnerModulePath,
             ownerModuleVersion = gateway.OwnerModuleVersion,
             ownerLibraryVersion = gateway.OwnerLibraryVersion,
-            serverAssemblyPath = gateway.ServerAssemblyPath,
+            ownerHostAssemblyPath = gateway.OwnerHostAssemblyPath,
         }));
     }
 

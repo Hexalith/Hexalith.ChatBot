@@ -656,6 +656,51 @@ public sealed class CommandOperationContractTests
         result.State.Revision.ShouldBe(2);
     }
 
+    [Fact]
+    public void LifetimeReplayShouldRetainExecutionReasonAfterProjectionProgress()
+    {
+        CommandOperationState committed = Advance(Advance(Received(), CommandExecutionState.Admitted), CommandExecutionState.Committed, 1);
+        CommandOperationResult projection = CommandOperationReducer.Project(committed, committed.Revision, CommandProjectionState.ProjectionLagging,
+            "projector", CreatedAt.AddSeconds(3), ChatBotMessageCodes.ProjectionRetryable, CorrelationId);
+
+        projection.Succeeded.ShouldBeTrue();
+        projection.ReasonCode.ShouldBe(ChatBotMessageCodes.ProjectionRetryable);
+        CommandOperationState lagging = projection.State.ShouldNotBeNull();
+        CommandOperationResult replay = CommandOperationReducer.Receive(Identity(), Input(), 0, current: lagging);
+
+        replay.Succeeded.ShouldBeTrue();
+        replay.IsReplay.ShouldBeTrue();
+        replay.State.ShouldBeSameAs(lagging);
+        replay.ReasonCode.ShouldBe(ChatBotMessageCodes.CommandAccepted);
+        lagging.ProjectionState.ShouldBe(CommandProjectionState.ProjectionLagging);
+        lagging.CommittedRevision.ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ProjectionFactReplayShouldRetainThatFactsReason(bool laterProjection)
+    {
+        CommandOperationState committed = Advance(Advance(Received(), CommandExecutionState.Admitted), CommandExecutionState.Committed, 1);
+        CommandOperationResult projection = CommandOperationReducer.Project(committed, committed.Revision, CommandProjectionState.ProjectionLagging,
+            "projector", CreatedAt.AddSeconds(3), ChatBotMessageCodes.ProjectionRetryable, CorrelationId);
+        projection.ReasonCode.ShouldBe(ChatBotMessageCodes.ProjectionRetryable);
+        CommandOperationState lagging = projection.State.ShouldNotBeNull();
+        CommandOperationTransition laggingFact = lagging.Transitions[^1];
+        CommandOperationState current = laterProjection
+            ? CommandOperationReducer.Project(lagging, lagging.Revision, CommandProjectionState.Projected,
+                "projector", CreatedAt.AddSeconds(4), ChatBotMessageCodes.CommandAccepted, CorrelationId).State.ShouldNotBeNull()
+            : lagging;
+        current.ProjectionState.ShouldBe(laterProjection ? CommandProjectionState.Projected : CommandProjectionState.ProjectionLagging);
+
+        CommandOperationResult replay = CommandOperationReducer.Apply(current, laggingFact);
+
+        replay.Succeeded.ShouldBeTrue();
+        replay.IsReplay.ShouldBeTrue();
+        replay.State.ShouldBeSameAs(current);
+        replay.ReasonCode.ShouldBe(projection.ReasonCode);
+    }
+
     [Theory]
     [InlineData("tenant")]
     [InlineData("actor")]
