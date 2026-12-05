@@ -41,15 +41,20 @@ internal sealed class ChatBotProblemDetailsFactory : IChatBotProblemDetailsFacto
 
     /// <summary>Returns a terminal failure without retaining the failed request as a proposal or retry.</summary>
     public ProblemDetails CreateClassifierIndeterminate(string correlationId, string? taskId)
-        => CreateAdmissionFailure(ChatBotMessageCodes.ClassifierIndeterminate, ChatBotProblemTypes.ClassifierIndeterminate,
+        => CreateCatalogProblem(ChatBotMessageCodes.ClassifierIndeterminate, ChatBotProblemTypes.ClassifierIndeterminate,
             StatusCodes.Status422UnprocessableEntity, ProblemDetailsCategory.Validation_error, correlationId, taskId);
 
     /// <summary>Requires a distinct governed action proposal without persisting one on this command's behalf.</summary>
     public ProblemDetails CreateApprovalRequired(string correlationId, string? taskId)
-        => CreateAdmissionFailure(ChatBotMessageCodes.ApprovalRequired, ChatBotProblemTypes.ApprovalRequired,
+        => CreateCatalogProblem(ChatBotMessageCodes.ApprovalRequired, ChatBotProblemTypes.ApprovalRequired,
             StatusCodes.Status409Conflict, ProblemDetailsCategory.Conflict, correlationId, taskId);
 
-    private ProblemDetails CreateAdmissionFailure(string code, string type, int status, ProblemDetailsCategory category, string correlationId, string? taskId)
+    /// <inheritdoc/>
+    public ProblemDetails CreateInternalFailure(string correlationId, string? taskId)
+        => CreateCatalogProblem(ChatBotMessageCodes.GenericDenial, ChatBotProblemTypes.GenericDenial,
+            StatusCodes.Status500InternalServerError, ProblemDetailsCategory.Internal_error, correlationId, taskId);
+
+    private ProblemDetails CreateCatalogProblem(string code, string type, int status, ProblemDetailsCategory category, string correlationId, string? taskId)
     {
         ChatBotMessageCatalogEntry entry = ChatBotMessageCatalog.Resolve(code);
         return _redactionStage.Apply(new ProblemDetails

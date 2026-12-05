@@ -4,13 +4,17 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 using Hexalith.ChatBot.Client.Generated;
 using Hexalith.ChatBot.Contracts;
 using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.Contracts.Messages;
+using Hexalith.ChatBot.Contracts.Queries;
 using Hexalith.ChatBot.Server.Tests.Audit;
 using Hexalith.ChatBot.Server.Tests.Gateway;
+using Hexalith.ChatBot.Server.Tests.Gateway.Status;
+using Hexalith.ChatBot.Server.Tests.Operations;
 using Hexalith.ChatBot.Server.Adapters.AiProvider;
 using Hexalith.ChatBot.Server.Adapters.Projects;
 using Hexalith.ChatBot.Server.Association;
@@ -1947,6 +1951,57 @@ public sealed class ServerBootstrapApiTests
         body.ShouldNotContain("/tmp/item", Case.Insensitive);
         body.ShouldNotContain("C:\\", Case.Insensitive);
         body.ShouldNotContain("raw exception", Case.Insensitive);
+    }
+
+    [Theory]
+    [InlineData("executionState", false)]
+    [InlineData("projectionState", false)]
+    [InlineData("state", true)]
+    [InlineData("projectionState", true)]
+    public async Task OperationStatusEndpointShouldReturnTypedInternalFailureForUnreadableStoredStatus(string field, bool transition)
+    {
+        const string unknownValue = "unrecognized-state-sentinel";
+        CancellationToken token = TestContext.Current.CancellationToken;
+        OperationStatusRecord record = OperationStatusRecord.FromCanonical(CommandOperationContractTests.Received());
+        JsonObject document = JsonSerializer.SerializeToNode(record, Program.QueryJsonOptions).ShouldNotBeNull().AsObject();
+        JsonObject fields = transition ? document["lastTransition"].ShouldNotBeNull().AsObject() : document;
+        fields[field] = unknownValue;
+
+        AtomicOperationStatusReadModelStore backing = new();
+        string key = ReadModelOperationStatusStore.KeyFor(record.TenantId, record.OperationId);
+        (await backing.TrySaveAsync(ChatBotReadModelStoreNames.StateStoreName, key, document, string.Empty, token)).ShouldBeTrue();
+        string persisted = backing.StoredJson(key);
+        persisted.ShouldContain(unknownValue);
+        using WebApplicationFactory<Program> factory = DomainServiceAuthenticatedFactory(record.TenantId,
+            services => services.AddSingleton<IOperationStatusStore>(new ReadModelOperationStatusStore(backing)));
+        using HttpClient client = factory.CreateClient();
+
+        using HttpRequestMessage request = OperationStatusRequest(record.OperationId);
+        using HttpResponseMessage response = await client.SendAsync(request, token);
+        response.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+        response.Content.Headers.ContentType?.MediaType.ShouldBe("application/problem+json");
+        string body = await response.Content.ReadAsStringAsync(token);
+        using JsonDocument problem = JsonDocument.Parse(body);
+        JsonElement root = problem.RootElement;
+        root.GetProperty("status").GetInt32().ShouldBe(500);
+        root.GetProperty("category").GetString().ShouldBe("internal_error");
+        root.GetProperty("code").GetString().ShouldBe(ChatBotMessageCodes.GenericDenial);
+        root.GetProperty("retryable").GetBoolean().ShouldBeFalse();
+        root.GetProperty("details").GetProperty("visibility").GetString().ShouldBe("metadata_only");
+        root.GetProperty("correlationId").GetString().ShouldBe(record.CorrelationId);
+        body.ShouldNotContain(unknownValue, Case.Sensitive);
+
+        QueryEnvelope query = new(record.TenantId, ChatBotReadQueryTypes.Domain, record.OperationId, ChatBotReadQueryTypes.OperationStatus,
+            JsonSerializer.SerializeToUtf8Bytes(new OperationStatusQuery(record.OperationId, null), Program.QueryJsonOptions),
+            record.CorrelationId, "actor-alpha");
+        using HttpResponseMessage sdkResponse = await client.PostAsJsonAsync("/query", query, token);
+        sdkResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        QueryResult result = (await sdkResponse.Content.ReadFromJsonAsync<QueryResult>(token)).ShouldNotBeNull();
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage.ShouldBe(QueryAdapterFailureReason.SerializationFailure);
+        result.PayloadBytes.ShouldBeNull();
+        backing.ConditionalSaveCalls.ShouldBe(1);
+        backing.StoredJson(key).ShouldBe(persisted);
     }
 
     [Fact]

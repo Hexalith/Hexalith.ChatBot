@@ -430,9 +430,16 @@ internal static class ChatBotCompatibilityEndpointExtensions
             serviceProvider,
             cancellationToken)
             .ConfigureAwait(false);
-        return result.Success
-            ? Results.Bytes(result.PayloadBytes ?? [], contentType: "application/json")
-            : Denied(httpContext.GetCorrelationContext(), problemDetailsFactory, result.ErrorMessage ?? ChatBotAuthorizationReasonCodes.SafeNotFound);
+        if (result.Success)
+        {
+            return Results.Bytes(result.PayloadBytes ?? [], contentType: "application/json");
+        }
+
+        ChatBotCorrelationContext correlation = httpContext.GetCorrelationContext();
+        return result.ErrorMessage == QueryAdapterFailureReason.SerializationFailure
+            ? CommandGatewayHttpResults.ToHttpResult(ChatBotGatewayResult.Denied(
+                problemDetailsFactory.CreateInternalFailure(correlation.CorrelationId, correlation.TaskId)))
+            : Denied(correlation, problemDetailsFactory, result.ErrorMessage ?? ChatBotAuthorizationReasonCodes.SafeNotFound);
     }
 
     private static async Task<IResult> ExecuteProjectConversationQueryAsync(

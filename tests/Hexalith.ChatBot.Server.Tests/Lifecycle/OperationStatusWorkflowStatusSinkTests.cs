@@ -828,7 +828,8 @@ public sealed class OperationStatusWorkflowStatusSinkTests
     public async Task ReceiptBoundReportShouldSkipCanonicalRecordsAndEveryReceiptIdentityMismatch(string mismatch, bool sdk)
     {
         ArgumentNullException.ThrowIfNull(mismatch);
-        IOperationStatusStore store = sdk ? new ReadModelOperationStatusStore(new AtomicOperationStatusReadModelStore()) : new InMemoryOperationStatusStore();
+        AtomicOperationStatusReadModelStore? backing = sdk ? new() : null;
+        IOperationStatusStore store = backing is null ? new InMemoryOperationStatusStore() : new ReadModelOperationStatusStore(backing);
         const string operationId = Hexalith.ChatBot.Server.Tests.Operations.CommandOperationContractTests.OperationId;
         const string correlationId = Hexalith.ChatBot.Server.Tests.Operations.CommandOperationContractTests.CorrelationId;
         DateTimeOffset acceptedAt = Hexalith.ChatBot.Server.Tests.Operations.CommandOperationContractTests.CreatedAt;
@@ -848,6 +849,7 @@ public sealed class OperationStatusWorkflowStatusSinkTests
                 AcceptedAt = acceptedAt,
             }, auditReconciliationRequired: false, acceptedAt);
         await store.UpsertAsync(seeded, TestContext.Current.CancellationToken);
+        backing?.ConditionalSaveCalls.ShouldBe(1);
         OperationStatusRecord before = (await store.TryGetAsync("tenant-alpha", operationId, TestContext.Current.CancellationToken)).ShouldNotBeNull();
         string retained = JsonSerializer.Serialize(before);
         CorrectionPropagationRequest request = new("tenant-alpha", "actor-alpha", "association", "intake", "correction", "wf-1",
@@ -863,12 +865,14 @@ public sealed class OperationStatusWorkflowStatusSinkTests
         OperationStatusRecord after = (await store.TryGetAsync("tenant-alpha", operationId, TestContext.Current.CancellationToken)).ShouldNotBeNull();
         if (mismatch == "matching")
         {
+            backing?.ConditionalSaveCalls.ShouldBe(2);
             after.WorkflowStatus.ShouldBe(CorrectionPropagationWorkflowStatuses.Completed);
             after.WorkflowRetryCount.ShouldBe(2);
             after.CompletionStatus.ShouldBe(OperationStatusRecord.Completed);
         }
         else
         {
+            backing?.ConditionalSaveCalls.ShouldBe(1);
             JsonSerializer.Serialize(after).ShouldBe(retained);
             after.WorkflowStatus.ShouldBeNull();
         }

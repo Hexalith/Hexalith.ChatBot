@@ -64,6 +64,9 @@ internal interface IChatBotProblemDetailsFactory
 
     ProblemDetails CreateAuthorizationProblem(string reasonCode, string correlationId, string? taskId);
 
+    /// <summary>Returns a metadata-only internal failure without exposing the underlying error.</summary>
+    ProblemDetails CreateInternalFailure(string correlationId, string? taskId);
+
     ProblemDetails CreateAuditUnavailable(string correlationId, string? taskId);
 
     /// <summary>Returns a safe transient dependency failure without attributing it to audit or conflicting content.</summary>
