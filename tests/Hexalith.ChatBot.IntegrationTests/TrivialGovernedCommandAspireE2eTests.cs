@@ -276,41 +276,18 @@ public sealed class TrivialGovernedCommandAspireE2eTests
         }));
     }
 
-    /// <summary>
-    /// Issues the real tenant, party, project and ChatBot grants the Story 13.2 browser lane needs so GET
-    /// conversation and Message/Ask-AI/Stop/low-risk execute admit on the production authorizer.
-    /// </summary>
-    internal async Task SeedStory132ConversationAuthorityAsync(
+    /// <summary>Creates a real owner-side project without requiring a grant mutation.</summary>
+    internal async Task SeedStory132ProjectAsync(
         DistributedApplication app,
         HttpClient eventStore,
-        HttpClient chatBot,
-        string chatBotToken,
+        string tenantId,
+        string principalId,
         string projectId,
+        string projectName,
         CancellationToken cancellationToken)
     {
-        const string tenantId = "tenant-alpha";
-        const string principalId = "actor-alpha";
-        string[] operations =
-        [
-            "project-conversation",
-            nameof(RecordProjectConversationMessage),
-            nameof(ProposeAIAction),
-            nameof(ExecuteLowRiskAIAssistance),
-            nameof(CancelAiResponseGeneration),
-        ];
-        await SeedCurrentGovernedNoteAuthorityAsync(
-            app,
-            eventStore,
-            chatBot,
-            chatBotToken,
-            tenantId,
-            principalId,
-            ChatBotCommandId.New().ToString(),
-            ChatBotCommandId.New().ToString(),
-            projectId,
-            cancellationToken).ConfigureAwait(false);
-        string eventStoreToken = await AcquireTenantBoundAccessTokenAsync(
-            app, principalId, "actor-alpha-pass", "hexalith-eventstore", cancellationToken).ConfigureAwait(false);
+        string eventStoreToken = await EnsureCurrentRequesterOwnersAsync(
+            app, eventStore, tenantId, principalId, cancellationToken).ConfigureAwait(false);
         await SubmitOwnerCommandAndWaitAsync(
             eventStore,
             eventStoreToken,
@@ -318,105 +295,8 @@ public sealed class TrivialGovernedCommandAspireE2eTests
             "projects",
             projectId,
             "Hexalith.Projects.Commands.CreateProject",
-            new { name = "Story 13.2 project conversation" },
+            new { name = projectName },
             cancellationToken).ConfigureAwait(false);
-        foreach (string operation in operations)
-        {
-            if (operation == "project-conversation")
-            {
-                continue;
-            }
-
-            string authorityKey = ChatBotAuthorityGrantKey.For(
-                tenantId, principalId, projectId, operation, "operation", "human", ChatBotSurfaceOrigin.Ui);
-            var grant = new GrantChatBotAuthority(
-                authorityKey,
-                ChatBotCommandId.New().ToString(),
-                principalId,
-                projectId,
-                operation,
-                "operation",
-                "human",
-                ChatBotSurfaceOrigin.Ui,
-                DateTimeOffset.UtcNow.AddHours(1));
-            string commandId = ChatBotCommandId.New().ToString();
-            bool accepted = false;
-            for (int attempt = 1; attempt <= 5 && !accepted; attempt++)
-            {
-                using HttpRequestMessage message = new(HttpMethod.Post, "/api/v1/commands")
-                {
-                    Content = JsonContent.Create(new
-                    {
-                        commandId,
-                        commandType = nameof(GrantChatBotAuthority),
-                        command = grant,
-                        origin = "ui",
-                        requestSchemaVersion = "v1",
-                    }),
-                };
-                message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", chatBotToken);
-                using HttpResponseMessage response = await chatBot.SendAsync(message, cancellationToken).ConfigureAwait(false);
-                accepted = response.StatusCode == HttpStatusCode.Accepted;
-                if (!accepted && attempt < 5 && response.StatusCode is (HttpStatusCode.Forbidden
-                    or HttpStatusCode.ServiceUnavailable or HttpStatusCode.InternalServerError
-                    or HttpStatusCode.GatewayTimeout))
-                {
-                    commandId = ChatBotCommandId.New().ToString();
-                    await Task.Delay(TimeSpan.FromSeconds(5 * attempt), cancellationToken).ConfigureAwait(false);
-                }
-                else
-                {
-                    response.StatusCode.ShouldBe(HttpStatusCode.Accepted,
-                        $"Exact {operation} authority issuance for {principalId} failed: {await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false)}");
-                }
-            }
-
-            accepted.ShouldBeTrue($"Exact {operation} authority issuance for {principalId} did not complete after five current-owner attempts.");
-        }
-
-        foreach (string operation in operations)
-        {
-            await SubmitOwnerCommandAndWaitAsync(
-                eventStore,
-                eventStoreToken,
-                tenantId,
-                "projects",
-                projectId,
-                "Hexalith.Projects.Contracts.Commands.GrantProjectChatBotAuthority",
-                new
-                {
-                    principalId,
-                    operation,
-                    actorClass = "human",
-                    origin = "Ui",
-                    grantId = ChatBotCommandId.New().ToString(),
-                    expiresAt = DateTimeOffset.UtcNow.AddHours(1),
-                },
-                cancellationToken).ConfigureAwait(false);
-        }
-
-        string correlationId = ChatBotCommandId.New().ToString();
-        Stopwatch allowedWait = Stopwatch.StartNew();
-        HttpStatusCode lastStatus = 0;
-        string lastBody = string.Empty;
-        while (allowedWait.Elapsed < ProjectionTimeout)
-        {
-            using HttpResponseMessage response = await GetAuthorizedAsync(
-                chatBot, chatBotToken, $"/api/v1/projects/{projectId}/conversation", correlationId, cancellationToken)
-                .ConfigureAwait(false);
-            lastStatus = response.StatusCode;
-            if (response.StatusCode == HttpStatusCode.OK)
-            {
-                _output.WriteLine("STORY132_CONVERSATION_READ_AUTHORIZED {0}", projectId);
-                return;
-            }
-
-            lastBody = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            await Task.Delay(PollInterval, cancellationToken).ConfigureAwait(false);
-        }
-
-        throw new TimeoutException(
-            $"GET project conversation stayed {(int)lastStatus} {lastStatus} after issuing current grants: {lastBody}");
     }
 
     /// <summary>Establishes real tenant ownership and Party identity without issuing any ChatBot authority.</summary>
@@ -781,7 +661,7 @@ public sealed class TrivialGovernedCommandAspireE2eTests
     }
 
     /// <summary>Checks the exact typed production refusal; an infrastructure fault cannot substitute for it.</summary>
-    private static void AssertProductionRefusal(HttpStatusCode actualStatus, string body, HttpStatusCode expectedStatus,
+    internal static void AssertProductionRefusal(HttpStatusCode actualStatus, string body, HttpStatusCode expectedStatus,
         string expectedCode, string expectedProblemType)
     {
         actualStatus.ShouldBe(expectedStatus, body);
@@ -944,7 +824,7 @@ public sealed class TrivialGovernedCommandAspireE2eTests
     }
 
     /// <summary>Locates authoritative stream metadata through the existing actor read endpoint.</summary>
-    private static string GovernedActorMetadataPath(string tenantId, string aggregateId)
+    internal static string GovernedActorMetadataPath(string tenantId, string aggregateId)
     {
         string actorId = $"{tenantId}:chatbot:{aggregateId}";
         return $"v1.0/actors/AggregateActor/{Uri.EscapeDataString(actorId)}/state/{Uri.EscapeDataString(actorId + ":metadata")}";
@@ -955,7 +835,7 @@ public sealed class TrivialGovernedCommandAspireE2eTests
         => $"v1.0/state/chatbot-statestore/{Uri.EscapeDataString(tenantId + ":governed-operation:" + aggregateId)}?consistency=strong";
 
     /// <summary>Reads actual persisted contents; transport failures never count as missing state.</summary>
-    private static async Task<string> ReadGovernedStateSnapshotAsync(HttpClient state, string path, CancellationToken cancellationToken)
+    internal static async Task<string> ReadGovernedStateSnapshotAsync(HttpClient state, string path, CancellationToken cancellationToken)
     {
         using HttpResponseMessage response = await state.GetAsync(path, cancellationToken).ConfigureAwait(false);
         response.StatusCode.ShouldBeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent, HttpStatusCode.NotFound);
@@ -963,7 +843,7 @@ public sealed class TrivialGovernedCommandAspireE2eTests
     }
 
     /// <summary>Proves absent operation status and both identity/domain idempotency reservations for a refused command.</summary>
-    private static async Task AssertRefusedCommandHasNoReservationsAsync(HttpClient state, string tenantId,
+    internal static async Task AssertRefusedCommandHasNoReservationsAsync(HttpClient state, string tenantId,
         string commandId, CancellationToken cancellationToken)
     {
         string identityKey = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(

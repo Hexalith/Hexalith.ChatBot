@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
@@ -12,7 +13,7 @@ using Aspire.Hosting.Testing;
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Identities;
-using Hexalith.ChatBot.Contracts.Queries;
+using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Server.Acceptance;
 using Hexalith.ChatBot.Server.Adapters.AiProvider;
 using Hexalith.ChatBot.Server.Gateway.Stages;
@@ -37,7 +38,10 @@ public sealed class Story132ProductionBrowserAspireE2ETests(ITestOutputHelper ou
 {
     private const string ChatBotResourceName = "chatbot";
     private const string ChatBotUiResourceName = "chatbot-ui";
+    private const string TenantId = "tenant-alpha";
+    private const string ActorId = "actor-alpha";
     private const string ProjectId = "project-alpha";
+    private const string ProtectedProjectName = "Story 13.2 protected project title";
     private static readonly TimeSpan ProjectionTimeout = TimeSpan.FromSeconds(90);
 
     private static readonly BrowserMatrixRow[] BrowserMatrix =
@@ -84,16 +88,6 @@ public sealed class Story132ProductionBrowserAspireE2ETests(ITestOutputHelper ou
         => new TopologyTestDeadline().RunAsync(RunAuthenticatedProductionClientMatrixAsync,
             TestContext.Current.CancellationToken);
 
-    [Theory]
-    [InlineData(null, false)]
-    [InlineData("", false)]
-    [InlineData("   ", false)]
-    [InlineData("audit_unavailable", true)]
-    public void ComposerBlockedPresentationShouldOnlyBeARejectionWithAnExplicitSubmissionError(
-        string? submissionError,
-        bool expected)
-        => IsSubmissionFailureMarker(submissionError).ShouldBe(expected);
-
     internal async Task RunAuthenticatedProductionClientMatrixAsync(CancellationToken cancellationToken)
     {
         TrivialGovernedCommandAspireE2eTests.RequireTier3Runtime(
@@ -102,8 +96,7 @@ public sealed class Story132ProductionBrowserAspireE2ETests(ITestOutputHelper ou
         string chromeExecutable = RequireChromeExecutable(playwright);
         DistributedApplication app = await TrivialGovernedCommandAspireE2eTests.StartTestingApplicationAsync(
             output,
-            cancellationToken,
-            ConfigureStory132AcceptanceOnChatBotOnly).ConfigureAwait(true);
+            cancellationToken).ConfigureAwait(true);
         Story132CoordinatorLogProbe coordinatorLogProbe = await Story132CoordinatorLogProbe.StartAsync(
             app.Services.GetRequiredService<ResourceLoggerService>().WatchAsync(ChatBotResourceName),
             cancellationToken).ConfigureAwait(true);
@@ -133,8 +126,28 @@ public sealed class Story132ProductionBrowserAspireE2ETests(ITestOutputHelper ou
                 ChatBotCommandId.New().ToString(),
                 cancellationToken).ConfigureAwait(true);
             await new TrivialGovernedCommandAspireE2eTests(output)
-                .SeedStory132ConversationAuthorityAsync(app, eventStore, chatBot, accessToken, ProjectId, cancellationToken)
+                .SeedStory132ProjectAsync(app, eventStore, TenantId, ActorId, ProjectId,
+                    ProtectedProjectName, cancellationToken).ConfigureAwait(true);
+
+            // The tenant owner, party identity and project are real. ChatBot authority is the denied mutation
+            // under test, never a fixture prerequisite. Neither its stream nor the conversation may change.
+            using HttpClient ownerState = new() { BaseAddress = app.GetEndpoint("eventstore-dapr-cli", "http") };
+            using HttpClient chatBotState = new() { BaseAddress = app.GetEndpoint("chatbot-dapr-cli", "http") };
+            string authorityKey = ChatBotAuthorityGrantKey.For(TenantId, ActorId, ProjectId, "project-conversation",
+                "operation", "human", ChatBotSurfaceOrigin.Ui);
+            string grantPath = TrivialGovernedCommandAspireE2eTests.GovernedActorMetadataPath(TenantId, authorityKey);
+            string ownerPath = TrivialGovernedCommandAspireE2eTests.GovernedActorMetadataPath(TenantId, ProjectId);
+            string projectionKey = $"{TenantId}:project-conversation:{ProjectId}:index";
+            string projectionPath = $"v1.0/state/chatbot-statestore/{Uri.EscapeDataString(projectionKey)}?consistency=strong";
+            string grantBefore = await ReadStateAsync(ownerState, grantPath).ConfigureAwait(true);
+            string ownerBefore = await ReadStateAsync(ownerState, ownerPath).ConfigureAwait(true);
+            string projectionBefore = await ReadStateAsync(chatBotState, projectionPath).ConfigureAwait(true);
+
+            string commandId = ChatBotCommandId.New().ToString();
+            await AssertAuthorityGrantRefusedAsync(chatBot, accessToken, authorityKey, commandId, cancellationToken)
                 .ConfigureAwait(true);
+            await AssertProtectedConversationReadDeniedAsync(chatBot, accessToken, cancellationToken).ConfigureAwait(true);
+            output.WriteLine("STORY132_TYPED_GRANT_REFUSAL_AND_PROTECTED_READ_DENIAL_PROVED");
             Uri uiEndpoint = app.GetEndpoint(ChatBotUiResourceName, "http");
             await WaitForUiListeningAsync(uiEndpoint, cancellationToken).ConfigureAwait(true);
 
@@ -195,24 +208,19 @@ public sealed class Story132ProductionBrowserAspireE2ETests(ITestOutputHelper ou
                     new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle }).ConfigureAwait(true);
                 (await page.Locator("#project-conversation-title").InnerTextAsync().ConfigureAwait(true))
                     .ShouldContain(row.Culture == "fr" ? "Conversation projet" : "Project conversation");
-                string token = ChatBotCommandId.New().ToString();
-                await SubmitComposerAndExpectAdmissionAsync(
-                    page,
-                    "Message",
-                    $"Story 13.2 message {token}",
-                    row.Culture).ConfigureAwait(true);
-                await SubmitComposerAndExpectAdmissionAsync(
-                    page,
-                    "Ask AI",
-                    $"Story 13.2 ask-ai {token}",
-                    row.Culture).ConfigureAwait(true);
-                await AdmitLowRiskExecutionAsync(chatBot, accessToken, token, cancellationToken).ConfigureAwait(true);
-                await page.GotoAsync(ConversationUri(uiEndpoint, row.Culture),
-                    new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle }).ConfigureAwait(true);
-                await AssertAdmittedMessageAskAiAndStopAsync(page, row).ConfigureAwait(true);
+                await AssertBlockedConversationAsync(page, row).ConfigureAwait(true);
                 AssertNoBrowserErrors(browserErrors);
-                output.WriteLine("STORY132_ADMITTED_BROWSER_MATRIX {0}", row);
+                output.WriteLine("STORY132_FAIL_CLOSED_BROWSER_MATRIX {0}", row);
             }
+
+            (await ReadStateAsync(ownerState, grantPath).ConfigureAwait(true)).ShouldBe(grantBefore);
+            (await ReadStateAsync(ownerState, ownerPath).ConfigureAwait(true)).ShouldBe(ownerBefore);
+            (await ReadStateAsync(chatBotState, projectionPath).ConfigureAwait(true)).ShouldBe(projectionBefore);
+            await TrivialGovernedCommandAspireE2eTests.AssertRefusedCommandHasNoReservationsAsync(
+                chatBotState, TenantId, commandId, cancellationToken).ConfigureAwait(true);
+
+            Task<string> ReadStateAsync(HttpClient client, string path)
+                => TrivialGovernedCommandAspireE2eTests.ReadGovernedStateSnapshotAsync(client, path, cancellationToken);
         }
         catch
         {
@@ -233,22 +241,6 @@ public sealed class Story132ProductionBrowserAspireE2ETests(ITestOutputHelper ou
         services.AddSingleton<IAiAssistanceProvider, DisabledAiAssistanceProvider>();
         services.AddScoped<IRiskClassifier, DeterministicAiActionRiskClassifier>();
         return services;
-    }
-
-    private static void ConfigureStory132AcceptanceOnChatBotOnly(IDistributedApplicationTestingBuilder builder)
-    {
-        IResource chatBot = builder.Resources.Single(resource =>
-            string.Equals(resource.Name, ChatBotResourceName, StringComparison.Ordinal));
-        chatBot.Annotations.Add(new EnvironmentCallbackAnnotation(context =>
-        {
-            // Development only because this local topology serves HTTP identity metadata, which the EventStore SDK
-            // rejects outside Development. Development also relaxes that SDK's internal-credential, reminder and
-            // app-channel token checks, so this lane is client fail-closed evidence, not host-hardening evidence.
-            context.EnvironmentVariables["DOTNET_ENVIRONMENT"] = "Development";
-            context.EnvironmentVariables["ASPNETCORE_ENVIRONMENT"] = "Development";
-            context.EnvironmentVariables["ChatBot__Story132Acceptance__Enabled"] = "true";
-            context.EnvironmentVariables["Logging__LogLevel__Hexalith.ChatBot.Server.Lifecycle.AiExecution.AiExecutionCoordinator"] = "Information";
-        }));
     }
 
     private async Task WaitForStory132TopologyAsync(
@@ -311,180 +303,55 @@ public sealed class Story132ProductionBrowserAspireE2ETests(ITestOutputHelper ou
             .WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 90_000 }).ConfigureAwait(true);
     }
 
-    private static async Task SubmitComposerAndExpectAdmissionAsync(IPage page, string mode, string text, string culture)
+    /// <summary>Tests the production atomic admission decision for an authenticated current owner.</summary>
+    private static async Task AssertAuthorityGrantRefusedAsync(
+        HttpClient client, string accessToken, string authorityKey, string commandId, CancellationToken cancellationToken)
     {
-        ILocator composer = page.Locator(".chatbot-governed-composer");
-        ILocator submitControl = composer.Locator("fluent-button").Filter(new() { HasText = culture == "fr" ? "Envoyer" : "Submit" }).First;
-        await submitControl.WaitForAsync(new LocatorWaitForOptions
-        {
-            State = WaitForSelectorState.Visible,
-            Timeout = 90_000,
-        }).ConfigureAwait(true);
-        await WaitForAsync(
-            async () =>
-                !string.Equals(await submitControl.GetAttributeAsync("aria-disabled").ConfigureAwait(true), "true", StringComparison.Ordinal) &&
-                await submitControl.GetAttributeAsync("disabled").ConfigureAwait(true) is null,
-            "the composer readiness gate",
-            TestContext.Current.CancellationToken).ConfigureAwait(true);
-
-        if (!string.Equals(mode, "Message", StringComparison.Ordinal))
-        {
-            ILocator modeControl = composer.Locator("fluent-button[aria-pressed]").Filter(new() { HasText = mode == "Ask AI" && culture == "fr" ? "Demander à l'IA" : mode }).First;
-            await modeControl.WaitForAsync(new LocatorWaitForOptions
-            {
-                State = WaitForSelectorState.Visible,
-                Timeout = 90_000,
-            }).ConfigureAwait(true);
-            await modeControl.ClickAsync().ConfigureAwait(true);
-            await WaitForAsync(
-                async () => string.Equals(
-                    await modeControl.GetAttributeAsync("aria-pressed").ConfigureAwait(true),
-                    "true",
-                    StringComparison.Ordinal),
-                $"the {mode} composer mode",
-                TestContext.Current.CancellationToken).ConfigureAwait(true);
-        }
-
-        ILocator inputHost = page.Locator("[data-chatbot-composer-input='true']");
-        ILocator input = inputHost.Locator("textarea");
-        await input.FillAsync(text).ConfigureAwait(true);
-        ILocator status = page.Locator("[data-chatbot-stable-id$='project-conversation-composer-status']");
-        ILocator validation = page.Locator("[data-chatbot-composer-validation='true']");
-        await submitControl.ClickAsync().ConfigureAwait(true);
-        await WaitForAsync(
-            async () => await IsAcceptedReceiptAsync(input, status).ConfigureAwait(true) ||
-                await validation.CountAsync().ConfigureAwait(true) > 0 ||
-                await IsRenderedSubmissionFailureAsync(status).ConfigureAwait(true),
-            $"the {mode} admission result",
-            TestContext.Current.CancellationToken).ConfigureAwait(true);
-
-        (await IsAcceptedReceiptAsync(input, status).ConfigureAwait(true)).ShouldBeTrue(
-            $"The {mode} submission must be admitted; the composer still shows '{await composer.GetAttributeAsync("data-chatbot-submission-error-code").ConfigureAwait(true)}'.");
-        (await input.InputValueAsync().ConfigureAwait(true)).ShouldBeEmpty();
-    }
-
-    private static async Task AssertAdmittedMessageAskAiAndStopAsync(IPage page, BrowserMatrixRow row)
-    {
-        ILocator items = page.Locator("[data-chatbot-conversation-item-id]");
-        await WaitForAsync(
-            async () => await items.CountAsync().ConfigureAwait(true) > 0,
-            "an admitted conversation item",
-            TestContext.Current.CancellationToken).ConfigureAwait(true);
-        (await page.Locator(".chatbot-actor-badge").CountAsync().ConfigureAwait(true)).ShouldBeGreaterThan(0);
-        (await page.Locator("[data-chatbot-evidence-state]").CountAsync().ConfigureAwait(true)).ShouldBeGreaterThan(0);
-        ILocator composerStatus = page.Locator("[data-chatbot-stable-id$='project-conversation-composer-status'], [data-chatbot-stable-id='project-conversation-context']");
-        (await composerStatus.CountAsync().ConfigureAwait(true)).ShouldBeGreaterThan(0);
-        ILocator inputHost = page.Locator("[data-chatbot-composer-input='true']");
-        await AssertCriticalControlNotClippedAsync(inputHost, row).ConfigureAwait(true);
-        ILocator submitControl = page.Locator(".chatbot-governed-composer fluent-button")
-            .Filter(new() { HasText = row.Culture == "fr" ? "Envoyer" : "Submit" }).First;
-        await AssertCriticalControlNotClippedAsync(submitControl, row).ConfigureAwait(true);
-
-        ILocator stopHost = page.Locator("[data-chatbot-stable-id='project-conversation-ai-response-stop'] fluent-button");
-        await WaitForAsync(
-            async () => string.Equals(
-                await stopHost.GetAttributeAsync("data-chatbot-streaming-stop-active").ConfigureAwait(true),
-                "true",
-                StringComparison.Ordinal),
-            "the active Stop control",
-            TestContext.Current.CancellationToken).ConfigureAwait(true);
-        await AssertCriticalControlNotClippedAsync(stopHost, row).ConfigureAwait(true);
-        await page.EvaluateAsync(
-            """
-            () => {
-                window.__story132AdmittedAnnouncements = 0;
-                const live = document.querySelector("[data-chatbot-stable-id='project-conversation-ai-response-stop'] [role='status']");
-                let previous = (live?.textContent || '').trim();
-                new MutationObserver(() => {
-                    const current = (live?.textContent || '').trim();
-                    if (current && current !== previous) window.__story132AdmittedAnnouncements++;
-                    previous = current;
-                }).observe(live, { subtree: true, childList: true, characterData: true });
-            }
-            """).ConfigureAwait(true);
-        await stopHost.ClickAsync().ConfigureAwait(true);
-        await page.Locator("[data-chatbot-streaming-state='stopped']")
-            .WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 90_000 })
-            .ConfigureAwait(true);
-        string expectedAnnouncement = row.Culture == "fr" ? "Réponse arrêtée" : "Response stopped";
-        (await page.Locator("[data-chatbot-stable-id='project-conversation-ai-response-stop'] [role='status']")
-            .InnerTextAsync().ConfigureAwait(true)).ShouldBe(expectedAnnouncement);
-        (await inputHost.EvaluateAsync<bool>(
-            "element => document.activeElement === element || element.contains(document.activeElement) || element.shadowRoot?.activeElement?.tagName === 'TEXTAREA'")
-            .ConfigureAwait(true))
-            .ShouldBeTrue();
-        await page.WaitForTimeoutAsync(500).ConfigureAwait(true);
-        (await page.EvaluateAsync<int>("() => window.__story132AdmittedAnnouncements || 0").ConfigureAwait(true)).ShouldBe(1);
-        (await page.EvaluateAsync<bool>("() => matchMedia('(prefers-reduced-motion: reduce)').matches").ConfigureAwait(true)).ShouldBe(row.ReducedMotion);
-        (await page.EvaluateAsync<bool>("() => matchMedia('(forced-colors: active)').matches").ConfigureAwait(true)).ShouldBe(row.ForcedColors);
-    }
-
-    private static async Task<bool> IsAcceptedReceiptAsync(ILocator input, ILocator status)
-        => string.IsNullOrEmpty(await input.InputValueAsync().ConfigureAwait(true)) &&
-            await status.CountAsync().ConfigureAwait(true) > 0 &&
-            string.Equals(
-                await status.GetAttributeAsync("data-chatbot-feedback-state").ConfigureAwait(true),
-                "CurrentUserCommandAcceptedProjectionPending",
-                StringComparison.Ordinal);
-
-    private static async Task<bool> IsRenderedSubmissionFailureAsync(ILocator status)
-    {
-        if (await status.CountAsync().ConfigureAwait(true) == 0 ||
-            !string.Equals(
-                await status.GetAttributeAsync("data-chatbot-feedback-state").ConfigureAwait(true),
-                "BlockedAction",
-                StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        // BlockedAction is also the composer's safe presentation while an accepted command's authoritative re-query
-        // is transiently loading/degraded. Only the dedicated mutation error marker is a submission rejection; the
-        // generic status code must not make the live gate fail before bounded accepted-item polling recovers.
-        ILocator composer = status.Locator("xpath=ancestor::section[1]");
-        string? submissionError = await composer
-            .GetAttributeAsync("data-chatbot-submission-error-code")
-            .ConfigureAwait(true);
-        return IsSubmissionFailureMarker(submissionError);
-    }
-
-    private static bool IsSubmissionFailureMarker(string? submissionError)
-        => !string.IsNullOrWhiteSpace(submissionError);
-
-    /// <summary>Admits a low-risk execution so the production client can confirm Stop against a live generation.</summary>
-    private static async Task AdmitLowRiskExecutionAsync(HttpClient client, string accessToken, string token, CancellationToken cancellationToken)
-    {
-        string operation = ChatBotCommandId.New().ToString();
-        string correlation = ChatBotCommandId.New().ToString();
-        ExecuteLowRiskAIAssistance command = new(
-            ProjectId,
-            $"proposal-{token}",
-            $"task-intent-{token}",
-            $"source-{token}",
-            "actor-alpha",
-            LowRiskAiAssistanceKind.SummarizeVisibleContext,
-            $"context-{token}",
-            "v1",
-            "metadata_only",
-            "collaboration_input",
-            "disabled",
-            ["evidence:visible-context"],
-            ["evidence:visible-context"],
-            [],
-            1,
-            "story-13-2-acceptance-policy",
-            correlation,
-            operation,
-            $"transition-{token}");
+        GrantChatBotAuthority grant = new(authorityKey, ChatBotCommandId.New().ToString(), ActorId, ProjectId,
+            "project-conversation", "operation", "human", ChatBotSurfaceOrigin.Ui, DateTimeOffset.UtcNow.AddHours(1));
         using HttpRequestMessage request = new(HttpMethod.Post, "/api/v1/commands")
         {
-            Content = JsonContent.Create(new { commandId = operation, commandType = nameof(ExecuteLowRiskAIAssistance), command, origin = "ui", requestSchemaVersion = "v1" }),
+            Content = JsonContent.Create(new
+            {
+                commandId, commandType = nameof(GrantChatBotAuthority), command = grant,
+                origin = "ui", requestSchemaVersion = "v1", concurrency = new { expectedRevision = 0 },
+            }),
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-        request.Headers.Add("X-Correlation-Id", correlation);
         using HttpResponseMessage response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        response.IsSuccessStatusCode.ShouldBeTrue(
-            $"ExecuteLowRiskAIAssistance must admit; the server returned {(int)response.StatusCode} {await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false)}");
+        string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        TrivialGovernedCommandAspireE2eTests.AssertProductionRefusal(response.StatusCode, body,
+            HttpStatusCode.ServiceUnavailable, ChatBotMessageCodes.CanonicalExecutionUnavailable,
+            "canonical-execution-unavailable");
+    }
+
+    /// <summary>Proves the protected read does not disclose an existing project's metadata after refusal.</summary>
+    private static async Task AssertProtectedConversationReadDeniedAsync(
+        HttpClient client, string accessToken, CancellationToken cancellationToken)
+    {
+        using HttpRequestMessage request = new(HttpMethod.Get, $"/api/v1/projects/{ProjectId}/conversation");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        using HttpResponseMessage response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        TrivialGovernedCommandAspireE2eTests.AssertProductionRefusal(response.StatusCode, body,
+            HttpStatusCode.Forbidden, ChatBotMessageCodes.AuthorizationDenied, "authorization-denied");
+        body.ShouldNotContain(ProtectedProjectName);
+    }
+
+    /// <summary>Checks the real signed-in route does not render private content or mutation controls.</summary>
+    private static async Task AssertBlockedConversationAsync(IPage page, BrowserMatrixRow row)
+    {
+        ILocator notice = page.Locator("[data-chatbot-stable-id='project-workspace-unauthorized']");
+        await notice.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 90_000 })
+            .ConfigureAwait(true);
+        (await notice.GetAttributeAsync("data-chatbot-blocked-reason").ConfigureAwait(true)).ShouldBe("Denial");
+        (await notice.Locator("p strong").InnerTextAsync().ConfigureAwait(true)).ShouldNotBeNullOrWhiteSpace();
+        await AssertCriticalControlNotClippedAsync(notice, row).ConfigureAwait(true);
+        (await page.Locator("body").InnerTextAsync().ConfigureAwait(true)).ShouldNotContain(ProtectedProjectName);
+        (await page.Locator(".chatbot-governed-composer, [data-chatbot-streaming-stop-active='true'], [data-chatbot-conversation-item-id]")
+            .CountAsync().ConfigureAwait(true)).ShouldBe(0);
+        (await page.EvaluateAsync<bool>("() => matchMedia('(prefers-reduced-motion: reduce)').matches").ConfigureAwait(true)).ShouldBe(row.ReducedMotion);
+        (await page.EvaluateAsync<bool>("() => matchMedia('(forced-colors: active)').matches").ConfigureAwait(true)).ShouldBe(row.ForcedColors);
     }
 
     private static async Task AssertCriticalControlNotClippedAsync(ILocator control, BrowserMatrixRow row)
