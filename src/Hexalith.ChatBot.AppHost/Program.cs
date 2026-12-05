@@ -331,6 +331,12 @@ if (security is not null)
         .WithEnvironment("Authentication__BoundStreamRead__PrivateKey", tenantsAuthorityReadPrivateKeyParameter);
     if (prepareDevelopmentCatalogOwners)
     {
+        // Independently authenticate the human only on signed, catalog-internal owner queries.
+        _ = eventStore.WithEnvironment("Authentication__BoundOwnerQuery__ForwardedHumanAudience", "hexalith-chatbot")
+            .WithEnvironment("Authentication__BoundOwnerQuery__ForwardedHumanQueries__chatbot__tenants__Hexalith.Tenants.Contracts.Queries.ResolveTenantOwnerAuthority", "tenant-subject")
+            .WithEnvironment("Authentication__BoundOwnerQuery__ForwardedHumanQueries__chatbot__party__Hexalith.Parties.Contracts.Queries.ResolveChatBotPartyAuthority", "tenant");
+        _ = chatBot.WithEnvironment("ChatBot__OwnerAuthority__ForwardHumanBearer", "true");
+
         // BootstrapGlobalAdmin stays catalog-internal. The hosted bound-workload path
         // preserves the administrator subject; a human POST of that command is refused.
         _ = tenants

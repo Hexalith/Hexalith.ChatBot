@@ -86,7 +86,7 @@ internal sealed class CurrentChatBotOwnerAuthorityProvider(
                 "Hexalith.Tenants.Contracts.Queries.ResolveTenantOwnerAuthority",
                 Payload: JsonSerializer.SerializeToElement(payload, JsonOptions));
             SubmitQueryResponse response = await gateway.ReadOwnerAuthorityAsync(query, request.PrincipalId,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken, humanCaller: request.ActorClass == "human").ConfigureAwait(false);
             TenantOwnerResult? result = response.Payload.Deserialize<TenantOwnerResult>(JsonOptions);
             DateTimeOffset now = clock.UtcNow;
             if (result is null || !result.Allowed || result.TenantId != request.TenantId ||
@@ -124,7 +124,7 @@ internal sealed class CurrentChatBotOwnerAuthorityProvider(
                 "Hexalith.Parties.Contracts.Queries.ResolveChatBotPartyAuthority",
                 Payload: JsonSerializer.SerializeToElement(payload, JsonOptions));
             SubmitQueryResponse response = await gateway.ReadOwnerAuthorityAsync(query, request.PrincipalId,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken, humanCaller: request.ActorClass == "human").ConfigureAwait(false);
             PartyIdentityResult? result = response.Payload.Deserialize<PartyIdentityResult>(JsonOptions);
             DateTimeOffset now = clock.UtcNow;
             if (result is null || !result.Allowed || result.TenantId != request.TenantId ||

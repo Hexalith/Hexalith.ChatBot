@@ -54,63 +54,6 @@ public static partial class OpenApiContractSpineTests
     }
 
     [Fact]
-    public static void PriorOperationOutcomeShouldRoundTripWithThePublishedWireContract()
-    {
-        OperationPriorOutcome outcome = new(
-            CommandId: "01ARZ3NDEKTSV4RRFFQ69G5FAY",
-            CorrelationId: "01ARZ3NDEKTSV4RRFFQ69G5FAW",
-            OperationId: "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
-            LifecycleState: Enums.LifecycleState.CorrectionDelayed,
-            AcceptedAt: new DateTimeOffset(2026, 10, 15, 11, 59, 55, TimeSpan.Zero),
-            ReasonCode: Messages.ChatBotMessageCodes.CommandAccepted,
-            RetryEligible: true,
-            TaskId: "01ARZ3NDEKTSV4RRFFQ69G5FAX");
-        string json = JsonSerializer.Serialize(outcome, JsonSerializerOptions.Web);
-
-        JsonSerializer.Deserialize<OperationPriorOutcome>(json, JsonSerializerOptions.Web).ShouldBe(outcome);
-
-        YamlMappingNode root = LoadContract();
-        YamlMappingNode schema = Mapping(Mapping(Mapping(root, "components"), "schemas"), "PriorCommandOutcome");
-        YamlMappingNode value = LoadMapping(json);
-        RequiredKeys(value).Order(StringComparer.Ordinal)
-            .ShouldBe(RequiredKeys(Mapping(schema, "properties")).Order(StringComparer.Ordinal));
-        Sequence(schema, "required").Children.OfType<YamlScalarNode>().Select(node => node.Value)
-            .Order(StringComparer.Ordinal).ShouldBe(RequiredKeys(value).Where(static key => key != "taskId").Order(StringComparer.Ordinal));
-        ValidateExampleNode(root, value, schema, "PriorCommandOutcome");
-    }
-
-    [Theory]
-    [InlineData("01ARZ3NDEKTSV4RRFFQ69G5FAY", true)]
-    [InlineData("01ARZ3NDEKTSV4RRFFQ69G5FAZ", true)]
-    [InlineData("", false)]
-    [InlineData("not-an-operation", false)]
-    [InlineData("01arz3ndektsv4rrffq69g5fay", false)]
-    [InlineData("01ARZ3NDEKTSV4RRFFQ69G5FAI", false)]
-    [InlineData("01ARZ3NDEKTSV4RRFFQ69G5FAY0", false)]
-    public static void OperationIdentifiersShouldValidateTheirCommonUlidShapeAtEveryHistoricalLocation(string identifier, bool valid)
-    {
-        YamlMappingNode root = LoadContract();
-        YamlMappingNode schemas = Mapping(Mapping(root, "components"), "schemas");
-        YamlMappingNode statusProperties = Mapping(Mapping(schemas, "OperationStatus"), "properties");
-        YamlMappingNode[] locations = [
-            Mapping(Sequence(Operation(root, "/api/v1/operations/{operationId}", "get"), "parameters").Children[0].ShouldBeOfType<YamlMappingNode>(), "schema"),
-            Mapping(Sequence(Operation(root, "/api/v1/operations/{operationId}/audit-history", "get"), "parameters").Children[0].ShouldBeOfType<YamlMappingNode>(), "schema"),
-            Mapping(statusProperties, "operationId"),
-            Mapping(statusProperties, "originalOperationId"),
-            Mapping(statusProperties, "predecessorOperationId"),
-            Mapping(Mapping(Mapping(schemas, "OperationAuditHistory"), "properties"), "operationId"),
-            Mapping(Mapping(Mapping(schemas, "AcceptedCommand"), "properties"), "operationId"),
-            Mapping(Mapping(Mapping(schemas, "PriorCommandOutcome"), "properties"), "operationId"),
-        ];
-        foreach (YamlMappingNode schema in locations)
-        {
-            Scalar(schema, "$ref").ShouldBe("#/components/schemas/CommandId");
-            if (valid) { ValidateExampleNode(root, new YamlScalarNode(identifier), schema, "operation-identifier"); }
-            else { Should.Throw<ShouldAssertException>(() => ValidateExampleNode(root, new YamlScalarNode(identifier), schema, "operation-identifier")); }
-        }
-    }
-
-    [Fact]
     public static void ContractSpineShouldDeclareOpenApiFoundation()
     {
         YamlMappingNode root = LoadContract();
@@ -194,6 +137,63 @@ public static partial class OpenApiContractSpineTests
             .Select(static value => value.Value.ShouldNotBeNull()).ToArray(), ["acceptedAt", "completionStatus", "auditStatus"]);
         Scalar(Mapping(Mapping(status, "properties"), "priorOutcome"), "$ref")
             .ShouldBe("#/components/schemas/PriorCommandOutcome");
+    }
+
+    [Fact]
+    public static void PriorOperationOutcomeShouldRoundTripWithThePublishedWireContract()
+    {
+        OperationPriorOutcome outcome = new(
+            CommandId: "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+            CorrelationId: "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+            OperationId: "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+            LifecycleState: Enums.LifecycleState.CorrectionDelayed,
+            AcceptedAt: new DateTimeOffset(2026, 10, 15, 11, 59, 55, TimeSpan.Zero),
+            ReasonCode: Messages.ChatBotMessageCodes.CommandAccepted,
+            RetryEligible: true,
+            TaskId: "01ARZ3NDEKTSV4RRFFQ69G5FAX");
+        string json = JsonSerializer.Serialize(outcome, JsonSerializerOptions.Web);
+
+        JsonSerializer.Deserialize<OperationPriorOutcome>(json, JsonSerializerOptions.Web).ShouldBe(outcome);
+
+        YamlMappingNode root = LoadContract();
+        YamlMappingNode schema = Mapping(Mapping(Mapping(root, "components"), "schemas"), "PriorCommandOutcome");
+        YamlMappingNode value = LoadMapping(json);
+        RequiredKeys(value).Order(StringComparer.Ordinal)
+            .ShouldBe(RequiredKeys(Mapping(schema, "properties")).Order(StringComparer.Ordinal));
+        Sequence(schema, "required").Children.OfType<YamlScalarNode>().Select(node => node.Value)
+            .Order(StringComparer.Ordinal).ShouldBe(RequiredKeys(value).Where(static key => key != "taskId").Order(StringComparer.Ordinal));
+        ValidateExampleNode(root, value, schema, "PriorCommandOutcome");
+    }
+
+    [Theory]
+    [InlineData("01ARZ3NDEKTSV4RRFFQ69G5FAY", true)]
+    [InlineData("01ARZ3NDEKTSV4RRFFQ69G5FAZ", true)]
+    [InlineData("", false)]
+    [InlineData("not-an-operation", false)]
+    [InlineData("01arz3ndektsv4rrffq69g5fay", false)]
+    [InlineData("01ARZ3NDEKTSV4RRFFQ69G5FAI", false)]
+    [InlineData("01ARZ3NDEKTSV4RRFFQ69G5FAY0", false)]
+    public static void OperationIdentifiersShouldValidateTheirCommonUlidShapeAtEveryHistoricalLocation(string identifier, bool valid)
+    {
+        YamlMappingNode root = LoadContract();
+        YamlMappingNode schemas = Mapping(Mapping(root, "components"), "schemas");
+        YamlMappingNode statusProperties = Mapping(Mapping(schemas, "OperationStatus"), "properties");
+        YamlMappingNode[] locations = [
+            Mapping(Sequence(Operation(root, "/api/v1/operations/{operationId}", "get"), "parameters").Children[0].ShouldBeOfType<YamlMappingNode>(), "schema"),
+            Mapping(Sequence(Operation(root, "/api/v1/operations/{operationId}/audit-history", "get"), "parameters").Children[0].ShouldBeOfType<YamlMappingNode>(), "schema"),
+            Mapping(statusProperties, "operationId"),
+            Mapping(statusProperties, "originalOperationId"),
+            Mapping(statusProperties, "predecessorOperationId"),
+            Mapping(Mapping(Mapping(schemas, "OperationAuditHistory"), "properties"), "operationId"),
+            Mapping(Mapping(Mapping(schemas, "AcceptedCommand"), "properties"), "operationId"),
+            Mapping(Mapping(Mapping(schemas, "PriorCommandOutcome"), "properties"), "operationId"),
+        ];
+        foreach (YamlMappingNode schema in locations)
+        {
+            Scalar(schema, "$ref").ShouldBe("#/components/schemas/CommandId");
+            if (valid) { ValidateExampleNode(root, new YamlScalarNode(identifier), schema, "operation-identifier"); }
+            else { Should.Throw<ShouldAssertException>(() => ValidateExampleNode(root, new YamlScalarNode(identifier), schema, "operation-identifier")); }
+        }
     }
 
     [Theory]
@@ -418,7 +418,6 @@ public static partial class OpenApiContractSpineTests
         {
             Should.Throw<ShouldAssertException>(() => ValidateExampleNode(root, new YamlScalarNode(code), codeSchema, "ProblemDetails.code"));
         }
-
     }
 
     [Fact]
@@ -431,9 +430,6 @@ public static partial class OpenApiContractSpineTests
             ValidateExampleNode(root, new YamlScalarNode(catalogCode), codeSchema, "ProblemDetails.code:" + catalogCode);
         }
     }
-
-    private static YamlMappingNode ProblemDetailsCodeSchema(YamlMappingNode root)
-        => Mapping(Mapping(Mapping(Mapping(Mapping(root, "components"), "schemas"), "ProblemDetails"), "properties"), "code");
 
     [Fact]
     public static void CommandRequestShouldRequireJsonAndBoundCommandTypeBeforeAdmission()
@@ -769,6 +765,9 @@ public static partial class OpenApiContractSpineTests
         }
     }
 
+    private static YamlMappingNode ProblemDetailsCodeSchema(YamlMappingNode root)
+        => Mapping(Mapping(Mapping(Mapping(Mapping(root, "components"), "schemas"), "ProblemDetails"), "properties"), "code");
+
     private static YamlMappingNode LoadContract()
     {
         File.Exists(ContractPath).ShouldBeTrue("The OpenAPI Contract Spine must be checked in at the story-owned path.");
@@ -827,29 +826,58 @@ public static partial class OpenApiContractSpineTests
 
     private static YamlNode ResolveLocalReference(YamlMappingNode root, string reference)
     {
-        reference.StartsWith("#/", StringComparison.Ordinal).ShouldBeTrue(reference);
+        if (!reference.StartsWith("#/", StringComparison.Ordinal))
+        {
+            throw new InvalidDataException($"'{reference}' must be a local reference.");
+        }
+
         YamlNode current = root;
         foreach (string segment in reference[2..].Split('/'))
         {
-            current = current.ShouldBeOfType<YamlMappingNode>().Children[new YamlScalarNode(segment)];
+            if (current is not YamlMappingNode mapping || !mapping.Children.TryGetValue(new YamlScalarNode(segment), out YamlNode? target))
+            {
+                throw new InvalidDataException($"Local reference '{reference}' does not resolve at '{segment}'.");
+            }
+
+            current = target;
         }
 
         return current;
     }
 
-    private static void ValidateExampleNode(YamlMappingNode root, YamlNode value, YamlMappingNode schema, string path)
+    private static T SchemaNode<T>(YamlNode node, string path)
+        where T : YamlNode
+        => node is T expected
+            ? expected
+            : throw new InvalidDataException($"Invalid schema for {path}: expected {typeof(T).Name}.");
+
+    private static string SchemaScalar(YamlNode node, string path)
+        => SchemaNode<YamlScalarNode>(node, path).Value
+            ?? throw new InvalidDataException($"Invalid schema for {path}: expected a scalar value.");
+
+    private static void ValidateExampleNode(YamlMappingNode root, YamlNode value, YamlNode schemaNode, string path)
     {
+        if (schemaNode is YamlScalarNode { Value: "true" or "false" } literal &&
+            (literal.Tag == "tag:yaml.org,2002:bool" || (literal.Tag.IsEmpty && literal.Style == ScalarStyle.Plain)))
+        {
+            literal.Value.ShouldBe("true", $"{path} must match the boolean schema");
+            return;
+        }
+
+        if (schemaNode is not YamlMappingNode schema)
+        {
+            throw new InvalidDataException($"Invalid schema for {path}: must be a boolean or schema object.");
+        }
+
         if (schema.Children.TryGetValue(new YamlScalarNode("$ref"), out YamlNode? reference))
         {
-            ValidateExampleNode(root, value,
-                ResolveLocalReference(root, reference.ShouldBeOfType<YamlScalarNode>().Value.ShouldNotBeNull())
-                    .ShouldBeOfType<YamlMappingNode>(), path);
+            ValidateExampleNode(root, value, ResolveLocalReference(root, SchemaScalar(reference, path + ".$ref")), path);
             return;
         }
 
         if (schema.Children.TryGetValue(new YamlScalarNode("allOf"), out YamlNode? allOf))
         {
-            foreach (YamlMappingNode branch in allOf.ShouldBeOfType<YamlSequenceNode>().Children.OfType<YamlMappingNode>())
+            foreach (YamlNode branch in SchemaNode<YamlSequenceNode>(allOf, path + ".allOf").Children)
             {
                 ValidateExampleNode(root, value, branch, path);
             }
@@ -860,21 +888,20 @@ public static partial class OpenApiContractSpineTests
         if (schema.Children.TryGetValue(new YamlScalarNode("oneOf"), out YamlNode? oneOf))
         {
             int matches = 0;
-            foreach (YamlNode branch in oneOf.ShouldBeOfType<YamlSequenceNode>().Children)
+            foreach (YamlNode branch in SchemaNode<YamlSequenceNode>(oneOf, path + ".oneOf").Children)
             {
-                if (branch is YamlScalarNode { Value: "true" or "false" } literal &&
-                    (literal.Tag == "tag:yaml.org,2002:bool" || (literal.Tag.IsEmpty && literal.Style == ScalarStyle.Plain)))
+                try
                 {
-                    matches += literal.Value == "true" ? 1 : 0;
-                    continue;
+                    ValidateExampleNode(root, value, branch, path);
+                    matches++;
                 }
-
-                YamlMappingNode objectBranch = branch.ShouldBeOfType<YamlMappingNode>($"{path} oneOf branch must be a boolean or schema object");
-                try { ValidateExampleNode(root, value, objectBranch, path); matches++; }
-                catch (ShouldAssertException) { }
+                catch (ShouldAssertException)
+                {
+                    // This example did not match the branch. Schema-definition errors must propagate.
+                }
             }
+
             matches.ShouldBe(1, $"{path} must match exactly one oneOf branch");
-            return;
         }
 
         if (!schema.Children.TryGetValue(new YamlScalarNode("type"), out YamlNode? typeNode))
@@ -882,31 +909,32 @@ public static partial class OpenApiContractSpineTests
             return;
         }
 
-        string type = typeNode.ShouldBeOfType<YamlScalarNode>().Value.ShouldNotBeNull();
+        string type = SchemaScalar(typeNode, path + ".type");
         if (type == "object")
         {
             YamlMappingNode objectValue = value.ShouldBeOfType<YamlMappingNode>($"{path} must be an object");
             if (schema.Children.TryGetValue(new YamlScalarNode("required"), out YamlNode? required))
             {
-                foreach (YamlScalarNode member in required.ShouldBeOfType<YamlSequenceNode>().Children.OfType<YamlScalarNode>())
+                foreach (YamlNode member in SchemaNode<YamlSequenceNode>(required, path + ".required").Children)
                 {
-                    objectValue.Children.ContainsKey(new YamlScalarNode(member.Value)).ShouldBeTrue($"{path}.{member.Value}");
+                    string name = SchemaScalar(member, path + ".required");
+                    objectValue.Children.ContainsKey(new YamlScalarNode(name)).ShouldBeTrue($"{path}.{name}");
                 }
             }
 
             if (schema.Children.TryGetValue(new YamlScalarNode("properties"), out YamlNode? propertiesNode))
             {
-                YamlMappingNode properties = propertiesNode.ShouldBeOfType<YamlMappingNode>();
+                YamlMappingNode properties = SchemaNode<YamlMappingNode>(propertiesNode, path + ".properties");
                 foreach ((YamlNode memberName, YamlNode memberValue) in objectValue.Children)
                 {
                     string name = memberName.ShouldBeOfType<YamlScalarNode>().Value.ShouldNotBeNull();
                     if (properties.Children.TryGetValue(new YamlScalarNode(name), out YamlNode? propertySchema))
                     {
-                        ValidateExampleNode(root, memberValue, propertySchema.ShouldBeOfType<YamlMappingNode>(), path + "." + name);
+                        ValidateExampleNode(root, memberValue, propertySchema, path + "." + name);
                     }
                     else if (schema.Children.TryGetValue(new YamlScalarNode("additionalProperties"), out YamlNode? additional))
                     {
-                        additional.ShouldBeOfType<YamlScalarNode>().Value.ShouldNotBe("false", $"{path}.{name}");
+                        SchemaScalar(additional, path + ".additionalProperties").ShouldNotBe("false", $"{path}.{name}");
                     }
                 }
             }
@@ -920,14 +948,14 @@ public static partial class OpenApiContractSpineTests
             if (schema.Children.TryGetValue(new YamlScalarNode("minItems"), out YamlNode? minimumItems))
             {
                 array.Children.Count.ShouldBeGreaterThanOrEqualTo(int.Parse(
-                    minimumItems.ShouldBeOfType<YamlScalarNode>().Value.ShouldNotBeNull(),
+                    SchemaScalar(minimumItems, path + ".minItems"),
                     System.Globalization.CultureInfo.InvariantCulture), path);
             }
 
             if (schema.Children.TryGetValue(new YamlScalarNode("maxItems"), out YamlNode? maximumItems))
             {
                 array.Children.Count.ShouldBeLessThanOrEqualTo(int.Parse(
-                    maximumItems.ShouldBeOfType<YamlScalarNode>().Value.ShouldNotBeNull(),
+                    SchemaScalar(maximumItems, path + ".maxItems"),
                     System.Globalization.CultureInfo.InvariantCulture), path);
             }
 
@@ -935,7 +963,7 @@ public static partial class OpenApiContractSpineTests
             {
                 foreach (YamlNode item in array.Children)
                 {
-                    ValidateExampleNode(root, item, items.ShouldBeOfType<YamlMappingNode>(), path + "[]");
+                    ValidateExampleNode(root, item, items, path + "[]");
                 }
             }
 
@@ -953,19 +981,19 @@ public static partial class OpenApiContractSpineTests
             if (schema.Children.TryGetValue(new YamlScalarNode("minimum"), out YamlNode? minimum))
             {
                 number.ShouldBeGreaterThanOrEqualTo(long.Parse(
-                    minimum.ShouldBeOfType<YamlScalarNode>().Value.ShouldNotBeNull(),
+                    SchemaScalar(minimum, path + ".minimum"),
                     System.Globalization.CultureInfo.InvariantCulture), path);
             }
 
             if (schema.Children.TryGetValue(new YamlScalarNode("maximum"), out YamlNode? maximum))
             {
                 number.ShouldBeLessThanOrEqualTo(long.Parse(
-                    maximum.ShouldBeOfType<YamlScalarNode>().Value.ShouldNotBeNull(),
+                    SchemaScalar(maximum, path + ".maximum"),
                     System.Globalization.CultureInfo.InvariantCulture), path);
             }
         }
         else if (type == "string" && schema.Children.TryGetValue(new YamlScalarNode("format"), out YamlNode? format) &&
-            format.ShouldBeOfType<YamlScalarNode>().Value == "date-time")
+            SchemaScalar(format, path + ".format") == "date-time")
         {
             DateTimeOffset.TryParse(scalar, out DateTimeOffset timestamp).ShouldBeTrue(path);
             timestamp.Offset.ShouldBe(TimeSpan.Zero, path);
@@ -977,32 +1005,32 @@ public static partial class OpenApiContractSpineTests
             if (schema.Children.TryGetValue(new YamlScalarNode("minLength"), out YamlNode? minimumLength))
             {
                 length.ShouldBeGreaterThanOrEqualTo(int.Parse(
-                    minimumLength.ShouldBeOfType<YamlScalarNode>().Value.ShouldNotBeNull(),
+                    SchemaScalar(minimumLength, path + ".minLength"),
                     System.Globalization.CultureInfo.InvariantCulture), path);
             }
 
             if (schema.Children.TryGetValue(new YamlScalarNode("maxLength"), out YamlNode? maximumLength))
             {
                 length.ShouldBeLessThanOrEqualTo(int.Parse(
-                    maximumLength.ShouldBeOfType<YamlScalarNode>().Value.ShouldNotBeNull(),
+                    SchemaScalar(maximumLength, path + ".maxLength"),
                     System.Globalization.CultureInfo.InvariantCulture), path);
             }
         }
 
         if (schema.Children.TryGetValue(new YamlScalarNode("const"), out YamlNode? constant))
         {
-            scalar.ShouldBe(constant.ShouldBeOfType<YamlScalarNode>().Value, path);
+            scalar.ShouldBe(SchemaScalar(constant, path + ".const"), path);
         }
 
         if (schema.Children.TryGetValue(new YamlScalarNode("enum"), out YamlNode? enumNode))
         {
-            enumNode.ShouldBeOfType<YamlSequenceNode>().Children.OfType<YamlScalarNode>()
-                .Select(static item => item.Value).ShouldContain(scalar, path);
+            SchemaNode<YamlSequenceNode>(enumNode, path + ".enum").Children
+                .Select(item => SchemaScalar(item, path + ".enum")).ToArray().ShouldContain(scalar, path);
         }
 
         if (schema.Children.TryGetValue(new YamlScalarNode("pattern"), out YamlNode? pattern))
         {
-            Regex.IsMatch(scalar, pattern.ShouldBeOfType<YamlScalarNode>().Value.ShouldNotBeNull()).ShouldBeTrue(path);
+            Regex.IsMatch(scalar, SchemaScalar(pattern, path + ".pattern")).ShouldBeTrue(path);
         }
     }
 

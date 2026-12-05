@@ -11,10 +11,13 @@ internal sealed record CommandOperationResult(CommandOperationState? State, Comm
     /// <summary>Gets whether evaluation succeeded.</summary>
     public bool Succeeded => Conflict == CommandOperationConflict.None;
 
-    /// <summary>Gets the safe reason: each typed rejection kind maps to its catalog-owned safe reason.</summary>
+    /// <summary>Gets the reason of the replayed command outcome or transition, when supplied.</summary>
+    internal string? ReplayReasonCode { get; init; }
+
+    /// <summary>Gets the safe reason for the evaluated operation or transition.</summary>
     public string ReasonCode => Conflict switch
     {
-        CommandOperationConflict.None => State!.Transitions[^1].ReasonCode,
+        CommandOperationConflict.None => ReplayReasonCode ?? State!.Transitions[^1].ReasonCode,
         CommandOperationConflict.InvalidConcurrency => ChatBotMessageCodes.CommandContractInvalid,
         CommandOperationConflict.InvalidTransition or CommandOperationConflict.RetryNotEligible => ChatBotMessageCodes.InvalidLifecycleTransition,
         CommandOperationConflict.OperationConflict or CommandOperationConflict.RevisionConflict or CommandOperationConflict.DecisionConflict

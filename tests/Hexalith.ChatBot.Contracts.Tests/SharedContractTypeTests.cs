@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Identities;
+using Hexalith.ChatBot.Contracts.Queries;
 
 using Shouldly;
 
@@ -103,6 +104,45 @@ public static partial class SharedContractTypeTests
         AssertJsonDictionaryKeyRoundTrip(ChatBotSurfaceOrigin.Mcp, "mcp", "Mcp");
         AssertJsonDictionaryKeyRoundTrip(CommandExecutionState.Committed, "Committed", "committed");
         AssertJsonDictionaryKeyRoundTrip(CommandProjectionState.ProjectionLagging, "ProjectionLagging", "projectionlagging");
+    }
+
+    /// <summary>
+    /// Verifies that absent partial-output metadata stays distinct from a reported Boolean.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public static void OperationStatusShouldOmitOnlyAbsentPartialOutputMetadata(bool? hasPartialOutputs)
+    {
+        const string operationId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ";
+        const string correlationId = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+        DateTimeOffset acceptedAt = new(2026, 10, 15, 11, 59, 55, TimeSpan.Zero);
+        OperationStatus status = new(
+            operationId,
+            operationId,
+            correlationId,
+            LifecycleState.Received,
+            RetryCount: 0,
+            OperationCompletionStatus.AcceptedProjectionPending,
+            OperationAuditStatus.Reconciling,
+            new OperationStatusPartialOutputs(acceptedAt, OperationCompletionStatus.AcceptedProjectionPending, OperationAuditStatus.Reconciling),
+            ["none"],
+            TerminalReason: null,
+            acceptedAt,
+            acceptedAt,
+            HasPartialOutputs: hasPartialOutputs);
+
+        JsonElement json = JsonSerializer.SerializeToElement(status, JsonSerializerOptions.Web);
+
+        json.TryGetProperty("hasPartialOutputs", out JsonElement marker).ShouldBe(hasPartialOutputs.HasValue);
+        if (hasPartialOutputs is bool reported)
+        {
+            marker.GetBoolean().ShouldBe(reported);
+        }
+
+        json.Deserialize<OperationStatus>(JsonSerializerOptions.Web).ShouldNotBeNull()
+            .HasPartialOutputs.ShouldBe(hasPartialOutputs);
     }
 
     [Fact]

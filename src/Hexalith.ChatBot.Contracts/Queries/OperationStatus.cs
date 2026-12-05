@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 using Hexalith.ChatBot.Contracts.Enums;
 
 namespace Hexalith.ChatBot.Contracts.Queries;
@@ -39,6 +41,7 @@ public sealed record OperationStatus(
     string? EquivalenceVersion = null,
     string? PredecessorOperationId = null,
     Hexalith.ChatBot.Contracts.CommandOperationTransitionMetadata? LastTransition = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     bool? HasPartialOutputs = null,
     string ReasonCode = Hexalith.ChatBot.Contracts.Messages.ChatBotMessageCodes.CommandAccepted,
     bool RetryEligible = false,

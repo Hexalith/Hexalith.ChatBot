@@ -38,9 +38,16 @@ internal sealed class OperationAuditHistoryQueryHandler(
             return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
         }
 
-        OperationStatusRecord? record = await statusStore
-            .TryGetAsync(query.TenantId, request.OperationId, cancellationToken)
-            .ConfigureAwait(false);
+        OperationStatusRecord? record;
+        try
+        {
+            record = await statusStore.TryGetAsync(query.TenantId, request.OperationId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (JsonException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return QueryResult.Failure(QueryAdapterFailureReason.SerializationFailure);
+        }
         if (record is null)
         {
             return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
