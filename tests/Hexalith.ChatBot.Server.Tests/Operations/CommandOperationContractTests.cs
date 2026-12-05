@@ -76,6 +76,14 @@ public sealed class CommandOperationContractTests
         CommandOperationConcurrency guard = new(7, "decision:alpha");
         JsonSerializer.Deserialize<CommandOperationConcurrency>(JsonSerializer.Serialize(guard, options), options).ShouldBe(guard);
         string revisionName = webDefaults ? "expectedRevision" : "ExpectedRevision";
+
+        CommandOperationConcurrency slotlessGuard = new(0);
+        string slotlessJson = JsonSerializer.Serialize(slotlessGuard, options);
+        using JsonDocument slotlessDocument = JsonDocument.Parse(slotlessJson);
+        slotlessDocument.RootElement.TryGetProperty(webDefaults ? "decisionSlotId" : "DecisionSlotId", out _).ShouldBeFalse();
+        slotlessDocument.RootElement.GetProperty(revisionName).GetInt64().ShouldBe(0);
+        JsonSerializer.Deserialize<CommandOperationConcurrency>(slotlessJson, options).ShouldBe(slotlessGuard);
+
         Should.Throw<JsonException>(() => JsonSerializer.Deserialize<CommandOperationConcurrency>("{}", options));
         Should.Throw<JsonException>(() => JsonSerializer.Deserialize<CommandOperationConcurrency>("{\"" + revisionName + "\":-1}", options));
         Should.Throw<JsonException>(() => JsonSerializer.Deserialize<CommandOperationConcurrency>("{\"" + revisionName + "\":null}", options));

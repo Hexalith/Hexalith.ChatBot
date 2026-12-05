@@ -1,4 +1,7 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
+
+using Hexalith.ChatBot.Contracts.Queries;
 
 using Shouldly;
 
@@ -48,6 +51,63 @@ public static partial class OpenApiContractSpineTests
         Scalar(Mapping(Mapping(status, "properties"), "completionStatus"), "description").ShouldContain("Compatibility");
         Scalar(Mapping(Mapping(status, "properties"), "auditStatus"), "description").ShouldContain("compatibility");
         Scalar(Mapping(Mapping(status, "properties"), "retryEligible"), "description").ShouldContain("approved retry profile");
+    }
+
+    [Fact]
+    public static void PriorOperationOutcomeShouldRoundTripWithThePublishedWireContract()
+    {
+        OperationPriorOutcome outcome = new(
+            CommandId: "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+            CorrelationId: "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+            OperationId: "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+            LifecycleState: Enums.LifecycleState.CorrectionDelayed,
+            AcceptedAt: new DateTimeOffset(2026, 10, 15, 11, 59, 55, TimeSpan.Zero),
+            ReasonCode: Messages.ChatBotMessageCodes.CommandAccepted,
+            RetryEligible: true,
+            TaskId: "01ARZ3NDEKTSV4RRFFQ69G5FAX");
+        string json = JsonSerializer.Serialize(outcome, JsonSerializerOptions.Web);
+
+        JsonSerializer.Deserialize<OperationPriorOutcome>(json, JsonSerializerOptions.Web).ShouldBe(outcome);
+
+        YamlMappingNode root = LoadContract();
+        YamlMappingNode schema = Mapping(Mapping(Mapping(root, "components"), "schemas"), "PriorCommandOutcome");
+        YamlMappingNode value = LoadMapping(json);
+        RequiredKeys(value).Order(StringComparer.Ordinal)
+            .ShouldBe(RequiredKeys(Mapping(schema, "properties")).Order(StringComparer.Ordinal));
+        Sequence(schema, "required").Children.OfType<YamlScalarNode>().Select(node => node.Value)
+            .Order(StringComparer.Ordinal).ShouldBe(RequiredKeys(value).Where(static key => key != "taskId").Order(StringComparer.Ordinal));
+        ValidateExampleNode(root, value, schema, "PriorCommandOutcome");
+    }
+
+    [Theory]
+    [InlineData("01ARZ3NDEKTSV4RRFFQ69G5FAY", true)]
+    [InlineData("01ARZ3NDEKTSV4RRFFQ69G5FAZ", true)]
+    [InlineData("", false)]
+    [InlineData("not-an-operation", false)]
+    [InlineData("01arz3ndektsv4rrffq69g5fay", false)]
+    [InlineData("01ARZ3NDEKTSV4RRFFQ69G5FAI", false)]
+    [InlineData("01ARZ3NDEKTSV4RRFFQ69G5FAY0", false)]
+    public static void OperationIdentifiersShouldValidateTheirCommonUlidShapeAtEveryHistoricalLocation(string identifier, bool valid)
+    {
+        YamlMappingNode root = LoadContract();
+        YamlMappingNode schemas = Mapping(Mapping(root, "components"), "schemas");
+        YamlMappingNode statusProperties = Mapping(Mapping(schemas, "OperationStatus"), "properties");
+        YamlMappingNode[] locations = [
+            Mapping(Sequence(Operation(root, "/api/v1/operations/{operationId}", "get"), "parameters").Children[0].ShouldBeOfType<YamlMappingNode>(), "schema"),
+            Mapping(Sequence(Operation(root, "/api/v1/operations/{operationId}/audit-history", "get"), "parameters").Children[0].ShouldBeOfType<YamlMappingNode>(), "schema"),
+            Mapping(statusProperties, "operationId"),
+            Mapping(statusProperties, "originalOperationId"),
+            Mapping(statusProperties, "predecessorOperationId"),
+            Mapping(Mapping(Mapping(schemas, "OperationAuditHistory"), "properties"), "operationId"),
+            Mapping(Mapping(Mapping(schemas, "AcceptedCommand"), "properties"), "operationId"),
+            Mapping(Mapping(Mapping(schemas, "PriorCommandOutcome"), "properties"), "operationId"),
+        ];
+        foreach (YamlMappingNode schema in locations)
+        {
+            Scalar(schema, "$ref").ShouldBe("#/components/schemas/CommandId");
+            if (valid) { ValidateExampleNode(root, new YamlScalarNode(identifier), schema, "operation-identifier"); }
+            else { Should.Throw<ShouldAssertException>(() => ValidateExampleNode(root, new YamlScalarNode(identifier), schema, "operation-identifier")); }
+        }
     }
 
     [Fact]
@@ -138,32 +198,6 @@ public static partial class OpenApiContractSpineTests
 
     [Theory]
     [InlineData("01ARZ3NDEKTSV4RRFFQ69G5FAY", true)]
-    [InlineData("01ARZ3NDEKTSV4RRFFQ69G5FAZ", true)]
-    [InlineData("", false)]
-    [InlineData("not-an-operation", false)]
-    [InlineData("01arz3ndektsv4rrffq69g5fay", false)]
-    [InlineData("01ARZ3NDEKTSV4RRFFQ69G5FAI", false)]
-    [InlineData("01ARZ3NDEKTSV4RRFFQ69G5FAY0", false)]
-    public static void OperationIdentifiersShouldValidateTheirCommonUlidShapeAtEveryHistoricalLocation(string identifier, bool valid)
-    {
-        YamlMappingNode root = LoadContract();
-        YamlMappingNode schemas = Mapping(Mapping(root, "components"), "schemas");
-        YamlMappingNode[] locations = [
-            Mapping(Sequence(Operation(root, "/api/v1/operations/{operationId}", "get"), "parameters").Children[0].ShouldBeOfType<YamlMappingNode>(), "schema"),
-            Mapping(Sequence(Operation(root, "/api/v1/operations/{operationId}/audit-history", "get"), "parameters").Children[0].ShouldBeOfType<YamlMappingNode>(), "schema"),
-            Mapping(Mapping(Mapping(schemas, "OperationStatus"), "properties"), "originalOperationId"),
-            Mapping(Mapping(Mapping(schemas, "OperationAuditHistory"), "properties"), "operationId"),
-        ];
-        foreach (YamlMappingNode schema in locations)
-        {
-            Scalar(schema, "$ref").ShouldBe("#/components/schemas/CommandId");
-            if (valid) { ValidateExampleNode(root, new YamlScalarNode(identifier), schema, "operation-identifier"); }
-            else { Should.Throw<ShouldAssertException>(() => ValidateExampleNode(root, new YamlScalarNode(identifier), schema, "operation-identifier")); }
-        }
-    }
-
-    [Theory]
-    [InlineData("01ARZ3NDEKTSV4RRFFQ69G5FAY", true)]
     [InlineData("invalid", false)]
     public static void ExampleValidationMustRejectBothOverlappingAndUnmatchedOneOfBranches(string identifier, bool overlaps)
     {
@@ -238,8 +272,61 @@ public static partial class OpenApiContractSpineTests
               - {scalarBranch}
             """);
 
-        Should.Throw<ShouldAssertException>(() => ValidateExampleNode(root, new YamlScalarNode("value"), schema, "scalar-branch"))
+        Should.Throw<InvalidDataException>(() => ValidateExampleNode(root, new YamlScalarNode("value"), schema, "scalar-branch"))
             .Message.ShouldContain("must be a boolean or schema object");
+    }
+
+    [Theory]
+    [InlineData("[]", "must be a boolean or schema object")]
+    [InlineData("{ $ref: [] }", "expected YamlScalarNode")]
+    [InlineData("{ $ref: 'invalid-reference' }", "must be a local reference")]
+    [InlineData("{ $ref: '#/missing' }", "does not resolve")]
+    public static void ExampleValidationMustRejectDefectiveNestedOneOfBranches(string propertySchema, string diagnostic)
+    {
+        YamlMappingNode schema = LoadMapping($"""
+            oneOf:
+              - type: object
+              - type: object
+                properties:
+                  value: {propertySchema}
+            """);
+
+        Should.Throw<InvalidDataException>(() => ValidateExampleNode(new YamlMappingNode(), LoadMapping("value: example"), schema, "nested"))
+            .Message.ShouldContain(diagnostic);
+    }
+
+    [Theory]
+    [InlineData("{ value: safe-token }", true)]
+    [InlineData("{ unrelated: safe-token }", false)]
+    [InlineData("{ value: wrong-pattern }", false)]
+    [InlineData("{ value: [safe-token] }", false)]
+    public static void ExampleValidationMustApplySiblingConstraintsAfterOneOf(string example, bool valid)
+    {
+        YamlMappingNode schema = LoadMapping("""
+            oneOf:
+              - true
+              - false
+            type: object
+            required: [value]
+            properties:
+              value:
+                oneOf:
+                  - true
+                  - false
+                type: string
+                pattern: '^safe-'
+            """);
+        YamlMappingNode value = LoadMapping(example);
+
+        if (valid)
+        {
+            ValidateExampleNode(new YamlMappingNode(), value, schema, "siblings");
+        }
+        else
+        {
+            Should.Throw<ShouldAssertException>(() => ValidateExampleNode(new YamlMappingNode(), value, schema, "siblings"))
+                .Message.ShouldContain("siblings.value");
+        }
     }
 
     [Fact]
@@ -306,8 +393,7 @@ public static partial class OpenApiContractSpineTests
     }
 
     /// <summary>
-    /// Every published catalog code, including the hyphenated approval and classifier refusals answered as HTTP 409 and
-    /// 422, must validate against the ProblemDetails code schema; malformed spellings still fail.
+    /// Validates representative catalog spellings and rejects malformed alternatives.
     /// </summary>
     [Theory]
     [InlineData("approval-required", true)]
@@ -320,10 +406,10 @@ public static partial class OpenApiContractSpineTests
     [InlineData("approval required", false)]
     [InlineData("approval/required", false)]
     [InlineData("", false)]
-    public static void ProblemDetailsCodeSchemaShouldAcceptEveryPublishedCatalogSpelling(string code, bool valid)
+    public static void ProblemDetailsCodeSchemaShouldValidateRepresentativeSpellings(string code, bool valid)
     {
         YamlMappingNode root = LoadContract();
-        YamlMappingNode codeSchema = Mapping(Mapping(Mapping(Mapping(Mapping(root, "components"), "schemas"), "ProblemDetails"), "properties"), "code");
+        YamlMappingNode codeSchema = ProblemDetailsCodeSchema(root);
         if (valid)
         {
             ValidateExampleNode(root, new YamlScalarNode(code), codeSchema, "ProblemDetails.code");
@@ -333,11 +419,21 @@ public static partial class OpenApiContractSpineTests
             Should.Throw<ShouldAssertException>(() => ValidateExampleNode(root, new YamlScalarNode(code), codeSchema, "ProblemDetails.code"));
         }
 
-        foreach (string catalogCode in Hexalith.ChatBot.Contracts.Messages.ChatBotMessageCodes.All)
+    }
+
+    [Fact]
+    public static void ProblemDetailsCodeSchemaShouldAcceptEveryPublishedCatalogSpelling()
+    {
+        YamlMappingNode root = LoadContract();
+        YamlMappingNode codeSchema = ProblemDetailsCodeSchema(root);
+        foreach (string catalogCode in Messages.ChatBotMessageCodes.All)
         {
             ValidateExampleNode(root, new YamlScalarNode(catalogCode), codeSchema, "ProblemDetails.code:" + catalogCode);
         }
     }
+
+    private static YamlMappingNode ProblemDetailsCodeSchema(YamlMappingNode root)
+        => Mapping(Mapping(Mapping(Mapping(Mapping(root, "components"), "schemas"), "ProblemDetails"), "properties"), "code");
 
     [Fact]
     public static void CommandRequestShouldRequireJsonAndBoundCommandTypeBeforeAdmission()

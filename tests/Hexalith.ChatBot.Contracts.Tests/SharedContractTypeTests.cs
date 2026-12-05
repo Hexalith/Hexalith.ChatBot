@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.Serialization;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 using Hexalith.ChatBot.Contracts.Commands;
@@ -97,6 +98,14 @@ public static partial class SharedContractTypeTests
     }
 
     [Fact]
+    public static void CanonicalEnumDictionaryKeysShouldUseOnlyStableWireStrings()
+    {
+        AssertJsonDictionaryKeyRoundTrip(ChatBotSurfaceOrigin.Mcp, "mcp", "Mcp");
+        AssertJsonDictionaryKeyRoundTrip(CommandExecutionState.Committed, "Committed", "committed");
+        AssertJsonDictionaryKeyRoundTrip(CommandProjectionState.ProjectionLagging, "ProjectionLagging", "projectionlagging");
+    }
+
+    [Fact]
     public static void IdentityHelpersShouldValidateUlidsAndRejectInvalidValues()
     {
         const string validUlid = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
@@ -106,13 +115,23 @@ public static partial class SharedContractTypeTests
         ChatBotIdentity.IsValidUlid("/tmp/sensitive-correlation").ShouldBeFalse();
         ChatBotCommandId.TryParse(validUlid, out ChatBotCommandId commandId).ShouldBeTrue();
         ChatBotCorrelationId.TryParse(validUlid, out ChatBotCorrelationId correlationId).ShouldBeTrue();
+        ChatBotOperationId.TryParse(validUlid, out ChatBotOperationId operationId).ShouldBeTrue();
+        ChatBotOperationId.TryParse(validUlid.ToLowerInvariant(), out ChatBotOperationId normalizedOperationId).ShouldBeTrue();
         ChatBotTaskId.TryParse(validUlid, out ChatBotTaskId taskId).ShouldBeTrue();
         ParticipantResolutionId.TryParse(validUlid, out ParticipantResolutionId resolutionId).ShouldBeTrue();
 
         commandId.Value.ShouldBe(validUlid);
         correlationId.Value.ShouldBe(validUlid);
+        operationId.Value.ShouldBe(validUlid);
+        operationId.ToString().ShouldBe(validUlid);
+        normalizedOperationId.ShouldBe(operationId);
         taskId.Value.ShouldBe(validUlid);
         resolutionId.Value.ShouldBe(validUlid);
+
+        foreach (string? invalid in new[] { null, "", " ", "not-an-operation", "01ARZ3NDEKTSV4RRFFQ69G5FAI", Guid.Empty.ToString() })
+        {
+            ChatBotOperationId.TryParse(invalid, out _).ShouldBeFalse();
+        }
     }
 
     [Fact]
@@ -190,6 +209,25 @@ public static partial class SharedContractTypeTests
         {
             System.Text.Json.JsonSerializer.Serialize(value, options).ShouldBe(json);
             System.Text.Json.JsonSerializer.Deserialize<TEnum>(json, options).ShouldBe(value);
+        }
+    }
+
+    private static void AssertJsonDictionaryKeyRoundTrip<TEnum>(TEnum key, string wireName, string invalidCase)
+        where TEnum : struct, Enum
+    {
+        Dictionary<TEnum, int> value = new() { [key] = 17 };
+        string json = $$"""{"{{wireName}}":17}""";
+        foreach (JsonSerializerOptions options in new[] { JsonSerializerOptions.Default, JsonSerializerOptions.Web })
+        {
+            JsonSerializer.Serialize(value, options).ShouldBe(json);
+            JsonSerializer.Deserialize<Dictionary<TEnum, int>>(json, options).ShouldNotBeNull()
+                .ShouldHaveSingleItem().ShouldBe(new KeyValuePair<TEnum, int>(key, 17));
+
+            foreach (string invalid in new[] { invalidCase, "0", "unknown" })
+            {
+                string invalidJson = $$"""{"{{invalid}}":17}""";
+                Should.Throw<JsonException>(() => JsonSerializer.Deserialize<Dictionary<TEnum, int>>(invalidJson, options));
+            }
         }
     }
 

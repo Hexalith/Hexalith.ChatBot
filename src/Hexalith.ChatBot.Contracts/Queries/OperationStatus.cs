@@ -39,7 +39,7 @@ public sealed record OperationStatus(
     string? EquivalenceVersion = null,
     string? PredecessorOperationId = null,
     Hexalith.ChatBot.Contracts.CommandOperationTransitionMetadata? LastTransition = null,
-    bool HasPartialOutputs = false,
+    bool? HasPartialOutputs = null,
     string ReasonCode = Hexalith.ChatBot.Contracts.Messages.ChatBotMessageCodes.CommandAccepted,
     bool RetryEligible = false,
     OperationPriorOutcome? PriorOutcome = null);

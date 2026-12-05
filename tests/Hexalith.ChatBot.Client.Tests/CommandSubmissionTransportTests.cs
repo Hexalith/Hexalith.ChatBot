@@ -287,6 +287,45 @@ public sealed class CommandSubmissionTransportTests
         response.ShouldNotContain("secret", Case.Insensitive);
     }
 
+    [Fact]
+    public async Task SubmitCommandShouldDecodeNonRetryableCanonicalExecutionRefusalFor503()
+    {
+        const string body =
+            """
+            {
+              "type":"https://hexalith.dev/errors/chatbot/canonical-execution-unavailable",
+              "title":"Command execution unavailable.",
+              "schemaVersion":"chatbot.message-catalog.v1",
+              "status":503,
+              "category":"internal_error",
+              "code":"canonical_execution_unavailable",
+              "message":"This command is unavailable in the current configuration.",
+              "correlationId":"01ARZ3NDEKTSV4RRFFQ69G5FAW",
+              "taskId":"01ARZ3NDEKTSV4RRFFQ69G5FAX",
+              "retryable":false,
+              "clientAction":"none",
+              "details":{"visibility":"metadata_only"}
+            }
+            """;
+        GeneratedClient client = NewClient(new CapturingHandler(HttpStatusCode.ServiceUnavailable, body));
+        CommandSubmissionRequest request = Request();
+        request.Concurrency = new CommandOperationConcurrency { ExpectedRevision = 0 };
+
+        HexalithChatBotApiException<ProblemDetails> exception = await Should.ThrowAsync<HexalithChatBotApiException<ProblemDetails>>(
+            () => client.SubmitCommandAsync(CorrelationId, TaskId, request, TestContext.Current.CancellationToken));
+
+        exception.StatusCode.ShouldBe(503);
+        exception.Result.Status.ShouldBe(503);
+        exception.Result.Type.ShouldBe("https://hexalith.dev/errors/chatbot/canonical-execution-unavailable");
+        exception.Result.Category.ShouldBe(ProblemDetailsCategory.Internal_error);
+        exception.Result.Code.ShouldBe("canonical_execution_unavailable");
+        exception.Result.CorrelationId.ShouldBe(CorrelationId);
+        exception.Result.TaskId.ShouldBe(TaskId);
+        exception.Result.Retryable.ShouldBeFalse();
+        exception.Result.ClientAction.ShouldBe(ProblemDetailsClientAction.None);
+        exception.Result.Details.Visibility.ShouldBe(ProblemDetailsDetailsVisibility.Metadata_only);
+    }
+
     /// <summary>The generated 422 response branch decodes the terminal classifier disposition as a typed problem.</summary>
     [Fact]
     public async Task SubmitCommandShouldDecodeTerminalClassifierIndeterminateProblemFor422()

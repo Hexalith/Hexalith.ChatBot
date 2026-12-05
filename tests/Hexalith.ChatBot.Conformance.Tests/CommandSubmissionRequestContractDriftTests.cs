@@ -224,6 +224,36 @@ public static class CommandSubmissionRequestContractDriftTests
         }
     }
 
+    [Theory]
+    [InlineData("null")]
+    [InlineData("0")]
+    [InlineData("\"guard\"")]
+    [InlineData("""{"expectedRevision":null}""")]
+    [InlineData("""{"expectedRevision":"0"}""")]
+    [InlineData("""{"expectedRevision":false}""")]
+    [InlineData("""{"expectedRevision":0.5}""")]
+    [InlineData("""{"expectedRevision":0,"decisionSlotId":null}""")]
+    [InlineData("""{"expectedRevision":0,"decisionSlotId":1}""")]
+    [InlineData("""{"expectedRevision":0,"decisionSlotId":true}""")]
+    [InlineData("""{"expectedRevision":0,"expectedRevision":0}""")]
+    [InlineData("""{"expectedRevision":null,"expectedRevision":0}""")]
+    [InlineData("""{"expectedRevision":0,"decisionSlotId":"decision:alpha","decisionSlotId":"decision:alpha"}""")]
+    [InlineData("""{"expectedRevision":0,"decisionSlotId":null,"decisionSlotId":"decision:alpha"}""")]
+    public static async Task ExplicitNullsWrongTypesAndDuplicateConcurrencyMembersShouldBeRejected(string concurrency)
+    {
+        JsonObject body = ValidBodyWithEveryDeclaredProperty();
+        body.Remove("concurrency").ShouldBeTrue();
+
+        // Write the guard verbatim: JsonObject cannot represent repeated member names.
+        string json = body.ToJsonString();
+        string requestBody = json[..^1] + ",\"concurrency\":" + concurrency + "}";
+
+        (CommandSubmissionRequest? request, string? origin) = await ReadAsync(requestBody).ConfigureAwait(true);
+
+        request.ShouldBeNull();
+        origin.ShouldBeNull();
+    }
+
     /// <summary>
     /// Builds a contract-valid body containing every root property the YAML declares; enum members take their first
     /// published value. A newly declared member without a sample here fails the build of this body.
@@ -260,11 +290,15 @@ public static class CommandSubmissionRequestContractDriftTests
         return Values(Sequence(schema, "enum"))[0];
     }
 
-    private static async Task<(CommandSubmissionRequest? Request, string? Origin)> ReadAsync(JsonObject body)
+    private static Task<(CommandSubmissionRequest? Request, string? Origin)> ReadAsync(JsonObject body)
+        => ReadAsync(body.ToJsonString());
+
+    private static async Task<(CommandSubmissionRequest? Request, string? Origin)> ReadAsync(string body)
     {
         DefaultHttpContext context = new();
         context.Request.ContentType = "application/json";
-        context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body.ToJsonString()));
+        using MemoryStream stream = new(Encoding.UTF8.GetBytes(body));
+        context.Request.Body = stream;
         return await CommandSubmissionContractAdapter.ReadAsync(context, TestContext.Current.CancellationToken).ConfigureAwait(false);
     }
 
