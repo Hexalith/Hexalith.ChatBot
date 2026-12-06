@@ -30,7 +30,7 @@ spec:
 EOF
     chmod 0644 "$scratch/components/store.yaml"
     docker create --network "$instance" --name "$instance-dapr" -p 127.0.0.1::3500 -p 127.0.0.1::50001 \
-        daprio/daprd:1.19.2 ./daprd --app-id chatbot --dapr-listen-addresses 0.0.0.0 --resources-path /components >/dev/null
+        daprio/daprd:1.19.3 ./daprd --app-id chatbot --dapr-listen-addresses 0.0.0.0 --resources-path /components >/dev/null
     docker cp "$scratch/components" "$instance-dapr:/components"
     docker start "$instance-dapr" >/dev/null
     http=$(docker port "$instance-dapr" 3500/tcp)
