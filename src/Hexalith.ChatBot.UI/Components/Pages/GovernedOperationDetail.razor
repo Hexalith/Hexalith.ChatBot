@@ -1,0 +1,291 @@
+@page "/governed-operations/{OperationId}"
+@using System.Globalization
+@using Hexalith.ChatBot.Client.Generated
+@using Hexalith.ChatBot.Contracts.Identities
+@using Hexalith.ChatBot.Contracts.Messages
+@using Hexalith.FrontComposer.Contracts.Attributes
+@using Hexalith.FrontComposer.Shell.Components.Badges
+@using CommandExecutionState = Hexalith.ChatBot.Client.Generated.CommandExecutionState
+@using CommandProjectionState = Hexalith.ChatBot.Client.Generated.CommandProjectionState
+@namespace Hexalith.ChatBot.UI.Components.Pages
+@implements IDisposable
+@inject GovernedOperationService Operations
+@inject IUserContextAccessor UserContext
+@inject ChatBotUiTextLocalizer UiText
+
+<FcPageLayout Mode="FcPageLayoutMode.FullWidth">
+    <div class="operation-detail">
+        <FcPageHeader PageTitle="@UiText[ChatBotUiTextKey.OperationDetailTitle]"
+                      Eyebrow="@UiText[ChatBotUiTextKey.GovernedCommand]"
+                      Heading="@UiText[ChatBotUiTextKey.OperationDetailTitle]"
+                      HeadingId="operation-detail-title" HeadingTabIndex="-1" />
+
+        <FluentStack Orientation="Orientation.Horizontal" Wrap="true">
+            <FluentAnchorButton Appearance="ButtonAppearance.Outline" Href="/governed-operations" Class="chatbot-touch-target-primary"
+                                role="link" aria-label="@UiText[ChatBotUiTextKey.OperationDetailBack]">
+                @UiText[ChatBotUiTextKey.OperationDetailBack]
+            </FluentAnchorButton>
+            @if (_statusKey != ChatBotUiTextKey.OperationDetailInvalid)
+            {
+                <FluentButton Appearance="ButtonAppearance.Primary" Class="chatbot-touch-target-primary"
+                              role="button" aria-label="@UiText[ChatBotUiTextKey.OperationDetailRefresh]"
+                              aria-disabled="@(!RendererInfo.IsInteractive || _isReading ? "true" : "false")"
+                              OnClick="@RefreshAsync">
+                    @UiText[ChatBotUiTextKey.OperationDetailRefresh]
+                </FluentButton>
+            }
+        </FluentStack>
+
+        <div role="status" aria-label="@UiText[ChatBotUiTextKey.OperationStatusSummary]" aria-live="polite" aria-atomic="true"
+             class="chatbot-visually-hidden" data-chatbot-operation-announcement>
+            @Announcement
+        </div>
+
+        <section class="operation-detail__status" aria-labelledby="operation-detail-title" aria-busy="@(_isReading ? "true" : "false")">
+            @if (_detail is { } detail)
+            {
+                <FluentCard>
+                    <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.5rem">
+                        <FcStatusBadge Slot="@ExecutionSlot(detail.ExecutionState)" Label="@ExecutionLabel(detail.ExecutionState)"
+                                       ColumnHeader="@UiText[ChatBotUiTextKey.OperationDetailExecution]" />
+                        @ChatBotMetadataRendering.CodeRow(UiText[ChatBotUiTextKey.OperationIdLabel], detail.OperationId)
+                        @ChatBotMetadataRendering.CodeRow(UiText[ChatBotUiTextKey.CommandLabel], detail.CommandId)
+                        @ChatBotMetadataRendering.CodeRow(UiText[ChatBotUiTextKey.CorrelationIdLabel], detail.CorrelationId)
+                        @CodeOrUnavailable(ChatBotUiTextKey.OperationDetailExecution, detail.ExecutionState?.ToString())
+                        @if (detail.LegacyCompletionStatus is { } legacyStatus)
+                        {
+                            @ChatBotMetadataRendering.TextRow(UiText[ChatBotUiTextKey.OperationDetailLegacyCompletion], LegacyCompletionLabel(legacyStatus))
+                        }
+                        @ProjectionRow(detail.ProjectionState)
+                        @CodeOrUnavailable(ChatBotUiTextKey.OperationDetailOrigin, detail.Origin)
+                        @ChatBotMetadataRendering.TextRow(UiText[ChatBotUiTextKey.OperationDetailRevision], FormatNumber(detail.CanonicalRevision))
+                        @ChatBotMetadataRendering.TextRow(UiText[ChatBotUiTextKey.OperationDetailCommittedRevision], FormatNumber(detail.CommittedRevision))
+                        @ReasonRow(ChatBotUiTextKey.OperationDetailReason, detail.ReasonCode)
+                        @ChatBotMetadataRendering.TextRow(UiText[ChatBotUiTextKey.RetryCountLabel], FormatNumber(detail.RetryCount))
+                        @ChatBotMetadataRendering.TextRow(UiText[ChatBotUiTextKey.OperationDetailAttempt], FormatNumber(detail.CanonicalAttempt))
+                        @ChatBotMetadataRendering.TextRow(UiText[ChatBotUiTextKey.OperationDetailMaxAttempts], FormatNumber(detail.MaxAttempts))
+                        @ChatBotMetadataRendering.TextRow(UiText[ChatBotUiTextKey.OperationDetailEligibility], BooleanLabel(detail.CanonicalRetryEligible))
+                        @ChatBotMetadataRendering.TextRow(UiText[ChatBotUiTextKey.OperationDetailPartial], BooleanLabel(detail.HasPartialOutputs))
+                        @ReasonRow(ChatBotUiTextKey.OperationDetailTerminalReason, detail.TerminalReason)
+                        @ChatBotMetadataRendering.TextRow(UiText[ChatBotUiTextKey.SafeNextActionsLabel],
+                            detail.SafeNextActions.Count == 0 ? UiText[ChatBotUiTextKey.FailureNextActionNone]
+                            : string.Join(", ", detail.SafeNextActions.Select(action => UiText.FailureNextActionLabel(action.ToString()))))
+
+                        @if (detail.PriorOutcome is { } prior)
+                        {
+                            <FluentText As="TextTag.H2">@UiText[ChatBotUiTextKey.OperationDetailPriorOutcome]</FluentText>
+                            @ChatBotMetadataRendering.CodeRow(UiText[ChatBotUiTextKey.OperationIdLabel], prior.OperationId)
+                            @ChatBotMetadataRendering.CodeRow(UiText[ChatBotUiTextKey.CommandLabel], prior.CommandId)
+                            @ChatBotMetadataRendering.CodeRow(UiText[ChatBotUiTextKey.CorrelationIdLabel], prior.CorrelationId)
+                            @CodeOrUnavailable(ChatBotUiTextKey.LifecycleStateLabel, prior.LifecycleState)
+                            @ReasonRow(ChatBotUiTextKey.OperationDetailReason, prior.ReasonCode)
+                        }
+                        else
+                        {
+                            @CodeOrUnavailable(ChatBotUiTextKey.OperationDetailPriorOutcome, null)
+                        }
+                    </FluentStack>
+                </FluentCard>
+                <div id="operation-detail-retry-unavailable">
+                    <ChatBotStatusBanner Kind="@ChatBotFeedbackKind.Warning" StableId="operation-detail-retry-catalog"
+                                         MessageCatalogCode="@ChatBotMessageCodes.CanonicalExecutionUnavailable"
+                                         ShowCatalogAction="false" LiveRegionPoliteness="@ChatBotLiveRegionPoliteness.None" />
+                    <FluentText>@UiText[ChatBotUiTextKey.OperationDetailRetryUnavailable]</FluentText>
+                </div>
+            }
+            else
+            {
+                <div id="operation-detail-read-status">
+                    <ChatBotStatusBanner Kind="@(_isReading ? ChatBotFeedbackKind.Info : ChatBotFeedbackKind.Warning)"
+                                         StableId="operation-detail-read-catalog" Message="@UiText[_statusKey]"
+                                         MessageCatalogCode="@ReadNoticeCatalogCode" ShowCatalogAction="false"
+                                         LiveRegionPoliteness="@ChatBotLiveRegionPoliteness.None" />
+                    @if (ReadNoticeCatalogCode is not null)
+                    {
+                        <FluentText>@UiText[_statusKey]</FluentText>
+                    }
+                </div>
+                @if (_isReading)
+                {
+                    <div class="operation-detail__placeholder" aria-hidden="true">
+                        <FluentCard>
+                            <FluentSkeleton Width="100%" Height="var(--operation-detail-placeholder-size)" Shimmer="false" />
+                        </FluentCard>
+                    </div>
+                }
+            }
+        </section>
+    </div>
+</FcPageLayout>
+
+@code {
+    /// <summary>Gets or sets the operation identifier addressed by the route.</summary>
+    [Parameter]
+    public string? OperationId { get; set; }
+
+    private GovernedOperationDetailModel? _detail;
+    private string? _loadedId;
+    private string _statusKey = ChatBotUiTextKey.OperationDetailLoading;
+    private CancellationTokenSource? _read;
+    private bool _isReading;
+
+    private string? ReadNoticeCatalogCode => _statusKey switch
+    {
+        ChatBotUiTextKey.OperationDetailDenied or ChatBotUiTextKey.OperationDetailPending => ChatBotMessageCodes.GenericDenial,
+        ChatBotUiTextKey.OperationDetailDegraded => ChatBotMessageCodes.DependencyDegraded,
+        _ => null,
+    };
+
+    private string Announcement => _detail is { } detail
+        ? UiText.Get(ChatBotUiTextKey.OperationDetailLoaded,
+            ExecutionLabel(detail.ExecutionState),
+            UiText.FailureCatalogReason(detail.ReasonCode),
+            ProjectionLabel(detail.ProjectionState),
+            BooleanLabel(detail.HasPartialOutputs),
+            detail.TerminalReason is { } terminal ? UiText.FailureCatalogReason(terminal) : UiText[ChatBotUiTextKey.DecisionUnavailableValue],
+            detail.LegacyCompletionStatus is { } legacy
+                ? UiText.Get(ChatBotUiTextKey.OperationDetailLegacyAnnouncement, LegacyCompletionLabel(legacy))
+                : string.Empty)
+        : UiText[_statusKey];
+
+    /// <inheritdoc />
+    protected override Task OnParametersSetAsync()
+    {
+        if (string.Equals(_loadedId, OperationId, StringComparison.OrdinalIgnoreCase))
+        {
+            return Task.CompletedTask;
+        }
+
+        _loadedId = OperationId;
+        CancelRead();
+        _detail = null;
+        _isReading = false;
+        if (!ChatBotIdentity.IsValidUlid(OperationId))
+        {
+            _statusKey = ChatBotUiTextKey.OperationDetailInvalid;
+            return Task.CompletedTask;
+        }
+
+        _statusKey = ChatBotUiTextKey.OperationDetailLoading;
+        _isReading = !RendererInfo.IsInteractive;
+        return RendererInfo.IsInteractive ? RefreshAsync() : Task.CompletedTask;
+    }
+
+    private async Task RefreshAsync()
+    {
+        if (_isReading || !RendererInfo.IsInteractive || !ChatBotIdentity.IsValidUlid(OperationId))
+        {
+            return;
+        }
+
+        // Clear protected data before reauthorizing. The route and its safe controls stay in place.
+        _detail = null;
+        string? user = UserContext.UserId;
+        string? tenant = UserContext.TenantId;
+        if (string.IsNullOrWhiteSpace(user) || string.IsNullOrWhiteSpace(tenant))
+        {
+            _statusKey = ChatBotUiTextKey.OperationDetailDenied;
+            return;
+        }
+
+        using CancellationTokenSource read = new();
+        _read = read;
+        _isReading = true;
+        _statusKey = ChatBotUiTextKey.OperationDetailLoading;
+        try
+        {
+            GovernedOperationDetailModel? result = await Operations.GetOperationDetailAsync(OperationId, read.Token).ConfigureAwait(true);
+            if (ReferenceEquals(_read, read))
+            {
+                _detail = UserContext.UserId == user && UserContext.TenantId == tenant ? result : null;
+                _statusKey = ChatBotUiTextKey.OperationDetailDenied;
+            }
+        }
+        catch (OperationCanceledException) when (read.IsCancellationRequested)
+        {
+            // Navigation or disposal replaced this read. Never announce the displaced result.
+        }
+        catch (Exception exception) when (exception is TimeoutException or OperationCanceledException or HttpRequestException or HexalithChatBotApiException)
+        {
+            if (ReferenceEquals(_read, read))
+            {
+                _statusKey = exception is TimeoutException
+                    ? ChatBotUiTextKey.OperationDetailPending : ChatBotUiTextKey.OperationDetailDegraded;
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(_read, read))
+            {
+                _read = null;
+                _isReading = false;
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public void Dispose() => CancelRead();
+
+    private void CancelRead()
+    {
+        CancellationTokenSource? read = _read;
+        _read = null;
+        read?.Cancel();
+    }
+
+    private RenderFragment CodeOrUnavailable(string key, string? value) => string.IsNullOrWhiteSpace(value)
+        ? ChatBotMetadataRendering.TextRow(UiText[key], UiText[ChatBotUiTextKey.DecisionUnavailableValue])
+        : ChatBotMetadataRendering.CodeRow(UiText[key], value);
+
+    private RenderFragment ReasonRow(string key, string? code) => code is null
+        ? CodeOrUnavailable(key, null)
+        : ChatBotMetadataRendering.LabelTextCodeRow(UiText[key], UiText.FailureCatalogReason(code), UiText.FailureCatalogEntry(code).Code);
+
+    private RenderFragment ProjectionRow(CommandProjectionState? state) => state is { } projection
+        ? ChatBotMetadataRendering.LabelTextCodeRow(UiText[ChatBotUiTextKey.OperationDetailProjection], ProjectionLabel(projection), projection.ToString())
+        : CodeOrUnavailable(ChatBotUiTextKey.OperationDetailProjection, null);
+
+    private string ProjectionLabel(CommandProjectionState? state) => UiText[state switch
+    {
+        CommandProjectionState.ProjectionPending => ChatBotUiTextKey.OperationDetailProjectionPending,
+        CommandProjectionState.Projected => ChatBotUiTextKey.OperationDetailProjected,
+        CommandProjectionState.ProjectionLagging => ChatBotUiTextKey.OperationDetailProjectionLagging,
+        _ => ChatBotUiTextKey.DecisionUnavailableValue,
+    }];
+
+    private string LegacyCompletionLabel(OperationCompletionStatus state) => UiText[state switch
+    {
+        OperationCompletionStatus.AcceptedProjectionPending => ChatBotUiTextKey.OperationDetailLegacyPending,
+        OperationCompletionStatus.Completed => ChatBotUiTextKey.OperationDetailLegacyCompleted,
+        OperationCompletionStatus.Failed => ChatBotUiTextKey.OperationDetailLegacyFailed,
+        _ => ChatBotUiTextKey.DecisionUnavailableValue,
+    }];
+
+    private string FormatNumber(long? value) => value?.ToString(CultureInfo.CurrentCulture)
+        ?? UiText[ChatBotUiTextKey.DecisionUnavailableValue];
+
+    private string BooleanLabel(bool? value) => UiText[value switch
+    {
+        true => ChatBotUiTextKey.OperationDetailYes,
+        false => ChatBotUiTextKey.OperationDetailNo,
+        null => ChatBotUiTextKey.DecisionUnavailableValue,
+    }];
+
+    private string ExecutionLabel(CommandExecutionState? state) => UiText[state switch
+    {
+        CommandExecutionState.Received => ChatBotUiTextKey.OperationDetailReceived,
+        CommandExecutionState.Admitted => ChatBotUiTextKey.OperationDetailAdmitted,
+        CommandExecutionState.Committed => ChatBotUiTextKey.OperationDetailCommitted,
+        CommandExecutionState.Rejected => ChatBotUiTextKey.OperationDetailRejected,
+        CommandExecutionState.Failed => ChatBotUiTextKey.OperationDetailFailed,
+        _ => ChatBotUiTextKey.OperationDetailExecutionUnavailable,
+    }];
+
+    private static BadgeSlot ExecutionSlot(CommandExecutionState? state) => state switch
+    {
+        CommandExecutionState.Received or CommandExecutionState.Admitted => BadgeSlot.Info,
+        CommandExecutionState.Committed => BadgeSlot.Success,
+        CommandExecutionState.Rejected or CommandExecutionState.Failed => BadgeSlot.Danger,
+        _ => BadgeSlot.Neutral,
+    };
+}

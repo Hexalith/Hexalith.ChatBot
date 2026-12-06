@@ -1,0 +1,24 @@
+.operation-detail,
+.operation-detail__status {
+    display: grid;
+    gap: 0.75rem;
+    min-inline-size: 0;
+}
+
+.operation-detail__status {
+    overflow-wrap: anywhere;
+}
+
+.operation-detail__placeholder {
+    --operation-detail-placeholder-size: clamp(30rem, 62vh, 42rem);
+    min-inline-size: 0;
+}
+
+.operation-detail__status ::deep .chatbot-code {
+    white-space: normal;
+}
+
+.operation-detail__status ::deep .fluent-stack {
+    flex-wrap: wrap;
+    min-inline-size: 0;
+}

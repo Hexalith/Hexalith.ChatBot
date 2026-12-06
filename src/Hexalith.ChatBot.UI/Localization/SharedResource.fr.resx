@@ -1142,4 +1142,46 @@
   <data name="ReviewQueue_BatchUnavailable" xml:space="preserve"><value>L’approbation groupée est indisponible. Examinez les approbations individuellement.</value></data>
   <data name="ReviewQueue_Retry" xml:space="preserve"><value>Réessayer de lire la file</value></data>
   <data name="ReviewQueue_Item" xml:space="preserve"><value>Élément de la file</value></data>
+  <data name="OperationDetail_Title" xml:space="preserve"><value>Détail de l’opération contrôlée</value></data>
+  <data name="OperationDetail_Back" xml:space="preserve"><value>Retour aux opérations contrôlées</value></data>
+  <data name="OperationDetail_Refresh" xml:space="preserve"><value>Actualiser le statut</value></data>
+  <data name="OperationDetail_Lookup" xml:space="preserve"><value>Rechercher une opération</value></data>
+  <data name="OperationDetail_LookupHelp" xml:space="preserve"><value>Saisissez l’identifiant à 26 caractères pour consulter le statut de l’opération.</value></data>
+  <data name="OperationDetail_Open" xml:space="preserve"><value>Ouvrir l’opération</value></data>
+  <data name="OperationDetail_View" xml:space="preserve"><value>Voir le détail de l’opération</value></data>
+  <data name="OperationDetail_Invalid" xml:space="preserve"><value>Saisissez un identifiant d’opération valide à 26 caractères (ULID).</value></data>
+  <data name="OperationDetail_Denied" xml:space="preserve"><value>Cette opération ne peut pas être affichée avec vos droits d’accès actuels.</value></data>
+  <data name="OperationDetail_Loading" xml:space="preserve"><value>Lecture du statut de l’opération…</value></data>
+  <data name="OperationDetail_Pending" xml:space="preserve"><value>La lecture du statut prend plus de temps que prévu. Actualisez le statut pour vérifier à nouveau.</value></data>
+  <data name="OperationDetail_Degraded" xml:space="preserve"><value>Le statut de l’opération est temporairement indisponible. Actualisez le statut pour vérifier à nouveau.</value></data>
+  <data name="OperationDetail_RetryUnavailable" xml:space="preserve"><value>Il est impossible de relancer les opérations contrôlées. L’actualisation du statut ne relance pas l’opération.</value></data>
+  <data name="OperationDetail_Loaded" xml:space="preserve"><value>Statut de l’opération reçu. {0}. {1} État de la projection : {2}. Résultat partiel signalé : {3}. Motif terminal : {4}. {5}</value></data>
+  <data name="OperationDetail_Execution" xml:space="preserve"><value>État canonique de l’exécution</value></data>
+  <data name="OperationDetail_Projection" xml:space="preserve"><value>État de la projection</value></data>
+  <data name="OperationDetail_Origin" xml:space="preserve"><value>Interface d’origine</value></data>
+  <data name="OperationDetail_Revision" xml:space="preserve"><value>Révision canonique</value></data>
+  <data name="OperationDetail_CommittedRevision" xml:space="preserve"><value>Révision validée</value></data>
+  <data name="OperationDetail_Reason" xml:space="preserve"><value>Motif du statut</value></data>
+  <data name="OperationDetail_MaxAttempts" xml:space="preserve"><value>Nombre maximal de tentatives</value></data>
+  <data name="OperationDetail_Eligibility" xml:space="preserve"><value>Admissibilité canonique à une relance</value></data>
+  <data name="OperationDetail_Partial" xml:space="preserve"><value>Résultat partiel signalé</value></data>
+  <data name="OperationDetail_TerminalReason" xml:space="preserve"><value>Motif terminal</value></data>
+  <data name="OperationDetail_PriorOutcome" xml:space="preserve"><value>Résultat précédent enregistré</value></data>
+  <data name="OperationDetail_Yes" xml:space="preserve"><value>Oui</value></data>
+  <data name="OperationDetail_No" xml:space="preserve"><value>Non</value></data>
+  <data name="OperationDetail_Received" xml:space="preserve"><value>Reçue</value></data>
+  <data name="OperationDetail_Admitted" xml:space="preserve"><value>Admise</value></data>
+  <data name="OperationDetail_Committed" xml:space="preserve"><value>Validée</value></data>
+  <data name="OperationDetail_Rejected" xml:space="preserve"><value>Rejetée</value></data>
+  <data name="OperationDetail_Failed" xml:space="preserve"><value>En échec</value></data>
+  <data name="OperationDetail_ExecutionUnavailable" xml:space="preserve"><value>État canonique de l’exécution indisponible</value></data>
+  <data name="OperationDetail_ProjectionPending" xml:space="preserve"><value>Projection en attente</value></data>
+  <data name="OperationDetail_Projected" xml:space="preserve"><value>Projection mise à jour</value></data>
+  <data name="OperationDetail_ProjectionLagging" xml:space="preserve"><value>Projection en retard</value></data>
+  <data name="OperationDetail_Attempt" xml:space="preserve"><value>Tentative canonique</value></data>
+  <data name="OperationDetail_LegacyCompletion" xml:space="preserve"><value>Statut d’achèvement historique</value></data>
+  <data name="OperationDetail_LegacyPending" xml:space="preserve"><value>Acceptée, projection en attente</value></data>
+  <data name="OperationDetail_LegacyCompleted" xml:space="preserve"><value>Terminée</value></data>
+  <data name="OperationDetail_LegacyFailed" xml:space="preserve"><value>En échec</value></data>
+  <data name="OperationDetail_LegacyAnnouncement" xml:space="preserve"><value>Statut d’achèvement historique : {0}.</value></data>
 </root>

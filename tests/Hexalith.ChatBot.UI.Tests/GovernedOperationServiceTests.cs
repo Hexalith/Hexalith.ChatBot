@@ -22,6 +22,170 @@ public sealed class GovernedOperationServiceTests
     private const string CorrelationId = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
 
     [Fact]
+    public async Task DetailShouldProjectCanonicalMetadataWithoutSubmissionOrAuditRead()
+    {
+        OperationStatus status = Status();
+        status.OperationId = CommandId;
+        status.ExecutionState = CommandExecutionState.Failed;
+        status.ProjectionState = CommandProjectionState.ProjectionLagging;
+        status.CanonicalRevision = 3;
+        status.Origin = SurfaceOrigin.Mcp;
+        status.ReasonCode = ChatBotMessageCode.Dependency_degraded;
+        status.TerminalReason = ChatBotMessageCode.Retry_exhausted;
+        status.RetryCount = 2;
+        status.HasPartialOutputs = true;
+        status.PriorOutcome = new()
+        {
+            OperationId = TaskId, CommandId = TaskId, CorrelationId = CorrelationId,
+            LifecycleState = LifecycleState.Proposed, ReasonCode = ChatBotMessageCode.Command_accepted,
+            RetryEligible = true,
+        };
+        status.SafeNextActions = [ChatBotMessageNextAction.Escalate];
+        FakeChatBotClient client = new(Response(), status);
+
+        GovernedOperationDetailModel? detail = await new GovernedOperationService(client)
+            .GetOperationDetailAsync(CommandId, TestContext.Current.CancellationToken);
+
+        detail.ShouldNotBeNull();
+        detail.OperationId.ShouldBe(CommandId);
+        detail.CommandId.ShouldBe(CommandId);
+        detail.CorrelationId.ShouldBe(CorrelationId);
+        detail.ExecutionState.ShouldBe(CommandExecutionState.Failed);
+        detail.ProjectionState.ShouldBe(CommandProjectionState.ProjectionLagging);
+        detail.CanonicalRevision.ShouldBe(3L);
+        detail.CommittedRevision.ShouldBeNull();
+        detail.Origin.ShouldBe("mcp");
+        detail.ReasonCode.ShouldBe("dependency_degraded");
+        detail.TerminalReason.ShouldBe("retry_exhausted");
+        detail.RetryCount.ShouldBe(2);
+        detail.CanonicalAttempt.ShouldBe(3);
+        detail.MaxAttempts.ShouldBe(5);
+        detail.LegacyCompletionStatus.ShouldBeNull();
+        detail.HasPartialOutputs.ShouldBe(true);
+        detail.CanonicalRetryEligible.ShouldBe(false);
+        detail.PriorOutcome.ShouldBe(new GovernedOperationPriorOutcomeModel(TaskId, TaskId, CorrelationId, "Proposed", "command_accepted"));
+        detail.SafeNextActions.ShouldBe([ChatBotMessageNextAction.Escalate]);
+        client.LastOperationId.ShouldBe(CommandId);
+        client.LastSubmittedCommand.ShouldBeNull();
+        client.LastAuditHistoryOperationId.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task LegacyRetryableStatusShouldNotBecomeCanonicalOrOfferRetryGuidance()
+    {
+        OperationStatus status = Status(OperationCompletionStatus.Completed);
+        status.RetryEligible = true;
+        status.SafeNextActions = [ChatBotMessageNextAction.RetryLater];
+        FakeChatBotClient client = new(Response(), status);
+
+        GovernedOperationDetailModel? detail = await new GovernedOperationService(client)
+            .GetOperationDetailAsync(TaskId, TestContext.Current.CancellationToken);
+
+        detail.ShouldNotBeNull();
+        detail.ExecutionState.ShouldBeNull();
+        detail.ProjectionState.ShouldBeNull();
+        detail.LegacyCompletionStatus.ShouldBe(OperationCompletionStatus.Completed);
+        detail.CanonicalAttempt.ShouldBeNull();
+        detail.Origin.ShouldBeNull();
+        detail.CanonicalRetryEligible.ShouldBeNull();
+        detail.HasPartialOutputs.ShouldBeNull();
+        detail.TerminalReason.ShouldBeNull();
+        detail.PriorOutcome.ShouldBeNull();
+        detail.SafeNextActions.ShouldBeEmpty();
+        client.LastSubmittedCommand.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(5)]
+    [InlineData(int.MaxValue)]
+    public async Task DetailShouldNotRenderAnAttemptFromAnInvalidCanonicalRetryCount(int count)
+    {
+        OperationStatus status = Status();
+        status.CanonicalRevision = 1;
+        status.RetryCount = count;
+        GovernedOperationDetailModel? detail = await new GovernedOperationService(new FakeChatBotClient(Response(), status))
+            .GetOperationDetailAsync(TaskId, TestContext.Current.CancellationToken);
+
+        detail.ShouldNotBeNull().CanonicalAttempt.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task DetailShouldProjectAProjectionOnlyChangeIndependentlyOfTheExecutionOutcome()
+    {
+        OperationStatus status = Status();
+        status.CanonicalRevision = 3;
+        status.ExecutionState = CommandExecutionState.Committed;
+        status.ProjectionState = CommandProjectionState.ProjectionPending;
+        status.ReasonCode = ChatBotMessageCode.Command_accepted;
+        FakeChatBotClient client = new(Response(), status);
+        GovernedOperationService service = new(client);
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+
+        GovernedOperationDetailModel before = (await service.GetOperationDetailAsync(TaskId, cancellationToken)).ShouldNotBeNull();
+        status.ProjectionState = CommandProjectionState.Projected;
+        status.CompletionStatus = OperationCompletionStatus.Completed;
+        GovernedOperationDetailModel after = (await service.GetOperationDetailAsync(TaskId, cancellationToken)).ShouldNotBeNull();
+
+        before.ProjectionState.ShouldBe(CommandProjectionState.ProjectionPending);
+        after.ProjectionState.ShouldBe(CommandProjectionState.Projected);
+        after.ExecutionState.ShouldBe(before.ExecutionState);
+        after.ReasonCode.ShouldBe(before.ReasonCode);
+        after.LegacyCompletionStatus.ShouldBeNull();
+        client.LastSubmittedCommand.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(401)]
+    [InlineData(403)]
+    [InlineData(404)]
+    public async Task DetailShouldCollapseDeniedAndMissingStatus(int statusCode)
+    {
+        FakeChatBotClient client = new(Response(), Status())
+        {
+            ReadStatus = _ => Task.FromException<OperationStatus>(new HexalithChatBotApiException(
+                "private exception", statusCode, "private response", new Dictionary<string, IEnumerable<string>>(), null)),
+        };
+
+        (await new GovernedOperationService(client)
+            .GetOperationDetailAsync(TaskId, TestContext.Current.CancellationToken)).ShouldBeNull();
+        client.LastSubmittedCommand.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task DetailShouldNotExposeAResponseForADifferentOperation()
+    {
+        FakeChatBotClient client = new(Response(), Status());
+        (await new GovernedOperationService(client)
+            .GetOperationDetailAsync(CommandId, TestContext.Current.CancellationToken)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task DetailShouldValidateBeforeCallingTransport()
+    {
+        FakeChatBotClient client = new(Response(), Status());
+        await Should.ThrowAsync<ArgumentException>(() => new GovernedOperationService(client)
+            .GetOperationDetailAsync("not-a-ulid", TestContext.Current.CancellationToken));
+        client.LastOperationId.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task DetailShouldCancelTransportAndStopWaitingEvenIfTransportIgnoresCancellation()
+    {
+        TaskCompletionSource<OperationStatus> transport = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        FakeChatBotClient client = new(Response(), Status()) { ReadStatus = _ => transport.Task };
+        using CancellationTokenSource route = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+
+        Task<GovernedOperationDetailModel?> read = new GovernedOperationService(client).GetOperationDetailAsync(TaskId, route.Token);
+        await route.CancelAsync();
+
+        await Should.ThrowAsync<OperationCanceledException>(() => read);
+        client.LastStatusCancellationToken.IsCancellationRequested.ShouldBeTrue();
+        transport.SetResult(Status());
+        read.IsCanceled.ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task SubmitGovernedNoteShouldDeclareTheUiSurfaceOriginAtTheBoundary()
     {
         FakeChatBotClient client = new(Response(), Status());
@@ -203,6 +367,10 @@ public sealed class GovernedOperationServiceTests
 
     private sealed class FakeChatBotClient(CommandSubmissionResponse response, OperationStatus status, OperationAuditHistory? history = null) : IChatBotClient
     {
+        public Func<CancellationToken, Task<OperationStatus>>? ReadStatus { get; init; }
+
+        public CancellationToken LastStatusCancellationToken { get; private set; }
+
         public ChatBotSurfaceOrigin? LastOrigin { get; private set; }
 
         public string? LastOperationId { get; private set; }
@@ -235,7 +403,8 @@ public sealed class GovernedOperationServiceTests
         {
             LastOperationId = operationId;
             LastStatusCorrelationId = correlationId;
-            return Task.FromResult(status);
+            LastStatusCancellationToken = cancellationToken;
+            return ReadStatus?.Invoke(cancellationToken) ?? Task.FromResult(status);
         }
 
         public Task<OperationAuditHistory> GetOperationAuditHistoryAsync(

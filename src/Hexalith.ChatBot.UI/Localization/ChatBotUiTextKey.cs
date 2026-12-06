@@ -962,6 +962,51 @@ public static class ChatBotUiTextKey
     public const string ComplianceAuditPhoneSummary = "ComplianceAudit_PhoneSummary";
     public const string ComplianceAuditPhoneGuidance = "ComplianceAudit_PhoneGuidance";
 
+    public const string OperationDetailTitle = "OperationDetail_Title";
+    public const string OperationDetailBack = "OperationDetail_Back";
+    public const string OperationDetailRefresh = "OperationDetail_Refresh";
+    public const string OperationDetailLookup = "OperationDetail_Lookup";
+    public const string OperationDetailLookupHelp = "OperationDetail_LookupHelp";
+    public const string OperationDetailOpen = "OperationDetail_Open";
+    public const string OperationDetailView = "OperationDetail_View";
+    public const string OperationDetailInvalid = "OperationDetail_Invalid";
+    public const string OperationDetailDenied = "OperationDetail_Denied";
+    public const string OperationDetailLoading = "OperationDetail_Loading";
+    public const string OperationDetailPending = "OperationDetail_Pending";
+    public const string OperationDetailDegraded = "OperationDetail_Degraded";
+    public const string OperationDetailRetryUnavailable = "OperationDetail_RetryUnavailable";
+    public const string OperationDetailLoaded = "OperationDetail_Loaded";
+    public const string OperationDetailExecution = "OperationDetail_Execution";
+    public const string OperationDetailProjection = "OperationDetail_Projection";
+    public const string OperationDetailOrigin = "OperationDetail_Origin";
+    public const string OperationDetailRevision = "OperationDetail_Revision";
+    public const string OperationDetailCommittedRevision = "OperationDetail_CommittedRevision";
+    public const string OperationDetailReason = "OperationDetail_Reason";
+    public const string OperationDetailMaxAttempts = "OperationDetail_MaxAttempts";
+    public const string OperationDetailEligibility = "OperationDetail_Eligibility";
+    public const string OperationDetailPartial = "OperationDetail_Partial";
+    public const string OperationDetailTerminalReason = "OperationDetail_TerminalReason";
+    public const string OperationDetailPriorOutcome = "OperationDetail_PriorOutcome";
+    public const string OperationDetailYes = "OperationDetail_Yes";
+    public const string OperationDetailNo = "OperationDetail_No";
+    public const string OperationDetailReceived = "OperationDetail_Received";
+    public const string OperationDetailAdmitted = "OperationDetail_Admitted";
+    public const string OperationDetailCommitted = "OperationDetail_Committed";
+    public const string OperationDetailRejected = "OperationDetail_Rejected";
+    public const string OperationDetailFailed = "OperationDetail_Failed";
+    public const string OperationDetailExecutionUnavailable = "OperationDetail_ExecutionUnavailable";
+
+    public const string OperationDetailProjectionPending = "OperationDetail_ProjectionPending";
+    public const string OperationDetailProjected = "OperationDetail_Projected";
+    public const string OperationDetailProjectionLagging = "OperationDetail_ProjectionLagging";
+
+    public const string OperationDetailAttempt = "OperationDetail_Attempt";
+    public const string OperationDetailLegacyCompletion = "OperationDetail_LegacyCompletion";
+    public const string OperationDetailLegacyPending = "OperationDetail_LegacyPending";
+    public const string OperationDetailLegacyCompleted = "OperationDetail_LegacyCompleted";
+    public const string OperationDetailLegacyFailed = "OperationDetail_LegacyFailed";
+    public const string OperationDetailLegacyAnnouncement = "OperationDetail_LegacyAnnouncement";
+
     public static IReadOnlyList<string> All { get; } =
     [
         ActorCategoryAiActor,
@@ -1883,5 +1928,47 @@ public static class ChatBotUiTextKey
         ComplianceAuditRedactedDetail,
         ComplianceAuditPhoneSummary,
         ComplianceAuditPhoneGuidance,
+        OperationDetailTitle,
+        OperationDetailBack,
+        OperationDetailRefresh,
+        OperationDetailLookup,
+        OperationDetailLookupHelp,
+        OperationDetailOpen,
+        OperationDetailView,
+        OperationDetailInvalid,
+        OperationDetailDenied,
+        OperationDetailLoading,
+        OperationDetailPending,
+        OperationDetailDegraded,
+        OperationDetailRetryUnavailable,
+        OperationDetailLoaded,
+        OperationDetailExecution,
+        OperationDetailProjection,
+        OperationDetailProjectionPending,
+        OperationDetailProjected,
+        OperationDetailProjectionLagging,
+        OperationDetailOrigin,
+        OperationDetailRevision,
+        OperationDetailCommittedRevision,
+        OperationDetailReason,
+        OperationDetailAttempt,
+        OperationDetailLegacyCompletion,
+        OperationDetailLegacyPending,
+        OperationDetailLegacyCompleted,
+        OperationDetailLegacyFailed,
+        OperationDetailLegacyAnnouncement,
+        OperationDetailMaxAttempts,
+        OperationDetailEligibility,
+        OperationDetailPartial,
+        OperationDetailTerminalReason,
+        OperationDetailPriorOutcome,
+        OperationDetailYes,
+        OperationDetailNo,
+        OperationDetailReceived,
+        OperationDetailAdmitted,
+        OperationDetailCommitted,
+        OperationDetailRejected,
+        OperationDetailFailed,
+        OperationDetailExecutionUnavailable,
     ];
 }

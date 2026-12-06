@@ -29,6 +29,9 @@ internal sealed class FakeChatBotClient(string? submissionErrorCode = null) : IC
     /// <summary>Gets an optional observer for attempted submissions at the typed client boundary.</summary>
     public Action<IChatBotCommand, string?, ChatBotSurfaceOrigin>? SubmissionObserved { get; init; }
 
+    /// <summary>Overrides the typed operation status read for governed detail scenarios.</summary>
+    public Func<string, CancellationToken, Task<OperationStatus>>? OperationStatusRead { get; init; }
+
     private static readonly DateTimeOffset At = new(2026, 5, 31, 9, 0, 0, TimeSpan.Zero);
     private const string CorrelationId = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
     private bool _messageSubmitted;
@@ -97,7 +100,7 @@ internal sealed class FakeChatBotClient(string? submissionErrorCode = null) : IC
         string? correlationId = null,
         string? taskId = null,
         CancellationToken cancellationToken = default)
-        => Task.FromResult(new OperationStatus
+        => OperationStatusRead?.Invoke(operationId, cancellationToken) ?? Task.FromResult(new OperationStatus
         {
             OperationId = operationId,
             CommandId = "01ARZ3NDEKTSV4RRFFQ69G5FCM",
