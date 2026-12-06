@@ -183,24 +183,15 @@ Keep the existing workload key, full query signature and `AllowedQueries` checks
 
 The local umbrella gives Memories' existing sidecar the same `accesscontrol.local.yaml` configuration as the other
 sidecars, including disabled component hot reload, and forwards `Dapr:PlacementHostAddress` and
-`Dapr:SchedulerHostAddress` when configured. The required live test uses fresh task-owned control-plane/state
-resources, transient service credentials scoped to its two synthetic tenants, and the owner provisioning workflow.
-For this fixture, Memories' supported `EventStoreIntegration:CommandGateway:BaseAddress` points to a task-owned
-loopback relay that adds a real Keycloak service bearer and forwards requests and responses to the real EventStore
-API. That identity can submit only tenant lifecycle commands for the two fixture tenants; the test verifies that
-EventStore rejects other tenants and domains. Local/deployed Memories gateway authentication still needs its own
-configured service transport; the fixture does not expand EventStore's internal caller trust or replace the owner
-command store.
+`Dapr:SchedulerHostAddress` when configured. The required live test uses fresh control-plane and state resources,
+four synthetic tenants, and the owner provisioning workflow. Its loopback gateway forwards the scoped workload
+proof through the real Memories sidecar to EventStore, using the catalog generation the owner independently observes.
 
-The current local Memories composition does not host a `memories-tenants` domain processor. The test supplies a
-loopback SDK domain transport for only the same two tenant lifecycle commands. It executes the existing owner
-aggregate's `Handle` methods and reconstructs state with SDK replay and owner `Apply` methods; real EventStore
-admission, actor persistence, and the supported owner provisioning workflow remain in the path. The transport
-loads only the owner domain DLL beside the live Aspire Memories executable and records that exact path, version,
-and SHA-256, binding the module to the live Aspire project and its explicit Release launch arguments. This is
-bounded local test composition; the default AppHost and deployment still require
-an authenticated owner command gateway and a hosted tenant domain processor. Passing topology evidence does not
-authorize any release readiness claim.
+The test adds and enrolls `Hexalith.Memories.DomainService` with its compiled command declarations and admission
+adapters. Memories.Server continues to run the provisioning workflow, while the enrolled domain service decides
+the tenant lifecycle commands and EventStore persists them. The fixture checks committed registration and activation
+and verifies that unauthenticated and out-of-scope requests are refused. This is local test composition. The default
+AppHost and deployment still require an authenticated owner command gateway and a hosted tenant domain processor.
 
 After configuring those values and the local DAPR/Redis prerequisites, run and inspect the AppHost through Aspire:
 

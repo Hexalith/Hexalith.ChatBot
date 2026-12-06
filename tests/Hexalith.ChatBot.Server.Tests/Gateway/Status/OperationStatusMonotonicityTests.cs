@@ -1474,12 +1474,9 @@ public sealed class OperationStatusMonotonicityTests
             poll.Success.ShouldBeTrue();
             JsonElement payload = poll.GetPayload();
             payload.GetProperty("operationId").GetString().ShouldBe(record.OperationId);
-            payload.GetProperty("correlationId").GetString().ShouldBe(record.CorrelationId);
-            payload.GetProperty("executionState").GetString().ShouldBe("Committed");
+            AssertCanonicalCommittedStatus(payload);
             payload.GetProperty("projectionState").GetString().ShouldBe(next.ToString());
             payload.GetProperty("canonicalRevision").GetInt64().ShouldBe(nextRevision);
-            payload.GetProperty("committedRevision").GetInt64().ShouldBe(record.CommittedRevision.GetValueOrDefault());
-            payload.GetProperty("terminalReason").GetString().ShouldBe(record.TerminalReason);
             payload.GetProperty("completionStatus").GetString().ShouldBe(completion);
             AssertLastTransition(payload, state.Transitions[^1]);
             JsonSerializer.Serialize(await store.TryGetAsync(record.TenantId, record.OperationId, Token)).ShouldBe(JsonSerializer.Serialize(advanced));
@@ -1527,10 +1524,15 @@ public sealed class OperationStatusMonotonicityTests
 
     private static void AssertCanonicalPendingStatus(JsonElement wire)
     {
-        wire.GetProperty("executionState").GetString().ShouldBe("Committed");
+        AssertCanonicalCommittedStatus(wire);
         wire.GetProperty("projectionState").GetString().ShouldBe("ProjectionPending");
         wire.GetProperty("completionStatus").GetString().ShouldBe("accepted-projection-pending");
         wire.GetProperty("canonicalRevision").GetInt64().ShouldBe(2);
+    }
+
+    private static void AssertCanonicalCommittedStatus(JsonElement wire)
+    {
+        wire.GetProperty("executionState").GetString().ShouldBe("Committed");
         wire.GetProperty("expectedRevision").GetInt64().ShouldBe(0);
         wire.GetProperty("committedRevision").GetInt64().ShouldBe(1);
         wire.GetProperty("origin").GetString().ShouldBe("api");
