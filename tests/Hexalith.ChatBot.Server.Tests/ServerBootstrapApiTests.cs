@@ -1954,11 +1954,15 @@ public sealed class ServerBootstrapApiTests
     }
 
     [Theory]
-    [InlineData("executionState", false)]
-    [InlineData("projectionState", false)]
-    [InlineData("state", true)]
-    [InlineData("projectionState", true)]
-    public async Task OperationStatusEndpointShouldReturnTypedInternalFailureForUnreadableStoredStatus(string field, bool transition)
+    [InlineData("executionState", false, false)]
+    [InlineData("projectionState", false, false)]
+    [InlineData("state", true, false)]
+    [InlineData("projectionState", true, false)]
+    [InlineData("executionState", false, true)]
+    [InlineData("projectionState", false, true)]
+    [InlineData("state", true, true)]
+    [InlineData("projectionState", true, true)]
+    public async Task OperationReadEndpointsShouldReturnTypedInternalFailureForUnreadableStoredStatus(string field, bool transition, bool auditHistory)
     {
         const string unknownValue = "unrecognized-state-sentinel";
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -1976,7 +1980,7 @@ public sealed class ServerBootstrapApiTests
             services => services.AddSingleton<IOperationStatusStore>(new ReadModelOperationStatusStore(backing)));
         using HttpClient client = factory.CreateClient();
 
-        using HttpRequestMessage request = OperationStatusRequest(record.OperationId);
+        using HttpRequestMessage request = auditHistory ? AuditHistoryRequest(record.OperationId) : OperationStatusRequest(record.OperationId);
         using HttpResponseMessage response = await client.SendAsync(request, token);
         response.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
         response.Content.Headers.ContentType?.MediaType.ShouldBe("application/problem+json");
@@ -1991,8 +1995,11 @@ public sealed class ServerBootstrapApiTests
         root.GetProperty("correlationId").GetString().ShouldBe(record.CorrelationId);
         body.ShouldNotContain(unknownValue, Case.Sensitive);
 
-        QueryEnvelope query = new(record.TenantId, ChatBotReadQueryTypes.Domain, record.OperationId, ChatBotReadQueryTypes.OperationStatus,
-            JsonSerializer.SerializeToUtf8Bytes(new OperationStatusQuery(record.OperationId, null), Program.QueryJsonOptions),
+        QueryEnvelope query = new(record.TenantId, ChatBotReadQueryTypes.Domain, record.OperationId,
+            auditHistory ? ChatBotReadQueryTypes.OperationAuditHistory : ChatBotReadQueryTypes.OperationStatus,
+            auditHistory
+                ? JsonSerializer.SerializeToUtf8Bytes(new OperationAuditHistoryQuery(record.OperationId, null), Program.QueryJsonOptions)
+                : JsonSerializer.SerializeToUtf8Bytes(new OperationStatusQuery(record.OperationId, null), Program.QueryJsonOptions),
             record.CorrelationId, "actor-alpha");
         using HttpResponseMessage sdkResponse = await client.PostAsJsonAsync("/query", query, token);
         sdkResponse.StatusCode.ShouldBe(HttpStatusCode.OK);

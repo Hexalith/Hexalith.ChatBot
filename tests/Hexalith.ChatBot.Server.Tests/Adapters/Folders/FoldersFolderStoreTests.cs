@@ -234,27 +234,39 @@ public sealed class FoldersFolderStoreTests
         recording.Requests.ShouldBeEmpty();
     }
 
-    [Fact]
-    public async Task StoreMailboxAttachmentShouldKeepCanonicalIdentityWhenOwnerObservationsChange()
+    /// <summary>Keeps the logical attachment identity stable while binding each request key to its exact owner guards.</summary>
+    [Theory]
+    [InlineData(18L, 29L)]
+    [InlineData(17L, 30L)]
+    [InlineData(18L, 30L)]
+    public async Task StoreMailboxAttachmentShouldKeepLogicalIdentityAndHashTheObservedGuards(long version, long fence)
     {
         Hexalith.Folders.Client.Generated.IClient client = DispatchProxy.Create<Hexalith.Folders.Client.Generated.IClient, RecordingFoldersClient>();
         RecordingFoldersClient recording = (RecordingFoldersClient)client;
         recording.Failure = ApiException(409);
         FoldersFolderStore store = new(client);
 
-        await store.StoreMailboxAttachmentAsync(Request(ValidHash), TestContext.Current.CancellationToken);
-        recording.ChangeMetadata = metadata => metadata.Items.Single().Version = 18;
-        recording.ChangeLock = workspaceLock => workspaceLock.Lease.LockFence = 30;
-        await store.StoreMailboxAttachmentAsync(Request(ValidHash), TestContext.Current.CancellationToken);
+        MailboxAttachmentStorageResult first = await store.StoreMailboxAttachmentAsync(
+            Request(ValidHash), TestContext.Current.CancellationToken);
+        recording.ChangeMetadata = metadata => metadata.Items.Single().Version = version;
+        recording.ChangeLock = workspaceLock => workspaceLock.Lease.LockFence = fence;
+        MailboxAttachmentStorageResult second = await store.StoreMailboxAttachmentAsync(
+            Request(ValidHash), TestContext.Current.CancellationToken);
 
+        AssertFailure(first, ProjectConversationAttachmentStatus.Retryable, "retryable", "folders_duplicate_replay_pending", "duplicate-pending");
+        AssertFailure(second, ProjectConversationAttachmentStatus.Retryable, "retryable", "folders_duplicate_replay_pending", "duplicate-pending");
         recording.Requests.Count.ShouldBe(2);
-        recording.Requests[0].Body.ExpectedFileVersion.ShouldBe(17);
-        recording.Requests[1].Body.ExpectedFileVersion.ShouldBe(18);
-        recording.Requests[0].Body.ExpectedLockFence.ShouldBe(29);
-        recording.Requests[1].Body.ExpectedLockFence.ShouldBe(30);
-        recording.Requests[1].IdempotencyKey.ShouldBe(recording.Requests[0].IdempotencyKey);
-        recording.Requests[1].TaskId.ShouldBe(recording.Requests[0].TaskId);
-        recording.Requests[1].Body.OperationId.ShouldBe(recording.Requests[0].Body.OperationId);
+        RecordedFoldersCall original = recording.Requests[0];
+        RecordedFoldersCall updated = recording.Requests[1];
+        original.Body.ExpectedFileVersion.ShouldBe(17);
+        updated.Body.ExpectedFileVersion.ShouldBe(version);
+        original.Body.ExpectedLockFence.ShouldBe(29);
+        updated.Body.ExpectedLockFence.ShouldBe(fence);
+        updated.TaskId.ShouldBe(original.TaskId);
+        updated.Body.OperationId.ShouldBe(original.Body.OperationId);
+        updated.IdempotencyKey.ShouldNotBe(original.IdempotencyKey);
+        recording.Requests.ShouldAllBe(call =>
+            call.IdempotencyKey == call.Body.ComputeIdempotencyHash(call.WorkspaceId, call.TaskId));
     }
 
     [Theory]
@@ -634,12 +646,13 @@ public sealed class FoldersFolderStoreTests
         MailboxAttachmentStorageResult result,
         ProjectConversationAttachmentStatus expectedStatus,
         string expectedRetryState,
-        string expectedReasonCode)
+        string expectedReasonCode,
+        string expectedDuplicateState = "not-evaluated")
     {
         AttachmentStorageFailure failure = result.Failure.ShouldNotBeNull();
         result.Stored.ShouldBeNull();
         failure.Status.ShouldBe(expectedStatus);
-        failure.DuplicateState.ShouldBe("not-evaluated");
+        failure.DuplicateState.ShouldBe(expectedDuplicateState);
         failure.RetryState.ShouldBe(expectedRetryState);
         failure.AiContextEligibility.ShouldBe("not-eligible");
         failure.ReasonCode.ShouldBe(expectedReasonCode);

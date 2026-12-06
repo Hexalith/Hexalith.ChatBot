@@ -1412,9 +1412,7 @@ public sealed class OperationStatusMonotonicityTests
 
         QueryResult first = await PollAsync(handler);
         QueryResult repeated = await PollAsync(handler);
-        QueryResult[] concurrent = await Task.WhenAll(Enumerable.Range(0, concurrentPollCount).Select(_ => PollAsync(concurrentHandler)));
-        concurrentStore.ReadCount.ShouldBe(concurrentPollCount);
-        foreach (QueryResult poll in concurrent.Prepend(repeated).Prepend(first))
+        foreach (QueryResult poll in new[] { first, repeated })
         {
             poll.Success.ShouldBeTrue();
             JsonElement payload = poll.GetPayload();
@@ -1438,7 +1436,39 @@ public sealed class OperationStatusMonotonicityTests
             state = CommandOperationReducer.Project(state, state.Revision, next, "projector",
                 state.Transitions[^1].OccurredAt.AddSeconds(1), reason, correlation).State.ShouldNotBeNull();
             OperationStatusRecord advanced = OperationStatusRecord.FromCanonical(state) with { PartialOutputCodes = record.PartialOutputCodes };
-            await store.UpsertAsync(advanced, Token);
+            if (next == CommandProjectionState.ProjectionLagging)
+            {
+                // Stop the writer after it has loaded the old snapshot, but before it can commit the next one.
+                TaskCompletionSource updateLoaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                using ManualResetEventSlim allowCommit = new();
+                Task update = Task.Run(() => store.UpdateAsync(record.TenantId, record.OperationId, current =>
+                {
+                    current.ShouldNotBeNull().CanonicalRevision.ShouldBe(record.CanonicalRevision);
+                    updateLoaded.TrySetResult();
+                    allowCommit.Wait(pollDeadline.Token);
+                    return advanced;
+                }, pollDeadline.Token).AsTask(), pollDeadline.Token);
+                try
+                {
+                    await updateLoaded.Task.WaitAsync(pollDeadline.Token);
+                    QueryResult[] concurrent = await Task.WhenAll(Enumerable.Range(0, concurrentPollCount).Select(_ => PollAsync(concurrentHandler)));
+                    concurrentStore.ReadCount.ShouldBe(concurrentPollCount);
+                    foreach (QueryResult duringUpdate in concurrent)
+                    {
+                        duringUpdate.Success.ShouldBeTrue();
+                        duringUpdate.GetPayload().GetRawText().ShouldBe(first.GetPayload().GetRawText());
+                    }
+                }
+                finally
+                {
+                    allowCommit.Set();
+                    await update.ConfigureAwait(true);
+                }
+            }
+            else
+            {
+                await store.UpsertAsync(advanced, Token);
+            }
 
             QueryResult poll = await PollAsync(handler);
             poll.Success.ShouldBeTrue();

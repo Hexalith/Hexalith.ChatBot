@@ -166,6 +166,21 @@ and [production identity contract](references/Hexalith.Projects/docs/runbooks/pr
 default local Project-context reads remain denied with an
 existence-neutral 404. Owner client enrollment creates neither principal grants nor tenant records.
 
+When the local AppHost prepares the committed owner catalog, ChatBot forwards the authenticated
+human access token only to EventStore's signed owner-authority query endpoint. EventStore validates
+that token under a separate audience and matches the actor and tenant before asking Tenants and Parties
+for current evidence. It does not import the token's roles or permissions into the owner
+query, and the normal EventStore HTTP audience is unchanged.
+
+For an independently composed catalog-v3 host using this path, enable
+`ChatBot:OwnerAuthority:ForwardHumanBearer` on ChatBot and configure the corresponding EventStore
+`Authentication:BoundOwnerQuery:ForwardedHumanAudience` plus exact
+`Authentication:BoundOwnerQuery:ForwardedHumanQueries:<workload>:<domain>:<queryType>` entries.
+The access token must carry the issuer-signed `sub`, `eventstore:surface=ui`, and `eventstore:tenant`
+claims. Use `tenant` for a tenant-partitioned owner route and `tenant-subject` only when an explicitly
+enrolled owner uses the reserved `system` partition and its aggregate ID is the public tenant ID.
+Keep the existing workload key, full query signature and `AllowedQueries` checks enabled.
+
 The local umbrella gives Memories' existing sidecar the same `accesscontrol.local.yaml` configuration as the other
 sidecars, including disabled component hot reload, and forwards `Dapr:PlacementHostAddress` and
 `Dapr:SchedulerHostAddress` when configured. The required live test uses fresh task-owned control-plane/state

@@ -11,6 +11,7 @@ using Aspire.Hosting.Testing;
 
 using CommunityToolkit.Aspire.Hosting.Dapr;
 
+using Hexalith.ChatBot.AppHost.Aspire;
 using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.IntegrationTests.Recovery;
 using Hexalith.EventStore.Aspire;
@@ -26,6 +27,8 @@ namespace Hexalith.ChatBot.IntegrationTests;
 /// <summary>Owns a genuinely new business backend, private catalog custody and actual compiled-owner observations.</summary>
 internal sealed class LiveCatalogFixture : IAsyncDisposable
 {
+    internal const string MemoriesOwnerResourceName = "memories-domain-service";
+
     private readonly string _directory;
     private readonly string _runId;
     private readonly string _containerName;
@@ -124,6 +127,7 @@ internal sealed class LiveCatalogFixture : IAsyncDisposable
         bool enableProjectionWorkers = false)
     {
         ArgumentNullException.ThrowIfNull(builder);
+        IResourceBuilder<ProjectResource> memoriesOwner = AddMemoriesOwner(builder);
         foreach (ProjectResource project in builder.Resources.OfType<ProjectResource>())
         {
             foreach (DaprSidecarAnnotation sidecar in project.Annotations.OfType<DaprSidecarAnnotation>())
@@ -174,7 +178,7 @@ internal sealed class LiveCatalogFixture : IAsyncDisposable
         }
         // Catalog composition later sets DOTNET_ENVIRONMENT on every receiver. Capture that value before
         // PrepareEventStoreDevelopmentOwnerAsync so ObserveStarts does not treat the same assignment as drift.
-        foreach (string name in new[] { "tenants", "parties", "projects", "chatbot" })
+        foreach (string name in new[] { "tenants", "parties", "projects", "chatbot", MemoriesOwnerResourceName })
         {
             Project(name)
                 .WithEnvironment("DOTNET_ENVIRONMENT", "Development")
@@ -191,9 +195,10 @@ internal sealed class LiveCatalogFixture : IAsyncDisposable
             ("parties", "Hexalith.Parties.Contracts.dll", "Hexalith.Parties.EventStoreExtensions.dll"),
             ("projects", "Hexalith.Projects.Contracts.dll", "Hexalith.Projects.EventStoreExtensions.dll"),
             ("chatbot", (string?)null, (string?)null),
+            (MemoriesOwnerResourceName, "Hexalith.Memories.EventStore.dll", "Hexalith.Memories.EventStoreExtensions.dll"),
         })
         {
-            // Tenants, Parties, and Projects enroll their declarations/adapters in separate real runtime
+            // The sibling owners enroll their declarations/adapters in separate real runtime
             // dependencies. The public split-artifact overload verifies both against this child.
             // ChatBot keeps declarations and adapters on the same compiled server image.
             _owners.Add(declarations is null
@@ -228,6 +233,7 @@ internal sealed class LiveCatalogFixture : IAsyncDisposable
             new(tenants, DomainCalls("process", "replay-state", "query", "project", "admin/operational-index-metadata")),
             new(parties, DomainCalls("process", "replay-state", "query", "project", "admin/operational-index-metadata")),
             new(projects, DomainCalls("process", "replay-state", "query", "project", "project/v2", "project/v2/reconcile", "project/rebuild/v1", "project/rebuild/part/v1", "admin/operational-index-metadata")),
+            new(memoriesOwner, DomainCalls("process", "replay-state", "query", "project", "admin/operational-index-metadata")),
             new(chatbot, EventStoreDomainServiceRoutes.Operational
                 .Select(route => new DevelopmentRouteCatalogInvocation(gateway, route.Route.Trim('/'), ["POST"]))
                 .ToArray()),
@@ -249,6 +255,35 @@ internal sealed class LiveCatalogFixture : IAsyncDisposable
         _catalog = builder.AddEventStoreDevelopmentRouteCatalog(gateway, _owners.Select(owner => owner.Owner).ToArray(), receivers, component, custody);
         tenants.WithEnvironment("Tenants__BootstrapBoundWorkloadReceiptPath", BootstrapReceiptPath);
         builder.Services.AddSingleton<LiveCatalogFixture>(_ => this);
+    }
+
+    private static IResourceBuilder<ProjectResource> AddMemoriesOwner(IDistributedApplicationTestingBuilder builder)
+    {
+        string projectPath = Path.GetFullPath(Path.Combine(builder.AppHostDirectory,
+            "../../references/Hexalith.Memories/src/Hexalith.Memories.DomainService/Hexalith.Memories.DomainService.csproj"));
+        IResourceBuilder<ParameterResource> signingKey = builder.CreateResourceBuilder(builder.Resources
+            .OfType<ParameterResource>().Single(resource => resource.Name == "local-workload-jwt-signing-key"));
+
+        // The API and workflow remain in Memories.Server. Only this real SDK host
+        // is allowed to decide the catalog-enrolled owner commands.
+#pragma warning disable CS0618 // The catalog SDK prepares and independently observes a path-based ProjectResource.
+        IResourceBuilder<ProjectResource> owner = builder.AddProject(MemoriesOwnerResourceName, projectPath);
+#pragma warning restore CS0618
+        owner.WithHttpEndpoint(name: "http")
+            .WithDaprSidecar(new DaprSidecarOptions
+            {
+                AppId = MemoriesOwnerResourceName,
+                AppProtocol = "http",
+                AppChannelAddress = "127.0.0.1",
+                Config = Path.Combine(builder.AppHostDirectory, "DaprComponents", "accesscontrol.local.yaml"),
+                PlacementHostAddress = builder.Configuration["Dapr:PlacementHostAddress"],
+                SchedulerHostAddress = builder.Configuration["Dapr:SchedulerHostAddress"],
+            })
+            .WithEnvironment("Authentication__Workload__Audience", MemoriesOwnerResourceName)
+            .WithEnvironment("Authentication__Workload__AllowedCallers__0", "eventstore")
+            .WithLocalWorkloadJwtBearer(signingKey, "eventstore");
+        CompiledOwnerBuildCatalog.Bind(builder.AppHostDirectory, owner);
+        return owner;
     }
 
     /// <summary>Observes the durable bootstrap event through the scoped command-status API.</summary>
@@ -338,16 +373,23 @@ internal sealed class LiveCatalogFixture : IAsyncDisposable
     }
 
     /// <summary>Reads the binding independently observed by the real ChatBot caller in this run.</summary>
-    public async Task<RouteCatalogGenerationReadback> ReadCommittedChatBotBindingAsync(CancellationToken cancellationToken)
+    public Task<RouteCatalogGenerationReadback> ReadCommittedChatBotBindingAsync(CancellationToken cancellationToken)
+        => ReadCommittedBindingAsync("chatbot", cancellationToken);
+
+    /// <summary>Reads the binding independently observed by the hosted Memories command receiver.</summary>
+    public Task<RouteCatalogGenerationReadback> ReadCommittedMemoriesOwnerBindingAsync(CancellationToken cancellationToken)
+        => ReadCommittedBindingAsync(MemoriesOwnerResourceName, cancellationToken);
+
+    private async Task<RouteCatalogGenerationReadback> ReadCommittedBindingAsync(string hostId, CancellationToken cancellationToken)
     {
         DevelopmentRouteCatalogComposition catalog = _catalog ?? throw new InvalidOperationException("The live catalog has not been composed.");
-        string path = Path.Combine(catalog.Directory, "chatbot.committed.json");
+        string path = Path.Combine(catalog.Directory, hostId + ".committed.json");
         Stopwatch timer = Stopwatch.StartNew();
         while (!File.Exists(path))
         {
             if (timer.Elapsed >= TimeSpan.FromMinutes(2))
             {
-                throw new TimeoutException("ChatBot did not observe a committed owner catalog.");
+                throw new TimeoutException($"{hostId} did not observe a committed owner catalog.");
             }
 
             await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);
@@ -358,7 +400,7 @@ internal sealed class LiveCatalogFixture : IAsyncDisposable
         if (readback is not { Serving: true, Epoch: > 0, ActivationBindingDigest.Length: 64 }
             || readback.RootDigest != catalog.RootDigest)
         {
-            throw new InvalidOperationException("The ChatBot caller did not observe the actual committed run binding.");
+            throw new InvalidOperationException($"{hostId} did not observe the actual committed run binding.");
         }
 
         return readback;
@@ -411,8 +453,17 @@ internal sealed class LiveCatalogFixture : IAsyncDisposable
         spec["mtls"] = new JsonObject { ["enabled"] = true };
         spec["nameResolution"] = new JsonObject
         {
-            ["component"] = "sqlite", ["version"] = "v1",
-            ["configuration"] = new JsonObject { ["connectionString"] = discoveryDatabase },
+            ["component"] = "sqlite",
+            ["version"] = "v1",
+            ["configuration"] = new JsonObject
+            {
+                ["connectionString"] = discoveryDatabase,
+                // Sidecars migrate the same new file in parallel. The resolver's default
+                // 800 ms busy timeout can leave an otherwise running sidecar without discovery.
+                ["busyTimeout"] = "5s",
+                ["timeout"] = "8s",
+                ["updateInterval"] = "12s",
+            },
         };
         return configuration;
     }

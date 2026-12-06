@@ -46,7 +46,17 @@ internal static class CommandOperationReducer
                 current.Identity.PredecessorOperationId == identity.PredecessorOperationId &&
                 current.CanonicalInputHash == hash && current.Concurrency.ExpectedRevision == expectedRevision &&
                 current.Concurrency.DecisionSlotId == decisionSlotId;
-            return equivalent ? new(current, IsReplay: true) : new(current, CommandOperationConflict.OperationConflict);
+            if (!equivalent)
+            {
+                return new(current, CommandOperationConflict.OperationConflict);
+            }
+
+            return new(current, IsReplay: true)
+            {
+                ReplayReasonCode = current.IsTerminal
+                    ? current.Transitions.First(transition => transition.State == current.ExecutionState).ReasonCode
+                    : null,
+            };
         }
         // An existing linked attempt has the same lifetime replay contract as the first attempt.
         // Only creation of a new predecessor-linked attempt must pass through Retry.
@@ -110,7 +120,7 @@ internal static class CommandOperationReducer
         }
         if (current.Transitions.Contains(transition))
         {
-            return new(current, IsReplay: true);
+            return new(current, IsReplay: true) { ReplayReasonCode = transition.ReasonCode };
         }
         if (current.Revision == long.MaxValue || transition.Revision != current.Revision + 1)
         {

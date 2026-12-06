@@ -21,7 +21,12 @@ public sealed class LiveCatalogSidecarConfigurationTests
         configuredSpec["mtls"]!["enabled"]!.GetValue<bool>().ShouldBeTrue();
         JsonNode discovery = configuredSpec["nameResolution"].ShouldNotBeNull();
         discovery["component"]!.GetValue<string>().ShouldBe("sqlite");
-        discovery["configuration"]!["connectionString"]!.GetValue<string>().ShouldBe("isolated-discovery.db");
+        discovery["version"]!.GetValue<string>().ShouldBe("v1");
+        JsonNode resolver = discovery["configuration"].ShouldNotBeNull();
+        resolver["connectionString"]!.GetValue<string>().ShouldBe("isolated-discovery.db");
+        resolver["busyTimeout"]!.GetValue<string>().ShouldBe("5s");
+        resolver["timeout"]!.GetValue<string>().ShouldBe("8s");
+        resolver["updateInterval"]!.GetValue<string>().ShouldBe("12s");
         if (expectTracing)
         {
             configuredSpec["tracing"]!["samplingRate"]!.GetValue<string>().ShouldBe("1");
