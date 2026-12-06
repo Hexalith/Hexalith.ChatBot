@@ -3,6 +3,7 @@
     <IsPackable>true</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Hexalith.ChatBot.Conformance.Tests" />
     <InternalsVisibleTo Include="Hexalith.ChatBot.Testing.Tests" />
   </ItemGroup>
   <ItemGroup>

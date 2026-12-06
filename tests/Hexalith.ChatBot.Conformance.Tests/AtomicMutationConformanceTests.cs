@@ -656,6 +656,41 @@ public sealed class AtomicMutationConformanceTests : IDisposable
         JsonSerializer.Serialize(Open().ReadCommitted()).ShouldNotContain("password-sentinel");
     }
 
+    /// <summary>Reopening the attempt ledger rejects data the exact writer did not emit without exposing it.</summary>
+    [Theory]
+    [InlineData("undeclared")]
+    [InlineData("duplicate")]
+    [InlineData("trailing-whitespace")]
+    [InlineData("malformed")]
+    public async Task ReadAttemptsRejectsUnrecognizedOrNoncanonicalBytes(string variant)
+    {
+        const string sentinel = "protected-ledger-sentinel";
+        const string unavailable = ChatBotAttemptRecorder.Unavailable;
+        SyntheticAtomicMutation mutation = First();
+        ChatBotAttemptRecord attempt = new(FixedConformanceClock.FixedUtcNow, mutation.Tenant, unavailable,
+            mutation.Actor, mutation.ActorType, "RecordGovernedNote", unavailable, unavailable,
+            ChatBotAttemptKind.AuthorizationDenial, ChatBotAuthorizationReasonCodes.AuthorizationDenied,
+            mutation.Correlation, unavailable, [unavailable], mutation.Origin, "metadata_only", "denied");
+        (await Open().RecordAsync(attempt, TestContext.Current.CancellationToken)).ShouldBeTrue();
+        Open().ReadAttempts().ShouldHaveSingleItem().ActorId.ShouldBe(mutation.Actor);
+        string path = Directory.GetFiles(Path.Combine(_directory.FullName, "attempts")).Single();
+        string canonical = File.ReadAllText(path);
+        string changed = variant switch
+        {
+            "undeclared" => canonical.Insert(canonical.Length - 1, $",\"{sentinel}\":\"unexpected\""),
+            "duplicate" => canonical.Insert(1, $"\"ActorId\":\"{sentinel}\","),
+            "trailing-whitespace" => canonical + " ",
+            "malformed" => $"{{\"{sentinel}\"",
+            _ => throw new ArgumentOutOfRangeException(nameof(variant), variant, null),
+        };
+        File.WriteAllText(path, changed);
+
+        InvalidDataException refusal = Should.Throw<InvalidDataException>(() => Open().ReadAttempts());
+        refusal.Message.ShouldBe("Synthetic attempt ledger record rejected.");
+        refusal.InnerException.ShouldBeNull();
+        refusal.ToString().ShouldNotContain(sentinel);
+    }
+
     /// <summary>Ambiguous terminal outcomes cannot be disclosed or repaired.</summary>
     [Fact]
     public void AmbiguousCommittedReceiptFailsWithoutRewritingTheStore()

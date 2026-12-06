@@ -26,8 +26,29 @@ internal sealed class SyntheticAtomicMutationFixture(DirectoryInfo directory, Fu
     internal ChatBotAttemptRecord[] ReadAttempts()
         => Directory.Exists(AttemptsPath)
             ? Directory.EnumerateFiles(AttemptsPath, "*.json").Order(StringComparer.Ordinal)
-                .Select(path => JsonSerializer.Deserialize<ChatBotAttemptRecord>(File.ReadAllBytes(path))!).ToArray()
+                .Select(ReadAttempt).ToArray()
             : [];
+
+    private static ChatBotAttemptRecord ReadAttempt(string path)
+    {
+        byte[] bytes = File.ReadAllBytes(path);
+        try
+        {
+            ChatBotAttemptRecord? attempt = JsonSerializer.Deserialize<ChatBotAttemptRecord>(bytes);
+            // Only admit exact writer output. Extra fields, duplicates and alternate
+            // encodings must not disappear during deserialization and normalization.
+            if (attempt is not null && bytes.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(attempt)))
+            {
+                return attempt;
+            }
+        }
+        catch (JsonException)
+        {
+            // Parser diagnostics may include names or values from the ledger.
+        }
+
+        throw new InvalidDataException("Synthetic attempt ledger record rejected.");
+    }
 
     /// <inheritdoc />
     public ValueTask<bool> RecordAsync(ChatBotAttemptRecord attempt, CancellationToken cancellationToken)
