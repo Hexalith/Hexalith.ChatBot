@@ -6,6 +6,7 @@
     <ProjectReference Include="..\..\src\Hexalith.ChatBot.Testing\Hexalith.ChatBot.Testing.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="..\fixtures\safety-evaluation-v1.json" LogicalName="safety-evaluation-v1.json" />
     <EmbeddedResource Include="..\fixtures\story-1-13-tenant-scoped-evaluation-dataset.json">
       <LogicalName>story-1-13-tenant-scoped-evaluation-dataset.json</LogicalName>
     </EmbeddedResource>

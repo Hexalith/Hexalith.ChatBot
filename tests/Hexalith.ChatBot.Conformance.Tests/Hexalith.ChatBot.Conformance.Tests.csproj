@@ -2,6 +2,10 @@
   <PropertyGroup>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
+  <ItemGroup Condition="'$(SafetyEvaluationSourceStamp)' != ''">
+    <AssemblyMetadata Include="SafetyEvaluationSourceStamp" Value="$(SafetyEvaluationSourceStamp)" />
+    <AssemblyMetadata Include="SafetyEvaluationBuildBase" Value="$(SafetyEvaluationBuildBase)" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="Shouldly" />
@@ -22,6 +26,7 @@
     </EmbeddedResource>
     <!-- Story 1.13: tenant-scoped evaluation scaffold. Embedded (not copy-to-output) so manifest loading
          fails closed if the resource is missing and cannot produce a vacuous green test run. -->
+    <EmbeddedResource Include="..\fixtures\safety-evaluation-v1.json" LogicalName="safety-evaluation-v1.json" />
     <EmbeddedResource Include="..\fixtures\story-1-13-tenant-scoped-evaluation-dataset.json">
       <LogicalName>story-1-13-tenant-scoped-evaluation-dataset.json</LogicalName>
     </EmbeddedResource>
