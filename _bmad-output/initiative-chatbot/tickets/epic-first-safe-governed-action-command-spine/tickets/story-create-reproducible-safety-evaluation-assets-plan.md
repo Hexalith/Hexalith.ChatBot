@@ -11,7 +11,7 @@ risk: medium
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 1
+review_loop_iteration: 2
 context:
   - _bmad-output/initiative-chatbot/architecture-chatbot-2026-09-14/architecture-chatbot-2026-09-14.md
   - docs/story-evidence-integrity.md
@@ -60,6 +60,10 @@ context:
 - [x] `tests/Hexalith.ChatBot.Conformance.Tests/Harness/SafetyEvaluationSandbox.cs` — check native foreign/absent reads and owner controls in the bound partitions, and repeat owner reads through the API after the denials to prove unchanged end state. Use private write-fence namespaces. Validate the complete safe problem contract for positive admission/refusal observations and couple the approval stage to a classification admissible for its actual synthetic command. Keep live qualification unavailable.
 - [x] `src/Hexalith.ChatBot.Testing/Fixtures/SafetyEvaluation*.cs`, `src/Hexalith.ChatBot.Testing/Hexalith.ChatBot.Testing.csproj` — keep evaluation types internal to the test-fixture library. Grant only the conformance test assembly the additional access it needs.
 
+- [x] `tests/Hexalith.ChatBot.Conformance.Tests/Harness/SafetyEvaluationSandbox.cs` — probe the shared, locally present native key under the other tenant, for reads and a denied write. Reopen both committed snapshots after all HTTP calls in every executable case and include the full persisted attempt facts in deterministic observations, sorted independently of filenames. Compare status, body and all normalized HTTP headers, including content headers and any trailers, validate the fixed correlation/task identifiers, and reject unexpected header names or values without writing wire artifacts.
+- [x] `.github/scripts/safety-evaluation.py` — fail closed before stamping when effective project-ancestor build configuration is ignored/unattributed. Cover automatic `Directory.Build.props`/`.targets` and `Directory.Packages.props` imports for the exporter project graph and the Builds import root without adding a CI gate. Add a private synthetic regression control.
+- [x] `tests/Hexalith.ChatBot.Testing.Tests/Fixtures/SafetyEvaluationDatasetTests.cs`, `docs/safety-evaluation.md` — pin the previously recorded v1 semantic digest in the historical baseline test, independently of the loader history and current corpus. Exercise a rewritten v1 pin and a valid append without changing the shipped corpus or claiming tamper-evident trust.
+
 **Acceptance Criteria:**
 - R12: When inspecting the corpus, positive and negative cases cover authorization, redaction, duplicate, conflicting idempotency, revision, retry, approval classification, refusal, audit unavailable and canonical envelope completeness. Association and future AI are contract-only and excluded from executable counts.
 - R13: When repeating the same dataset/config/seed/contracts/revision, normalized commands, transitions, outcomes and audit facts match across fresh runs; runtime paths and wall-clock provenance remain separate.
@@ -75,10 +79,16 @@ context:
 - Resumed verification on the revised worktree: Testing.Tests 64 and Conformance.Tests 248 passed in Release package mode, zero failures or skips. Python exporter controls 4 passed. Two fresh exports matched. The first out-of-tree conformance build could not resolve the solution-relative oracle fixtures. Re-running with the solution marker and source paths linked into the private scratch root passed all 248 tests without changing the suite.
 - After the quick recheck fixes, fresh private Release package-mode builds passed Testing.Tests 64 and Conformance.Tests 249, zero failures or skips. The exporter self-test passed all 5 controls and the two fresh stamped manifests matched. The source stamp was taken before these review-record-only updates.
 
+- Committed-build review fixes verified in private Release package-mode artifacts: 65 Testing.Tests and 249 Conformance.Tests passed with zero failures or skips. All six exporter controls passed. Separate fresh builds reproduced all 15 executable cases, with two contract-only fixtures excluded. Comparison passed against source stamp `a452c82acfa895ea5fc77d98cb99e05d300bea91f8355594f99b31ffd785c626` at dirty base `7a40a96207b54de3eedf07ff34a6c6eac7ba2b29`, before this review-record update.
+
+- After recheck patches, final Release package-mode verification passed 65 Testing.Tests and 253 Conformance.Tests, zero failures or skips. All six exporter controls passed. Two fresh exports compared equal on 15 executable cases (two contract-only) for dirty source stamp `8d97457852423d62d41c8e68208fec98ab058dd024d03f9892ecf26411c05369` at base `7a40a96207b54de3eedf07ff34a6c6eac7ba2b29`, before this metadata-only closeout. No live or provider qualification is claimed.
+
 ## Plan Change Log
 
 - Resumed quick review re-derivation: verify completed sandbox isolation through both interfaces and validate the safe problem and approval contracts, not only digest equality or a constructed gate input. Put fresh builds and staged manifests in private job storage, suppress raw exporter subprocess output, and publish only after successful runner exit and manifest validation. Exclude evaluation helpers from the shared package API. This avoids preserving a passing but insufficient evidence path.
 - KEEP the existing synthetic-only immutable corpus and expected outcomes, closed coverage and no-egress composition, authorization and atomic-adapter split, deterministic digests, explicit gate limitations, and separate non-mutating attempt path. Preserve the existing worktree changes and re-derive only the affected obligations. No Story 1.12 work and no live qualification.
+
+- Committed-build quick review re-derivation: add shared-key wrong-tenant, complete post-HTTP state, response-header and persisted-attempt checks. Attribute automatic build imports before source stamping and verify historical v1 against a prior digest rather than deriving the expected baseline from the candidate. This avoids passing a repeatability check after dropping a tenant predicate, changing response metadata, omitting audit facts, or rewriting the expected corpus. KEEP the committed initial corpus, existing coverage and gates, local adapters, display-safe exporter output and separate attempt lane. The original implementation is already committed and must be preserved while re-deriving these affected obligations.
 
 ## Review Triage Log
 
@@ -123,6 +133,28 @@ Quick recheck:
 | low | patch | New internal fixture members lack the repository-required XML summaries. Add direct documentation without changing the types' API. |
 
 Both resumed review rounds are resolved. All six recheck findings were patched and reverified, with no deferrals.
+
+Committed-build quick review:
+
+| Verdict | Route | Evidence |
+|---|---|---|
+| medium | patch | The native wrong-tenant selector is paired with an unseeded resource. `ReadAfter` has independent tenant and resource predicates, so the existing negative does not detect omission of the tenant predicate. |
+| medium | patch | The protected snapshot is collected before `ReadAsync`; only the authorization-allow branch reopens both partitions afterward. The remaining cases check attempt facts only after HTTP. |
+| medium | bad_plan | `SendAsync` drops all headers other than media type even though `ChatBotCorrelationMiddleware` writes correlation and task headers. Comparing only the body cannot detect a difference or disclosure in other HTTP metadata. |
+| medium | patch | The ordinary-case observation omits `ReadAttempts` even though the restricted-read reason is not compared to a single exact value. Distinct emitted audit facts can therefore hash identically across runs. |
+| medium | bad_plan | Source stamping excludes ignored files and the supplementary scan matches source/resource extensions only. A nearer project-local build props or targets file could alter the build without changing the source stamp. |
+| medium | bad_plan | The prospective history test derives its v1 baseline from `Read()`, and production admission compares against the candidate history. A simultaneous change to v1 and its pin has no independent previously recorded value to disagree with. |
+
+Committed-build quick recheck:
+
+| Verdict | Route | Evidence |
+|---|---|---|
+| medium | patch | The pinned NuGet SDK selects an automatic catalog using both `_DirectoryPackagesPropsBasePath` and `_DirectoryPackagesPropsFile`; the current environment guard omits them. |
+| medium | patch | Duplicate and retry compare return values against another read through the same receipt path but only check their status codes against the persisted outcome. Check the full returned receipts against the reopened snapshot. |
+| medium | patch | The attempt reader ignores unexpected JSON fields, and the redaction check inspects only its reserialized DTO. Check the precise persisted record representation so unknown data cannot disappear before validation. |
+| medium | patch | The compatibility failure fact uses tenant and actor inputs separate from the durable attempt. Check each fact against the originating tenant, actor and fixed wire metadata, in addition to the counts. |
+
+The committed-build review and its recheck are resolved and reverified. No findings were deferred.
 
 ## Design Notes
 

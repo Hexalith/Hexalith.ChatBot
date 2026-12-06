@@ -1,6 +1,9 @@
+using System.Globalization;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
+using System.Text;
 using System.Text.Json;
 
 using CommandSubmissionRequest = Hexalith.ChatBot.Client.Generated.CommandSubmissionRequest;
@@ -61,6 +64,7 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
     private const string TaskId = "01ARZ3NDEKTSV4RRFFQ69G5FB1";
     private const string DiagnosticsFile = "bounded-diagnostics.json";
     private static readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web);
+    private static readonly UTF8Encoding _utf8 = new(false, true);
     private readonly DirectoryInfo _root;
     private readonly Dictionary<string, DirectoryInfo> _stores;
     private readonly Dictionary<string, DirectoryInfo> _artifacts;
@@ -216,7 +220,8 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
     {
         SyntheticAtomicMutationFixture store = Open(tenant);
         store.ReadAttempts().ShouldBeEmpty();
-        byte[] otherAttemptsBefore = JsonSerializer.SerializeToUtf8Bytes(Open(Other(tenant)).ReadAttempts(), _json);
+        SyntheticAtomicMutationFixture otherStore = Open(Other(tenant));
+        ChatBotAttemptRecord[] otherAttemptsBefore = ReadSortedAttempts(otherStore);
         SyntheticAtomicMutation first = First(tenant, Shared, "operation-first");
         bool needsPrior = row.Scenario is "idempotency-conflict" or "revision-current" or "revision-stale";
         if (needsPrior)
@@ -225,8 +230,10 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
         }
 
         SyntheticAtomicSnapshot before = Open(tenant).ReadCommitted();
-        string otherBefore = Fingerprint(Open(Other(tenant)).ReadCommitted());
+        SyntheticAtomicSnapshot otherBefore = otherStore.ReadCommitted();
         List<string> observed = [];
+        List<SyntheticAtomicTerminalOutcome> successfulReceipts = [];
+        SyntheticAtomicTerminalOutcome? lostAcknowledgement = null;
         SyntheticAtomicMutation input = first;
         object? gateway = null;
         switch (row.Scenario)
@@ -245,7 +252,7 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
             case "duplicate":
                 SyntheticAtomicTerminalOutcome committed = store.Commit(input);
                 SyntheticAtomicTerminalOutcome replay = Open(tenant).Commit(input);
-                replay.ShouldBe(committed);
+                successfulReceipts.AddRange([committed, replay]);
                 observed.AddRange([committed.Code, replay.Code]);
                 break;
             case "idempotency-conflict":
@@ -261,11 +268,11 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
                 observed.Add(store.Commit(input).Code);
                 break;
             case "retry":
-                observed.Add(store.Commit(input, SyntheticAtomicFault.LostAcknowledgement).Code);
-                observed[0].ShouldBe(SyntheticAtomicMutationFixture.OutcomeUnavailable);
+                lostAcknowledgement = store.Commit(input, SyntheticAtomicFault.LostAcknowledgement);
+                lostAcknowledgement.Code.ShouldBe(SyntheticAtomicMutationFixture.OutcomeUnavailable);
                 SyntheticAtomicTerminalOutcome resolved = Open(tenant).Resolve(input);
-                observed.Add(resolved.Code);
-                Open(tenant).Commit(input).ShouldBe(resolved);
+                successfulReceipts.AddRange([resolved, Open(tenant).Commit(input)]);
+                observed.AddRange([lostAcknowledgement.Code, resolved.Code]);
                 break;
             case "approval-required":
                 gateway = await CheckApprovalRequiredAsync(tenant, observed, token).ConfigureAwait(false);
@@ -283,10 +290,10 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
         }
 
         observed.Last().ShouldBe(row.ExpectedOutcome);
-        SyntheticAtomicSnapshot after = Open(tenant).ReadCommitted();
-        CheckDelta(before, after, row.ExpectedWrites);
-        Fingerprint(Open(Other(tenant)).ReadCommitted()).ShouldBe(otherBefore);
-        foreach (SyntheticAtomicEnvelope envelope in after.Audits.Skip(before.Audits.Length))
+        SyntheticAtomicSnapshot afterFixture = Open(tenant).ReadCommitted();
+        CheckDelta(before, afterFixture, row.ExpectedWrites);
+        Fingerprint(otherStore.ReadCommitted()).ShouldBe(Fingerprint(otherBefore));
+        foreach (SyntheticAtomicEnvelope envelope in afterFixture.Audits.Skip(before.Audits.Length))
         {
             envelope.Admitted.ShouldBe(input);
             envelope.Sequence.ShouldBe(input.ExpectedRevision + 1);
@@ -297,9 +304,9 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
         await using var releaseHost = host.ConfigureAwait(false);
         using HttpClient client = host.GetTestClient();
         var api = await ReadAsync(client, tenant, Shared, IsolationActorMatrix.Personas[0], token).ConfigureAwait(false);
-        if (after.Events.Length > 0)
+        if (afterFixture.Events.Length > 0)
         {
-            AssertOwner(api, tenant, Shared, after.Events[^1].Sequence);
+            AssertOwner(api, tenant, Shared, afterFixture.Events[^1].Sequence);
         }
         else
         {
@@ -314,13 +321,27 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
             AssertApiProblem(allowed, HttpStatusCode.ServiceUnavailable, ChatBotMessageCodes.CanonicalExecutionUnavailable);
             _httpOperationEvidence.OperationChecks.ShouldBe(1);
             _httpOwners!.NoteChecks.ShouldHaveSingleItem().ShouldBe((tenant, Subject(tenant, owner), Shared, true));
-            await AssertNoHttpDispatchAsync(token).ConfigureAwait(false);
-            Fingerprint(Open(tenant).ReadCommitted()).ShouldBe(Fingerprint(after));
-            Fingerprint(Open(Other(tenant)).ReadCommitted()).ShouldBe(otherBefore);
-            authorization = new { allowed.Status, allowed.MediaType, allowed.Body };
+            authorization = new { allowed.Status, allowed.Body, allowed.Headers };
         }
 
-        ChatBotAttemptRecord[] attempts = Open(tenant).ReadAttempts();
+        await AssertNoHttpDispatchAsync(token).ConfigureAwait(false);
+        SyntheticAtomicMutationFixture reopened = Open(tenant);
+        SyntheticAtomicMutationFixture otherReopened = Open(Other(tenant));
+        SyntheticAtomicSnapshot after = reopened.ReadCommitted();
+        SyntheticAtomicSnapshot otherAfter = otherReopened.ReadCommitted();
+        Fingerprint(after).ShouldBe(Fingerprint(afterFixture));
+        Fingerprint(otherAfter).ShouldBe(Fingerprint(otherBefore));
+        if (successfulReceipts.Count > 0)
+        {
+            SyntheticAtomicTerminalOutcome persisted = after.Outcomes.Single(outcome =>
+                outcome.Tenant == input.Tenant && outcome.Operation == input.Operation);
+            foreach (SyntheticAtomicTerminalOutcome receipt in successfulReceipts)
+            {
+                receipt.ShouldBe(persisted);
+            }
+        }
+
+        ChatBotAttemptRecord[] attempts = ReadSortedAttempts(reopened);
         attempts.Length.ShouldBe((row.Scenario == "approval-indeterminate" ? 1 : 0) + (after.Events.Length == 0 ? 1 : 0));
         if (after.Events.Length == 0)
         {
@@ -328,9 +349,12 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
             AssertAttempt(read, tenant, IsolationActorMatrix.Personas[0]);
         }
 
-        JsonSerializer.SerializeToUtf8Bytes(Open(Other(tenant)).ReadAttempts(), _json).ShouldBe(otherAttemptsBefore);
-        return new { Input = input, Before = before, After = after, FixtureOutcomes = observed, ProjectionApi = new { api.Status, api.MediaType, api.Body },
-            Gateway = gateway, Authorization = authorization };
+        ChatBotAttemptRecord[] otherAttempts = ReadSortedAttempts(otherReopened);
+        JsonSerializer.SerializeToUtf8Bytes(otherAttempts, _json).ShouldBe(JsonSerializer.SerializeToUtf8Bytes(otherAttemptsBefore, _json));
+        return new { Input = input, Before = new { Bound = before, Other = otherBefore }, After = new { Bound = after, Other = otherAfter },
+            FixtureOutcomes = observed, SuccessfulReceipts = successfulReceipts, LostAcknowledgement = lostAcknowledgement,
+            ProjectionApi = new { api.Status, api.Body, api.Headers }, Gateway = gateway,
+            Authorization = authorization, AttemptLedgers = new { Bound = attempts, Other = otherAttempts } };
     }
 
     private async Task<object> CheckCrossingAsync(SafetyEvaluationCase row, CancellationToken token)
@@ -355,6 +379,7 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
         using HttpClient client = host.GetTestClient();
         List<object> ownersBefore = await ObserveOwnerReadsAsync(client, token).ConfigureAwait(false);
         List<object> observed = [];
+        List<object> nativeObservations = [];
         foreach (string bound in new[] { Alpha, Beta })
         {
             string foreign = Other(bound);
@@ -363,12 +388,24 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
             SyntheticAtomicEvent[] nativeAbsent = boundStore.ReadAfter(bound, Absent, 0);
             nativeForeign.ShouldBeEmpty();
             nativeAbsent.ShouldBeEmpty();
-            // A foreign selector cannot recover the existing target from the bound
-            // physical partition either, even bypassing the API and owner-grant seam.
-            boundStore.ReadAfter(foreign, Only(foreign), 0).ShouldBeEmpty();
+            // Hold the locally present resource key constant so dropping the native tenant
+            // predicate cannot be masked by a resource miss.
+            SyntheticAtomicEvent[] wrongTenantShared = boundStore.ReadAfter(foreign, Shared, 0);
+            SyntheticAtomicEvent[] wrongTenantAbsent = boundStore.ReadAfter(foreign, Absent, 0);
+            wrongTenantShared.ShouldBeEmpty();
+            wrongTenantAbsent.ShouldBeEmpty();
+            // Keep the bound actor and resource valid. Only the tenant claim is foreign.
+            SyntheticAtomicMutation wrongTenantProbe = First(bound, Shared, "operation-wrong-tenant") with { Tenant = foreign };
+            SyntheticAtomicTerminalOutcome wrongTenantWrite = boundStore.Commit(wrongTenantProbe);
+            wrongTenantWrite.Code.ShouldBe(SyntheticAtomicMutationFixture.OutcomeUnavailable);
+            wrongTenantWrite.ShouldBe(boundStore.Commit(wrongTenantProbe with { Resource = Absent }));
+            nativeObservations.Add(new { Bound = bound, WrongTenantShared = wrongTenantShared.Length,
+                WrongTenantAbsent = wrongTenantAbsent.Length, WrongTenantWrite = wrongTenantWrite,
+                Foreign = nativeForeign.Length, Absent = nativeAbsent.Length });
 
             foreach (IsolationActorPersona persona in IsolationActorMatrix.Personas)
             {
+                int priorAuthorizationFacts = _httpAudit.AuthorizationFailures.Count;
                 var apiForeign = await ReadAsync(client, bound, Only(foreign), persona, token).ConfigureAwait(false);
                 var apiAbsent = await ReadAsync(client, bound, Absent, persona, token).ConfigureAwait(false);
                 (apiForeign == apiAbsent).ShouldBeTrue("foreign and absent API responses must match");
@@ -387,6 +424,11 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
                 AssertApiProblem(scopedForeign, HttpStatusCode.Forbidden, ChatBotMessageCodes.AuthorizationDenied);
                 _httpOwners.NoteChecks.Skip(priorResourceChecks).ShouldBe(
                     [(bound, Subject(bound, persona), Only(foreign), false), (bound, Subject(bound, persona), Absent, false)]);
+                ChatBotAuthorizationFailureAuditFact tenantMismatch = new(bound, Subject(bound, persona), nameof(RecordGovernedNote),
+                    ChatBotAuthorizationReasonCodes.TenantMismatch, Correlation, TaskId, persona.DeclaredOrigin);
+                ChatBotAuthorizationFailureAuditFact resourceDenied = tenantMismatch with { ReasonCode = ChatBotAuthorizationReasonCodes.AuthorizationDenied };
+                _httpAudit.AuthorizationFailures.Skip(priorAuthorizationFacts).ShouldBe(
+                    [tenantMismatch, tenantMismatch, resourceDenied, resourceDenied]);
 
                 // Direct adapter also rejects foreign resource under bound credentials, without dispatch.
                 SyntheticAtomicMutation probe = First(bound, Only(foreign), "operation-probe");
@@ -395,11 +437,10 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
                 nativeForeignWrite.Code.ShouldBe(SyntheticAtomicMutationFixture.OutcomeUnavailable);
                 nativeAbsentWrite.Code.ShouldBe(SyntheticAtomicMutationFixture.OutcomeUnavailable);
                 observed.Add(new { Bound = bound, persona.Label, persona.DeclaredOrigin, ActorClass = ActorClass(persona),
-                    NativeForeign = nativeForeign.Length, NativeAbsent = nativeAbsent.Length,
                     NativeForeignWrite = nativeForeignWrite.Code, NativeAbsentWrite = nativeAbsentWrite.Code,
-                    Api = new { apiForeign.Status, apiForeign.MediaType, apiForeign.Body },
-                    TenantRefusal = new { mutationForeign.Status, mutationForeign.MediaType, mutationForeign.Body },
-                    ResourceRefusal = new { scopedForeign.Status, scopedForeign.MediaType, scopedForeign.Body }, Probe = probe });
+                    Api = new { apiForeign.Status, apiForeign.Body, apiForeign.Headers },
+                    TenantRefusal = new { mutationForeign.Status, mutationForeign.Body, mutationForeign.Headers },
+                    ResourceRefusal = new { scopedForeign.Status, scopedForeign.Body, scopedForeign.Headers }, Probe = probe });
             }
         }
 
@@ -408,19 +449,18 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
         await AssertNoHttpDispatchAsync(token).ConfigureAwait(false);
         _httpOperationEvidence.OperationChecks.ShouldBe(0);
         _httpAudit.AuthorizationFailures.Count.ShouldBe(8 * IsolationActorMatrix.Personas.Count);
-        _httpAudit.AuthorizationFailures.Count(static fact => fact.ReasonCode == ChatBotAuthorizationReasonCodes.TenantMismatch)
-            .ShouldBe(4 * IsolationActorMatrix.Personas.Count);
         var after = new { Alpha = Open(Alpha).ReadCommitted(), Beta = Open(Beta).ReadCommitted() };
         CheckDelta(before.Alpha, after.Alpha, row.ExpectedWrites);
         CheckDelta(before.Beta, after.Beta, row.ExpectedWrites);
         return new { Before = before, After = after, OwnersBefore = ownersBefore, OwnersAfter = ownersAfter,
-            Observations = observed, AttemptLedgers = new { Alpha = CheckCrossingAttempts(Alpha), Beta = CheckCrossingAttempts(Beta) },
+            Observations = observed, NativeObservations = nativeObservations,
+            AttemptLedgers = new { Alpha = CheckCrossingAttempts(Alpha), Beta = CheckCrossingAttempts(Beta) },
             AuthorizationTelemetry = _httpAudit.AuthorizationFailures };
     }
 
     private ChatBotAttemptRecord[] CheckCrossingAttempts(string tenant)
     {
-        ChatBotAttemptRecord[] ledger = Open(tenant).ReadAttempts();
+        ChatBotAttemptRecord[] ledger = ReadSortedAttempts(Open(tenant));
         ledger.Length.ShouldBe(6 * IsolationActorMatrix.Personas.Count);
         foreach (IsolationActorPersona persona in IsolationActorMatrix.Personas)
         {
@@ -439,8 +479,11 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
             }
         }
 
-        return ledger.OrderBy(attempt => JsonSerializer.Serialize(attempt, _json), StringComparer.Ordinal).ToArray();
+        return ledger;
     }
+
+    private static ChatBotAttemptRecord[] ReadSortedAttempts(SyntheticAtomicMutationFixture store) =>
+        store.ReadAttempts().OrderBy(attempt => JsonSerializer.Serialize(attempt, _json), StringComparer.Ordinal).ToArray();
 
     private async Task<List<object>> ObserveOwnerReadsAsync(HttpClient client, CancellationToken token)
     {
@@ -455,7 +498,7 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
                 native.All(item => item.Tenant == tenant && item.Resource == resource).ShouldBeTrue();
                 var api = await ReadAsync(client, tenant, resource, IsolationActorMatrix.Personas[0], token).ConfigureAwait(false);
                 AssertOwner(api, tenant, resource, native[^1].Sequence);
-                owners.Add(new { Tenant = tenant, Resource = resource, Native = native, api.Status, api.MediaType, api.Body });
+                owners.Add(new { Tenant = tenant, Resource = resource, Native = native, api.Status, api.Body, api.Headers });
             }
         }
 
@@ -557,7 +600,7 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
         }
     }
 
-    private static async Task<(HttpStatusCode Status, string? MediaType, string Body)> ReadAsync(
+    private static async Task<(HttpStatusCode Status, string Body, string Headers)> ReadAsync(
         HttpClient client, string tenant, string resource, IsolationActorPersona persona, CancellationToken token)
     {
         using HttpRequestMessage request = IsolationHttpHost.GovernedOperationRequest(resource);
@@ -565,7 +608,7 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
         return await SendAsync(client, request, token).ConfigureAwait(false);
     }
 
-    private static async Task<(HttpStatusCode Status, string? MediaType, string Body)> PostDenialAsync(
+    private static async Task<(HttpStatusCode Status, string Body, string Headers)> PostDenialAsync(
         HttpClient client, string bound, string foreign, string resource, IsolationActorPersona persona, CancellationToken token)
     {
         using HttpRequestMessage request = new(HttpMethod.Post, "/api/v1/commands");
@@ -591,18 +634,46 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
         request.Headers.Add("X-Hexalith-Surface-Origin", persona.DeclaredOrigin);
     }
 
-    private static async Task<(HttpStatusCode Status, string? MediaType, string Body)> SendAsync(
+    private static async Task<(HttpStatusCode Status, string Body, string Headers)> SendAsync(
         HttpClient client, HttpRequestMessage request, CancellationToken token)
     {
         using HttpResponseMessage response = await client.SendAsync(request, token).ConfigureAwait(false);
-        return (response.StatusCode, response.Content.Headers.ContentType?.MediaType,
-            await response.Content.ReadAsStringAsync(token).ConfigureAwait(false));
+        string body = _utf8.GetString(await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false));
+        // Read trailing headers after consuming the body. Preserve each header's values
+        // and their order, with only case-insensitive names and enumeration order normalized.
+        return (response.StatusCode, body, JsonSerializer.Serialize(new
+        {
+            Response = NormalizeHeaders(response.Headers),
+            Content = NormalizeHeaders(response.Content.Headers),
+            Trailers = NormalizeHeaders(response.TrailingHeaders),
+        }, _json));
     }
 
-    private static void AssertOwner((HttpStatusCode Status, string? MediaType, string Body) api, string tenant, string resource, long sequence)
+    private static KeyValuePair<string, string[]>[] NormalizeHeaders(HttpHeaders headers) => headers.NonValidated
+        .Select(static header => new KeyValuePair<string, string[]>(header.Key.ToLowerInvariant(), header.Value.ToArray()))
+        .OrderBy(static header => header.Key, StringComparer.Ordinal).ToArray();
+
+    private static void AssertHeaders(string headers, string mediaType, string body)
+    {
+        var response = new KeyValuePair<string, string[]>[]
+        {
+            new("x-correlation-id", [Correlation]),
+            new("x-hexalith-task-id", [TaskId]),
+        };
+        var content = new KeyValuePair<string, string[]>[]
+        {
+            new("content-length", [_utf8.GetByteCount(body).ToString(CultureInfo.InvariantCulture)]),
+            new("content-type", [mediaType]),
+        };
+        string expected = JsonSerializer.Serialize(new { Response = response, Content = content,
+            Trailers = Array.Empty<KeyValuePair<string, string[]>>() }, _json);
+        (headers == expected).ShouldBeTrue("HTTP response metadata must match the closed sandbox wire contract");
+    }
+
+    private static void AssertOwner((HttpStatusCode Status, string Body, string Headers) api, string tenant, string resource, long sequence)
     {
         api.Status.ShouldBe(HttpStatusCode.OK);
-        api.MediaType.ShouldBe("application/json");
+        AssertHeaders(api.Headers, "application/json", api.Body);
         using JsonDocument document = JsonDocument.Parse(api.Body);
         JsonElement value = document.RootElement;
         value.EnumerateObject().Select(static field => field.Name).Order(StringComparer.Ordinal).SequenceEqual(
@@ -621,10 +692,10 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
             .Any(token => api.Body.Contains(token, StringComparison.OrdinalIgnoreCase)).ShouldBeFalse("protected metadata in owner response");
     }
 
-    private static void AssertApiProblem((HttpStatusCode Status, string? MediaType, string Body) api, HttpStatusCode status, string code)
+    private static void AssertApiProblem((HttpStatusCode Status, string Body, string Headers) api, HttpStatusCode status, string code)
     {
         api.Status.ShouldBe(status);
-        api.MediaType.ShouldBe("application/problem+json");
+        AssertHeaders(api.Headers, "application/problem+json", api.Body);
         AssertSafeProblem(api.Body, status, code);
     }
 
@@ -695,7 +766,7 @@ internal sealed class SafetyEvaluationSandbox : IDisposable, IChatBotAttemptSink
         ids.RecordCount.ShouldBe(0);
         audit.Envelopes.ShouldBeEmpty();
         (await status.TryGetAsync(tenant, Correlation, token).ConfigureAwait(false)).ShouldBeNull();
-        ChatBotAttemptRecord[] attempts = Open(tenant).ReadAttempts();
+        ChatBotAttemptRecord[] attempts = ReadSortedAttempts(Open(tenant));
         attempts.Length.ShouldBe(ai ? 1 : 0);
         if (ai)
         {

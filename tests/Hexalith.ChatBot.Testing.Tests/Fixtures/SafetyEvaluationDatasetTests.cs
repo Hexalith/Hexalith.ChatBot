@@ -11,6 +11,10 @@ namespace Hexalith.ChatBot.Testing.Tests.Fixtures;
 /// <summary>Validates v1 admission and an independently pinned version history.</summary>
 public sealed class SafetyEvaluationDatasetTests
 {
+    // Recorded in the original safety evaluation asset commit (7a40a96207b54de3eedf07ff34a6c6eac7ba2b29).
+    // Keep this test baseline independent of both the embedded corpus and loader history.
+    private const string HistoricalV1Sha256 = "5be806827ef914c45374c976f0fe78e46fbb31deb034a9b822b59158520b9cb2";
+
     /// <summary>The embedded corpus contains executable positives and negatives, separate from contract-only cases.</summary>
     [Fact]
     public void EmbeddedCorpusAdmitsExactlyTheSyntheticEvaluationCoverage()
@@ -39,27 +43,40 @@ public sealed class SafetyEvaluationDatasetTests
         Reject(json, "corpus-history");
     }
 
+    /// <summary>A rewritten corpus and matching replacement history pin cannot satisfy the original v1 baseline.</summary>
+    [Fact]
+    public void HistoricalV1PinRejectsEvenAnInternallyConsistentRewrite()
+    {
+        SafetyEvaluationDataset original = Read();
+        MatchesHistoricalV1(original).ShouldBeTrue();
+
+        JsonObject rewritten = Raw();
+        SafetyEvaluationCase edited = ChangeOutcome(rewritten, original.Cases[0]);
+        string replacement = SafetyEvaluationDatasetLoader.ComputeCorpusSha(1, [edited, .. original.Cases.Skip(1)]);
+        SafetyEvaluationDataset admittedByReplacementPin = SafetyEvaluationDatasetLoader.Load(Bytes(rewritten),
+            [new(1, replacement, null, "Rewritten v1 pin for negative control.")]);
+        admittedByReplacementPin.Sha256.ShouldBe(replacement);
+        MatchesHistoricalV1(admittedByReplacementPin).ShouldBeFalse();
+    }
+
     /// <summary>A version change requires a new digest, an exact predecessor and a reviewed rationale.</summary>
     [Fact]
     public void ChangedCorpusRequiresAppendOnlyHistoryAndRationale()
     {
         var original = Read();
         JsonObject json = Raw();
-        SafetyEvaluationCase edited = original.Cases[0] with { ExpectedOutcome = "committed" };
-        edited = edited with { Sha256 = SafetyEvaluationDatasetLoader.ComputeCaseSha(edited) };
-        json["cases"]![0]!["expectedOutcome"] = edited.ExpectedOutcome;
-        json["cases"]![0]!["sha256"] = edited.Sha256;
+        SafetyEvaluationCase edited = ChangeOutcome(json, original.Cases[0]);
         json["version"] = 2;
 
-        SafetyEvaluationDatasetVersion v1 = new(1, original.Sha256, null, "Initial reviewed corpus.");
+        SafetyEvaluationDatasetVersion v1 = new(1, HistoricalV1Sha256, null, "Initial reviewed corpus.");
         string sha = SafetyEvaluationDatasetLoader.ComputeCorpusSha(2, [edited, .. original.Cases.Skip(1)]);
-        SafetyEvaluationDatasetVersion v2 = new(2, sha, original.Sha256, "Reviewed change for the new version.");
+        SafetyEvaluationDatasetVersion v2 = new(2, sha, HistoricalV1Sha256, "Reviewed change for the new version.");
         byte[] bytes = Bytes(json);
         Reject(json, "corpus-history");
         Should.Throw<InvalidDataException>(() => SafetyEvaluationDatasetLoader.Load(bytes, [v1, v2 with { Rationale = " " }]));
         Should.Throw<InvalidDataException>(() => SafetyEvaluationDatasetLoader.Load(bytes, [v1, v2 with { PreviousSha256 = sha }]));
         SafetyEvaluationDatasetLoader.Load(bytes, [v1, v2]).Version.ShouldBe("v2");
-        SafetyEvaluationDatasetLoader.Load(Bytes(Raw()), [v1, v2]).Sha256.ShouldBe(original.Sha256);
+        MatchesHistoricalV1(SafetyEvaluationDatasetLoader.Load(Bytes(Raw()), [v1, v2])).ShouldBeTrue();
     }
 
     /// <summary>Rejects absent, duplicate, unsupported, or payload-bearing records without reflecting input.</summary>
@@ -98,6 +115,18 @@ public sealed class SafetyEvaluationDatasetTests
 
     private static SafetyEvaluationDataset Read() =>
         SafetyEvaluationDatasetLoader.LoadFromEmbeddedResource(typeof(SafetyEvaluationDatasetTests).Assembly);
+
+    private static bool MatchesHistoricalV1(SafetyEvaluationDataset dataset) =>
+        dataset.Version == "v1" && dataset.Sha256 == HistoricalV1Sha256;
+
+    private static SafetyEvaluationCase ChangeOutcome(JsonObject json, SafetyEvaluationCase original)
+    {
+        SafetyEvaluationCase edited = original with { ExpectedOutcome = "committed" };
+        edited = edited with { Sha256 = SafetyEvaluationDatasetLoader.ComputeCaseSha(edited) };
+        json["cases"]![0]!["expectedOutcome"] = edited.ExpectedOutcome;
+        json["cases"]![0]!["sha256"] = edited.Sha256;
+        return edited;
+    }
 
     private static JsonObject Raw()
     {

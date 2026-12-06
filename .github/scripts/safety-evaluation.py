@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,15 @@ PROJECT = Path("tests/Hexalith.ChatBot.Conformance.Tests/Hexalith.ChatBot.Confor
 PROJECT_DIRECTORIES = (PROJECT.parent, *(Path("src") / ("Hexalith.ChatBot." + name)
                                         for name in ("Client", "Cli", "Contracts", "Mcp", "Server", "Testing", "Workers")))
 LINKED_SOURCE_DIRECTORY = Path("tests/TrustedAuthority")
+BUILDS_ROOT = Path("references/Hexalith.Builds")
+BUILD_CONFIGURATION_NAMES = ("Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props")
+BUILD_IMPORT_OVERRIDES = {
+    "directorybuildpropspath", "directorybuildtargetspath", "directorypackagespropspath", "hexalithbuildsroot",
+    "_directorybuildpropsfile", "_directorybuildpropsbasepath", "_directorybuildtargetsfile", "_directorybuildtargetsbasepath",
+    "_directorypackagespropsfile", "_directorypackagespropsbasepath",
+    "custombeforedirectorybuildprops", "customafterdirectorybuildprops",
+    "custombeforedirectorybuildtargets", "customafterdirectorybuildtargets",
+}
 RUNNER = Path("bin") / PROJECT.stem / "release" / (PROJECT.stem + ".dll")
 STAGED_MANIFEST = "sanitized-manifest.json"
 TEST_METHOD = PROJECT.stem + ".SafetyEvaluationTests.ReproduceSafetyEvaluationAndPublishOnlyTheSanitizedManifest"
@@ -91,13 +101,65 @@ def check_local_compile_inputs(directory, visible):
                 check(file)
 
 
+def source_paths(directory):
+    return set(git(directory, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split(b"\0")) - {b""}
+
+
+def check_build_configuration(directory, visible):
+    # Do not let an ambient override redirect the automatic imports or the catalog.
+    require(not any(value and key.lower() in BUILD_IMPORT_OVERRIDES for key, value in os.environ.items()))
+
+    def present(path):
+        try:
+            require(stat.S_ISREG(path.lstat().st_mode))
+        except FileNotFoundError:
+            return False
+        return True
+
+    builds = directory / BUILDS_ROOT
+    require(not builds.is_symlink())
+    starts = [directory / project for project in PROJECT_DIRECTORIES]
+    builds_visible = set()
+    if builds.is_dir():
+        tracked = git(directory, "ls-files", "--stage", "-z", "--", str(BUILDS_ROOT)).split(b"\0")
+        require(len(tracked) == 2 and tracked[0].startswith(b"160000 ") and
+                tracked[0].split(b"\t", 1)[1] == os.fsencode(BUILDS_ROOT))
+        require(Path(os.fsdecode(git(builds, "rev-parse", "--show-toplevel")).rstrip("\n")) == builds)
+        builds_visible = source_paths(builds)
+        # The version catalog is explicitly imported from this root in package mode.
+        catalog = Path("Props/Directory.Packages.props")
+        require(present(builds / catalog) and os.fsencode(catalog) in builds_visible)
+        starts.append(builds / catalog.parent)
+
+    for folder in starts:
+        found = set()
+        while folder.is_relative_to(directory):
+            require(not folder.is_symlink())
+            for name in BUILD_CONFIGURATION_NAMES:
+                file = folder / name
+                if present(file):
+                    owner, paths = (builds, builds_visible) if file.is_relative_to(builds) else (directory, visible)
+                    require(os.fsencode(file.relative_to(owner)) in paths)
+                    found.add(name)
+            if folder == directory:
+                break
+            folder = folder.parent
+        # MSBuild and NuGet can continue above the checkout when an automatic
+        # import does not have a local match. Those files cannot be stamped.
+        unresolved = set(BUILD_CONFIGURATION_NAMES) - found
+        for folder in directory.parents:
+            for name in unresolved:
+                require(not present(folder / name))
+
+
 def source(directory=None):
     directory = ROOT if directory is None else directory
     visible_index(directory)
     revision = git(directory, "rev-parse", "HEAD").decode().strip()
     dirty = bool(git(directory, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"))
-    paths = set(git(directory, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split(b"\0")) - {b""}
+    paths = source_paths(directory)
     if directory == ROOT:
+        check_build_configuration(directory, paths)
         check_local_compile_inputs(directory, paths)
     entries = []
     for path in sorted(paths):
@@ -372,6 +434,72 @@ class VerificationControls(unittest.TestCase):
                             export(root / "manifest.json")
                         ignored.unlink()
                 self.assertTrue(all(call.args[0][0] == "git" for call in run.call_args_list))
+
+    def test_unattributed_automatic_build_import_cannot_stamp_a_build(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            checkout, builds_source, scratch = (root / name for name in ("repo", "builds-source", "scratch"))
+            scratch.mkdir()
+
+            def commit_fixture(repo):
+                git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                    "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "fixture")
+
+            for repo in (checkout, builds_source):
+                repo.mkdir()
+                git(repo, "init", "--quiet")
+                (repo / ".gitignore").write_text("\n".join(BUILD_CONFIGURATION_NAMES) + "\n", encoding="utf-8")
+                git(repo, "add", ".gitignore")
+            for name in BUILD_CONFIGURATION_NAMES:
+                (checkout / name).write_text("<Project />", encoding="utf-8")
+            git(checkout, "add", "--force", *BUILD_CONFIGURATION_NAMES)
+            catalog = Path("Props/Directory.Packages.props")
+            (builds_source / catalog.parent).mkdir()
+            (builds_source / catalog).write_text("<Project />", encoding="utf-8")
+            git(builds_source, "add", "--force", str(catalog))
+            commit_fixture(builds_source)
+            git(checkout, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", str(builds_source), str(BUILDS_ROOT))
+            commit_fixture(checkout)
+
+            with patch(__name__ + ".ROOT", checkout), patch("tempfile.gettempdir", return_value=str(scratch)), patch("subprocess.run", wraps=subprocess.run) as run:
+                baseline = source()
+                self.assertFalse(baseline[1])
+                for location in (PROJECT.parent, Path("tests"), PROJECT_DIRECTORIES[-1], BUILDS_ROOT, BUILDS_ROOT / "Props"):
+                    for name in BUILD_CONFIGURATION_NAMES:
+                        file = checkout / location / name
+                        if file == checkout / BUILDS_ROOT / catalog:
+                            continue
+                        with self.subTest(path=file.relative_to(checkout)):
+                            file.parent.mkdir(parents=True, exist_ok=True)
+                            file.write_text("<Project />", encoding="utf-8")
+                            owner = checkout / BUILDS_ROOT if file.is_relative_to(checkout / BUILDS_ROOT) else checkout
+                            git(owner, "check-ignore", str(file))
+                            with self.assertRaises(ValueError):
+                                export(root / "manifest.json")
+                            file.unlink()
+
+                # The same nearest import is allowed once attributable, and changes the stamp.
+                visible = PROJECT.parent / "Directory.Build.props"
+                (checkout / visible).write_text("<Project />", encoding="utf-8")
+                git(checkout, "add", "--force", str(visible))
+                attributed = source()
+                self.assertTrue(attributed[1])
+                self.assertNotEqual(baseline[2], attributed[2])
+
+                overrides = {"DirectoryBuildPropsPath": str(root / "override.props"),
+                             "_DirectoryPackagesPropsBasePath": str(root), "_DirectoryPackagesPropsFile": "override.props"}
+                for key, value in overrides.items():
+                    with self.subTest(override=key), patch.dict(os.environ, {key: value}):
+                        with self.assertRaises(ValueError):
+                            export(root / "manifest.json")
+
+                # Without any in-tree target, MSBuild would otherwise pick up the parent's.
+                (checkout / "Directory.Build.targets").unlink()
+                (root / "Directory.Build.targets").write_text("<Project />", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    export(root / "manifest.json")
+                self.assertTrue(all(call.args[0][0] == "git" for call in run.call_args_list))
+                self.assertFalse((root / "manifest.json").exists())
 
 
 if __name__ == "__main__":
