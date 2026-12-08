@@ -14,4 +14,6 @@ public sealed record SubmitMailboxConfigurationChange(
     string SchemaVersion,
     string CorrelationId,
     string OldConfigurationFingerprint,
-    string NewConfigurationFingerprint) : IChatBotCommand;
+    string NewConfigurationFingerprint,
+    string? PolicySnapshotId = null,
+    string? ApproverRef = null) : IChatBotCommand;

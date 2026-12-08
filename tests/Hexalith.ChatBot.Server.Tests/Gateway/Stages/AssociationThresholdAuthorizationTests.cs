@@ -69,10 +69,13 @@ public sealed class AssociationThresholdAuthorizationTests
     public async Task AdminAssignmentShouldRequireHumanTenantAdmin()
     {
         ParticipantAuthorizationStage stage = new( requestAuthorizer: Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.StageAuthorizer());
+        RegisterSecondTenantOwner("actor-owner-beta", "tenant-alpha");
+        ChatBotAuthenticatedActor tenantAdminActor = Actor("human", "tenant-admin");
+        string tenantAdminSubject = tenantAdminActor.Principal.FindFirst("sub")!.Value;
 
         ChatBotAuthorizationResult tenantAdminHuman = await stage.AuthorizeAsync(
-            Submission(AdminAssignment()),
-            Actor("human", "tenant-admin"),
+            Submission(AdminAssignment(requesterRef: tenantAdminSubject)),
+            tenantAdminActor with { ActorId = tenantAdminSubject },
             new ChatBotTenantBinding("tenant-alpha"),
             TestContext.Current.CancellationToken);
         tenantAdminHuman.IsAllowed.ShouldBeTrue();
@@ -84,9 +87,10 @@ public sealed class AssociationThresholdAuthorizationTests
                      Actor("human", "policy-admin"),
                  })
         {
+            string subject = actor.Principal.FindFirst("sub")!.Value;
             ChatBotAuthorizationResult denied = await stage.AuthorizeAsync(
-                Submission(AdminAssignment()),
-                actor,
+                Submission(AdminAssignment(requesterRef: subject)),
+                actor with { ActorId = subject },
                 new ChatBotTenantBinding("tenant-alpha"),
                 TestContext.Current.CancellationToken);
             denied.IsAllowed.ShouldBeFalse();
@@ -572,14 +576,26 @@ public sealed class AssociationThresholdAuthorizationTests
             ChatBotSurfaceOrigin.Ui);
     }
 
-    private static AssignTenantAdminRole AdminAssignment()
+    private static AssignTenantAdminRole AdminAssignment(string requesterRef = "actor-alpha", string approverRef = "actor-owner-beta")
         => new(
             "assignment-001",
             "actor-beta",
             AdminRole.OperationsAdmin,
             "security-owner-request",
             "policy-snapshot:admin:v1",
-            1);
+            1,
+            RequesterRef: requesterRef,
+            ApproverRef: approverRef);
+
+    private static void RegisterSecondTenantOwner(string subjectId, string tenantId)
+        => Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.SetEvidence(new ClaimsPrincipal(new ClaimsIdentity(
+            [
+                new Claim("sub", subjectId),
+                new Claim("eventstore:tenant", tenantId),
+                new Claim(ParticipantAuthorizationStage.ActorTypeClaim, ParticipantAuthorizationStage.HumanActorValue),
+                new Claim(ParticipantAuthorizationStage.TenantRoleClaim, AdminRoles.TenantAdmin),
+            ],
+            "test")));
 
     private static ExecuteAdminQueueOperation AdminQueueOperationCommand()
         => new(

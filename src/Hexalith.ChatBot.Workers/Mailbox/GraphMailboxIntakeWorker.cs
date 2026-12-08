@@ -69,6 +69,13 @@ public sealed class GraphMailboxIntakeWorker
             return MailboxIntakeWorkerResult.Recoverable("mailbox_scope_mismatch");
         }
 
+        // Governed activation gate (R18/AC5/AC6): an inactive, degraded, or A6/A13-blocked mailbox source fails closed
+        // before any Graph fetch or CaptureMailboxMessageIntake submission so 0 email records are fetched or persisted.
+        if (pattern.ActivationState != MailboxSourceActivationState.Active)
+        {
+            return MailboxIntakeWorkerResult.Recoverable(SafeActivationReason(pattern.ActivationState, pattern.DegradationReasonCode));
+        }
+
         // FR74: a mailbox source disabled under the two-person admin path blocks all future intake before any
         // Graph fetch or CaptureMailboxMessageIntake submission. Existing captured records are untouched.
         if (pattern.ControlState == MailboxSourceControlState.Disabled)
@@ -158,6 +165,23 @@ public sealed class GraphMailboxIntakeWorker
                 || !(char.IsLetterOrDigit(character) || character is '_' or '-'))
             ? "chatbot_submission_recoverable"
             : problemCode;
+
+    private static string SafeActivationReason(MailboxSourceActivationState state, string? reasonCode)
+    {
+        if (!string.IsNullOrWhiteSpace(reasonCode) &&
+            reasonCode.Length <= 120 &&
+            reasonCode.All(static character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-'))
+        {
+            return reasonCode;
+        }
+
+        return state switch
+        {
+            MailboxSourceActivationState.Inactive => "mailbox_source_inactive",
+            MailboxSourceActivationState.Degraded => "mailbox_source_degraded",
+            _ => "mailbox_source_activation_blocked",
+        };
+    }
 
     private static CaptureMailboxMessageIntake ToCommand(ControlledMailboxPattern pattern, GraphMailboxMessage message)
     {

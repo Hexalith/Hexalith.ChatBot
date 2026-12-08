@@ -7,4 +7,8 @@ public sealed record MonitoredMailboxPattern(
     string SourceContext,
     string ProviderConnectionRef,
     bool IsEnabled,
-    string PatternRef);
+    string PatternRef,
+    MailboxParticipationMode? ParticipationMode = null,
+    IReadOnlyList<string>? MonitoredFolders = null,
+    IReadOnlyList<string>? MonitoredEventKinds = null,
+    string? PolicySnapshotVersion = null);

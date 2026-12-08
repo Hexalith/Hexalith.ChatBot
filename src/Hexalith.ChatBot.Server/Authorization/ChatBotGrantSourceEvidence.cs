@@ -1,6 +1,9 @@
 using System.Text.Json;
 
+using Hexalith.ChatBot.Contracts.Commands;
+using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Identities;
+using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Operations;
 using Hexalith.EventStore.Client.Streams;
 using Hexalith.EventStore.Contracts.Security;
@@ -28,6 +31,7 @@ internal static class ChatBotGrantSourceEvidence
 
         ChatBotAuthorityGranted? current = null;
         bool revoked = false;
+        int highestGeneration = 0;
         HashSet<string> issuanceIds = new(StringComparer.Ordinal);
         long sequence = 0;
         foreach (StreamReadEvent item in stream.Events)
@@ -58,6 +62,18 @@ internal static class ChatBotGrantSourceEvidence
                         return null;
                     }
 
+                    if (granted.ServiceGrant is { } serviceGrant &&
+                        (serviceGrant.ClientClass == ServiceClientClass.MailboxIngestion || serviceGrant.RotationGeneration is not null))
+                    {
+                        int effectiveGeneration = serviceGrant.RotationGeneration ?? 1;
+                        if (effectiveGeneration < 1 || effectiveGeneration <= highestGeneration)
+                        {
+                            return null;
+                        }
+
+                        highestGeneration = effectiveGeneration;
+                    }
+
                     current = granted;
                     revoked = false;
                 }
@@ -76,7 +92,8 @@ internal static class ChatBotGrantSourceEvidence
                     ChatBotAuthorityChangeRejected? rejection = JsonSerializer.Deserialize<ChatBotAuthorityChangeRejected>(item.Payload, JsonOptions);
                     if (rejection is null || rejection.AuthorityKey != stream.Identity.AggregateId ||
                         rejection.Reason is not ("invalid_authority_grant" or "authority_issuance_reused" or
-                            "authority_grant_active" or "authority_grant_mismatch"))
+                            "authority_grant_active" or "authority_grant_mismatch" or
+                            "authority_revision_mismatch" or "authority_rotation_invalid"))
                     {
                         return null;
                     }
@@ -92,7 +109,9 @@ internal static class ChatBotGrantSourceEvidence
             }
         }
 
-        if (current is null || revoked || current.ExpiresAt <= now)
+        if (current is null || revoked || current.ExpiresAt <= now ||
+            (current.ServiceGrant?.ClientClass == ServiceClientClass.MailboxIngestion &&
+             current.ExpiresAt > now.Add(MailboxIngestionClientPermissions.MaxGrantLifetime)))
         {
             return null;
         }
@@ -108,10 +127,31 @@ internal static class ChatBotGrantSourceEvidence
             return granted.Authority != "service-grant";
         }
 
-        return granted.Authority == "service-grant" && granted.ActorClass is ("service" or "ai") &&
+        bool baseValid = granted.Authority == "service-grant" && granted.ActorClass is ("service" or "ai") &&
             granted.PrincipalId == granted.ResourceId && serviceGrant.GrantId == granted.GrantId &&
             serviceGrant.TenantId == granted.TenantId && serviceGrant.ServiceClientId == granted.PrincipalId &&
             serviceGrant.SurfaceOrigin == granted.Origin && serviceGrant.ExpiresAt == granted.ExpiresAt &&
             !serviceGrant.IsRevoked;
+        if (!baseValid)
+        {
+            return false;
+        }
+
+        if (serviceGrant.ClientClass == ServiceClientClass.MailboxIngestion)
+        {
+            return string.Equals(granted.ActorClass, "service", StringComparison.Ordinal) &&
+                granted.Origin == ChatBotSurfaceOrigin.Mailbox &&
+                serviceGrant.SurfaceOrigin == ChatBotSurfaceOrigin.Mailbox &&
+                string.Equals(granted.Operation, nameof(CaptureMailboxMessageIntake), StringComparison.Ordinal) &&
+                serviceGrant.AllowedCommandNames is [nameof(CaptureMailboxMessageIntake)] &&
+                serviceGrant.AllowedQueryNames is { Count: 0 } &&
+                serviceGrant.DelegatedUserId is null &&
+                AuditMetadata.IsSafeStableIdentifier(serviceGrant.MailboxPatternRef) &&
+                !serviceGrant.MailboxPatternRef!.Contains('@', StringComparison.Ordinal) &&
+                serviceGrant.MailboxPatternRef != "*" &&
+                MailboxIngestionClientPermissions.IsExactRequiredSet(serviceGrant.GrantedPermissions);
+        }
+
+        return true;
     }
 }

@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Identities;
@@ -135,6 +137,15 @@ internal sealed class ServiceClientGrantValidator(
             return ChatBotAuthorizationResult.Denied(ChatBotAuthorizationReasonCodes.ServiceClientGrantOverScoped);
         }
 
+        if (grant.ClientClass == ServiceClientClass.MailboxIngestion)
+        {
+            string? mailboxDenial = ValidateMailboxIngestionGrant(grant, submission, actor);
+            if (mailboxDenial is not null)
+            {
+                return ChatBotAuthorizationResult.Denied(mailboxDenial);
+            }
+        }
+
         string commandName = AuditMetadata.SafeCommandName(submission.Request.CommandType);
         if (!grant.AllowedCommandNames.Contains(commandName, StringComparer.Ordinal))
         {
@@ -229,7 +240,114 @@ internal sealed class ServiceClientGrantValidator(
             grant.SurfaceOrigin,
             grant.CommandSetVersion,
             grant.DelegatedUserId,
-            grant.OAuthGrantEvidenceFingerprint));
+            grant.OAuthGrantEvidenceFingerprint,
+            grant.MailboxPatternRef,
+            grant.GrantedPermissions,
+            grant.RotationGeneration,
+            grant.PredecessorGrantId,
+            grant.KeyFingerprint,
+            grant.InitiatorActorId,
+            grant.ApproverActorId,
+            grant.PolicySnapshotId));
+    }
+
+    private string? ValidateMailboxIngestionGrant(
+        ServiceClientGrant grant,
+        ChatBotCommandSubmission submission,
+        ChatBotAuthenticatedActor actor)
+    {
+        string actorClass = actor.RequestContext?.ActorClass ?? actor.ActorType;
+        if (!string.Equals(actorClass, ParticipantAuthorizationStage.ServiceActorValue, StringComparison.Ordinal))
+        {
+            return ChatBotAuthorizationReasonCodes.ServiceClientGrantOverScoped;
+        }
+
+        if (grant.SurfaceOrigin != ChatBotSurfaceOrigin.Mailbox || submission.Origin != ChatBotSurfaceOrigin.Mailbox)
+        {
+            return ChatBotAuthorizationReasonCodes.ServiceClientWrongSurface;
+        }
+
+        if (grant.ExpiresAt > clock.UtcNow.Add(MailboxIngestionClientPermissions.MaxGrantLifetime))
+        {
+            return ChatBotAuthorizationReasonCodes.ServiceClientGrantOverScoped;
+        }
+
+        string? scopeDenial = ChatBotRequestAuthorizer.ValidateMailboxIngestionGrantScope(grant);
+        if (scopeDenial is not null)
+        {
+            return scopeDenial;
+        }
+
+        string commandName = AuditMetadata.SafeCommandName(submission.Request.CommandType);
+        if (!string.Equals(commandName, nameof(CaptureMailboxMessageIntake), StringComparison.Ordinal))
+        {
+            return ChatBotAuthorizationReasonCodes.ServiceClientGrantUnderScoped;
+        }
+
+        string? mailboxId = ExtractMailboxId(submission.Request.Command);
+        if (string.IsNullOrWhiteSpace(mailboxId) ||
+            !string.Equals(mailboxId, grant.MailboxPatternRef, StringComparison.Ordinal))
+        {
+            return ChatBotAuthorizationReasonCodes.ServiceClientGrantUnderScoped;
+        }
+
+        return null;
+    }
+
+    internal static string? ExtractMailboxId(object? command)
+    {
+        if (command is null)
+        {
+            return null;
+        }
+
+        if (command is CaptureMailboxMessageIntake typed)
+        {
+            return typed.Source?.MailboxId;
+        }
+
+        JsonElement root;
+        if (command is JsonElement element)
+        {
+            root = element;
+        }
+        else
+        {
+            try
+            {
+                root = JsonSerializer.SerializeToElement(command, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+
+        if (root.ValueKind != JsonValueKind.Object ||
+            !TryGetSinglePropertyIgnoreCase(root, "source", out JsonElement source) ||
+            source.ValueKind != JsonValueKind.Object ||
+            !TryGetSinglePropertyIgnoreCase(source, "mailboxId", out JsonElement mailboxElement) ||
+            mailboxElement.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        return mailboxElement.GetString();
+    }
+
+    private static bool TryGetSinglePropertyIgnoreCase(JsonElement element, string name, out JsonElement value)
+    {
+        JsonProperty[] matches = element.EnumerateObject()
+            .Where(property => string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        if (matches.Length != 1)
+        {
+            value = default;
+            return false;
+        }
+
+        value = matches[0].Value;
+        return true;
     }
 
     private static bool RequiresGrant(ChatBotAuthenticatedActor actor)

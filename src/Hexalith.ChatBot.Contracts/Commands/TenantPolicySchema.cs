@@ -104,7 +104,7 @@ public static class TenantPolicySchema
         yield return new(TenantPolicyKnobIds.AdminPermissionScopes, TenantPolicyKnobType.AdminScopeList, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M1Preview);
         yield return new(TenantPolicyKnobIds.AllowlistVersionPin, TenantPolicyKnobType.String, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M1Preview);
         yield return new(TenantPolicyKnobIds.ClassifierExplanationLayerEnabled, TenantPolicyKnobType.Boolean, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M1Preview);
-        yield return new(TenantPolicyKnobIds.InboundAuthenticityStrictness, TenantPolicyKnobType.Enum, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M1Preview, EnumValues: ["permissive", "strict", "paranoid"]);
+        yield return new(TenantPolicyKnobIds.InboundAuthenticityStrictness, TenantPolicyKnobType.Enum, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M1Preview, EnumValues: ["strict", "paranoid"]);
 
         // Story 7.8: standard triage-tuning knob (not security-sensitive — no blanket two-person rule). Lives in the
         // M1 set alongside `approval.routing`. The closed weight-set shape (exactly three declared dimensions, each

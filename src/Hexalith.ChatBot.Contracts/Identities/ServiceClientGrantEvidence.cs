@@ -12,4 +12,12 @@ public sealed record ServiceClientGrantEvidence(
     ChatBotSurfaceOrigin SurfaceOrigin,
     string CommandSetVersion,
     string? DelegatedUserId,
-    string? OAuthGrantEvidenceFingerprint);
+    string? OAuthGrantEvidenceFingerprint,
+    string? MailboxPatternRef = null,
+    IReadOnlyList<string>? GrantedPermissions = null,
+    int? RotationGeneration = null,
+    string? PredecessorGrantId = null,
+    string? KeyFingerprint = null,
+    string? InitiatorActorId = null,
+    string? ApproverActorId = null,
+    string? PolicySnapshotId = null);

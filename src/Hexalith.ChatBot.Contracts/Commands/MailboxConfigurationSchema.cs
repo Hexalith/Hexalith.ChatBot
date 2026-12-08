@@ -7,7 +7,18 @@ public static class MailboxConfigurationSchema
     public const int MaxPatterns = 64;
     public const int MaxRoutingRules = 64;
     public const int MaxProviderConnections = 32;
+    public const int MaxMonitoredFolders = 32;
+    public const int MaxMonitoredEventKinds = 16;
     public const string LeastPrivilegeInboundPermission = "Mail.Read";
+
+    /// <summary>Closed set of governed mailbox provider event kinds admitted for monitoring.</summary>
+    public static IReadOnlyList<string> AllowedMonitoredEventKinds { get; } =
+    [
+        "created",
+        "updated",
+        "message-created",
+        "message-updated",
+    ];
 
     public static MailboxConfigurationValidationResult Validate(MailboxConfigurationChangeSet? changeSet)
     {
@@ -17,10 +28,10 @@ public static class MailboxConfigurationSchema
         }
 
         List<string> errors = [];
-        ValidatePatterns(changeSet.MonitoredPatterns, errors);
+        HashSet<string> providerRefs = ValidateProviderConnections(changeSet.ProviderConnections, errors);
+        ValidatePatterns(changeSet.MonitoredPatterns, providerRefs, errors);
         ValidateRoutingRules(changeSet.RoutingRules, errors);
-        ValidateProviderConnections(changeSet.ProviderConnections, errors);
-        ValidatePermissionStatuses(changeSet.PermissionStatuses, errors);
+        ValidatePermissionStatuses(changeSet.PermissionStatuses, providerRefs, errors);
 
         return errors.Count == 0
             ? MailboxConfigurationValidationResult.Valid
@@ -36,7 +47,10 @@ public static class MailboxConfigurationSchema
             value.Length <= 160 &&
             value.Skip("sha256:".Length).All(static character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_');
 
-    private static void ValidatePatterns(IReadOnlyList<MonitoredMailboxPattern>? patterns, List<string> errors)
+    private static void ValidatePatterns(
+        IReadOnlyList<MonitoredMailboxPattern>? patterns,
+        HashSet<string> providerRefs,
+        List<string> errors)
     {
         if (patterns is null || patterns.Count == 0 || patterns.Count > MaxPatterns)
         {
@@ -47,6 +61,12 @@ public static class MailboxConfigurationSchema
         HashSet<string> mailboxIds = new(StringComparer.Ordinal);
         foreach (MonitoredMailboxPattern pattern in patterns)
         {
+            if (pattern is null)
+            {
+                errors.Add("mailbox_patterns_invalid");
+                continue;
+            }
+
             if (!IsSafeMailboxToken(pattern.MailboxId) || !mailboxIds.Add(pattern.MailboxId))
             {
                 errors.Add("mailbox_id_invalid");
@@ -61,10 +81,46 @@ public static class MailboxConfigurationSchema
             {
                 errors.Add("mailbox_provider_connection_ref_invalid");
             }
+            else if (providerRefs.Count > 0 && !providerRefs.Contains(pattern.ProviderConnectionRef))
+            {
+                errors.Add("mailbox_provider_connection_ref_unresolved");
+            }
 
             if (!IsSafeMailboxToken(pattern.PatternRef))
             {
                 errors.Add("mailbox_pattern_ref_invalid");
+            }
+
+            if (pattern.ParticipationMode is { } participationMode && !Enum.IsDefined(participationMode))
+            {
+                errors.Add("mailbox_participation_mode_invalid");
+            }
+
+            if (pattern.MonitoredFolders is { } folders)
+            {
+                HashSet<string> seenFolders = new(StringComparer.Ordinal);
+                if (folders.Count == 0 || folders.Count > MaxMonitoredFolders ||
+                    !folders.All(folder => IsSafeMailboxToken(folder) && seenFolders.Add(folder)))
+                {
+                    errors.Add("mailbox_monitored_folders_invalid");
+                }
+            }
+
+            if (pattern.MonitoredEventKinds is { } eventKinds)
+            {
+                HashSet<string> seenEvents = new(StringComparer.Ordinal);
+                if (eventKinds.Count == 0 || eventKinds.Count > MaxMonitoredEventKinds ||
+                    !eventKinds.All(eventKind =>
+                        AllowedMonitoredEventKinds.Contains(eventKind, StringComparer.Ordinal) &&
+                        seenEvents.Add(eventKind)))
+                {
+                    errors.Add("mailbox_monitored_event_kinds_invalid");
+                }
+            }
+
+            if (pattern.PolicySnapshotVersion is not null && !IsSafeMailboxToken(pattern.PolicySnapshotVersion))
+            {
+                errors.Add("mailbox_policy_snapshot_version_invalid");
             }
         }
     }
@@ -80,6 +136,12 @@ public static class MailboxConfigurationSchema
         HashSet<string> ruleIds = new(StringComparer.Ordinal);
         foreach (MailboxRoutingRule rule in rules)
         {
+            if (rule is null)
+            {
+                errors.Add("mailbox_routing_rules_invalid");
+                continue;
+            }
+
             if (!ruleIds.Add(rule.RoutingRuleId))
             {
                 errors.Add("mailbox_routing_rule_duplicate");
@@ -117,17 +179,23 @@ public static class MailboxConfigurationSchema
         }
     }
 
-    private static void ValidateProviderConnections(IReadOnlyList<MailboxProviderConnectionMetadata>? providers, List<string> errors)
+    private static HashSet<string> ValidateProviderConnections(IReadOnlyList<MailboxProviderConnectionMetadata>? providers, List<string> errors)
     {
+        HashSet<string> providerRefs = new(StringComparer.Ordinal);
         if (providers is null || providers.Count == 0 || providers.Count > MaxProviderConnections)
         {
             errors.Add("mailbox_provider_connections_invalid");
-            return;
+            return providerRefs;
         }
 
-        HashSet<string> providerRefs = new(StringComparer.Ordinal);
         foreach (MailboxProviderConnectionMetadata provider in providers)
         {
+            if (provider is null)
+            {
+                errors.Add("mailbox_provider_connections_invalid");
+                continue;
+            }
+
             if (!IsSafeMailboxToken(provider.ProviderConnectionRef) || !providerRefs.Add(provider.ProviderConnectionRef))
             {
                 errors.Add("mailbox_provider_connection_ref_invalid");
@@ -153,9 +221,14 @@ public static class MailboxConfigurationSchema
                 errors.Add("mailbox_permission_freshness_invalid");
             }
         }
+
+        return providerRefs;
     }
 
-    private static void ValidatePermissionStatuses(IReadOnlyList<MailboxPermissionStatus>? statuses, List<string> errors)
+    private static void ValidatePermissionStatuses(
+        IReadOnlyList<MailboxPermissionStatus>? statuses,
+        HashSet<string> providerRefs,
+        List<string> errors)
     {
         if (statuses is null)
         {
@@ -165,6 +238,12 @@ public static class MailboxConfigurationSchema
 
         foreach (MailboxPermissionStatus status in statuses)
         {
+            if (status is null)
+            {
+                errors.Add("mailbox_permission_statuses_invalid");
+                continue;
+            }
+
             if (!IsSafeMailboxToken(status.PermissionStatusRef))
             {
                 errors.Add("mailbox_permission_status_ref_invalid");
@@ -173,6 +252,10 @@ public static class MailboxConfigurationSchema
             if (!IsSafeMailboxToken(status.ProviderConnectionRef))
             {
                 errors.Add("mailbox_provider_connection_ref_invalid");
+            }
+            else if (providerRefs.Count > 0 && !providerRefs.Contains(status.ProviderConnectionRef))
+            {
+                errors.Add("mailbox_provider_connection_ref_unresolved");
             }
 
             if (!string.Equals(status.Permission, LeastPrivilegeInboundPermission, StringComparison.Ordinal))

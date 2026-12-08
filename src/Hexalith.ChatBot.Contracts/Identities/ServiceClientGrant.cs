@@ -15,4 +15,12 @@ public sealed record ServiceClientGrant(
     IReadOnlyList<string> Scopes,
     string CommandSetVersion,
     string? DelegatedUserId = null,
-    string? OAuthGrantEvidenceFingerprint = null);
+    string? OAuthGrantEvidenceFingerprint = null,
+    string? MailboxPatternRef = null,
+    IReadOnlyList<string>? GrantedPermissions = null,
+    int? RotationGeneration = null,
+    string? PredecessorGrantId = null,
+    string? KeyFingerprint = null,
+    string? InitiatorActorId = null,
+    string? ApproverActorId = null,
+    string? PolicySnapshotId = null);

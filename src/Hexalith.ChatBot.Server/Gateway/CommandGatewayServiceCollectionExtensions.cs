@@ -14,6 +14,7 @@ using Hexalith.ChatBot.Server.Gateway.Redaction;
 using Hexalith.ChatBot.Server.Gateway.Status;
 using Hexalith.ChatBot.Server.Gateway.Stages;
 using Hexalith.ChatBot.Server.Governance.AiMediation;
+using Hexalith.ChatBot.Server.Governance.Mailbox;
 using Hexalith.ChatBot.Server.Lifecycle.Attachments;
 using Hexalith.ChatBot.Server.Lifecycle.AiExecution;
 using Hexalith.ChatBot.Server.Lifecycle.Retry;
@@ -317,6 +318,8 @@ internal static class CommandGatewayServiceCollectionExtensions
             .AddSingleton<IRetryExhaustionAlertSource, InMemoryRetryExhaustionAlertSource>()
             .AddSingleton<IAuthorizationFailureCounter, InMemoryAuthorizationFailureCounter>()
             .AddSingleton<OperationalAlertWiringCoordinator>()
+            .AddSingleton<MailboxSourceActivationEvaluator>()
+            .AddSingleton<MailboxSourceActivationCoordinator>()
             .AddSingleton<IChatBotMetrics, ChatBotMetrics>()
             .AddScoped<IUserFacingRedactionStage, CoarseUserFacingRedactionStage>()
             .AddScoped<IChatBotProblemDetailsFactory, ChatBotProblemDetailsFactory>()

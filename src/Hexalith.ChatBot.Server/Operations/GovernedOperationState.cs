@@ -108,6 +108,9 @@ public sealed class GovernedOperationState
     /// <summary>All issuance identifiers ever used on this exact authority stream.</summary>
     public IReadOnlySet<string> AuthorityGrantIds => _authorityGrantIds;
 
+    /// <summary>Highest rotation generation persisted on this exact authority stream.</summary>
+    public int AuthorityRotationGeneration { get; private set; }
+
     /// <summary>
     /// Gets the ULID of the recorded governed note, or <see langword="null"/> before recording.
     /// </summary>
@@ -313,6 +316,12 @@ public sealed class GovernedOperationState
         _authorityGrantIds.Add(e.GrantId);
         CurrentAuthorityGrant = e;
         AuthorityGrantRevoked = false;
+        int generation = e.ServiceGrant?.RotationGeneration
+            ?? (e.ServiceGrant?.ClientClass == ServiceClientClass.MailboxIngestion ? 1 : 0);
+        if (generation > AuthorityRotationGeneration)
+        {
+            AuthorityRotationGeneration = generation;
+        }
     }
 
     /// <summary>Applies revocation only to the current matching issuance.</summary>
