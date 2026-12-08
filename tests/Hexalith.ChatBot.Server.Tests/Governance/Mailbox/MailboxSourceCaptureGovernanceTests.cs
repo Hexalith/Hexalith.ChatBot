@@ -366,33 +366,26 @@ public sealed class MailboxSourceCaptureGovernanceTests
     public async Task HttpMailboxSourceRecordEndpointShouldEnforceCanonicalUlidAuthAndRedactionPolicy()
     {
         FixedClock clock = new(new DateTimeOffset(2026, 12, 8, 14, 0, 0, TimeSpan.Zero));
-        InMemoryProjectConversationProjectionStore store = new();
-        SyntheticOwnerAuthorityProvider ownerAuthority = new(clock);
-
-        // Seed normal record and tombstoned (no legal hold) record.
         const string tombstonedIntakeId = "01ARZ3NDEKTSV4RRFFQ69G5FC9";
         ContractCaptureMailboxMessageIntake normalCmd = GovernedCommand();
         DomainResult capturedNormal = GovernedOperationAggregate.HandleCaptureMailboxMessageIntakeAt(
-            normalCmd,
-            null,
-            EnvelopeFor(normalCmd),
-            clock);
-        MailboxMessageIntakeCaptured normalEvent = capturedNormal.Events.Single().ShouldBeOfType<MailboxMessageIntakeCaptured>();
-        await store.UpsertSourceEmailAsync(
-            ProjectConversationSourceEmailView.FromIntake(TenantId, normalEvent, 1, CorrelationId),
-            TestContext.Current.CancellationToken).ConfigureAwait(true);
-
-        ProjectConversationSourceEmailView tombstonedView = ProjectConversationSourceEmailView.FromIntake(
-            TenantId,
-            normalEvent with
-            {
-                IntakeId = tombstonedIntakeId,
-                RedactionState = "tombstoned",
-                DataClassContract = ValidDataClassContract() with { LegalHoldActive = false, LegalHoldRef = null },
-            },
-            2,
-            CorrelationId);
-        await store.UpsertSourceEmailAsync(tombstonedView, TestContext.Current.CancellationToken).ConfigureAwait(true);
+            normalCmd, null, EnvelopeFor(normalCmd), clock);
+        MailboxMessageIntakeCaptured normalEvent = capturedNormal.Events.Single().ShouldBeOfType<MailboxMessageIntakeCaptured>() with
+        {
+            ExternalSender = new(true, ContractMailboxPartyResolutionState.Unresolved, null, ["source-external"]),
+        };
+        MailboxMessageIntakeCaptured tombstone = normalEvent with
+        {
+            IntakeId = tombstonedIntakeId,
+            RedactionState = "tombstoned",
+            DataClassContract = ValidDataClassContract() with { LegalHoldActive = false, LegalHoldRef = null },
+        };
+        var fixture = new MailboxCaptureAuthorityFixture(TenantId, normalEvent, tombstone);
+        SyntheticOwnerAuthorityProvider ownerAuthority = new(clock)
+        {
+            Transform = evidence => evidence.Request.Authority == "email-only-participation"
+                ? evidence with { Version = normalEvent.ConsentBasis!.PolicyVersion } : evidence,
+        };
 
         using WebApplicationFactory<Program> factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
@@ -400,8 +393,8 @@ public sealed class MailboxSourceCaptureGovernanceTests
             {
                 services.RemoveAll<ChatBotClock>();
                 services.AddSingleton<ChatBotClock>(clock);
-                services.RemoveAll<IProjectConversationProjectionStore>();
-                services.AddSingleton<IProjectConversationProjectionStore>(store);
+                services.AddKeyedSingleton<Hexalith.EventStore.Client.Streams.IAuthoritativeEventStreamReader>(
+                    MailboxAssociationSourceReader.ReaderKey, fixture);
                 services.RemoveAll<IChatBotOwnerAuthorityProvider>();
                 services.AddSingleton<IChatBotOwnerAuthorityProvider>(ownerAuthority);
                 services.AddFixturePrincipalAuthentication().AddSingleton<IStartupFilter>(
@@ -410,7 +403,7 @@ public sealed class MailboxSourceCaptureGovernanceTests
         });
         using HttpClient client = factory.CreateClient();
 
-        // 1. Same-tenant authorized actor receives HTTP 200 with intact metadata-only provenance.
+        // 1. Same-tenant authorized actor receives the independently permitted email-only summary.
         using HttpResponseMessage okResponse = await client
             .GetAsync($"/api/v1/mailbox-sources/{IntakeId}", TestContext.Current.CancellationToken)
             .ConfigureAwait(true);
@@ -422,7 +415,8 @@ public sealed class MailboxSourceCaptureGovernanceTests
             new JsonSerializerOptions(JsonSerializerDefaults.Web)).ShouldNotBeNull();
         parsed.IntakeId.ShouldBe(IntakeId);
         parsed.CapturedAtUtc.ShouldBe(clock.UtcNow);
-        parsed.ContentProvenance.ShouldNotBeNull();
+        parsed.ContentProvenance.ShouldBeNull();
+        parsed.PartyResolutionState.ShouldBe(ContractMailboxPartyResolutionState.Unresolved);
         parsed.IsTombstoned.ShouldBeFalse();
 
         // 2. Lowercase ULID rejected with HTTP 403 SafeNotFound (exact ordinal ULID enforcement).
@@ -431,19 +425,11 @@ public sealed class MailboxSourceCaptureGovernanceTests
             .ConfigureAwait(true);
         lowerResponse.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 
-        // 3. Tombstoned record without legal hold redacts sensitive provenance while keeping surviving metadata.
+        // 3. The native source boundary refuses tombstoned content.
         using HttpResponseMessage tombResponse = await client
             .GetAsync($"/api/v1/mailbox-sources/{tombstonedIntakeId}", TestContext.Current.CancellationToken)
             .ConfigureAwait(true);
-        tombResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-        ContractMailboxSourceRecordResponse tombParsed = JsonSerializer.Deserialize<ContractMailboxSourceRecordResponse>(
-            await tombResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true),
-            new JsonSerializerOptions(JsonSerializerDefaults.Web)).ShouldNotBeNull();
-        tombParsed.IsTombstoned.ShouldBeTrue();
-        tombParsed.ContentProvenance.ShouldBeNull();
-        tombParsed.Authenticity.ShouldBeNull();
-        tombParsed.InternetMessageIdDigestSha256.ShouldBeNull();
-        tombParsed.SurvivingMetadataPolicyRef.ShouldBe("surviving-metadata:audit-tombstone-v1");
+        tombResponse.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 
         // 4. Unauthorized actor fails closed with HTTP 403 SafeNotFound.
         ownerAuthority.Allows = static _ => false;
@@ -457,9 +443,6 @@ public sealed class MailboxSourceCaptureGovernanceTests
     public async Task MailboxSourceRecordQueryHandlerShouldSanitizeUpnMailboxIdAndControlCharacters()
     {
         FixedClock clock = new(new DateTimeOffset(2026, 12, 8, 14, 0, 0, TimeSpan.Zero));
-        InMemoryProjectConversationProjectionStore store = new();
-        SyntheticOwnerAuthorityProvider ownerAuthority = new(clock);
-        ChatBotRequestAuthorizer authorizer = TrustedAuthorityFixture.Authorizer(clock, ownerAuthority);
         ClaimsPrincipal principal = TrustedAuthorityFixture.Principal(TenantId, "human", "actor-alpha");
         ChatBotRequestContextResolver resolver = new(new HttpContextAccessor
         {
@@ -477,12 +460,16 @@ public sealed class MailboxSourceCaptureGovernanceTests
             MailboxId = "invoices@contoso.test",
             ProviderEventId = "event@contoso.test\r\n",
             SourceTimezone = "UTC\t+00",
+            ExternalSender = new(true, ContractMailboxPartyResolutionState.Unresolved, null, ["source-external"]),
         };
-        await store.UpsertSourceEmailAsync(
-            ProjectConversationSourceEmailView.FromIntake(TenantId, capturedEvent, 1, CorrelationId),
-            TestContext.Current.CancellationToken).ConfigureAwait(true);
-
-        MailboxSourceRecordQueryHandler handler = new(resolver, authorizer, store);
+        SyntheticOwnerAuthorityProvider ownerAuthority = new(clock)
+        {
+            Transform = evidence => evidence.Request.Authority == "email-only-participation"
+                ? evidence with { Version = capturedEvent.ConsentBasis!.PolicyVersion } : evidence,
+        };
+        ChatBotRequestAuthorizer authorizer = TrustedAuthorityFixture.Authorizer(clock, ownerAuthority);
+        MailboxSourceRecordQueryHandler handler = new(resolver, authorizer,
+            mailboxSource: new MailboxAssociationSourceReader(new MailboxCaptureAuthorityFixture(TenantId, capturedEvent)));
         QueryEnvelope envelope = new(
             TenantId,
             ChatBotReadQueryTypes.Domain,
@@ -501,8 +488,8 @@ public sealed class MailboxSourceCaptureGovernanceTests
             json,
             new JsonSerializerOptions(JsonSerializerDefaults.Web)).ShouldNotBeNull();
         response.MailboxId.ShouldStartWith("sha256:");
-        response.ProviderEventId!.ShouldStartWith("sha256:");
-        response.SourceTimezone!.ShouldStartWith("sha256:");
+        response.ProviderEventId.ShouldBeNull();
+        response.SourceTimezone.ShouldBeNull();
     }
 
     [Fact]

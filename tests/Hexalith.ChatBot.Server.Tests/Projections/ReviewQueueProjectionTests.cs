@@ -41,7 +41,7 @@ public sealed class ReviewQueueProjectionTests
             AssociationThresholdBand.Ambiguous, AssociationScoringOutcome.CandidatesGenerated, [], "policy", "kernel",
             At, "metadata_only", "retained", 9999, "v1", "ignored-correlation");
         Send("association-owner", 1, candidate);
-        var participant = new MailboxParticipantUnresolved("resolution", "intake", "participant-a", "evidence-secret",
+        var participant = new MailboxParticipantUnresolved("resolution", "intake", "participant-a", "slot-evidence",
             "fingerprint", ParticipantResolutionBlockedReason.NotFound, [], "mailbox", "source", "kernel", "metadata_only", "retained", 500, "v1");
         Send("resolution", 1, participant);
         Send("resolution", 2, participant with { SourceParticipantId = "participant-b" });

@@ -1,3 +1,4 @@
+using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.EventStore.Contracts.Events;
 
@@ -17,4 +18,6 @@ public sealed record MailboxParticipantUnresolved(
     string RedactionState,
     string RetentionClass,
     long SourceVersion,
-    string SchemaVersion) : IEventPayload;
+    string SchemaVersion,
+    string? ParticipantWorkflowId = null,
+    ParticipantResolutionObservation? Observation = null) : IEventPayload;

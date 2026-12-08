@@ -285,8 +285,7 @@ internal static partial class ChatBotProjectionFanOutEndpoints
             return TryCreatePublishedEvent<PublishedAssociationEvent>(request, item);
         }
 
-        if (eventType == ParticipantResolutionProjectionTranslator.ResolvedEventType ||
-            eventType == ParticipantResolutionProjectionTranslator.UnresolvedEventType)
+        if (ParticipantResolutionProjectionTranslator.IsParticipantEvent(eventType))
         {
             return TryCreatePublishedEvent<PublishedParticipantResolutionEvent>(request, item);
         }

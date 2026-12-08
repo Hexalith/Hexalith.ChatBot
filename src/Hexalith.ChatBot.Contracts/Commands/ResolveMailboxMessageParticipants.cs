@@ -10,4 +10,8 @@ public sealed record ResolveMailboxMessageParticipants(
     IReadOnlyList<MailboxParticipantSourceReference> SourceParticipants,
     IReadOnlyList<ResolvedMailboxParticipantReference> ResolvedParticipants,
     IReadOnlyList<UnresolvedMailboxParticipantEvidence> UnresolvedParticipants,
-    string ResolutionKernelVersion) : IChatBotCommand;
+    string ResolutionKernelVersion,
+    long ExpectedRevision = 0,
+    string? SourceParticipantId = null,
+    string? ParticipantWorkflowId = null,
+    ParticipantResolutionObservation? Observation = null) : IChatBotCommand;

@@ -136,6 +136,13 @@ public sealed partial class AcceptedCommandDispatcherTests
                 "operation", "human", ChatBotSurfaceOrigin.Ui), "grant-001")),
         nameof(CaptureMailboxMessageIntake) => JsonSerializer.SerializeToElement(MailboxIntake()),
         nameof(ResolveMailboxMessageParticipants) => WireParticipantResolutionCommand(),
+        nameof(MarkParticipantResolutionDisposition) => JsonSerializer.SerializeToElement(new MarkParticipantResolutionDisposition(
+            "01ARZ3NDEKTSV4RRFFQ69G5FAV", "01ARZ3NDEKTSV4RRFFQ69G5FAY", "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "participant-slot", 1, Hexalith.ChatBot.Contracts.Enums.ParticipantResolutionStatus.Quarantined,
+            Hexalith.ChatBot.Contracts.Enums.ParticipantResolutionBlockedReason.AmbiguousMatch)),
+        nameof(ResumeParticipantResolutionReview) => JsonSerializer.SerializeToElement(new ResumeParticipantResolutionReview(
+            "01ARZ3NDEKTSV4RRFFQ69G5FAV", "01ARZ3NDEKTSV4RRFFQ69G5FAY", "mailbox-001", "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "participant-slot", "01ARZ3NDEKTSV4RRFFQ69G5FAZ", 2)),
         nameof(ScoreMailboxMessageAssociation) => WireAssociationScoringCommand(),
         nameof(AssociateEmailToProject) or nameof(RejectEmailProjectAssociation) or nameof(DeferEmailProjectAssociation) or nameof(MarkEmailAssociationNeedsReview) => WireAssociationDecisionCommand(),
         nameof(CorrectEmailProjectAssociation) => WireAssociationCorrectionCommand(),

@@ -11,7 +11,8 @@ using Hexalith.EventStore.Contracts.Streams;
 namespace Hexalith.ChatBot.Conformance.Tests.Harness;
 
 /// <summary>Two independently addressed streams for API conformance. This is not a native-storage fixture.</summary>
-internal sealed class MailboxAssociationConformanceSources(bool verifyLink = false, Action? observeRead = null) : IAuthoritativeEventStreamReader
+internal sealed class MailboxAssociationConformanceSources(bool verifyLink = false, Action<AggregateIdentity>? observeRead = null,
+    AssociationCandidate? linkedCandidate = null) : IAuthoritativeEventStreamReader
 {
     public const string LinkedIntake = "01ARZ3NDEKTSV4RRFFQ69G5FBG";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -19,13 +20,14 @@ internal sealed class MailboxAssociationConformanceSources(bool verifyLink = fal
     public Task<AuthoritativeStreamReadResult> ReadAsync(AggregateIdentity identity, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        observeRead?.Invoke();
+        observeRead?.Invoke(identity);
         if (verifyLink && identity.Domain == "chatbot" && identity.TenantId == CrossTenantLeakageCorpus.BoundTenant &&
             identity.AggregateId == CrossTenantLeakageCorpus.OwnOperationId)
         {
             DateTimeOffset detected = DateTimeOffset.UtcNow;
             MailboxAssociationCandidatesGenerated linked = new(identity.AggregateId, LinkedIntake, identity.TenantId,
-                "protected-mailbox", "protected-conversation", "protected-thread", [], [], LifecycleState.NeedsReview, 0,
+                "protected-mailbox", "protected-conversation", "protected-thread",
+                linkedCandidate is null ? [] : [linkedCandidate], [], LifecycleState.NeedsReview, 0,
                 AssociationThresholdBand.FailClosed, AssociationScoringOutcome.FailedClosed, [], "policy", "kernel", detected,
                 "metadata_only", ComplianceRetentionClassIds.SourceEmailMetadata, 1, "schema", CrossTenantIsolationHarness.CorrelationId);
             StreamReadEvent link = new(1, typeof(MailboxAssociationCandidatesGenerated).FullName!, JsonSerializer.SerializeToUtf8Bytes(linked, JsonOptions),

@@ -172,6 +172,7 @@ public sealed class ChatBotUiTextLocalizer(IStringLocalizer<SharedResource> loca
             "CreatePending" => ChatBotUiTextKey.ParticipantReviewActionCreatePending,
             "Reject" => ChatBotUiTextKey.ParticipantReviewActionReject,
             "Quarantine" => ChatBotUiTextKey.ParticipantReviewActionQuarantine,
+            "Resume" => ChatBotUiTextKey.ParticipantReviewActionResume,
             _ => ChatBotUiTextKey.ParticipantReviewActionUnknown,
         });
 
