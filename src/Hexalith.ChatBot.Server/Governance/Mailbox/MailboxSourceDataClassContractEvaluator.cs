@@ -38,7 +38,13 @@ internal sealed class MailboxSourceDataClassContractEvaluator
     {
         ArgumentNullException.ThrowIfNull(command);
 
-        if (command.DataClassContract is not { } contract)
+        return Evaluate(command.DataClassContract, command.Attachments is { Count: > 0 }, command.Authenticity is not null);
+    }
+
+    /// <summary>Revalidates the committed data-class snapshot without reconstructing the capture command.</summary>
+    internal MailboxSourceDataClassContractDecision Evaluate(MailboxSourceDataClassContract? contract, bool hasAttachments, bool hasAuthenticity)
+    {
+        if (contract is null)
         {
             return Unapproved();
         }
@@ -78,7 +84,6 @@ internal sealed class MailboxSourceDataClassContractEvaluator
 
         List<string> boundDataClasses = [ComplianceRetentionClassIds.SourceEmailMetadata];
 
-        bool hasAttachments = command.Attachments is { Count: > 0 };
         if (hasAttachments)
         {
             if (!string.Equals(contract.AttachmentDataClassId, ComplianceRetentionClassIds.Attachments, StringComparison.Ordinal) ||
@@ -100,7 +105,6 @@ internal sealed class MailboxSourceDataClassContractEvaluator
             boundDataClasses.Add(ComplianceRetentionClassIds.Attachments);
         }
 
-        bool hasAuthenticity = command.Authenticity is not null;
         if (hasAuthenticity)
         {
             if (!string.Equals(contract.EvidenceSnapshotDataClassId, ComplianceRetentionClassIds.EvidenceSnapshots, StringComparison.Ordinal) ||

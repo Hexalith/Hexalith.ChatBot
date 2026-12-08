@@ -45,7 +45,7 @@
         @TextRow(UiText[ChatBotUiTextKey.ParticipantStatusLabel], LocalizedParticipantStatus)
         @CodeRow(UiText[ChatBotUiTextKey.ParticipantResolutionLabel], Item.ParticipantResolutionId)
         @CodeRow(UiText[ChatBotUiTextKey.SourceParticipantLabel], Item.SourceParticipantId)
-        @if (!string.IsNullOrWhiteSpace(Item.PartyId) && !IsRestricted)
+        @if (!string.IsNullOrWhiteSpace(Item.PartyId) && IsResolved)
         {
             @CodeRow(UiText[ChatBotUiTextKey.PartyIdLabel], Item.PartyId)
         }
@@ -61,7 +61,18 @@
         }
         @CodeRow(UiText[ChatBotUiTextKey.SourceMailboxLabel], Item.SourceMailboxId)
         @CodeRow(UiText[ChatBotUiTextKey.LifecycleStateLabel], Item.LifecycleState)
-        @CodeRow(UiText[ChatBotUiTextKey.SafeNextActionsLabel], ResolvedSafeNextAction)
+        @if (Item.SafeNextAction == "review-participant-evidence")
+        {
+            @TextRow(UiText[ChatBotUiTextKey.SafeNextActionsLabel], UiText[ChatBotUiTextKey.AssociationLifecycleNeedsReview])
+        }
+        else if (Item.SafeNextAction == "recheck-participant-evidence")
+        {
+            @TextRow(UiText[ChatBotUiTextKey.SafeNextActionsLabel], UiText.ParticipantReviewActionLabel("Resume"))
+        }
+        else
+        {
+            @CodeRow(UiText[ChatBotUiTextKey.SafeNextActionsLabel], ResolvedSafeNextAction)
+        }
         @CodeRow(UiText[ChatBotUiTextKey.CorrelationIdLabel], Item.CorrelationId)
     </FluentStack>
     <div class="chatbot-participant-conversation-item__chips" aria-label="@UiText[ChatBotUiTextKey.ProjectConversationMetadata]">
@@ -97,7 +108,8 @@
 
     private bool IsUnresolved => string.Equals(Item.ParticipantDisplayKind, "UnresolvedParticipant", StringComparison.Ordinal);
 
-    private bool IsResolved => !IsUnresolved && !IsRestricted;
+    private bool IsResolved => !IsUnresolved && !IsRestricted &&
+        string.Equals(Item.ParticipantStatus, "Resolved", StringComparison.Ordinal);
 
     private bool ShowUnavailableReason => IsUnresolved || IsRestricted || !string.IsNullOrWhiteSpace(Item.ParticipantBlockedReason);
 

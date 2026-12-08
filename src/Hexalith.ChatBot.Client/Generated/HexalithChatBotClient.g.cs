@@ -4575,6 +4575,9 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("participantResolutionId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string? ParticipantResolutionId { get; set; } = default!;
 
+        /// <summary>
+        /// Opaque capture slot reference. Older retained observations may use a ULID.
+        /// </summary>
         [Newtonsoft.Json.JsonProperty("sourceParticipantId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string? SourceParticipantId { get; set; } = default!;
 
@@ -6520,6 +6523,10 @@ namespace Hexalith.ChatBot.Client.Generated
 
     }
 
+    /// <summary>
+    /// Resolves the exact committed capture. Legacy source and outcome arrays must be empty. A reviewer may link one existing unresolved slot using its workflow ID and revision.
+    /// <br/>
+    /// </summary>
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
     public partial class ResolveMailboxMessageParticipants
     {
@@ -6545,6 +6552,71 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("resolutionKernelVersion", Required = Newtonsoft.Json.Required.Always)]
         public string ResolutionKernelVersion { get; set; } = default!;
 
+        [Newtonsoft.Json.JsonProperty("expectedRevision", Required = Newtonsoft.Json.Required.Always)]
+        public long ExpectedRevision { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceParticipantId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? SourceParticipantId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("participantWorkflowId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? ParticipantWorkflowId { get; set; } = default!;
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class MarkParticipantResolutionDisposition
+    {
+
+        [Newtonsoft.Json.JsonProperty("resolutionId", Required = Newtonsoft.Json.Required.Always)]
+        public string ResolutionId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("intakeId", Required = Newtonsoft.Json.Required.Always)]
+        public string IntakeId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("participantWorkflowId", Required = Newtonsoft.Json.Required.Always)]
+        public string ParticipantWorkflowId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceParticipantId", Required = Newtonsoft.Json.Required.Always)]
+        public string SourceParticipantId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("expectedRevision", Required = Newtonsoft.Json.Required.Always)]
+        public long ExpectedRevision { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("disposition", Required = Newtonsoft.Json.Required.Always)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public MarkParticipantResolutionDispositionDisposition Disposition { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("reason", Required = Newtonsoft.Json.Required.Always)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public ParticipantResolutionBlockedReason Reason { get; set; } = default!;
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ResumeParticipantResolutionReview
+    {
+
+        [Newtonsoft.Json.JsonProperty("resolutionId", Required = Newtonsoft.Json.Required.Always)]
+        public string ResolutionId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("intakeId", Required = Newtonsoft.Json.Required.Always)]
+        public string IntakeId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceMailboxId", Required = Newtonsoft.Json.Required.Always)]
+        public string SourceMailboxId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("participantWorkflowId", Required = Newtonsoft.Json.Required.Always)]
+        public string ParticipantWorkflowId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceParticipantId", Required = Newtonsoft.Json.Required.Always)]
+        public string SourceParticipantId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("successorWorkflowId", Required = Newtonsoft.Json.Required.Always)]
+        public string SuccessorWorkflowId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("expectedRevision", Required = Newtonsoft.Json.Required.Always)]
+        public long ExpectedRevision { get; set; } = default!;
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -6564,8 +6636,8 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("evidenceFingerprint", Required = Newtonsoft.Json.Required.Always)]
         public string EvidenceFingerprint { get; set; } = default!;
 
-        [Newtonsoft.Json.JsonProperty("addressEvidence", Required = Newtonsoft.Json.Required.Always)]
-        public string AddressEvidence { get; set; } = default!;
+        [Newtonsoft.Json.JsonProperty("addressEvidence", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? AddressEvidence { get; set; } = default!;
 
         [Newtonsoft.Json.JsonProperty("displayNameEvidence", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string? DisplayNameEvidence { get; set; } = default!;
@@ -6597,6 +6669,16 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("status", Required = Newtonsoft.Json.Required.Always)]
         [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
         public ParticipantResolutionStatus Status { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("participantType", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public MailboxPartyResolutionState? ParticipantType { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("partyOwnerVersion", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? PartyOwnerVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("partyEvidenceRef", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? PartyEvidenceRef { get; set; } = default!;
 
     }
 
@@ -6694,6 +6776,9 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [System.Runtime.Serialization.EnumMember(Value = @"quarantine")]
         Quarantine = 3,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"resume")]
+        Resume = 4,
 
     }
 
@@ -11511,20 +11596,26 @@ namespace Hexalith.ChatBot.Client.Generated
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum MarkParticipantResolutionDispositionDisposition
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"rejected")]
+        Rejected = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"quarantined")]
+        Quarantined = 1,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
     public enum MailboxParticipantSourceReferenceRole
     {
 
         [System.Runtime.Serialization.EnumMember(Value = @"sender")]
         Sender = 0,
 
-        [System.Runtime.Serialization.EnumMember(Value = @"to")]
-        To = 1,
-
-        [System.Runtime.Serialization.EnumMember(Value = @"cc")]
-        Cc = 2,
-
-        [System.Runtime.Serialization.EnumMember(Value = @"bcc")]
-        Bcc = 3,
+        [System.Runtime.Serialization.EnumMember(Value = @"recipient")]
+        Recipient = 1,
 
     }
 

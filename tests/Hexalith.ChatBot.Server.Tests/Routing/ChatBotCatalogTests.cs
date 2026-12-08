@@ -23,23 +23,23 @@ public sealed class ChatBotCatalogTests
     {
         Type[] actual = typeof(GovernedOperationAggregate).GetMethods(BindingFlags.Public | BindingFlags.Static)
             .Where(method => method.Name == "Handle").Select(method => method.GetParameters()[0].ParameterType).Distinct().ToArray();
-        ChatBotCatalogDeclarations.CommandTypes.Count.ShouldBe(65);
+        ChatBotCatalogDeclarations.CommandTypes.Count.ShouldBe(67);
         ChatBotCatalogDeclarations.CommandTypes.OrderBy(type => type.FullName)
             .ShouldBe(actual.OrderBy(type => type.FullName));
         IReadOnlyList<RouteContractDeclaration> queries = DomainCatalogCapabilities.Queries(typeof(GovernedOperationAggregate).Assembly);
         queries.Count.ShouldBe(13);
         queries.Select(RouteCatalogCodec.ComputeDeclarationDigest).Order()
             .ShouldBe(ChatBotCatalogDeclarations.Queries.Select(RouteCatalogCodec.ComputeDeclarationDigest).Order());
-        ChatBotCatalogDeclarations.Routes.Count.ShouldBe(80);
+        ChatBotCatalogDeclarations.Routes.Count.ShouldBe(82);
         CompiledRouteCatalogDeclarations.Read([typeof(GovernedOperationAggregate).Assembly]).Select(route => route.RouteId).Order()
             .ShouldBe(ChatBotCatalogDeclarations.Routes.Select(route => route.RouteId).Order());
         foreach (RouteContractDeclaration route in ChatBotCatalogDeclarations.Routes) { RouteCatalogValidator.ValidateDeclaration(route); }
         ChatBotCatalogDeclarations.LegacyProjections.ShouldHaveSingleItem().Execution!.ProjectionOutputs.ShouldBe(["chatbot"]);
         RouteContractDeclaration named = ChatBotCatalogDeclarations.Projections.Single(projection => projection.ProjectionType == MailboxAssociationContextProjection.Name);
         named.Execution!.ProjectionOutputs.ShouldBe([MailboxAssociationContextProjection.Name]);
-        ChatBotCatalogDeclarations.Operations.Count.ShouldBe(80);
+        ChatBotCatalogDeclarations.Operations.Count.ShouldBe(82);
         ChatBotCatalogDeclarations.Operations.ShouldAllBe(operation => operation.Ingress == "internal" && operation.Eligibility == "UI-only");
-        ChatBotCatalogDeclarations.ReceiverMethods.Count.ShouldBe(80);
+        ChatBotCatalogDeclarations.ReceiverMethods.Count.ShouldBe(82);
         ChatBotCatalogDeclarations.Commands.ShouldAllBe(command =>
             ChatBotCatalogDeclarations.ReceiverMethods[command.Route.RouteId] == "process");
         ChatBotCatalogDeclarations.Queries.ShouldAllBe(query =>
@@ -54,7 +54,7 @@ public sealed class ChatBotCatalogTests
     public void OwnerAdaptersMustBindAllPayloadFieldsWithIndependentSdkRetention()
     {
         IReadOnlyList<IDeclaredIdempotencyIntentAdapter> adapters = ChatBotCatalogAdapters.Create();
-        adapters.Count.ShouldBe(65);
+        adapters.Count.ShouldBe(67);
         adapters.Select(adapter => adapter.CommandType).Order().ShouldBe(ChatBotCatalogDeclarations.CommandTypes.Select(type => type.Name).Order());
         adapters.ShouldAllBe(adapter => adapter.RetentionTier == IdempotencyReplayRetentionTier.Mutation);
         IDeclaredIdempotencyIntentAdapter note = adapters.Single(adapter => adapter.CommandType == nameof(RecordGovernedNote));

@@ -17,3 +17,7 @@
 - source_plan: `_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/story-separate-immutable-mail-sources-from-rebuildable-projections-plan.md`
   summary: Qualify authorized named mailbox association replay and post-promotion invalidation in the EventStore operator path.
   evidence: The pinned admin replay couples domain and projection name and requires GlobalAdministrator. The named SDK rebuild succeeds in a disposable fixture but there is no product tenant-authorized trigger or committed replay notification hook. EventStore and ChatBot owners must demonstrate the scoped operator call, immutable source end-state, measured recovery, and a tenant-only post-commit refresh with accepted A6 and native/API evidence before activation.
+
+- source_plan: `_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/story-resolve-participants-and-contain-unresolved-actors-plan.md`
+  summary: Require EventStore-owned, no-write typed participant transition conflicts before enabling canonical execution.
+  evidence: The pinned EventStore actor completes a NoOp as accepted and appends rejection events on its rejection path. The EventStore and ChatBot owners must provide an A13-accepted typed conflict with a separately correlated attempt, zero domain events, and no new terminal business outcome for stale or competing transitions. Demonstrate unchanged aggregate state and exact receipt semantics in owner tests. The production refusal remains active.

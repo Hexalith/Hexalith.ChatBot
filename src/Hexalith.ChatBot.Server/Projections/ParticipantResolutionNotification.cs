@@ -16,4 +16,8 @@ internal sealed record ParticipantResolutionNotification(
     string EvidenceFingerprint,
     long SourceVersion,
     DateTimeOffset RecordedAt,
-    string CorrelationId);
+    string CorrelationId,
+    MailboxPartyResolutionState? ParticipantType = null,
+    string? PartyTenantId = null,
+    string? ParticipantWorkflowId = null,
+    string? PredecessorWorkflowId = null);

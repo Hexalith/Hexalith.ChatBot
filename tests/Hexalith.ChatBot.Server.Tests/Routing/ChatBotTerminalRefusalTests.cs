@@ -389,9 +389,9 @@ public sealed class ChatBotTerminalRefusalTests
         committed.RequiredHosts.ShouldAllBe(host => host.ExecutableDigest != null);
         RouteCatalogEnvelope catalog = RouteCatalogCodec.Decode(committed.CanonicalCatalog, committed.RootDigest);
         catalog.SchemaVersion.ShouldBe(3);
-        catalog.Declarations.Count.ShouldBe(78);
+        catalog.Declarations.Count.ShouldBe(82);
         catalog.Declarations.ShouldNotContain(declaration => declaration.MessageType == nameof(ExecuteAdminQueueOperation));
-        ChatBotCatalogAdapters.Create().Count.ShouldBe(65);
+        ChatBotCatalogAdapters.Create().Count.ShouldBe(67);
         ChatBotCanonicalDispatchTarget.IsSupported(nameof(ExecuteAdminQueueOperation)).ShouldBeFalse();
     }
 }

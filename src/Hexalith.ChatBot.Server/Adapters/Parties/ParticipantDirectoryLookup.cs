@@ -8,4 +8,5 @@ internal sealed record ParticipantDirectoryLookup(
     string SourceParticipantId,
     string AddressEvidence,
     string EvidenceReference,
-    string EvidenceFingerprint);
+    string EvidenceFingerprint,
+    string RequestFingerprint = "unavailable");

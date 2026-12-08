@@ -233,9 +233,12 @@ public sealed class ChatBotProjectionFanOutEndpointsTests
             association.DerivationKernelVersion!, OccurredAt, association.RedactionState!, association.RetentionClass!,
             900, "v1", "payload-correlation");
         var resolved = new MailboxParticipantResolved(
-            "payload-resolution", IntakeId, SourceParticipantId, participant.PartyId!, Tenant,
+            ResolutionId, IntakeId, SourceParticipantId, participant.PartyId!, Tenant,
             participant.EvidenceReference!, participant.EvidenceFingerprint!, participant.SourceMailboxId!,
-            "mailbox", "kernel", "metadata_only", "collaboration_input", 900, "v1");
+            "mailbox", "kernel", "metadata_only", "collaboration_input", 900, "v1",
+            ResolutionId, new("reviewer", OccurredAt, "policy-v2", "capture-fingerprint", CorrelationId),
+            ParticipantType: Hexalith.ChatBot.Contracts.Enums.MailboxPartyResolutionState.ResolvedInternal,
+            PartyOwnerVersion: "party-version-9", PartyEvidenceRef: "owner-evidence");
         var intent = new TaskIntentCaptured(new TaskIntentRecord(
             "task-intent-001", Tenant, ProjectId, "graph-message-001", "party-001", "Request review",
             ProjectConversationDetectedActionKind.RequestAction, [new("evidence-001", 0, 10, "safe-token")],

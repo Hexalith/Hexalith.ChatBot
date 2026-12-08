@@ -35,25 +35,33 @@ internal sealed class MailboxIntakeConsentEvaluator
         ConsentRequirementProfile? requirementProfile = null)
     {
         ArgumentNullException.ThrowIfNull(command);
+        return Evaluate(command.ConsentBasis, command.Source?.ExternalSender,
+            command.Source?.ContentProvenance, command.Attachments is { Count: > 0 }, requirementProfile);
+    }
+
+    /// <summary>Checks the persisted basis against the same rules as intake.</summary>
+    internal MailboxIntakeConsentDecision Evaluate(MailboxIntakeConsentBasisSnapshot? basis,
+        MailboxExternalSenderPosture? externalSender, MailboxContentProvenance? contentProvenance,
+        bool hasAttachments, ConsentRequirementProfile? requirementProfile = null)
+    {
         ConsentRequirementProfile profile = requirementProfile ?? _defaultProfile;
 
         List<string> triggeredSubjects = [];
-        if (command.Source?.ExternalSender is null || command.Source.ExternalSender.ExternalSender)
+        if (externalSender is null || externalSender.ExternalSender)
         {
             triggeredSubjects.Add(ConsentSubjectKinds.ExternalParticipant);
         }
 
-        if (command.Source?.ContentProvenance is { ContentPresent: true } or { SubjectPresent: true })
+        if (contentProvenance is { ContentPresent: true } or { SubjectPresent: true })
         {
             triggeredSubjects.Add(ConsentSubjectKinds.RetainedContent);
         }
 
-        if (command.Attachments is { Count: > 0 })
+        if (hasAttachments)
         {
             triggeredSubjects.Add(ConsentSubjectKinds.Attachment);
         }
 
-        MailboxIntakeConsentBasisSnapshot? basis = command.ConsentBasis;
         bool basisMalformed = false;
         HashSet<string> coveredSubjects = new(StringComparer.Ordinal);
         if (basis is not null)

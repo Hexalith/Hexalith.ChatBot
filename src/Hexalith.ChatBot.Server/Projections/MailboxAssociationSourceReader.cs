@@ -25,6 +25,24 @@ internal sealed class MailboxAssociationSourceReader(
         return FirstCapture(stream, tenantId, intakeId);
     }
 
+    /// <summary>Reads the immutable source record from the very same native proof used by association context.</summary>
+    internal async Task<(Association.Intake.MailboxSourceRecord Record, string Fingerprint, long Sequence)?> ReadSourceRecordAsync(
+        string tenantId, string intakeId, CancellationToken cancellationToken)
+    {
+        if (!MailboxAssociationProjectionBinding.IsIntakeId(intakeId)) { return null; }
+        AuthoritativeEventStream? stream = await ReadExactAsync(tenantId, intakeId, cancellationToken).ConfigureAwait(false);
+        StreamReadEvent? capture = stream?.Events.FirstOrDefault(static item => MailboxAssociationContextFold.IsCapture(item.EventTypeName));
+        if (capture is null || MailboxAssociationContextFold.Normalize(tenantId, intakeId, ToProjectionEvent(capture)).Status != "current")
+        {
+            return null;
+        }
+
+        Association.Intake.MailboxMessageIntakeCaptured? recorded =
+            JsonSerializer.Deserialize<Association.Intake.MailboxMessageIntakeCaptured>(capture.Payload, JsonSerializerOptions.Web);
+        return recorded is null ? null : (Association.Intake.MailboxSourceRecord.FromCaptured(recorded),
+            EventStorePayloadFingerprint.Compute(capture.Payload), capture.SequenceNumber);
+    }
+
     /// <summary>Checks every supplied capture in one committed read and independently selects the immutable first capture.</summary>
     public async Task<(MailboxAssociationContextView? Capture, bool ConflictingDelivery)> VerifyDeliveryAsync(
         string tenantId, string intakeId, IReadOnlyList<ProjectionEventDto> deliveries, CancellationToken cancellationToken)
@@ -108,6 +126,91 @@ internal sealed class MailboxAssociationSourceReader(
         }
 
         return false;
+    }
+
+    /// <summary>Extracts bounded scope from canonical events before reading the derived candidate view.</summary>
+    internal async Task<AssociationRoutingScope?> ReadRoutingScopeAsync(
+        string tenantId, string associationId, CancellationToken cancellationToken)
+    {
+        if (!MailboxAssociationProjectionBinding.IsIntakeId(associationId)) { return null; }
+        AuthoritativeEventStream? stream = await ReadExactAsync(tenantId, associationId, cancellationToken).ConfigureAwait(false);
+        if (stream is null) { return null; }
+        string? intakeId = null;
+        HashSet<string> projects = new(StringComparer.Ordinal);
+        // Only association lifecycle events establish these resource references; other events cannot widen the set.
+        foreach (StreamReadEvent item in stream.Events)
+        {
+            string type = item.EventTypeName.Split(',', 2)[0];
+            if (type != AssociationProjectionTranslator.CandidatesGeneratedEventType &&
+                type != AssociationProjectionTranslator.AutoAssociatedEventType &&
+                type != AssociationProjectionTranslator.FailedClosedEventType &&
+                type != AssociationProjectionTranslator.DecisionConfirmedEventType &&
+                type != AssociationProjectionTranslator.DecisionRejectedEventType &&
+                type != AssociationProjectionTranslator.DecisionDeferredEventType &&
+                type != AssociationProjectionTranslator.DecisionNeedsReviewEventType &&
+                type != AssociationProjectionTranslator.CorrectionAcceptedEventType)
+            {
+                continue;
+            }
+
+            if (item.SerializationFormat != "json" || item.Payload.Length is 0 or > 1_048_576) { return null; }
+            using JsonDocument document = JsonDocument.Parse(item.Payload);
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || Property(root, "TenantId")?.GetString() != tenantId ||
+                Property(root, "AssociationId")?.GetString() != associationId ||
+                Property(root, "IntakeId")?.GetString() is not { } exactIntake ||
+                !MailboxAssociationProjectionBinding.IsIntakeId(exactIntake) || exactIntake == associationId ||
+                (intakeId is not null && intakeId != exactIntake))
+            {
+                return null;
+            }
+
+            intakeId = exactIntake;
+            foreach (string field in new[] { "ProjectId", "PriorProjectId", "CorrectedProjectId" })
+            {
+                if (Property(root, field) is { ValueKind: not JsonValueKind.Null } project && !Add(project.GetString())) { return null; }
+            }
+
+            if (Property(root, "CandidateProjectIds") is { ValueKind: not JsonValueKind.Null } candidateIds)
+            {
+                foreach (JsonElement id in candidateIds.EnumerateArray()) { if (!Add(id.GetString())) { return null; } }
+            }
+
+            foreach (string field in new[] { "Candidates", "Exclusions" })
+            {
+                if (Property(root, field) is not { ValueKind: not JsonValueKind.Null } entries) { continue; }
+                foreach (JsonElement entry in entries.EnumerateArray())
+                {
+                    if (!Add(Property(entry, "ProjectId")?.GetString())) { return null; }
+                }
+            }
+        }
+
+        return intakeId is null ? null : new AssociationRoutingScope(intakeId, projects);
+
+        bool Add(string? project)
+        {
+            if (!Audit.AuditMetadata.IsSafeStableIdentifier(project) || project == "*" || project!.Contains('@', StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            _ = projects.Add(project);
+            return projects.Count <= 32;
+        }
+
+        static JsonElement? Property(JsonElement element, string property)
+        {
+            JsonElement? value = null;
+            foreach (JsonProperty candidate in element.EnumerateObject())
+            {
+                if (!candidate.Name.Equals(property, StringComparison.OrdinalIgnoreCase)) { continue; }
+                if (value is not null) { throw new InvalidDataException("conflicting-association-scope"); }
+                value = candidate.Value;
+            }
+
+            return value;
+        }
     }
 
     private async Task<AuthoritativeEventStream?> ReadExactAsync(string tenantId, string aggregateId, CancellationToken cancellationToken)

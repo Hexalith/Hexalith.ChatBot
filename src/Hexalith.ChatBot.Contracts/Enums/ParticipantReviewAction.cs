@@ -17,4 +17,7 @@ public enum ParticipantReviewAction
 
     [EnumMember(Value = "quarantine")]
     Quarantine,
+
+    [EnumMember(Value = "resume")]
+    Resume,
 }

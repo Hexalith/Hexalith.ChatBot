@@ -30,10 +30,7 @@ public sealed class MailboxSourceRecordLeakageScanTests
     {
         const string intakeId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ";
         const string ownerTenant = "tenant-mailbox-owner";
-        const string foreignTenant = "tenant-beta";
         FixedClock clock = new(new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero));
-        InMemoryProjectConversationProjectionStore store = new();
-
         MailboxMessageIntakeCaptured ownCaptured = new(
             IntakeId: intakeId,
             ProviderMessageId: "graph-msg-owner-001",
@@ -82,9 +79,9 @@ public sealed class MailboxSourceRecordLeakageScanTests
                 [MailboxHeaderDiscrepancyKind.FromSenderMismatch]),
             ExternalSender: new MailboxExternalSenderPosture(
                 ExternalSender: true,
-                MailboxPartyResolutionState.ResolvedExternal,
-                "party:ext-001",
-                ["external-sender:true", "party-resolution:resolved-external"]),
+                MailboxPartyResolutionState.Unresolved,
+                null,
+                ["external-sender:true"]),
             CapturedAtUtc: clock.UtcNow,
             ProviderEventId: "graph-event-owner-001",
             ContentProvenance: new MailboxContentProvenance(
@@ -121,32 +118,21 @@ public sealed class MailboxSourceRecordLeakageScanTests
                 DataClassExportEligibilities.RedactedExport,
                 "surviving-metadata:audit-tombstone-v1",
                 "tenant-partition:server-bound-v1"),
-            IntakeOutcomeState: MailboxIntakeOutcomeState.Review,
+            IntakeOutcomeState: MailboxIntakeOutcomeState.Captured,
             AuthenticityReviewReasonCodes: ["dkim-fail", "header-discrepancy:from-sender-mismatch"],
             AuthenticityVerdictProvenance: "provider-supplied-unverified");
 
-        // Seed both own-tenant and foreign-tenant records.
-        await store.UpsertSourceEmailAsync(
-            ProjectConversationSourceEmailView.FromIntake(ownerTenant, ownCaptured, 1, "01ARZ3NDEKTSV4RRFFQ69G5FAW"),
-            TestContext.Current.CancellationToken).ConfigureAwait(true);
-        await store.UpsertSourceEmailAsync(
-            ProjectConversationSourceEmailView.FromIntake(
-                foreignTenant,
-                ownCaptured with
-                {
-                    IntakeId = CrossTenantLeakageCorpus.ForeignOperationId,
-                    ProviderMessageId = "foreign-beta-msg",
-                    InternetMessageId = $"<{CrossTenantLeakageCorpus.Sentinel("evidence")}@tenant-beta.example>",
-                },
-                1,
-                "01ARZ3NDEKTSV4RRFFQ69G5FAW"),
-            TestContext.Current.CancellationToken).ConfigureAwait(true);
-
-        SyntheticOwnerAuthorityProvider ownerAuthority = new(clock);
+        // A real native proof may expose redacted email-only context to the owner, but it does not
+        // let the caller use a foreign record or surface retained provenance.
+        SyntheticOwnerAuthorityProvider ownerAuthority = new(clock)
+        {
+            Transform = evidence => evidence.Request.Authority == "email-only-participation"
+                ? evidence with { Version = "consent-policy-v1" } : evidence,
+        };
         MailboxSourceRecordQueryHandler handler = new(
             TrustedAuthorityFixture.Resolver(TrustedAuthorityFixture.Principal(ownerTenant, "human", "actor-owner")),
             TrustedAuthorityFixture.Authorizer(clock, ownerAuthority),
-            store);
+            mailboxSource: new MailboxAssociationSourceReader(new MailboxCaptureAuthorityFixture(ownerTenant, ownCaptured)));
 
         byte[] payloadBytes = JsonSerializer.SerializeToUtf8Bytes(
             new MailboxSourceRecordQuery(intakeId),
@@ -168,10 +154,15 @@ public sealed class MailboxSourceRecordLeakageScanTests
         renderedOwn.ShouldNotContain("delegate.person", Case.Insensitive);
         renderedOwn.ShouldNotContain("principal.owner", Case.Insensitive);
         renderedOwn.ShouldNotContain("sensitive-id-001", Case.Insensitive);
-        renderedOwn.ShouldContain("\"internetMessageIdDigestSha256\":\"sha256:");
-        renderedOwn.ShouldContain("\"delegateDigestSha256\":\"sha256:");
-        renderedOwn.ShouldContain("\"principalForDigestSha256\":\"sha256:");
-        renderedOwn.ShouldContain("\"authenticity\":");
+        var own = JsonSerializer.Deserialize<Hexalith.ChatBot.Contracts.Queries.MailboxSourceRecordResponse>(
+            renderedOwn, JsonSerializerOptions.Web).ShouldNotBeNull();
+        own.PartyResolutionState.ShouldBe(MailboxPartyResolutionState.Unresolved);
+        own.ExternalSender.ShouldBe(true);
+        own.InternetMessageIdDigestSha256.ShouldBeNull();
+        own.DelegateDigestSha256.ShouldBeNull();
+        own.PrincipalForDigestSha256.ShouldBeNull();
+        own.Authenticity.ShouldBeNull();
+        own.ContentProvenance.ShouldBeNull();
         Should.NotThrow(() => CrossTenantLeakageScanner.ScanAll("owner-reader", "mailbox-source-record", renderedOwn));
 
         // Cross-tenant query for foreign record collapses to SafeNotFound with zero leakage.

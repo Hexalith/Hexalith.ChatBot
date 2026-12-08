@@ -1,3 +1,4 @@
+using Hexalith.ChatBot.Server.Association.Participants;
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Server.Adapters.Parties;
 using Hexalith.ChatBot.Server.Audit;
@@ -22,6 +23,8 @@ internal sealed class ParticipantResolutionProjectionHandler(
     {
         ArgumentNullException.ThrowIfNull(notification);
 
+        // An older display directory may exist for other consumers. Never copy owner names into this projection.
+        _ = displayDirectory;
         ParticipantResolutionView? existing = await store
             .GetAsync(notification.TenantId, notification.ResolutionId, notification.SourceParticipantId, cancellationToken)
             .ConfigureAwait(false);
@@ -30,19 +33,35 @@ internal sealed class ParticipantResolutionProjectionHandler(
             return ProjectionOutcome.Ignored;
         }
 
-        ParticipantDisplaySnapshot display = await ResolveDisplayAsync(notification, cancellationToken).ConfigureAwait(false);
+        bool proven = notification.Status == ParticipantResolutionStatus.Resolved &&
+            notification.PartyTenantId == notification.TenantId &&
+            notification.ParticipantType is MailboxPartyResolutionState.ResolvedInternal or MailboxPartyResolutionState.ResolvedExternal;
+        ProjectConversationParticipantDisplayKind kind = proven
+            ? notification.ParticipantType == MailboxPartyResolutionState.ResolvedInternal
+                ? ProjectConversationParticipantDisplayKind.InternalParticipant
+                : ProjectConversationParticipantDisplayKind.ExternalParticipant
+            : ProjectConversationParticipantDisplayKind.UnresolvedParticipant;
+        ParticipantResolutionStatus status = notification.Status == ParticipantResolutionStatus.Resolved && !proven
+            ? ParticipantResolutionStatus.Unresolved : notification.Status;
+
         ParticipantResolutionView view = new(
             notification.TenantId,
             notification.ResolutionId,
             notification.IntakeId,
             notification.SourceMailboxId,
             notification.SourceParticipantId,
-            notification.PartyId,
-            notification.Status,
-            notification.Reason,
-            notification.AllowedReviewActions,
-            display.DisplayKind,
-            SafeDisplayLabel(display),
+            proven ? notification.PartyId : null,
+            status,
+            status == ParticipantResolutionStatus.Unresolved
+                ? notification.Reason ?? ParticipantResolutionBlockedReason.DirectoryDegraded : notification.Reason,
+            status switch
+            {
+                ParticipantResolutionStatus.Unresolved => ParticipantResolutionMetadata.UnresolvedReviewActions,
+                ParticipantResolutionStatus.Quarantined => [ParticipantReviewAction.Resume],
+                _ => [],
+            },
+            kind,
+            string.Empty,
             notification.EvidenceReference,
             notification.EvidenceFingerprint,
             ParticipantResolutionView.CurrentSchemaVersion,
@@ -53,7 +72,9 @@ internal sealed class ParticipantResolutionProjectionHandler(
             notification.SourceVersion,
             notification.CorrelationId,
             existing?.RecordedAt ?? notification.RecordedAt,
-            clock.UtcNow);
+            clock.UtcNow,
+            notification.ParticipantWorkflowId ?? existing?.ParticipantWorkflowId,
+            notification.PredecessorWorkflowId ?? existing?.PredecessorWorkflowId);
 
         await store.SaveAsync(view, cancellationToken).ConfigureAwait(false);
         if (conversationStore is not null)
@@ -64,33 +85,4 @@ internal sealed class ParticipantResolutionProjectionHandler(
         return ProjectionOutcome.Applied;
     }
 
-    private async Task<ParticipantDisplaySnapshot> ResolveDisplayAsync(
-        ParticipantResolutionNotification notification,
-        CancellationToken cancellationToken)
-    {
-        if (notification.Status != ParticipantResolutionStatus.Resolved ||
-            string.IsNullOrWhiteSpace(notification.PartyId))
-        {
-            return new ParticipantDisplaySnapshot(
-                ProjectConversationParticipantDisplayKind.UnresolvedParticipant,
-                null);
-        }
-
-        ParticipantDisplaySnapshot display = await displayDirectory
-            .GetSafeDisplayAsync(notification.TenantId, notification.PartyId, cancellationToken)
-            .ConfigureAwait(false);
-
-        return display.DisplayKind is ProjectConversationParticipantDisplayKind.InternalParticipant
-            or ProjectConversationParticipantDisplayKind.ExternalParticipant
-            ? display
-            : new ParticipantDisplaySnapshot(ProjectConversationParticipantDisplayKind.RestrictedParticipant, null);
-    }
-
-    private static string SafeDisplayLabel(ParticipantDisplaySnapshot display)
-        => display.DisplayKind switch
-        {
-            ProjectConversationParticipantDisplayKind.InternalParticipant => display.SafeDisplayLabel ?? string.Empty,
-            ProjectConversationParticipantDisplayKind.ExternalParticipant => display.SafeDisplayLabel ?? string.Empty,
-            _ => string.Empty,
-        };
 }

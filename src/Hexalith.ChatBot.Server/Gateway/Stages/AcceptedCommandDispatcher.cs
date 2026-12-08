@@ -1,3 +1,4 @@
+using Hexalith.ChatBot.Server.Association.Participants;
 using System.Diagnostics;
 using System.Text.Json;
 
@@ -230,19 +231,36 @@ internal sealed class AcceptedCommandDispatcher(
                 throw new CommandDispatchValidationException("The participant-resolution command is missing its aggregate identity.");
             }
 
-            if (commandPayload.SourceParticipants is null ||
-                string.IsNullOrWhiteSpace(commandPayload.SourceMailboxId) ||
-                string.IsNullOrWhiteSpace(commandPayload.ResolutionKernelVersion))
-            {
-                throw new CommandDispatchValidationException("The participant-resolution command is missing its source identity.");
-            }
-
             RequireCurrentAuthority(context);
             ResolveMailboxMessageParticipants resolved = await participantResolution
                 .ResolveAsync(commandPayload, context, cancellationToken)
                 .ConfigureAwait(false);
             JsonElement payload = JsonSerializer.SerializeToElement(resolved);
             return new EventStoreDispatchPlan(resolved.ResolutionId, commandType, payload);
+        }
+
+        if (string.Equals(commandType, nameof(MarkParticipantResolutionDisposition), StringComparison.Ordinal))
+        {
+            MarkParticipantResolutionDisposition disposition = ReadPayload<MarkParticipantResolutionDisposition>(command);
+            if (!ParticipantResolutionMetadata.ValidWorkflow(disposition.ResolutionId) ||
+                !ParticipantResolutionMetadata.ValidWorkflow(disposition.ParticipantWorkflowId) ||
+                !ParticipantResolutionMetadata.Safe(disposition.SourceParticipantId) ||
+                disposition.ExpectedRevision <= 0 ||
+                disposition.Disposition is not (ParticipantResolutionStatus.Rejected or ParticipantResolutionStatus.Quarantined) ||
+                !Enum.IsDefined(disposition.Reason))
+            {
+                throw new CommandDispatchValidationException("Invalid participant disposition.");
+            }
+
+            return new EventStoreDispatchPlan(disposition.ResolutionId, commandType, JsonSerializer.SerializeToElement(disposition));
+        }
+
+        if (string.Equals(commandType, nameof(ResumeParticipantResolutionReview), StringComparison.Ordinal))
+        {
+            ResumeParticipantResolutionReview resume = ReadPayload<ResumeParticipantResolutionReview>(command);
+            RequireCurrentAuthority(context);
+            ResumeParticipantResolutionReview prepared = await participantResolution.ResumeAsync(resume, context, cancellationToken).ConfigureAwait(false);
+            return new EventStoreDispatchPlan(prepared.ResolutionId, commandType, JsonSerializer.SerializeToElement(prepared));
         }
 
         if (string.Equals(commandType, nameof(ScoreMailboxMessageAssociation), StringComparison.Ordinal))

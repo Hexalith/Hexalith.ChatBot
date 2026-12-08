@@ -417,7 +417,7 @@ public sealed partial class AcceptedCommandDispatcherTests
                     commandType: nameof(Hexalith.ChatBot.Contracts.Commands.ResolveMailboxMessageParticipants)),
                 TestContext.Current.CancellationToken).AsTask());
 
-        exception.Message.ShouldBe("The participant-resolution command is missing its source identity.");
+        exception.Message.ShouldBe("The participant-resolution command is missing its aggregate identity.");
         gateway.Submitted.ShouldBeEmpty();
     }
 
@@ -2376,7 +2376,7 @@ public sealed partial class AcceptedCommandDispatcherTests
             """
             {
               "resolutionId": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
-              "intakeId": "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+              "intakeId": "not-an-intake-id",
               "sourceMailboxId": "",
               "sourceParticipants": null,
               "resolvedParticipants": [],
@@ -2603,6 +2603,11 @@ public sealed partial class AcceptedCommandDispatcherTests
             ChatBotGatewayContext context,
             CancellationToken cancellationToken)
             => ValueTask.FromResult(command);
+        public ValueTask<Hexalith.ChatBot.Contracts.Commands.ResumeParticipantResolutionReview> ResumeAsync(
+            Hexalith.ChatBot.Contracts.Commands.ResumeParticipantResolutionReview command,
+            ChatBotGatewayContext context, CancellationToken cancellationToken)
+            => ValueTask.FromResult(command);
+
     }
 
     private sealed class NoOpAssociationScoringOrchestrator : IAssociationScoringOrchestrator

@@ -2900,101 +2900,158 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         });
     }
 
-    public static DomainResult Handle(ResolveMailboxMessageParticipants command, GovernedOperationState? state)
+    /// <summary>Appends one exact outcome per captured slot, or resolves an existing unresolved slot.</summary>
+    public static DomainResult Handle(ResolveMailboxMessageParticipants command, GovernedOperationState? state, CommandEnvelope? envelope = null)
     {
         ArgumentNullException.ThrowIfNull(command);
 
-        if (!ParticipantResolutionId.TryParse(command.ResolutionId, out _) ||
-            !MailboxMessageIntakeId.TryParse(command.IntakeId, out _))
+        if (!ValidResolutionEnvelope(command.ResolutionId, command.IntakeId, command.ExpectedRevision, state, envelope) ||
+            envelope is null || !ValidParticipantObservation(command.Observation, envelope) ||
+            !ParticipantResolutionMetadata.Safe(command.SourceMailboxId) ||
+            command.ResolutionKernelVersion != ParticipantResolutionMetadata.Kernel ||
+            command.SourceParticipants is not { Count: > 0 and <= 101 } ||
+            command.ResolvedParticipants is null || command.UnresolvedParticipants is null ||
+            command.ResolvedParticipants.Count + command.UnresolvedParticipants.Count != command.SourceParticipants.Count)
         {
-            return InvalidResolution(command.ResolutionId, "invalid_resolution_identity");
+            return DomainResult.NoOp();
         }
 
-        if (state?.ParticipantResolutionIds.Contains(command.ResolutionId) == true)
+        string workflow = command.ParticipantWorkflowId ?? command.ResolutionId;
+        if (command.ExpectedRevision == 0)
         {
-            return InvalidResolution(command.ResolutionId, "participant_resolution_already_recorded");
+            if (command.SourceParticipantId is not null || command.ParticipantWorkflowId is not null ||
+                command.SourceParticipants.Count(static slot => slot?.Role == "sender") != 1)
+            {
+                return DomainResult.NoOp();
+            }
+        }
+        else if (command.SourceParticipantId is null || command.ParticipantWorkflowId is null ||
+                 command.SourceParticipants.Count != 1 || command.ResolvedParticipants.Count != 1 ||
+                 state?.FindParticipantSlot(workflow, command.SourceParticipantId) is not { Status: ParticipantResolutionStatus.Unresolved } previous ||
+                 previous.ResolutionId != command.ResolutionId || previous.IntakeId != command.IntakeId ||
+                 previous.SourceMailboxId != command.SourceMailboxId || previous.Observation is null ||
+                 command.Observation!.CaptureFingerprint != previous.Observation.CaptureFingerprint ||
+                 command.Observation.ObservedAt < previous.Observation.ObservedAt ||
+                 command.SourceParticipants[0] is not { } target || target.SourceParticipantId != command.SourceParticipantId ||
+                 target.EvidenceReference != previous.EvidenceReference || target.EvidenceFingerprint != previous.EvidenceFingerprint)
+        {
+            return DomainResult.NoOp();
         }
 
-        if (command.SourceParticipants is null ||
-            command.ResolvedParticipants is null ||
-            command.UnresolvedParticipants is null ||
-            string.IsNullOrWhiteSpace(command.SourceMailboxId) ||
-            string.IsNullOrWhiteSpace(command.ResolutionKernelVersion) ||
-            command.SourceParticipants.Count == 0 ||
-            (command.ResolvedParticipants.Count + command.UnresolvedParticipants.Count) == 0)
+        Dictionary<string, MailboxParticipantSourceReference> remaining = new(StringComparer.Ordinal);
+        foreach (MailboxParticipantSourceReference source in command.SourceParticipants)
         {
-            return InvalidResolution(command.ResolutionId, "missing_participant_resolution");
-        }
-
-        HashSet<string> sourceIds = command.SourceParticipants
-            .Select(static source => source.SourceParticipantId)
-            .Where(static id => !string.IsNullOrWhiteSpace(id))
-            .ToHashSet(StringComparer.Ordinal);
-        if (sourceIds.Count != command.SourceParticipants.Count)
-        {
-            return InvalidResolution(command.ResolutionId, "invalid_source_participant");
+            if (source is null || !ValidParticipantSlot(source) || !remaining.TryAdd(source.SourceParticipantId, source))
+            {
+                return DomainResult.NoOp();
+            }
         }
 
         List<IEventPayload> events = [];
         foreach (ResolvedMailboxParticipantReference resolved in command.ResolvedParticipants)
         {
-            if (!sourceIds.Contains(resolved.SourceParticipantId) ||
-                resolved.Status != ParticipantResolutionStatus.Resolved ||
-                string.IsNullOrWhiteSpace(resolved.PartyId) ||
-                string.IsNullOrWhiteSpace(resolved.PartyTenantId) ||
-                string.IsNullOrWhiteSpace(resolved.EvidenceReference) ||
-                string.IsNullOrWhiteSpace(resolved.EvidenceFingerprint))
+            if (resolved is null || !ParticipantResolutionMetadata.Safe(resolved.SourceParticipantId) ||
+                !remaining.Remove(resolved.SourceParticipantId, out MailboxParticipantSourceReference? slot) ||
+                resolved.EvidenceReference != slot.EvidenceReference || resolved.EvidenceFingerprint != slot.EvidenceFingerprint ||
+                resolved.Status != ParticipantResolutionStatus.Resolved || resolved.PartyTenantId != envelope.TenantId ||
+                !ParticipantResolutionMetadata.PartyMatchesTenant(resolved.PartyId, envelope.TenantId) ||
+                !ParticipantResolutionMetadata.Safe(resolved.PartyOwnerVersion) ||
+                !ParticipantResolutionMetadata.Safe(resolved.PartyEvidenceRef) ||
+                resolved.ParticipantType is not (MailboxPartyResolutionState.ResolvedInternal or MailboxPartyResolutionState.ResolvedExternal) ||
+                command.Observation!.PolicySnapshot == "unavailable")
             {
-                return InvalidResolution(command.ResolutionId, "invalid_resolved_participant");
+                return DomainResult.NoOp();
             }
 
-            events.Add(new MailboxParticipantResolved(
-                command.ResolutionId,
-                command.IntakeId,
-                resolved.SourceParticipantId,
-                resolved.PartyId,
-                resolved.PartyTenantId,
-                resolved.EvidenceReference,
-                resolved.EvidenceFingerprint,
-                command.SourceMailboxId,
-                "m365-mailbox-intake",
-                command.ResolutionKernelVersion,
-                "metadata_only",
-                "collaboration_input",
-                1,
-                "chatbot.participant-resolution-event.v1"));
+            events.Add(new MailboxParticipantResolved(command.ResolutionId, command.IntakeId, resolved.SourceParticipantId,
+                resolved.PartyId, resolved.PartyTenantId, slot.EvidenceReference, slot.EvidenceFingerprint,
+                command.SourceMailboxId, "m365-mailbox-intake", command.ResolutionKernelVersion, "metadata_only",
+                "collaboration_input", checked(command.ExpectedRevision + events.Count + 1), "chatbot.participant-resolution-event.v2",
+                workflow, command.Observation, resolved.ParticipantType, resolved.PartyOwnerVersion, resolved.PartyEvidenceRef));
         }
 
         foreach (UnresolvedMailboxParticipantEvidence unresolved in command.UnresolvedParticipants)
         {
-            if (!sourceIds.Contains(unresolved.SourceParticipantId) ||
-                string.IsNullOrWhiteSpace(unresolved.EvidenceReference) ||
-                string.IsNullOrWhiteSpace(unresolved.EvidenceFingerprint) ||
-                unresolved.AllowedReviewActions is null ||
-                unresolved.AllowedReviewActions.Count == 0)
+            if (unresolved is null || !ParticipantResolutionMetadata.Safe(unresolved.SourceParticipantId) ||
+                !remaining.Remove(unresolved.SourceParticipantId, out MailboxParticipantSourceReference? slot) ||
+                unresolved.EvidenceReference != slot.EvidenceReference || unresolved.EvidenceFingerprint != slot.EvidenceFingerprint ||
+                !Enum.IsDefined(unresolved.Reason))
             {
-                return InvalidResolution(command.ResolutionId, "invalid_unresolved_participant");
+                return DomainResult.NoOp();
             }
 
-            events.Add(new MailboxParticipantUnresolved(
-                command.ResolutionId,
-                command.IntakeId,
-                unresolved.SourceParticipantId,
-                unresolved.EvidenceReference,
-                unresolved.EvidenceFingerprint,
-                unresolved.Reason,
-                unresolved.AllowedReviewActions,
-                command.SourceMailboxId,
-                "m365-mailbox-intake",
-                command.ResolutionKernelVersion,
-                "metadata_only",
-                "collaboration_input",
-                1,
-                "chatbot.participant-resolution-event.v1"));
+            events.Add(new MailboxParticipantUnresolved(command.ResolutionId, command.IntakeId, slot.SourceParticipantId,
+                slot.EvidenceReference, slot.EvidenceFingerprint, unresolved.Reason,
+                ParticipantResolutionMetadata.UnresolvedReviewActions, command.SourceMailboxId, "m365-mailbox-intake",
+                command.ResolutionKernelVersion, "metadata_only", "collaboration_input",
+                checked(command.ExpectedRevision + events.Count + 1), "chatbot.participant-resolution-event.v2",
+                workflow, command.Observation));
         }
 
-        return DomainResult.Success(events);
+        return remaining.Count == 0 ? DomainResult.Success(events) : DomainResult.NoOp();
     }
+
+    /// <summary>Applies exactly the two terminal or quarantine dispositions from the participant matrix.</summary>
+    public static DomainResult Handle(MarkParticipantResolutionDisposition command, GovernedOperationState? state, CommandEnvelope envelope)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        ArgumentNullException.ThrowIfNull(envelope);
+        if (!ValidResolutionEnvelope(command.ResolutionId, command.IntakeId, command.ExpectedRevision, state, envelope) ||
+            command.Disposition is not (ParticipantResolutionStatus.Rejected or ParticipantResolutionStatus.Quarantined) ||
+            !Enum.IsDefined(command.Reason) || !ParticipantResolutionMetadata.ValidWorkflow(command.ParticipantWorkflowId) ||
+            !ParticipantResolutionMetadata.Safe(command.SourceParticipantId) ||
+            state?.FindParticipantSlot(command.ParticipantWorkflowId, command.SourceParticipantId) is not { Status: ParticipantResolutionStatus.Unresolved } previous ||
+            previous.ResolutionId != command.ResolutionId || previous.IntakeId != command.IntakeId)
+        {
+            return DomainResult.NoOp();
+        }
+
+        return DomainResult.Success([new ParticipantResolutionDispositioned(command.ResolutionId, command.IntakeId, previous.SourceMailboxId,
+            previous.SourceParticipantId, previous.WorkflowId, command.Disposition, command.Reason, previous.EvidenceReference,
+            previous.EvidenceFingerprint, envelope.UserId, MailboxAssociationContextFold.SafeCorrelation(envelope.CorrelationId))]);
+    }
+
+    /// <summary>Creates one new unresolved attempt from a quarantined predecessor with fresh owner evidence.</summary>
+    public static DomainResult Handle(ResumeParticipantResolutionReview command, GovernedOperationState? state, CommandEnvelope envelope)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        ArgumentNullException.ThrowIfNull(envelope);
+        if (!ValidResolutionEnvelope(command.ResolutionId, command.IntakeId, command.ExpectedRevision, state, envelope) ||
+            !ParticipantResolutionMetadata.ValidWorkflow(command.ParticipantWorkflowId) ||
+            !ParticipantResolutionMetadata.ValidWorkflow(command.SuccessorWorkflowId) ||
+            !ParticipantResolutionMetadata.Safe(command.SourceParticipantId) ||
+            state?.FindParticipantSlot(command.ParticipantWorkflowId, command.SourceParticipantId) is not { Status: ParticipantResolutionStatus.Quarantined } previous ||
+            previous.ResolutionId != command.ResolutionId || previous.IntakeId != command.IntakeId || previous.SourceMailboxId != command.SourceMailboxId ||
+            state.HasParticipantSuccessor(previous.WorkflowId, previous.SourceParticipantId) || state.HasParticipantWorkflow(command.SuccessorWorkflowId) ||
+            previous.Observation is null || !ValidParticipantObservation(command.Observation, envelope) ||
+            command.Observation!.PolicySnapshot == "unavailable" ||
+            command.Observation.CaptureFingerprint != previous.Observation.CaptureFingerprint ||
+            command.Observation.ObservedAt < previous.Observation.ObservedAt ||
+            !ParticipantResolutionMetadata.Safe(command.FreshEvidenceRef) || command.FreshEvidenceRef == previous.FreshEvidenceRef)
+        {
+            return DomainResult.NoOp();
+        }
+
+        return DomainResult.Success([new ParticipantResolutionResumed(command.ResolutionId, command.IntakeId, previous.SourceMailboxId,
+            previous.SourceParticipantId, previous.WorkflowId, command.SuccessorWorkflowId, previous.EvidenceReference,
+            previous.EvidenceFingerprint, command.Observation, command.FreshEvidenceRef!)]);
+    }
+
+    private static bool ValidResolutionEnvelope(string resolutionId, string intakeId, long revision, GovernedOperationState? state, CommandEnvelope? envelope)
+        => envelope is not null && envelope.Domain == ChatBotEventStore.DomainName && envelope.AggregateId == resolutionId &&
+            envelope.TenantId != "system" && ParticipantResolutionMetadata.Safe(envelope.UserId) &&
+            ParticipantResolutionMetadata.ValidWorkflow(resolutionId) && MailboxMessageIntakeId.TryParse(intakeId, out var intake) &&
+            intake.Value == intakeId && revision >= 0 && revision < long.MaxValue - 101 && revision == (state?.LastAppliedSourceVersion ?? 0);
+
+    private static bool ValidParticipantObservation(ParticipantResolutionObservation? fact, CommandEnvelope envelope)
+        => fact is not null && fact.ActorId == envelope.UserId && fact.ObservedAt != default && fact.ObservedAt.Offset == TimeSpan.Zero &&
+            ParticipantResolutionMetadata.Safe(fact.PolicySnapshot) && ParticipantResolutionMetadata.Safe(fact.CaptureFingerprint) &&
+            fact.CorrelationId == MailboxAssociationContextFold.SafeCorrelation(envelope.CorrelationId);
+
+    private static bool ValidParticipantSlot(MailboxParticipantSourceReference slot)
+        => slot is { Role: "sender" or "recipient", AddressEvidence: null, DisplayNameEvidence: null, SourceParticipantId.Length: 64,
+            EvidenceFingerprint.Length: 64 } && slot.SourceParticipantId.All(char.IsAsciiHexDigit) &&
+            slot.EvidenceFingerprint.All(char.IsAsciiHexDigit) && slot.EvidenceReference == $"mailbox-slot:{slot.SourceParticipantId}";
 
     public static DomainResult Handle(ScoreMailboxMessageAssociation command, GovernedOperationState? state, CommandEnvelope envelope)
     {
@@ -3737,12 +3794,6 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         => DomainResult.Rejection(new IRejectionEvent[]
         {
             new MailboxMessageIntakeInvalidRejection(intakeId, reasonCode),
-        });
-
-    private static DomainResult InvalidResolution(string? resolutionId, string reasonCode)
-        => DomainResult.Rejection(new IRejectionEvent[]
-        {
-            new MailboxParticipantResolutionInvalidRejection(resolutionId, reasonCode),
         });
 
     private static DomainResult InvalidAssociation(string? associationId, string reasonCode)

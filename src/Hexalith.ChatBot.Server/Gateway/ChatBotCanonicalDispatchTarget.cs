@@ -36,7 +36,8 @@ internal static class ChatBotCanonicalDispatchTarget
             nameof(RecordGovernedNote) => "NoteId",
             nameof(GrantChatBotAuthority) or nameof(RevokeChatBotAuthority) => "AuthorityKey",
             nameof(CaptureMailboxMessageIntake) => "IntakeId",
-            nameof(ResolveMailboxMessageParticipants) => "ResolutionId",
+            nameof(ResolveMailboxMessageParticipants) or nameof(MarkParticipantResolutionDisposition) or
+                nameof(ResumeParticipantResolutionReview) => "ResolutionId",
             nameof(ScoreMailboxMessageAssociation) or nameof(AssociateEmailToProject) or nameof(RejectEmailProjectAssociation)
                 or nameof(DeferEmailProjectAssociation) or nameof(MarkEmailAssociationNeedsReview) or nameof(CorrectEmailProjectAssociation) => "AssociationId",
             nameof(SetAssociationConfidenceThresholds) => "PolicyId",

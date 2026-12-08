@@ -500,6 +500,7 @@ public static class ChatBotUiTextKey
     public const string ParticipantReviewActionLink = "Participant_ReviewAction_Link";
     public const string ParticipantReviewActionQuarantine = "Participant_ReviewAction_Quarantine";
     public const string ParticipantReviewActionReject = "Participant_ReviewAction_Reject";
+    public const string ParticipantReviewActionResume = "Participant_ReviewAction_Resume";
     public const string ParticipantReviewActionUnknown = "Participant_ReviewAction_Unknown";
     public const string ParticipantStatusBlocked = "Participant_Status_Blocked";
     public const string ParticipantStatusLabel = "Participant_Status_Label";
@@ -1485,6 +1486,7 @@ public static class ChatBotUiTextKey
         ParticipantReviewActionLink,
         ParticipantReviewActionQuarantine,
         ParticipantReviewActionReject,
+        ParticipantReviewActionResume,
         ParticipantReviewActionUnknown,
         ParticipantStatusBlocked,
         ParticipantStatusLabel,

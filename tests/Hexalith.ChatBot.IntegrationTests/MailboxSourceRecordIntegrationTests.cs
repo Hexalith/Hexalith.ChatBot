@@ -16,6 +16,9 @@ using Hexalith.ChatBot.Server.Operations;
 using Hexalith.ChatBot.Server.Projections;
 using Hexalith.ChatBot.Server.Queries;
 using Hexalith.EventStore.Client.Projections;
+using Hexalith.EventStore.Client.Streams;
+using Hexalith.EventStore.Contracts.Identity;
+using Hexalith.EventStore.Contracts.Streams;
 using Hexalith.EventStore.Contracts.Commands;
 using Hexalith.EventStore.Contracts.Queries;
 using Hexalith.EventStore.Contracts.Results;
@@ -177,12 +180,13 @@ public sealed class MailboxSourceRecordIntegrationTests
             "retry-rationale"));
         state.MailboxSourceRecord.ShouldBe(initialRecord);
 
-        // 5. Authorized same-tenant query over the persisted IReadModelStore returns intact provenance under legal hold.
+        // 5. The native source proof is exact, but a captured claim that the external sender was
+        // resolved is not authority for email-only participation.
         AllowingOwnerAuthorityProvider ownerAuthority = new(clock);
         MailboxSourceRecordQueryHandler handler = new(
             ResolverFor(TenantAlpha, "actor-alpha"),
             new ChatBotRequestAuthorizer(new ChatBotAuthorityCatalog(), ownerAuthority, clock, new ServiceClientGrantProjectionCache(clock)),
-            conversationStore);
+            mailboxSource: new MailboxAssociationSourceReader(new CaptureFixture(captured)));
 
         QueryEnvelope query = new(
             TenantAlpha,
@@ -194,26 +198,52 @@ public sealed class MailboxSourceRecordIntegrationTests
             "actor-alpha");
 
         QueryResult result = await handler.ExecuteAsync(query, TestContext.Current.CancellationToken).ConfigureAwait(true);
-        result.Success.ShouldBeTrue();
-        string json = Encoding.UTF8.GetString(result.PayloadBytes.ShouldNotBeNull());
+        result.ErrorMessage.ShouldBe(ChatBotAuthorizationReasonCodes.SafeNotFound);
+
+        // A separate contract fixture represents an unresolved external sender with committed lawful
+        // basis and matching current Tenants permission. It yields only redacted review metadata.
+        var unresolved = captured with { ExternalSender = new(true, MailboxPartyResolutionState.Unresolved, null, ["source-external"]) };
+        MailboxSourceRecordQueryHandler review = new(
+            ResolverFor(TenantAlpha, "actor-alpha"),
+            new ChatBotRequestAuthorizer(new ChatBotAuthorityCatalog(), ownerAuthority, clock, new ServiceClientGrantProjectionCache(clock)),
+            mailboxSource: new MailboxAssociationSourceReader(new CaptureFixture(unresolved)));
+        QueryResult safe = await review.ExecuteAsync(query, TestContext.Current.CancellationToken).ConfigureAwait(true);
+        safe.Success.ShouldBeTrue();
+        string json = Encoding.UTF8.GetString(safe.PayloadBytes.ShouldNotBeNull());
         json.ShouldNotContain("@", Case.Sensitive);
-        MailboxSourceRecordResponse response = JsonSerializer.Deserialize<MailboxSourceRecordResponse>(
-            json,
-            new JsonSerializerOptions(JsonSerializerDefaults.Web)).ShouldNotBeNull();
+        MailboxSourceRecordResponse response = JsonSerializer.Deserialize<MailboxSourceRecordResponse>(json, JsonSerializerOptions.Web).ShouldNotBeNull();
         response.IntakeId.ShouldBe(IntakeId);
         response.CapturedAtUtc.ShouldBe(serverCaptureUtc);
-        response.ProviderEventId.ShouldBe("graph-event-001");
+        response.ProviderEventId.ShouldBeNull();
         response.LegalHoldActive.ShouldBeTrue();
-        response.LegalHoldRef.ShouldBe("hold-case-42");
-        response.IsTombstoned.ShouldBeFalse();
-        response.RecipientCount.ShouldBe(1);
-        response.AttachmentCount.ShouldBe(1);
+        response.LegalHoldRef.ShouldBeNull();
+        response.ExternalSender.ShouldBe(true);
+        response.PartyResolutionState.ShouldBe(MailboxPartyResolutionState.Unresolved);
+        response.ContentProvenance.ShouldBeNull();
 
+        var forgedInternal = captured with { ExternalSender = new(false, MailboxPartyResolutionState.ResolvedInternal, "claimed-party", ["capture-claim"]) };
+        MailboxSourceRecordQueryHandler forgedReader = new(
+            ResolverFor(TenantAlpha, "actor-alpha"),
+            new ChatBotRequestAuthorizer(new ChatBotAuthorityCatalog(), ownerAuthority, clock, new ServiceClientGrantProjectionCache(clock)),
+            mailboxSource: new MailboxAssociationSourceReader(new CaptureFixture(forgedInternal)));
+        QueryResult forged = await forgedReader.ExecuteAsync(query, TestContext.Current.CancellationToken).ConfigureAwait(true);
+        forged.ErrorMessage.ShouldBe(ChatBotAuthorizationReasonCodes.SafeNotFound);
+        forged.PayloadBytes.ShouldBeNull();
+
+        foreach (string? policy in new string?[] { null, "different-consent-policy" })
+        {
+            ownerAuthority.EmailOnlyPolicy = policy;
+            QueryResult denied = await review.ExecuteAsync(query, TestContext.Current.CancellationToken).ConfigureAwait(true);
+            denied.ErrorMessage.ShouldBe(ChatBotAuthorizationReasonCodes.SafeNotFound);
+            denied.PayloadBytes.ShouldBeNull();
+        }
+
+        ownerAuthority.EmailOnlyPolicy = "consent-policy-v1";
         // 6. Cross-tenant inspection fails closed with SafeNotFound.
         MailboxSourceRecordQueryHandler foreignHandler = new(
             ResolverFor(TenantBeta, "actor-beta"),
             new ChatBotRequestAuthorizer(new ChatBotAuthorityCatalog(), ownerAuthority, clock, new ServiceClientGrantProjectionCache(clock)),
-            conversationStore);
+            mailboxSource: new MailboxAssociationSourceReader(new CaptureFixture(unresolved)));
         QueryEnvelope foreignQuery = new(
             TenantBeta,
             ChatBotReadQueryTypes.Domain,
@@ -324,15 +354,36 @@ public sealed class MailboxSourceRecordIntegrationTests
         public DateTimeOffset UtcNow => utcNow;
     }
 
+    private sealed class CaptureFixture(MailboxMessageIntakeCaptured capture) : IAuthoritativeEventStreamReader
+    {
+        public Task<AuthoritativeStreamReadResult> ReadAsync(AggregateIdentity identity, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            DateTimeOffset taken = capture.CapturedAtUtc ?? capture.ReceivedAtUtc;
+            return Task.FromResult<AuthoritativeStreamReadResult>(identity.TenantId != TenantAlpha || identity.AggregateId != IntakeId
+                ? new(null, "unverified")
+                : new(new(identity, 1, taken, [new(1, typeof(MailboxMessageIntakeCaptured).FullName!,
+                    JsonSerializer.SerializeToUtf8Bytes(capture), "json", 1, CorrelationId, CorrelationId, null, taken, null)], "fixture"), null));
+        }
+    }
+
     private sealed class AllowingOwnerAuthorityProvider(ISystemClock clock) : IChatBotOwnerAuthorityProvider
     {
+        public string? EmailOnlyPolicy { get; set; } = "consent-policy-v1";
+
         public ValueTask<ChatBotOwnerAuthorityEvidence?> GetAuthorityAsync(
             ChatBotOwnerAuthorityRequest request,
             CancellationToken cancellationToken)
         {
             DateTimeOffset now = clock.UtcNow;
+            if (request.Authority == "email-only-participation" && EmailOnlyPolicy is null)
+            {
+                return ValueTask.FromResult<ChatBotOwnerAuthorityEvidence?>(null);
+            }
+
             return ValueTask.FromResult<ChatBotOwnerAuthorityEvidence?>(
-                new ChatBotOwnerAuthorityEvidence(request, "synthetic-evidence", "v1", now, now, now.AddMinutes(5), true, false, null));
+                new ChatBotOwnerAuthorityEvidence(request, "synthetic-evidence",
+                    request.Authority == "email-only-participation" ? EmailOnlyPolicy! : "v1", now, now, now.AddMinutes(5), true, false, null));
         }
     }
 
