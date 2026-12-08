@@ -7620,6 +7620,12 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("newConfigurationFingerprint", Required = Newtonsoft.Json.Required.Always)]
         public string NewConfigurationFingerprint { get; set; } = default!;
 
+        [Newtonsoft.Json.JsonProperty("policySnapshotId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? PolicySnapshotId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("approverRef", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? ApproverRef { get; set; } = default!;
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -7703,6 +7709,31 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [Newtonsoft.Json.JsonProperty("patternRef", Required = Newtonsoft.Json.Required.Always)]
         public string PatternRef { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("participationMode", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public MailboxParticipationMode? ParticipationMode { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("monitoredFolders", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.ICollection<string>? MonitoredFolders { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("monitoredEventKinds", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore, ItemConverterType = typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public System.Collections.Generic.ICollection<MonitoredEventKinds>? MonitoredEventKinds { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("policySnapshotVersion", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? PolicySnapshotVersion { get; set; } = default!;
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum MailboxParticipationMode
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"strict")]
+        Strict = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"paranoid")]
+        Paranoid = 1,
 
     }
 
@@ -11255,6 +11286,24 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [System.Runtime.Serialization.EnumMember(Value = @"mailbox-config-schema.v1")]
         MailboxConfigSchema_v1 = 0,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum MonitoredEventKinds
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"created")]
+        Created = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"updated")]
+        Updated = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"message-created")]
+        MessageCreated = 2,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"message-updated")]
+        MessageUpdated = 3,
 
     }
 

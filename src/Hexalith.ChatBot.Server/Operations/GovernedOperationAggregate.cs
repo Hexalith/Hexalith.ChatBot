@@ -66,22 +66,52 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
 
     /// <summary>Persists one bounded, exact owner grant after the admission stage has verified its issuer.</summary>
     public static DomainResult Handle(GrantChatBotAuthority command, GovernedOperationState? state, CommandEnvelope envelope)
+        => HandleGrantAt(command, state, envelope, new SystemClock());
+
+    /// <summary>
+    /// Persists one bounded, exact owner grant evaluated against an explicit <see cref="ISystemClock"/>, enforcing
+    /// expected revision, 90-day <see cref="ServiceClientClass.MailboxIngestion"/> TTL, two-owner separation of duty,
+    /// strictly monotonic rotation generation, and atomic supersession without fallback.
+    /// </summary>
+    internal static DomainResult HandleGrantAt(
+        GrantChatBotAuthority command,
+        GovernedOperationState? state,
+        CommandEnvelope envelope,
+        ISystemClock clock)
     {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(envelope);
-        DateTimeOffset now = DateTimeOffset.UtcNow;
+        ArgumentNullException.ThrowIfNull(clock);
+
+        DateTimeOffset now = clock.UtcNow;
+        bool isMailboxIngestion = command.ServiceGrant?.ClientClass == ServiceClientClass.MailboxIngestion;
+        TimeSpan maxLifetime = isMailboxIngestion
+            ? MailboxIngestionClientPermissions.MaxGrantLifetime
+            : TimeSpan.FromDays(30);
+
         if (!IsSafeGrantToken(envelope.TenantId) || !IsSafeGrantToken(command.AuthorityKey) ||
             !IsSafeGrantToken(command.GrantId) || !IsSafeGrantToken(command.PrincipalId) ||
             !IsSafeGrantToken(command.ResourceId) || !IsSafeGrantToken(command.Operation) ||
             !IsSafeGrantToken(command.Authority) || command.ActorClass is not ("human" or "service" or "ai") ||
             !Enum.IsDefined(command.Origin) || command.ExpiresAt.Offset != TimeSpan.Zero ||
-            command.ExpiresAt <= now || command.ExpiresAt > now.AddDays(30) ||
+            command.ExpiresAt <= now || command.ExpiresAt > now.Add(maxLifetime) ||
+            command.ExpectedRevision is < 0 ||
+            (command.PolicySnapshotId is not null && !IsSafeGrantToken(command.PolicySnapshotId)) ||
+            (command.CorrelationId is not null && !IsSafeGrantToken(command.CorrelationId)) ||
+            (command.ReasonCode is not null && !IsSafeGrantToken(command.ReasonCode)) ||
             command.AuthorityKey != envelope.AggregateId ||
             command.AuthorityKey != ChatBotAuthorityGrantKey.For(envelope.TenantId, command.PrincipalId,
                 command.ResourceId, command.Operation, command.Authority, command.ActorClass, command.Origin) ||
+            !HasValidGrantSeparationOfDuty(command, envelope) ||
             !ValidServiceGrant(command, envelope.TenantId))
         {
             return DomainResult.Rejection([new ChatBotAuthorityChangeRejected(command.AuthorityKey, "invalid_authority_grant")]);
+        }
+
+        long currentRevision = state?.LastAppliedSourceVersion ?? 0;
+        if (command.ExpectedRevision is { } expectedRevision && expectedRevision != currentRevision)
+        {
+            return DomainResult.Rejection([new ChatBotAuthorityChangeRejected(command.AuthorityKey, "authority_revision_mismatch")]);
         }
 
         if (state?.AuthorityGrantIds.Contains(command.GrantId) == true)
@@ -89,7 +119,55 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             return DomainResult.Rejection([new ChatBotAuthorityChangeRejected(command.AuthorityKey, "authority_issuance_reused")]);
         }
 
-        if (state?.CurrentAuthorityGrant is { } current && !state.AuthorityGrantRevoked && current.ExpiresAt > now)
+        bool isActiveGrant = state?.CurrentAuthorityGrant is { } active && !state.AuthorityGrantRevoked && active.ExpiresAt > now;
+        int highestGeneration = state?.AuthorityRotationGeneration ?? 0;
+        int? declaredGeneration = command.ServiceGrant?.RotationGeneration;
+        string? predecessorGrantId = command.ServiceGrant?.PredecessorGrantId;
+
+        if (isMailboxIngestion || declaredGeneration is not null || predecessorGrantId is not null)
+        {
+            int effectiveGeneration = declaredGeneration ?? 1;
+            if (effectiveGeneration < 1 || effectiveGeneration <= highestGeneration)
+            {
+                return DomainResult.Rejection([new ChatBotAuthorityChangeRejected(command.AuthorityKey, "authority_rotation_invalid")]);
+            }
+
+            if (predecessorGrantId is not null)
+            {
+                if (state?.CurrentAuthorityGrant is not { } previous ||
+                    !string.Equals(previous.GrantId, predecessorGrantId, StringComparison.Ordinal) ||
+                    string.Equals(predecessorGrantId, command.GrantId, StringComparison.Ordinal))
+                {
+                    return DomainResult.Rejection([new ChatBotAuthorityChangeRejected(command.AuthorityKey, "authority_rotation_invalid")]);
+                }
+
+                int previousGeneration = previous.ServiceGrant?.RotationGeneration ?? (previous.ServiceGrant?.ClientClass == ServiceClientClass.MailboxIngestion ? 1 : 0);
+                if (effectiveGeneration != previousGeneration + 1)
+                {
+                    return DomainResult.Rejection([new ChatBotAuthorityChangeRejected(command.AuthorityKey, "authority_rotation_invalid")]);
+                }
+            }
+            else if (isActiveGrant)
+            {
+                return DomainResult.Rejection([new ChatBotAuthorityChangeRejected(command.AuthorityKey, "authority_grant_active")]);
+            }
+
+            ChatBotAuthorityGranted rotatedEvent = new(command.GrantId, envelope.TenantId,
+                command.PrincipalId, command.ResourceId, command.Operation, command.Authority, command.ActorClass,
+                command.Origin, command.ExpiresAt, command.ServiceGrant);
+
+            if (isActiveGrant)
+            {
+                return DomainResult.Success([
+                    new ChatBotAuthorityRevoked(state!.CurrentAuthorityGrant!.GrantId),
+                    rotatedEvent,
+                ]);
+            }
+
+            return DomainResult.Success([rotatedEvent]);
+        }
+
+        if (isActiveGrant)
         {
             return DomainResult.Rejection([new ChatBotAuthorityChangeRejected(command.AuthorityKey, "authority_grant_active")]);
         }
@@ -105,10 +183,26 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(envelope);
         if (!IsSafeGrantToken(command.AuthorityKey) || !IsSafeGrantToken(command.GrantId) ||
+            command.ExpectedRevision is < 0 ||
+            (command.PolicySnapshotId is not null && !IsSafeGrantToken(command.PolicySnapshotId)) ||
+            (command.CorrelationId is not null && !IsSafeGrantToken(command.CorrelationId)) ||
+            (command.ReasonCode is not null && !IsSafeGrantToken(command.ReasonCode)) ||
+            (command.PrincipalId is not null && !IsSafeGrantToken(command.PrincipalId)) ||
+            (command.MailboxPatternRef is not null && !IsSafeGrantToken(command.MailboxPatternRef)) ||
+            (command.GrantedPermissions is not null && !command.GrantedPermissions.All(IsSafeGrantToken)) ||
+            (command.ExpiresAt is { } expiresAt && expiresAt.Offset != TimeSpan.Zero) ||
+            !HasValidRevokeSeparationOfDuty(command, envelope) ||
             command.AuthorityKey != envelope.AggregateId || state?.CurrentAuthorityGrant is not { } current ||
-            current.TenantId != envelope.TenantId || current.GrantId != command.GrantId)
+            current.TenantId != envelope.TenantId || current.GrantId != command.GrantId ||
+            !MatchesRevokeAuditMetadata(command, current))
         {
             return DomainResult.Rejection([new ChatBotAuthorityChangeRejected(command.AuthorityKey, "authority_grant_mismatch")]);
+        }
+
+        long currentRevision = state.LastAppliedSourceVersion;
+        if (command.ExpectedRevision is { } expectedRevision && expectedRevision != currentRevision)
+        {
+            return DomainResult.Rejection([new ChatBotAuthorityChangeRejected(command.AuthorityKey, "authority_revision_mismatch")]);
         }
 
         return state.AuthorityGrantRevoked
@@ -119,19 +213,145 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
     private static bool IsSafeGrantToken(string? value)
         => AuditMetadata.IsSafeStableIdentifier(value) && !value!.Contains('@', StringComparison.Ordinal) && value != "*";
 
+    private static bool HasValidGrantSeparationOfDuty(GrantChatBotAuthority command, CommandEnvelope envelope)
+    {
+        bool requiresTwoOwners = command.Authority.StartsWith("admin:", StringComparison.Ordinal) ||
+            command.ServiceGrant?.ClientClass == ServiceClientClass.MailboxIngestion ||
+            command.InitiatorPrincipalId is not null ||
+            command.ApproverPrincipalId is not null ||
+            command.ServiceGrant?.InitiatorActorId is not null ||
+            command.ServiceGrant?.ApproverActorId is not null;
+
+        if (!requiresTwoOwners)
+        {
+            return true;
+        }
+
+        string initiator = command.InitiatorPrincipalId ?? command.ServiceGrant?.InitiatorActorId ?? envelope.UserId;
+        string? approver = command.ApproverPrincipalId ?? command.ServiceGrant?.ApproverActorId;
+        if (!IsSafeGrantToken(initiator) || !IsSafeGrantToken(approver) ||
+            string.Equals(initiator, approver, StringComparison.Ordinal) ||
+            (!string.Equals(envelope.UserId, initiator, StringComparison.Ordinal) &&
+             !string.Equals(envelope.UserId, approver, StringComparison.Ordinal)))
+        {
+            return false;
+        }
+
+        if (command.ServiceGrant?.InitiatorActorId is not null &&
+            !string.Equals(command.ServiceGrant.InitiatorActorId, initiator, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (command.ServiceGrant?.ApproverActorId is not null &&
+            !string.Equals(command.ServiceGrant.ApproverActorId, approver, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool HasValidRevokeSeparationOfDuty(RevokeChatBotAuthority command, CommandEnvelope envelope)
+    {
+        if (command.InitiatorPrincipalId is null && command.ApproverPrincipalId is null)
+        {
+            return true;
+        }
+
+        string initiator = command.InitiatorPrincipalId ?? envelope.UserId;
+        string? approver = command.ApproverPrincipalId;
+        return IsSafeGrantToken(initiator) &&
+            IsSafeGrantToken(approver) &&
+            !string.Equals(initiator, approver, StringComparison.Ordinal) &&
+            (string.Equals(envelope.UserId, initiator, StringComparison.Ordinal) ||
+             string.Equals(envelope.UserId, approver, StringComparison.Ordinal));
+    }
+
+    private static bool MatchesRevokeAuditMetadata(RevokeChatBotAuthority command, ChatBotAuthorityGranted current)
+    {
+        if (command.PrincipalId is not null &&
+            !string.Equals(command.PrincipalId, current.PrincipalId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (command.MailboxPatternRef is not null &&
+            !string.Equals(command.MailboxPatternRef, current.ServiceGrant?.MailboxPatternRef, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (command.ExpiresAt is { } declaredExpiry && declaredExpiry != current.ExpiresAt)
+        {
+            return false;
+        }
+
+        if (command.GrantedPermissions is not null &&
+            !SameOrdinalPermissionSet(command.GrantedPermissions, current.ServiceGrant?.GrantedPermissions))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool SameOrdinalPermissionSet(IReadOnlyList<string> supplied, IReadOnlyList<string>? currentPermissions)
+    {
+        if (currentPermissions is null || supplied.Count != currentPermissions.Count)
+        {
+            return false;
+        }
+
+        HashSet<string> suppliedSet = new(supplied, StringComparer.Ordinal);
+        HashSet<string> currentSet = new(currentPermissions, StringComparer.Ordinal);
+        return suppliedSet.Count == supplied.Count &&
+            currentSet.Count == currentPermissions.Count &&
+            suppliedSet.SetEquals(currentSet);
+    }
+
     private static bool ValidServiceGrant(GrantChatBotAuthority command, string tenantId)
     {
         if (command.ActorClass == "human") { return command.ServiceGrant is null && command.Authority != "service-grant"; }
         if (command.Authority != "service-grant") { return command.ServiceGrant is null; }
         ServiceClientGrant? grant = command.ServiceGrant;
-        return grant is not null && grant.GrantId == command.GrantId && grant.TenantId == tenantId &&
-            grant.ServiceClientId == command.ResourceId && grant.SurfaceOrigin == command.Origin &&
-            grant.ExpiresAt == command.ExpiresAt && !grant.IsRevoked &&
-            grant.Scopes is { Count: > 0 } && grant.Scopes.All(IsSafeGrantToken) &&
-            grant.AllowedCommandNames is not null && grant.AllowedCommandNames.All(IsSafeGrantToken) &&
-            grant.AllowedQueryNames is not null && grant.AllowedQueryNames.All(IsSafeGrantToken) &&
-            (grant.AllowedCommandNames.Contains(command.Operation, StringComparer.Ordinal) ||
-             grant.AllowedQueryNames.Contains(command.Operation, StringComparer.Ordinal));
+        if (grant is null || grant.GrantId != command.GrantId || grant.TenantId != tenantId ||
+            grant.ServiceClientId != command.ResourceId || grant.SurfaceOrigin != command.Origin ||
+            grant.ExpiresAt != command.ExpiresAt || grant.IsRevoked ||
+            grant.Scopes is not { Count: > 0 } || !grant.Scopes.All(IsSafeGrantToken) ||
+            grant.AllowedCommandNames is null || !grant.AllowedCommandNames.All(IsSafeGrantToken) ||
+            grant.AllowedQueryNames is null || !grant.AllowedQueryNames.All(IsSafeGrantToken) ||
+            !(grant.AllowedCommandNames.Contains(command.Operation, StringComparer.Ordinal) ||
+              grant.AllowedQueryNames.Contains(command.Operation, StringComparer.Ordinal)) ||
+            (grant.MailboxPatternRef is not null && !IsSafeGrantToken(grant.MailboxPatternRef)) ||
+            (grant.GrantedPermissions is not null && !grant.GrantedPermissions.All(IsSafeGrantToken)) ||
+            grant.RotationGeneration is < 1 ||
+            (grant.PredecessorGrantId is not null && (!IsSafeGrantToken(grant.PredecessorGrantId) || grant.PredecessorGrantId == command.GrantId)) ||
+            (grant.KeyFingerprint is not null && !IsSafeGrantToken(grant.KeyFingerprint)) ||
+            (grant.InitiatorActorId is not null && !IsSafeGrantToken(grant.InitiatorActorId)) ||
+            (grant.ApproverActorId is not null && !IsSafeGrantToken(grant.ApproverActorId)) ||
+            (grant.PolicySnapshotId is not null && !IsSafeGrantToken(grant.PolicySnapshotId)))
+        {
+            return false;
+        }
+
+        if (grant.ClientClass == ServiceClientClass.MailboxIngestion)
+        {
+            return string.Equals(command.ActorClass, "service", StringComparison.Ordinal) &&
+                command.Origin == ChatBotSurfaceOrigin.Mailbox &&
+                grant.SurfaceOrigin == ChatBotSurfaceOrigin.Mailbox &&
+                string.Equals(command.Operation, nameof(CaptureMailboxMessageIntake), StringComparison.Ordinal) &&
+                grant.AllowedCommandNames.Count == 1 &&
+                string.Equals(grant.AllowedCommandNames[0], nameof(CaptureMailboxMessageIntake), StringComparison.Ordinal) &&
+                grant.AllowedQueryNames.Count == 0 &&
+                grant.DelegatedUserId is null &&
+                IsSafeGrantToken(grant.MailboxPatternRef) &&
+                MailboxIngestionClientPermissions.IsExactRequiredSet(grant.GrantedPermissions) &&
+                (command.PolicySnapshotId is null || grant.PolicySnapshotId is null ||
+                 string.Equals(command.PolicySnapshotId, grant.PolicySnapshotId, StringComparison.Ordinal));
+        }
+
+        return true;
     }
 
     /// <summary>

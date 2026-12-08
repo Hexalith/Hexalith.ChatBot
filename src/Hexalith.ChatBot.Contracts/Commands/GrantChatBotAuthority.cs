@@ -14,4 +14,26 @@ namespace Hexalith.ChatBot.Contracts.Commands;
 /// <param name="Origin">The exact declared origin.</param>
 /// <param name="ExpiresAt">The grant expiry in UTC.</param>
 /// <param name="ServiceGrant">The machine grant when authority is service-grant.</param>
-public sealed record GrantChatBotAuthority(string AuthorityKey, string GrantId, string PrincipalId, string ResourceId, string Operation, string Authority, string ActorClass, ChatBotSurfaceOrigin Origin, DateTimeOffset ExpiresAt, ServiceClientGrant? ServiceGrant = null) : IChatBotCommand;
+/// <param name="InitiatorPrincipalId">Optional initiating TenantOwner principal identifier for two-owner separation of duty.</param>
+/// <param name="ApproverPrincipalId">Optional independent approving TenantOwner principal identifier for two-owner separation of duty.</param>
+/// <param name="ExpectedRevision">Optional expected stream revision for optimistic concurrency.</param>
+/// <param name="PolicySnapshotId">Optional governing policy snapshot identifier.</param>
+/// <param name="CorrelationId">Optional correlation identifier for audit traceability.</param>
+/// <param name="ReasonCode">Optional bounded safe reason code for audit traceability.</param>
+public sealed record GrantChatBotAuthority(
+    string AuthorityKey,
+    string GrantId,
+    string PrincipalId,
+    string ResourceId,
+    string Operation,
+    string Authority,
+    string ActorClass,
+    ChatBotSurfaceOrigin Origin,
+    DateTimeOffset ExpiresAt,
+    ServiceClientGrant? ServiceGrant = null,
+    string? InitiatorPrincipalId = null,
+    string? ApproverPrincipalId = null,
+    long? ExpectedRevision = null,
+    string? PolicySnapshotId = null,
+    string? CorrelationId = null,
+    string? ReasonCode = null) : IChatBotCommand;

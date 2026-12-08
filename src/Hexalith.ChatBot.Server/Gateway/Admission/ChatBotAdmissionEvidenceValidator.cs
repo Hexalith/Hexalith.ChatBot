@@ -339,7 +339,8 @@ internal sealed class ChatBotAdmissionEvidenceValidator(
         revisions = [];
         Type? contract = typeof(IChatBotCommand).Assembly.GetType($"Hexalith.ChatBot.Contracts.Commands.{context.Submission.Request.CommandType}");
         if (contract is null || !typeof(IChatBotCommand).IsAssignableFrom(contract)) { return false; }
-        HashSet<string> declared = contract.GetProperties().Select(property => property.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, System.Reflection.PropertyInfo> declared = contract.GetProperties()
+            .ToDictionary(static property => property.Name, StringComparer.OrdinalIgnoreCase);
         HashSet<string> supplied = payload.EnumerateObject().Select(property => property.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (contract.GetProperties().Any(property => property.PropertyType == typeof(long) &&
             property.Name.StartsWith("Expected", StringComparison.OrdinalIgnoreCase) &&
@@ -351,9 +352,14 @@ internal sealed class ChatBotAdmissionEvidenceValidator(
         List<long> values = [];
         foreach (JsonProperty property in payload.EnumerateObject().Where(property => property.Name.StartsWith("expected", StringComparison.OrdinalIgnoreCase)))
         {
-            if (!declared.Contains(property.Name)) { return false; }
+            if (!declared.TryGetValue(property.Name, out System.Reflection.PropertyInfo? declaredProperty)) { return false; }
             if (property.Name.EndsWith("Version", StringComparison.OrdinalIgnoreCase) || property.Name.EndsWith("Revision", StringComparison.OrdinalIgnoreCase))
             {
+                if (property.Value.ValueKind == JsonValueKind.Null)
+                {
+                    if (declaredProperty.PropertyType == typeof(long?)) { continue; }
+                    return false;
+                }
                 if (property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetInt64(out long revision) || revision < 0) { return false; }
                 values.Add(revision);
             }

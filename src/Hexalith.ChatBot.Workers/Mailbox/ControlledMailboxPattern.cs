@@ -17,8 +17,17 @@ namespace Hexalith.ChatBot.Workers.Mailbox;
 /// field: a configured budget defers (never drops) intake that exceeds the bounded per-window limit, independently of
 /// the <see cref="ControlState"/> control-state blocks.
 /// </param>
+/// <param name="ActivationState">
+/// Governed mailbox source activation posture (<c>Active</c>, <c>Inactive</c>, <c>Degraded</c>, or <c>Blocked</c>).
+/// Any state other than <see cref="MailboxSourceActivationState.Active"/> blocks Graph fetch before submission.
+/// </param>
+/// <param name="DegradationReasonCode">
+/// Optional bounded safe reason code explaining why the mailbox source is inactive, degraded, or blocked.
+/// </param>
 public sealed record ControlledMailboxPattern(
     string MailboxId,
     string SourceContext,
     MailboxSourceControlState ControlState = MailboxSourceControlState.Active,
-    MailboxRateLimitState? RateLimit = null);
+    MailboxRateLimitState? RateLimit = null,
+    MailboxSourceActivationState ActivationState = MailboxSourceActivationState.Active,
+    string? DegradationReasonCode = null);

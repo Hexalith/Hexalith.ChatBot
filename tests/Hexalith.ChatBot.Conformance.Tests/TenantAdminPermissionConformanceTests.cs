@@ -54,6 +54,15 @@ public sealed class TenantAdminPermissionConformanceTests
     [Fact]
     public async Task HumanTenantAdminAssignmentShouldEmitMetadataOnlyAuditRefs()
     {
+        Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.SetEvidence(new ClaimsPrincipal(new ClaimsIdentity(
+            [
+                new Claim("sub", "actor-owner-beta"),
+                new Claim("eventstore:tenant", CrossTenantLeakageCorpus.BoundTenant),
+                new Claim(ParticipantAuthorizationStage.ActorTypeClaim, ParticipantAuthorizationStage.HumanActorValue),
+                new Claim(ParticipantAuthorizationStage.TenantRoleClaim, AdminRoles.TenantAdmin),
+            ],
+            "test")));
+
         BackendLaneOutcome outcome = await RunBackendLaneAsync(
             Principal(ParticipantAuthorizationStage.HumanActorValue, AdminRoles.TenantAdmin),
             AdminAssignment(),
@@ -168,7 +177,9 @@ public sealed class TenantAdminPermissionConformanceTests
             AdminRole.OperationsAdmin,
             "security-owner-request",
             "policy-snapshot-admin-v1",
-            3);
+            3,
+            RequesterRef: CrossTenantIsolationHarness.BoundActorId,
+            ApproverRef: "actor-owner-beta");
 
     private static ExecuteAdminQueueOperation AdminQueueOperationCommand()
         => new(

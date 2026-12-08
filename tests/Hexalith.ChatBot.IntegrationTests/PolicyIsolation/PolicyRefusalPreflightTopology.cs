@@ -441,20 +441,36 @@ internal sealed class PolicyRefusalPreflightTopology : IAsyncDisposable
         await BootstrapAsync(admin, token).ConfigureAwait(false);
         foreach ((string tenant, string actor) in new[] { ("tenant-alpha", "actor-alpha"), ("tenant-beta", "actor-beta") })
         {
+            string approver = actor + "-approver";
             await OwnerCommandAsync(admin, "system", "tenants", tenant, "CreateTenant", new { tenantId = tenant, name = "Policy refusal fixture", description = "Disposable synthetic fixture" }, token).ConfigureAwait(false);
             await OwnerCommandAsync(admin, "system", "tenants", tenant, "AddUserToTenant", new { tenantId = tenant, userId = actor, role = "TenantOwner" }, token).ConfigureAwait(false);
+            await OwnerCommandAsync(admin, "system", "tenants", tenant, "AddUserToTenant", new { tenantId = tenant, userId = approver, role = "TenantOwner" }, token).ConfigureAwait(false);
             string ownerToken = await TokenAsync(actor, actor + "-pass", "hexalith-eventstore", token).ConfigureAwait(false);
             _eventStoreTokens[actor] = ownerToken;
             await OwnerCommandAsync(ownerToken, tenant, "party", actor, "Hexalith.Parties.Contracts.Commands.CreateParty",
                 new { partyId = actor, type = 1, personDetails = new { firstName = "Policy", lastName = "Fixture" } }, token).ConfigureAwait(false);
+            await OwnerCommandAsync(ownerToken, tenant, "party", approver, "Hexalith.Parties.Contracts.Commands.CreateParty",
+                new { partyId = approver, type = 1, personDetails = new { firstName = "Policy", lastName = "Approver" } }, token).ConfigureAwait(false);
             _tokens[actor] = await TokenAsync(actor, actor + "-pass", "hexalith-chatbot", token).ConfigureAwait(false);
             await ReadMembershipAsync(tenant, actor, token).ConfigureAwait(false);
         }
         foreach ((string tenant, string actor) in new[] { ("tenant-alpha", "actor-alpha"), ("tenant-beta", "actor-beta") })
         {
+            string approver = actor + "-approver";
             string resource = "policy-preflight-" + actor;
             string key = ChatBotAuthorityGrantKey.For(tenant, actor, resource, nameof(SubmitTenantPolicyChange), "admin:policy", "human", ChatBotSurfaceOrigin.Ui);
-            var grant = new GrantChatBotAuthority(key, ChatBotCommandId.New().ToString(), actor, resource, nameof(SubmitTenantPolicyChange), "admin:policy", "human", ChatBotSurfaceOrigin.Ui, DateTimeOffset.UtcNow.AddMinutes(30));
+            var grant = new GrantChatBotAuthority(
+                key,
+                ChatBotCommandId.New().ToString(),
+                actor,
+                resource,
+                nameof(SubmitTenantPolicyChange),
+                "admin:policy",
+                "human",
+                ChatBotSurfaceOrigin.Ui,
+                DateTimeOffset.UtcNow.AddMinutes(30),
+                InitiatorPrincipalId: actor,
+                ApproverPrincipalId: approver);
             using HttpRequestMessage request = new(HttpMethod.Post, "/api/v1/commands") { Content = JsonContent.Create(new {
                 commandId = ChatBotCommandId.New().ToString(), commandType = nameof(GrantChatBotAuthority), command = grant, origin = "ui", requestSchemaVersion = "v1" }) };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _tokens[actor]);

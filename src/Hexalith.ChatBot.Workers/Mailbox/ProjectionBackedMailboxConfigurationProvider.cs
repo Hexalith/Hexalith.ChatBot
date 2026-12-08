@@ -5,7 +5,8 @@ namespace Hexalith.ChatBot.Workers.Mailbox;
 public sealed class ProjectionBackedMailboxConfigurationProvider(
     IMailboxConfigurationProvider configuredProvider,
     IMailboxSourceControlProjection controlProjection,
-    IMailboxSourceRateLimitProjection rateLimitProjection) : IMailboxConfigurationProvider
+    IMailboxSourceRateLimitProjection rateLimitProjection,
+    IMailboxSourceActivationProjection? activationProjection = null) : IMailboxConfigurationProvider
 {
     public async ValueTask<ControlledMailboxPattern?> ResolvePatternAsync(
         string tenantId,
@@ -32,10 +33,26 @@ public sealed class ProjectionBackedMailboxConfigurationProvider(
             .ConfigureAwait(false)
             ?? configured.RateLimit;
 
+        MailboxSourceActivationState activationState = configured.ActivationState;
+        string? degradationReasonCode = configured.DegradationReasonCode;
+        if (activationProjection is not null)
+        {
+            (MailboxSourceActivationState State, string? ReasonCode)? projectedActivation = await activationProjection
+                .GetActivationStateAsync(tenantId, configured.MailboxId, cancellationToken)
+                .ConfigureAwait(false);
+            if (projectedActivation is { } resolved)
+            {
+                activationState = resolved.State;
+                degradationReasonCode = resolved.ReasonCode;
+            }
+        }
+
         return configured with
         {
             ControlState = controlState,
             RateLimit = rateLimit,
+            ActivationState = activationState,
+            DegradationReasonCode = degradationReasonCode,
         };
     }
 }

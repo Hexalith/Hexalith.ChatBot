@@ -38,6 +38,8 @@ internal static class RecoveryMailboxOwnerProvisioner
 
     private const string Tenant = RecoveryValidationTopology.StorageTenantRef;
     private const string Actor = "recovery-validator";
+    private const string Approver = "recovery-validator-approver";
+    private const string ProbeMailboxId = "recovery-admission-probe";
     private const int MaxDiagnosticLength = 512;
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan CommandBudget = TimeSpan.FromMinutes(2);
@@ -82,10 +84,17 @@ internal static class RecoveryMailboxOwnerProvisioner
             await SubmitOwnerAsync(eventStore, adminToken, "platform:tenants", "tenants", Tenant,
                 "AddUserToTenant", new { tenantId = Tenant, userId = Actor, role = "TenantOwner" },
                 seed.Token, "user-already-in-tenant-rejection").ConfigureAwait(false);
+            await SubmitOwnerAsync(eventStore, adminToken, "platform:tenants", "tenants", Tenant,
+                "AddUserToTenant", new { tenantId = Tenant, userId = Approver, role = "TenantOwner" },
+                seed.Token, "user-already-in-tenant-rejection").ConfigureAwait(false);
             step = "validator Party";
             await SubmitOwnerAsync(eventStore, actorEventStoreToken, Tenant, "party", Actor,
                 "Hexalith.Parties.Contracts.Commands.CreateParty",
                 new { partyId = Actor, type = 1, personDetails = new { firstName = "Recovery", lastName = "Validator" } },
+                seed.Token).ConfigureAwait(false);
+            await SubmitOwnerAsync(eventStore, actorEventStoreToken, Tenant, "party", Approver,
+                "Hexalith.Parties.Contracts.Commands.CreateParty",
+                new { partyId = Approver, type = 1, personDetails = new { firstName = "Recovery", lastName = "Approver" } },
                 seed.Token).ConfigureAwait(false);
 
             step = "mailbox operation grant";
@@ -116,12 +125,38 @@ internal static class RecoveryMailboxOwnerProvisioner
 
         string serviceGrantId = ChatBotCommandId.New().ToString();
         DateTimeOffset serviceGrantExpiresAt = issuedAtUtc.Add(ServiceGrantLease);
-        var serviceGrant = new ServiceClientGrant(serviceGrantId, Tenant, client, ServiceClientClass.MailboxIngestion,
-            [ProbeOperation], [], ChatBotSurfaceOrigin.Mailbox, serviceGrantExpiresAt, false, ["mailbox.ingest"], "command-set-v1");
+        var serviceGrant = new ServiceClientGrant(
+            serviceGrantId,
+            Tenant,
+            client,
+            ServiceClientClass.MailboxIngestion,
+            [ProbeOperation],
+            [],
+            ChatBotSurfaceOrigin.Mailbox,
+            serviceGrantExpiresAt,
+            false,
+            ["mailbox.ingest"],
+            "command-set-v1",
+            MailboxPatternRef: ProbeMailboxId,
+            GrantedPermissions: MailboxIngestionClientPermissions.Required,
+            RotationGeneration: 1,
+            InitiatorActorId: Actor,
+            ApproverActorId: Approver);
         string serviceKey = ChatBotAuthorityGrantKey.For(Tenant, client, client,
             ProbeOperation, "service-grant", "service", ChatBotSurfaceOrigin.Mailbox);
-        var service = new GrantChatBotAuthority(serviceKey, serviceGrantId, client, client,
-            ProbeOperation, "service-grant", "service", ChatBotSurfaceOrigin.Mailbox, serviceGrantExpiresAt, serviceGrant);
+        var service = new GrantChatBotAuthority(
+            serviceKey,
+            serviceGrantId,
+            client,
+            client,
+            ProbeOperation,
+            "service-grant",
+            "service",
+            ChatBotSurfaceOrigin.Mailbox,
+            serviceGrantExpiresAt,
+            serviceGrant,
+            InitiatorPrincipalId: Actor,
+            ApproverPrincipalId: Approver);
         return (operation, service);
     }
 

@@ -1,6 +1,7 @@
 using System.Text.Json;
 
 using Hexalith.ChatBot.Contracts.Commands;
+using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.Server.Authentication;
 using Hexalith.ChatBot.Server.Audit;
@@ -27,17 +28,16 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
         ChatBotRequestContext context = submitted.Context;
         ChatBotAuthorityRequirement? row = catalog.Find(operation, false);
         if (!IsCurrent(submitted) || row is null || scope.Count is 0 or > 100 ||
-            scope.Any(request => request is null || request.TenantId != context.TenantId ||
-                request.PrincipalId != context.SubjectId || request.Operation != operation || request.ActorClass != context.ActorClass ||
-                !Enum.IsDefined(request.Origin) || !request.RequireCurrent || !AuditMetadata.IsSafeStableIdentifier(request.ResourceId) ||
-                request.ResourceId == "*" || !IsExpectedReceiptAuthority(request, row, context)) ||
+            !HasValidReceiptScopeRequests(scope, row, context, operation) ||
             operation is not (nameof(GrantChatBotAuthority) or nameof(RevokeChatBotAuthority)) &&
-                !scope.Any(static request => request is { Owner: "ChatBot" } && request.Authority != "service-grant") ||
-            row.RequiresProject && !scope.Any(static request => request.Owner == "Projects") ||
-            (!context.IsMachine || row.RequiresParties) && !scope.Any(request => request.Owner == "Parties" && request.ResourceId == context.SubjectId) ||
-            row.AdminScope is not null && (context.IsMachine || !scope.Any(request => request.Owner == "ChatBot" && request.Authority == $"admin:{row.AdminScope}") ||
-                !scope.Any(static request => request.Owner == "Tenants")) ||
-            operation is (nameof(GrantChatBotAuthority) or nameof(RevokeChatBotAuthority)) && !scope.Any(static request => request.Owner == "Tenants"))
+                !scope.Any(request => request.PrincipalId == context.SubjectId && request is { Owner: "ChatBot" } && request.Authority != "service-grant") ||
+            row.RequiresProject && !scope.Any(request => request.PrincipalId == context.SubjectId && request.Owner == "Projects") ||
+            (!context.IsMachine || row.RequiresParties) && !scope.Any(request => request.PrincipalId == context.SubjectId && request.Owner == "Parties" && request.ResourceId == context.SubjectId) ||
+            row.AdminScope is not null && (context.IsMachine ||
+                !scope.Any(request => request.PrincipalId == context.SubjectId && request.Owner == "ChatBot" && request.Authority == $"admin:{row.AdminScope}") ||
+                !scope.Any(request => request.PrincipalId == context.SubjectId && request.Owner == "Tenants")) ||
+            operation is (nameof(GrantChatBotAuthority) or nameof(RevokeChatBotAuthority)) &&
+                !scope.Any(request => request.PrincipalId == context.SubjectId && request.Owner == "Tenants"))
         {
             return false;
         }
@@ -66,6 +66,77 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
         return IsCurrent(submitted);
     }
 
+    private static bool SupportsSecondOwnerReceiptScope(string operation)
+        => operation is nameof(GrantChatBotAuthority)
+            or nameof(RevokeChatBotAuthority)
+            or nameof(AssignTenantAdminRole)
+            or nameof(SubmitMailboxConfigurationChange);
+
+    private static bool HasValidReceiptScopeRequests(
+        IReadOnlyList<ChatBotOwnerAuthorityRequest> scope,
+        ChatBotAuthorityRequirement row,
+        ChatBotRequestContext context,
+        string operation)
+    {
+        HashSet<string> secondOwners = new(StringComparer.Ordinal);
+        foreach (ChatBotOwnerAuthorityRequest request in scope)
+        {
+            if (request is null ||
+                request.TenantId != context.TenantId ||
+                request.Operation != operation ||
+                request.ActorClass != context.ActorClass ||
+                !Enum.IsDefined(request.Origin) ||
+                !request.RequireCurrent ||
+                !AuditMetadata.IsSafeStableIdentifier(request.ResourceId) ||
+                request.ResourceId == "*" ||
+                !IsExpectedReceiptAuthority(request, row, context))
+            {
+                return false;
+            }
+
+            if (string.Equals(request.PrincipalId, context.SubjectId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (context.IsMachine ||
+                !string.Equals(context.ActorClass, "human", StringComparison.Ordinal) ||
+                !SupportsSecondOwnerReceiptScope(operation) ||
+                !IsSafeGovernancePrincipal(request.PrincipalId) ||
+                !((request.Owner == "Tenants" && request.Authority == "TenantOwner" && request.ResourceId == context.TenantId) ||
+                  (request.Owner == "Parties" && request.Authority == "identity" && request.ResourceId == request.PrincipalId)))
+            {
+                return false;
+            }
+
+            secondOwners.Add(request.PrincipalId);
+        }
+
+        if (secondOwners.Count > 1)
+        {
+            return false;
+        }
+
+        foreach (string secondOwner in secondOwners)
+        {
+            bool hasTenantOwner = scope.Any(request =>
+                string.Equals(request.PrincipalId, secondOwner, StringComparison.Ordinal) &&
+                request.Owner == "Tenants" &&
+                request.Authority == "TenantOwner" &&
+                request.ResourceId == context.TenantId);
+            bool hasPartyIdentity = scope.Any(request =>
+                string.Equals(request.PrincipalId, secondOwner, StringComparison.Ordinal) &&
+                request.Owner == "Parties" &&
+                request.Authority == "identity" &&
+                request.ResourceId == secondOwner);
+            if (!hasTenantOwner || !hasPartyIdentity)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static bool IsExpectedReceiptAuthority(ChatBotOwnerAuthorityRequest request, ChatBotAuthorityRequirement row, ChatBotRequestContext context)
         => request.Owner switch
@@ -236,9 +307,52 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
             requests.Add(Request(context, "Projects", project, operation, "project", !isQuery));
         }
 
+        if (!isQuery && operation == nameof(AssignTenantAdminRole))
+        {
+            string? requesterRef = ReadString(json, "RequesterRef");
+            string? approverRef = ReadString(json, "ApproverRef");
+            if (!TryResolveTwoOwnerSecondPrincipal(context, requesterRef, approverRef, out string? secondOwner))
+            {
+                return Denied(operation);
+            }
+
+            if (TryReadOptionalInt64(json, "ExpectedRevision", out long? expectedRevision) && expectedRevision is < 0)
+            {
+                return Denied(operation);
+            }
+
+            requests.Add(RequestForPrincipal(context, secondOwner!, "Tenants", context.TenantId, operation, "TenantOwner", true));
+            requests.Add(RequestForPrincipal(context, secondOwner!, "Parties", secondOwner!, operation, "identity", true));
+        }
+
+        if (!isQuery && operation == nameof(SubmitMailboxConfigurationChange))
+        {
+            if (!TryReadOptionalPropertyPresence(json, "ApproverRef", out bool hasApproverRef))
+            {
+                return Denied(operation);
+            }
+
+            if (hasApproverRef)
+            {
+                string? requesterRef = ReadString(json, "RequesterRef");
+                string? approverRef = ReadString(json, "ApproverRef");
+                if (!TryResolveTwoOwnerSecondPrincipal(context, requesterRef, approverRef, out string? secondOwner))
+                {
+                    return Denied(operation);
+                }
+
+                requests.Add(RequestForPrincipal(context, secondOwner!, "Tenants", context.TenantId, operation, "TenantOwner", true));
+                requests.Add(RequestForPrincipal(context, secondOwner!, "Parties", secondOwner!, operation, "identity", true));
+            }
+        }
+
         {
             List<string> parties = [];
-            CollectReferences(json, ["PartyId", "RequesterPartyId", "TargetActorId", "RequesterId", "SourceActorId", "RecipientRefs", "RecipientPartyIds", "RecipientPartyRefs", "RequesterRef", "ApproverRef", "ResolvedPartyRef", "RecipientReferences", "AssigneeRef", "ReviewerRef", "PreviousAssigneeRef"], parties);
+            CollectReferences(
+                json,
+                ["PartyId", "RequesterPartyId", "TargetActorId", "RequesterId", "SourceActorId", "RecipientRefs", "RecipientPartyIds", "RecipientPartyRefs", "RequesterRef", "ApproverRef", "ResolvedPartyRef", "RecipientReferences", "AssigneeRef", "ReviewerRef", "PreviousAssigneeRef"],
+                parties,
+                allowNullApproverRef: operation == nameof(SubmitMailboxConfigurationChange));
             string[] exactPartyReferences = parties.Distinct(StringComparer.Ordinal).Take(MaxDistinctOwnerReferences + 1).ToArray();
             if (exactPartyReferences.Length > MaxDistinctOwnerReferences)
             {
@@ -280,6 +394,17 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
             {
                 return new ChatBotAuthorityDecision(null, resolution.ReasonCode, []);
             }
+
+            if (resolution.Grant is { ClientClass: ServiceClientClass.MailboxIngestion } mailboxGrant)
+            {
+                string? mailboxId = ServiceClientGrantValidator.ExtractMailboxId(json);
+                if (string.IsNullOrWhiteSpace(mailboxId) ||
+                    !string.Equals(mailboxId, mailboxGrant.MailboxPatternRef, StringComparison.Ordinal))
+                {
+                    return new ChatBotAuthorityDecision(null, ChatBotAuthorizationReasonCodes.ServiceClientGrantUnderScoped, []);
+                }
+            }
+
             ChatBotOwnerAuthorityEvidence machineEvidence = collectedEvidence.Last().Evidence;
             references.Add($"{machineEvidence.Request.Owner}:{machineEvidence.EvidenceId}:{machineEvidence.Version}");
         }
@@ -305,23 +430,30 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
     private async ValueTask<ChatBotAuthorityDecision> AuthorizeGrantChangeAsync(ChatBotRequestContext context, string operation, JsonElement payload, CancellationToken cancellationToken)
     {
         if (context.IsMachine || context.TenantId is null ||
-            !AuditMetadata.IsSafeStableIdentifier(ReadString(payload, "AuthorityKey")) ||
-            !AuditMetadata.IsSafeStableIdentifier(ReadString(payload, "GrantId")))
+            !IsSafeGovernancePrincipal(ReadString(payload, "AuthorityKey")) ||
+            !IsSafeGovernancePrincipal(ReadString(payload, "GrantId")))
         {
             return Denied(operation);
         }
+
+        string? secondOwnerId = null;
 
         if (operation == nameof(GrantChatBotAuthority))
         {
             GrantChatBotAuthority? grant;
             try { grant = payload.Deserialize<GrantChatBotAuthority>(_jsonOptions); }
             catch (JsonException) { return Denied(operation); }
-            if (grant is null || !AuditMetadata.IsSafeStableIdentifier(grant.PrincipalId) ||
-                !AuditMetadata.IsSafeStableIdentifier(grant.ResourceId) ||
-                !AuditMetadata.IsSafeStableIdentifier(grant.Operation) ||
-                !AuditMetadata.IsSafeStableIdentifier(grant.Authority) ||
+            if (grant is null ||
+                !IsSafeGovernancePrincipal(grant.PrincipalId) ||
+                !IsSafeGovernancePrincipal(grant.ResourceId) ||
+                !IsSafeGovernancePrincipal(grant.Operation) ||
+                !IsSafeGovernancePrincipal(grant.Authority) ||
                 grant.ActorClass is not ("human" or "service" or "ai") ||
                 !Enum.IsDefined(grant.Origin) ||
+                grant.ExpectedRevision is < 0 ||
+                (grant.PolicySnapshotId is not null && !IsSafeGovernancePrincipal(grant.PolicySnapshotId)) ||
+                (grant.CorrelationId is not null && !IsSafeGovernancePrincipal(grant.CorrelationId)) ||
+                (grant.ReasonCode is not null && !IsSafeGovernancePrincipal(grant.ReasonCode)) ||
                 grant.AuthorityKey != ChatBotAuthorityGrantKey.For(context.TenantId, grant.PrincipalId,
                     grant.ResourceId, grant.Operation, grant.Authority, grant.ActorClass, grant.Origin))
             {
@@ -346,16 +478,93 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
             {
                 return Denied(operation);
             }
+
+            if (grant.ServiceGrant is { ClientClass: ServiceClientClass.MailboxIngestion } mailboxGrant)
+            {
+                DateTimeOffset nowUtc = clock.UtcNow;
+                if (!string.Equals(grant.ActorClass, "service", StringComparison.Ordinal) ||
+                    grant.Origin != ChatBotSurfaceOrigin.Mailbox ||
+                    mailboxGrant.SurfaceOrigin != ChatBotSurfaceOrigin.Mailbox ||
+                    !string.Equals(grant.Operation, nameof(CaptureMailboxMessageIntake), StringComparison.Ordinal) ||
+                    mailboxGrant.AllowedQueryNames.Count != 0 ||
+                    mailboxGrant.AllowedCommandNames.Count != 1 ||
+                    !string.Equals(mailboxGrant.AllowedCommandNames[0], nameof(CaptureMailboxMessageIntake), StringComparison.Ordinal) ||
+                    mailboxGrant.DelegatedUserId is not null ||
+                    !IsSafeGovernancePrincipal(mailboxGrant.MailboxPatternRef) ||
+                    !MailboxIngestionClientPermissions.IsExactRequiredSet(mailboxGrant.GrantedPermissions) ||
+                    grant.ExpiresAt <= nowUtc ||
+                    grant.ExpiresAt > nowUtc.Add(MailboxIngestionClientPermissions.MaxGrantLifetime) ||
+                    (mailboxGrant.PredecessorGrantId is not null &&
+                        (string.Equals(mailboxGrant.PredecessorGrantId, mailboxGrant.GrantId, StringComparison.Ordinal) ||
+                         mailboxGrant.RotationGeneration is null or < 2)) ||
+                    (grant.PolicySnapshotId is not null && mailboxGrant.PolicySnapshotId is not null &&
+                        !string.Equals(grant.PolicySnapshotId, mailboxGrant.PolicySnapshotId, StringComparison.Ordinal)))
+                {
+                    return Denied(operation);
+                }
+            }
+
+            bool requiresTwoOwners = grant.Authority.StartsWith("admin:", StringComparison.Ordinal) ||
+                grant.ServiceGrant?.ClientClass == ServiceClientClass.MailboxIngestion ||
+                grant.InitiatorPrincipalId is not null ||
+                grant.ApproverPrincipalId is not null ||
+                grant.ServiceGrant?.InitiatorActorId is not null ||
+                grant.ServiceGrant?.ApproverActorId is not null;
+
+            if (requiresTwoOwners)
+            {
+                string initiatorId = grant.InitiatorPrincipalId ?? grant.ServiceGrant?.InitiatorActorId ?? context.SubjectId;
+                string? approverId = grant.ApproverPrincipalId ?? grant.ServiceGrant?.ApproverActorId;
+                if (!TryResolveTwoOwnerSecondPrincipal(context, initiatorId, approverId, out secondOwnerId) ||
+                    (grant.ServiceGrant?.InitiatorActorId is not null && !string.Equals(grant.ServiceGrant.InitiatorActorId, initiatorId, StringComparison.Ordinal)) ||
+                    (grant.ServiceGrant?.ApproverActorId is not null && !string.Equals(grant.ServiceGrant.ApproverActorId, approverId, StringComparison.Ordinal)))
+                {
+                    return Denied(operation);
+                }
+            }
+        }
+        else if (operation == nameof(RevokeChatBotAuthority))
+        {
+            RevokeChatBotAuthority? revoke;
+            try { revoke = payload.Deserialize<RevokeChatBotAuthority>(_jsonOptions); }
+            catch (JsonException) { return Denied(operation); }
+            if (revoke is null ||
+                revoke.ExpectedRevision is < 0 ||
+                (revoke.PolicySnapshotId is not null && !IsSafeGovernancePrincipal(revoke.PolicySnapshotId)) ||
+                (revoke.CorrelationId is not null && !IsSafeGovernancePrincipal(revoke.CorrelationId)) ||
+                (revoke.ReasonCode is not null && !IsSafeGovernancePrincipal(revoke.ReasonCode)) ||
+                (revoke.PrincipalId is not null && !IsSafeGovernancePrincipal(revoke.PrincipalId)) ||
+                (revoke.MailboxPatternRef is not null && !IsSafeGovernancePrincipal(revoke.MailboxPatternRef)) ||
+                (revoke.GrantedPermissions is not null && !revoke.GrantedPermissions.All(IsSafeGovernancePrincipal)) ||
+                (revoke.ExpiresAt is { } expiresAt && expiresAt.Offset != TimeSpan.Zero))
+            {
+                return Denied(operation);
+            }
+
+            if (revoke.InitiatorPrincipalId is not null || revoke.ApproverPrincipalId is not null)
+            {
+                string initiatorId = revoke.InitiatorPrincipalId ?? context.SubjectId;
+                if (!TryResolveTwoOwnerSecondPrincipal(context, initiatorId, revoke.ApproverPrincipalId, out secondOwnerId))
+                {
+                    return Denied(operation);
+                }
+            }
         }
 
         DateTimeOffset started = clock.UtcNow;
-        ChatBotOwnerAuthorityRequest[] requests =
+        List<ChatBotOwnerAuthorityRequest> requests =
         [
             Request(context, "Tenants", context.TenantId, operation, "TenantOwner", true),
             Request(context, "Parties", context.SubjectId, operation, "identity", true),
         ];
+        if (secondOwnerId is not null)
+        {
+            requests.Add(RequestForPrincipal(context, secondOwnerId, "Tenants", context.TenantId, operation, "TenantOwner", true));
+            requests.Add(RequestForPrincipal(context, secondOwnerId, "Parties", secondOwnerId, operation, "identity", true));
+        }
+
         List<(ChatBotOwnerAuthorityEvidence Evidence, DateTimeOffset Started)> evidence = [];
-        foreach (ChatBotOwnerAuthorityRequest request in requests)
+        foreach (ChatBotOwnerAuthorityRequest request in requests.Distinct())
         {
             ChatBotOwnerAuthorityEvidence? current = await GetEvidenceAsync(request, started, cancellationToken).ConfigureAwait(false);
             if (current is null)
@@ -404,9 +613,28 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
             return ServiceClientGrantResolution.Denied(ChatBotAuthorizationReasonCodes.ServiceClientWrongSurface);
         }
 
+        if (grant.ClientClass == ServiceClientClass.MailboxIngestion)
+        {
+            if (grant.SurfaceOrigin != ChatBotSurfaceOrigin.Mailbox)
+            {
+                return ServiceClientGrantResolution.Denied(ChatBotAuthorizationReasonCodes.ServiceClientWrongSurface);
+            }
+
+            if (!string.Equals(context.ActorClass, "service", StringComparison.Ordinal))
+            {
+                return ServiceClientGrantResolution.Denied(ChatBotAuthorizationReasonCodes.ServiceClientGrantOverScoped);
+            }
+        }
+
         if (grant.ExpiresAt <= clock.UtcNow)
         {
             return ServiceClientGrantResolution.Denied(ChatBotAuthorizationReasonCodes.ServiceClientGrantExpired);
+        }
+
+        if (grant.ClientClass == ServiceClientClass.MailboxIngestion &&
+            grant.ExpiresAt > clock.UtcNow.Add(MailboxIngestionClientPermissions.MaxGrantLifetime))
+        {
+            return ServiceClientGrantResolution.Denied(ChatBotAuthorizationReasonCodes.ServiceClientGrantOverScoped);
         }
 
         if (HasValidGrantScopes(grant) && (isQuery ? grant.AllowedQueryNames : grant.AllowedCommandNames).Contains(operation, StringComparer.Ordinal))
@@ -423,13 +651,28 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
             return ServiceClientGrantResolution.Denied(ChatBotAuthorizationReasonCodes.ServiceClientGrantOverScoped);
         }
 
+        if (grant.ClientClass == ServiceClientClass.MailboxIngestion)
+        {
+            string? mailboxDenial = ValidateMailboxIngestionGrantScope(grant);
+            if (mailboxDenial is not null)
+            {
+                return ServiceClientGrantResolution.Denied(mailboxDenial);
+            }
+        }
+
         if (!(isQuery ? grant.AllowedQueryNames : grant.AllowedCommandNames).Contains(operation, StringComparer.Ordinal))
         {
             return ServiceClientGrantResolution.Denied(ChatBotAuthorizationReasonCodes.ServiceClientGrantUnderScoped);
         }
 
         // Freeze the owner-proven lists so subsequent provider mutation cannot widen cached authority.
-        grant = grant with { Scopes = Array.AsReadOnly(grant.Scopes.ToArray()), AllowedCommandNames = Array.AsReadOnly(grant.AllowedCommandNames.ToArray()), AllowedQueryNames = Array.AsReadOnly(grant.AllowedQueryNames.ToArray()) };
+        grant = grant with
+        {
+            Scopes = Array.AsReadOnly(grant.Scopes.ToArray()),
+            AllowedCommandNames = Array.AsReadOnly(grant.AllowedCommandNames.ToArray()),
+            AllowedQueryNames = Array.AsReadOnly(grant.AllowedQueryNames.ToArray()),
+            GrantedPermissions = grant.GrantedPermissions is null ? null : Array.AsReadOnly(grant.GrantedPermissions.ToArray()),
+        };
         ChatBotOwnerAuthorityEvidence frozenEvidence = evidence with { ServiceGrant = grant };
         grants.Upsert(frozenEvidence);
         if (grants.IsRevoked(request, grant.GrantId) || grants.PredatesClientRevocation(frozenEvidence))
@@ -439,6 +682,42 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
 
         collectedEvidence?.Add((frozenEvidence, started));
         return ServiceClientGrantResolution.Resolved(grant);
+    }
+
+    internal static string? ValidateMailboxIngestionGrantScope(ServiceClientGrant grant)
+    {
+        if (grant.DelegatedUserId is not null ||
+            grant.AllowedQueryNames.Count > 0 ||
+            grant.AllowedCommandNames.Any(static name => !string.Equals(name, nameof(CaptureMailboxMessageIntake), StringComparison.Ordinal)))
+        {
+            return ChatBotAuthorizationReasonCodes.ServiceClientGrantOverScoped;
+        }
+
+        if (!IsSafeGovernancePrincipal(grant.MailboxPatternRef))
+        {
+            return ChatBotAuthorizationReasonCodes.ServiceClientGrantOverScoped;
+        }
+
+        if (grant.GrantedPermissions is null || grant.GrantedPermissions.Count == 0)
+        {
+            return ChatBotAuthorizationReasonCodes.ServiceClientGrantUnderScoped;
+        }
+
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (string permission in grant.GrantedPermissions)
+        {
+            if (!MailboxIngestionClientPermissions.IsAllowed(permission) || !seen.Add(permission))
+            {
+                return ChatBotAuthorizationReasonCodes.ServiceClientGrantOverScoped;
+            }
+        }
+
+        if (seen.Count != MailboxIngestionClientPermissions.Required.Count)
+        {
+            return ChatBotAuthorizationReasonCodes.ServiceClientGrantUnderScoped;
+        }
+
+        return null;
     }
 
     private async ValueTask<ChatBotOwnerAuthorityEvidence?> GetEvidenceAsync(ChatBotOwnerAuthorityRequest request, DateTimeOffset started, CancellationToken cancellationToken)
@@ -486,7 +765,15 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
             Enum.IsDefined(grant.ClientClass) && grant.ExpiresAt.Offset == TimeSpan.Zero &&
             grant.Scopes is not null && grant.Scopes.Count > 0 && grant.AllowedCommandNames is not null && grant.AllowedQueryNames is not null &&
             (grant.DelegatedUserId is null || (AuditMetadata.IsSafeStableIdentifier(grant.DelegatedUserId) && !grant.DelegatedUserId.Contains('@', StringComparison.Ordinal))) &&
-            (grant.OAuthGrantEvidenceFingerprint is null || (AuditMetadata.IsSafeStableIdentifier(grant.OAuthGrantEvidenceFingerprint) && !grant.OAuthGrantEvidenceFingerprint.Contains('@', StringComparison.Ordinal)));
+            (grant.OAuthGrantEvidenceFingerprint is null || (AuditMetadata.IsSafeStableIdentifier(grant.OAuthGrantEvidenceFingerprint) && !grant.OAuthGrantEvidenceFingerprint.Contains('@', StringComparison.Ordinal))) &&
+            (grant.MailboxPatternRef is null || IsSafeGovernancePrincipal(grant.MailboxPatternRef)) &&
+            (grant.GrantedPermissions is null || grant.GrantedPermissions.All(IsSafeGovernancePrincipal)) &&
+            (grant.RotationGeneration is null or >= 1) &&
+            (grant.PredecessorGrantId is null || IsSafeGovernancePrincipal(grant.PredecessorGrantId)) &&
+            (grant.KeyFingerprint is null || IsSafeGovernancePrincipal(grant.KeyFingerprint)) &&
+            (grant.InitiatorActorId is null || IsSafeGovernancePrincipal(grant.InitiatorActorId)) &&
+            (grant.ApproverActorId is null || IsSafeGovernancePrincipal(grant.ApproverActorId)) &&
+            (grant.PolicySnapshotId is null || IsSafeGovernancePrincipal(grant.PolicySnapshotId));
 
     private bool HasValidGrantScopes(ServiceClientGrant grant)
         => grant.Scopes.All(static scope => AuditMetadata.IsSafeStableIdentifier(scope) && scope != "*" && !scope.Contains('@', StringComparison.Ordinal)) &&
@@ -517,6 +804,81 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
     private static ChatBotOwnerAuthorityRequest Request(ChatBotRequestContext context, string owner, string resource, string operation, string authority, bool current)
         => new(owner, context.SubjectId, context.TenantId!, resource, operation, authority, context.ActorClass, context.Origin, current);
 
+    private static ChatBotOwnerAuthorityRequest RequestForPrincipal(ChatBotRequestContext context, string principalId, string owner, string resource, string operation, string authority, bool current)
+        => new(owner, principalId, context.TenantId!, resource, operation, authority, context.ActorClass, context.Origin, current);
+
+    private static bool IsSafeGovernancePrincipal(string? value)
+        => AuditMetadata.IsSafeStableIdentifier(value) &&
+            !value!.Contains('@', StringComparison.Ordinal) &&
+            !string.Equals(value, "*", StringComparison.Ordinal);
+
+    private static bool TryResolveTwoOwnerSecondPrincipal(
+        ChatBotRequestContext context,
+        string? initiatorId,
+        string? approverId,
+        out string? secondOwner)
+    {
+        secondOwner = null;
+        if (context.IsMachine ||
+            !string.Equals(context.ActorClass, "human", StringComparison.Ordinal) ||
+            !IsSafeGovernancePrincipal(initiatorId) ||
+            !IsSafeGovernancePrincipal(approverId) ||
+            string.Equals(initiatorId, approverId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (string.Equals(context.SubjectId, initiatorId, StringComparison.Ordinal))
+        {
+            secondOwner = approverId;
+            return true;
+        }
+
+        if (string.Equals(context.SubjectId, approverId, StringComparison.Ordinal))
+        {
+            secondOwner = initiatorId;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryReadOptionalPropertyPresence(JsonElement element, string name, out bool isPresentAndNonNull)
+    {
+        isPresentAndNonNull = false;
+        JsonProperty[] matches = element.EnumerateObject()
+            .Where(property => string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        if (matches.Length > 1)
+        {
+            return false;
+        }
+
+        isPresentAndNonNull = matches.Length == 1 && matches[0].Value.ValueKind != JsonValueKind.Null;
+        return true;
+    }
+
+    private static bool TryReadOptionalInt64(JsonElement element, string name, out long? value)
+    {
+        value = null;
+        JsonProperty[] matches = element.EnumerateObject()
+            .Where(property => string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        if (matches.Length == 0 || (matches.Length == 1 && matches[0].Value.ValueKind == JsonValueKind.Null))
+        {
+            return false;
+        }
+
+        if (matches.Length == 1 && matches[0].Value.ValueKind == JsonValueKind.Number && matches[0].Value.TryGetInt64(out long parsed))
+        {
+            value = parsed;
+            return true;
+        }
+
+        value = -1;
+        return true;
+    }
+
     private static ChatBotAuthorityDecision Denied(string operation) => new(null, operation switch
     {
         nameof(Hexalith.ChatBot.Contracts.Commands.AssignTenantAdminRole) or nameof(Hexalith.ChatBot.Contracts.Commands.SetAssociationConfidenceThresholds)
@@ -532,13 +894,13 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
         return matches.Length == 1 && matches[0].Value.ValueKind == JsonValueKind.String ? matches[0].Value.GetString() : null;
     }
 
-    private static void CollectReferences(JsonElement element, string[] names, List<string> values)
+    private static void CollectReferences(JsonElement element, string[] names, List<string> values, bool allowNullApproverRef = false)
     {
         if (element.ValueKind == JsonValueKind.Array)
         {
             foreach (JsonElement item in element.EnumerateArray())
             {
-                CollectReferences(item, names, values);
+                CollectReferences(item, names, values, allowNullApproverRef);
             }
         }
         else if (element.ValueKind == JsonValueKind.Object)
@@ -547,7 +909,9 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
             {
                 if (names.Contains(property.Name, StringComparer.OrdinalIgnoreCase))
                 {
-                    if (property.Value.ValueKind == JsonValueKind.Null && new[] { "ResolvedPartyRef", "AssigneeRef", "ReviewerRef", "PreviousAssigneeRef" }.Contains(property.Name, StringComparer.OrdinalIgnoreCase))
+                    if (property.Value.ValueKind == JsonValueKind.Null &&
+                        (new[] { "ResolvedPartyRef", "AssigneeRef", "ReviewerRef", "PreviousAssigneeRef" }.Contains(property.Name, StringComparer.OrdinalIgnoreCase) ||
+                         (allowNullApproverRef && string.Equals(property.Name, "ApproverRef", StringComparison.OrdinalIgnoreCase))))
                     {
                         continue;
                     }
@@ -565,7 +929,7 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
                     }
                 }
 
-                CollectReferences(property.Value, names, values);
+                CollectReferences(property.Value, names, values, allowNullApproverRef);
             }
         }
     }

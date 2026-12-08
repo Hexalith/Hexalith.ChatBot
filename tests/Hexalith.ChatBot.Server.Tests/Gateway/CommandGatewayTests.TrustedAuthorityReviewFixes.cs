@@ -34,6 +34,11 @@ public sealed partial class CommandGatewayTests
         ChatBotRequestAuthorizer authorizer = TrustedAuthorityFixture.Authorizer(clock, owner);
         ChatBotAuthorityRequirement row = new ChatBotAuthorityCatalog().Find(operation, false)!;
         Dictionary<string, object?> payload = new() { [row.ResourceProperty ?? "ResourceId"] = "payload-resource", ["ProjectId"] = "project-alpha" };
+        if (operation == nameof(AssignTenantAdminRole))
+        {
+            payload["RequesterRef"] = "actor-alpha";
+            payload["ApproverRef"] = "actor-owner-beta";
+        }
         CommandGateway gateway = Gateway(dispatcher, clock: clock, auditWriter: audit, idempotencyStore: idempotency,
             authorizationFailureCounter: counter, commandAllowlist: new ChatBotSpineCommandAllowlist(), requestAuthorizer: authorizer);
         ChatBotGatewayResult result = await gateway.SubmitAsync(Submission(TrustedAuthorityFixture.Principal(), payload,
@@ -66,6 +71,11 @@ public sealed partial class CommandGatewayTests
         row.ResourceProperty.ShouldNotBeNull();
         string target = commandIdEqualsPayloadResource ? "payload-resource" : "fallback-target";
         Dictionary<string, object?> payload = new() { [row.ResourceProperty] = "payload-resource", ["ProjectId"] = "project-alpha" };
+        if (operation == nameof(AssignTenantAdminRole))
+        {
+            payload["RequesterRef"] = "actor-alpha";
+            payload["ApproverRef"] = "actor-owner-beta";
+        }
 
         (ChatBotAuthorityDecision allowed, SyntheticOwnerAuthorityProvider allowedOwner) = await DecideFallbackTargetAsync(operation, payload, target, denyFallbackEvidence: false);
         (ChatBotAuthorityDecision denied, SyntheticOwnerAuthorityProvider deniedOwner) = await DecideFallbackTargetAsync(operation, payload, target, denyFallbackEvidence: true);

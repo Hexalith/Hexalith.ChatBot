@@ -172,7 +172,7 @@ internal sealed class ParticipantAuthorizationStage(
 
         if (string.Equals(submission.Request.CommandType, nameof(SubmitMailboxConfigurationChange), StringComparison.Ordinal) &&
             (!AdminAuthorityEvaluator.HasHumanAdminScope(actor.Principal, AdminScope.Mailbox) ||
-                !IsValidMailboxConfigurationChange(submission.Request.Command)))
+                !IsValidMailboxConfigurationChange(submission.Request.Command, actor.ActorId)))
         {
             return ChatBotAuthorizationResult.Denied(ChatBotAuthorizationReasonCodes.AuthorizationDenied);
         }
@@ -482,7 +482,7 @@ internal sealed class ParticipantAuthorizationStage(
 
         if (string.Equals(submission.Request.CommandType, nameof(AssignTenantAdminRole), StringComparison.Ordinal) &&
             (!AdminAuthorityEvaluator.HasHumanTenantAdmin(actor.Principal) ||
-                !IsValidAdminAssignment(submission.Request.Command)))
+                !IsValidAdminAssignment(submission.Request.Command, actor.ActorId)))
         {
             return ChatBotAuthorizationResult.Denied(ChatBotAuthorizationReasonCodes.ThresholdPolicyUnauthorized);
         }
@@ -675,16 +675,23 @@ internal sealed class ParticipantAuthorizationStage(
             : null;
     }
 
-    private static bool IsValidAdminAssignment(object? command)
+    private static bool IsValidAdminAssignment(object? command, string actorId)
     {
         AssignTenantAdminRole? assignment = ReadAssignTenantAdminRole(command);
         return assignment is not null &&
             AdminRoles.All.Contains(assignment.Role) &&
-            IsSafeAdminToken(assignment.AssignmentId) &&
-            IsSafeAdminToken(assignment.TargetActorId) &&
-            IsSafeAdminToken(assignment.ReasonCode) &&
-            IsSafeAdminToken(assignment.PolicySnapshotId) &&
-            assignment.SourceVersion >= 0;
+            IsSafeNoAtAdminToken(assignment.AssignmentId) &&
+            IsSafeNoAtAdminToken(assignment.TargetActorId) &&
+            IsSafeNoAtAdminToken(assignment.ReasonCode) &&
+            IsSafeNoAtAdminToken(assignment.PolicySnapshotId) &&
+            assignment.SourceVersion >= 0 &&
+            assignment.ExpectedRevision is null or >= 0 &&
+            (assignment.CorrelationId is null || IsSafeNoAtAdminToken(assignment.CorrelationId)) &&
+            IsSafeNoAtAdminToken(assignment.RequesterRef) &&
+            IsSafeNoAtAdminToken(assignment.ApproverRef) &&
+            !string.Equals(assignment.RequesterRef, assignment.ApproverRef, StringComparison.Ordinal) &&
+            (string.Equals(actorId, assignment.RequesterRef, StringComparison.Ordinal) ||
+             string.Equals(actorId, assignment.ApproverRef, StringComparison.Ordinal));
     }
 
     private static bool IsValidTenantPolicyChange(object? command)
@@ -723,20 +730,26 @@ internal sealed class ParticipantAuthorizationStage(
             approval.ChangedKnobIds.All(static knob => TenantPolicySchema.TryGetDefinition(knob, out _));
     }
 
-    private static bool IsValidMailboxConfigurationChange(object? command)
+    private static bool IsValidMailboxConfigurationChange(object? command, string actorId)
     {
         SubmitMailboxConfigurationChange? change = ReadSubmitMailboxConfigurationChange(command);
         return change is not null &&
             change.SourceVersion >= 0 &&
-            IsSafeAdminToken(change.ConfigurationChangeId) &&
-            IsSafeAdminToken(change.SourceConfigurationSnapshotId) &&
-            IsSafeAdminToken(change.ProposedConfigurationSnapshotId) &&
-            IsSafeAdminToken(change.ReasonCode) &&
-            IsSafeAdminToken(change.RequesterRef) &&
+            IsSafeNoAtAdminToken(change.ConfigurationChangeId) &&
+            IsSafeNoAtAdminToken(change.SourceConfigurationSnapshotId) &&
+            IsSafeNoAtAdminToken(change.ProposedConfigurationSnapshotId) &&
+            IsSafeNoAtAdminToken(change.ReasonCode) &&
+            IsSafeNoAtAdminToken(change.RequesterRef) &&
             MailboxConfigurationSchemaVersions.IsKnown(change.SchemaVersion) &&
-            IsSafeAdminToken(change.CorrelationId) &&
+            IsSafeNoAtAdminToken(change.CorrelationId) &&
             MailboxConfigurationSchema.IsSafeFingerprint(change.OldConfigurationFingerprint) &&
             MailboxConfigurationSchema.IsSafeFingerprint(change.NewConfigurationFingerprint) &&
+            (change.PolicySnapshotId is null || IsSafeNoAtAdminToken(change.PolicySnapshotId)) &&
+            (change.ApproverRef is null ||
+                (IsSafeNoAtAdminToken(change.ApproverRef) &&
+                 !string.Equals(change.RequesterRef, change.ApproverRef, StringComparison.Ordinal) &&
+                 (string.Equals(actorId, change.RequesterRef, StringComparison.Ordinal) ||
+                  string.Equals(actorId, change.ApproverRef, StringComparison.Ordinal)))) &&
             MailboxConfigurationSchema.Validate(change.ChangeSet).IsValid;
     }
 
@@ -2434,6 +2447,11 @@ internal sealed class ParticipantAuthorizationStage(
 
     private static bool IsSafeAdminToken(string? value)
         => AuditMetadata.SafeOptionalToken(value) is not null;
+
+    private static bool IsSafeNoAtAdminToken(string? value)
+        => IsSafeAdminToken(value) &&
+            !value!.Contains('@', StringComparison.Ordinal) &&
+            !string.Equals(value, "*", StringComparison.Ordinal);
 
     private static bool IsValidOperationalQueueMetadata(ExecuteAdminQueueOperation operation)
     {

@@ -11,4 +11,8 @@ public sealed record AssignTenantAdminRole(
     AdminRole Role,
     string ReasonCode,
     string PolicySnapshotId,
-    long SourceVersion) : IChatBotCommand;
+    long SourceVersion,
+    string? RequesterRef = null,
+    string? ApproverRef = null,
+    long? ExpectedRevision = null,
+    string? CorrelationId = null) : IChatBotCommand;

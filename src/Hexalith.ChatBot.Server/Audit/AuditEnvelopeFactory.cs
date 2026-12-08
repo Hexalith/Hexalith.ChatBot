@@ -6,6 +6,7 @@ using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Redaction;
 using Hexalith.ChatBot.Server.Gateway.Stages;
+using Hexalith.ChatBot.Server.Governance.Mailbox;
 using Hexalith.ChatBot.Server.Lifecycle.StateModel;
 using Hexalith.ChatBot.Server.Notifications;
 using Hexalith.ChatBot.Server.Observability;
@@ -95,6 +96,103 @@ internal static class AuditEnvelopeFactory
             reasonCode: transition.ReasonCode,
             stateTransition: transition.Transition.ToString(),
             outcome: "rejected");
+    }
+
+    /// <summary>
+    /// Builds the pre-commit, metadata-only canonical audit envelope for a governed mailbox source activation
+    /// evaluation (R18/R19/AC5/AC6/AC7). Strictly strips any <c>@</c>-bearing PII or wildcard tokens from every
+    /// envelope field and source-evidence reference.
+    /// </summary>
+    public static AuditEnvelope MailboxSourceActivationEvaluated(
+        MailboxSourceActivationDecision decision,
+        MailboxSourceActivationEvidence evidence,
+        DateTimeOffset timestamp)
+    {
+        ArgumentNullException.ThrowIfNull(decision);
+        ArgumentNullException.ThrowIfNull(evidence);
+
+        string safeTenant = SafeNoAtToken(decision.TenantId) ?? "redacted";
+        string safeMailbox = SafeNoAtToken(decision.MailboxId) ?? "redacted";
+        string safePattern = SafeNoAtToken(decision.MailboxPatternRef) ?? "redacted";
+        string safeCorrelation = SafeNoAtToken(decision.CorrelationId) ?? SafeNoAtToken(evidence.CorrelationId) ?? "unavailable";
+        string safeReason = SafeNoAtToken(decision.ReasonCode) ?? "mailbox_source_activation_blocked";
+        string safeOwnerRole = SafeNoAtToken(decision.OwnerRole) ?? "mailbox-admin";
+        string safeNextAction = SafeNoAtToken(decision.NextSafeAction) ?? "none";
+        string safePolicySnapshot = SafeNoAtToken(decision.PolicySnapshotId) ?? SafeNoAtToken(evidence.PolicySnapshotId) ?? NoPayloadPolicySnapshotId;
+        string? safeInitiator = SafeNoAtToken(evidence.InitiatorActorId);
+        string? safeApprover = SafeNoAtToken(evidence.ApproverActorId);
+        string? safeGateSet = SafeNoAtToken(decision.GateSetId);
+        string? safeCandidate = SafeNoAtToken(evidence.CandidateRevision);
+
+        string stateWireValue = decision.State switch
+        {
+            MailboxSourceActivationState.Active => "active",
+            MailboxSourceActivationState.Inactive => "inactive",
+            MailboxSourceActivationState.Degraded => "degraded",
+            _ => "blocked",
+        };
+
+        string principal = safeInitiator ?? "mailbox-activation-evaluator";
+        List<string> refs =
+        [
+            $"correlation:{safeCorrelation}",
+            "admin-operation:mailbox-source-activation",
+            $"tenant:{safeTenant}",
+            $"principal:{principal}",
+            $"mailbox-source:{safeMailbox}",
+            $"mailbox-scope:{safePattern}",
+            $"activation-state:{stateWireValue}",
+            $"owner-role:{safeOwnerRole}",
+            $"next-safe-action:{safeNextAction}",
+            $"reason:{safeReason}",
+            $"outcome:{stateWireValue}",
+        ];
+
+        if ((SafeNoAtToken(decision.PolicySnapshotId) ?? SafeNoAtToken(evidence.PolicySnapshotId)) is { } explicitPolicy)
+        {
+            refs.Add($"policy-snapshot:{explicitPolicy}");
+        }
+
+        if (safeGateSet is not null)
+        {
+            refs.Add($"gate-set:{safeGateSet}");
+        }
+
+        if (safeCandidate is not null)
+        {
+            refs.Add($"candidate-revision:{safeCandidate}");
+        }
+
+        if (safeInitiator is not null)
+        {
+            refs.Add($"initiator:{safeInitiator}");
+        }
+
+        if (safeApprover is not null)
+        {
+            refs.Add($"approver:{safeApprover}");
+        }
+
+        return new AuditEnvelope(
+            safeTenant,
+            principal,
+            safeInitiator is null ? "system" : "human",
+            "MailboxSourceActivationEvaluated",
+            safePattern,
+            Decision: stateWireValue,
+            ReasonCode: safeReason,
+            CorrelationId: safeCorrelation,
+            timestamp,
+            safePolicySnapshot,
+            refs,
+            IdempotencyKey: null,
+            StateTransition: $"Configured->{decision.State}",
+            CoarseUserFacingRedactionStage.MetadataOnlyDecision,
+            Outcome: stateWireValue,
+            AuditCommitPhase.PreCommit,
+            EnvelopeSchemaVersion,
+            PredecessorHash: null,
+            ChatBotSurfaceOrigins.ToWireValue(ChatBotSurfaceOrigin.Worker));
     }
 
     /// <summary>
@@ -1743,12 +1841,62 @@ internal static class AuditEnvelopeFactory
         {
             yield return $"oauth-evidence:{AuditMetadata.SafeOptionalToken(evidence.OAuthGrantEvidenceFingerprint)}";
         }
+
+        if (SafeNoAtToken(evidence.MailboxPatternRef) is { } safeMailboxPattern)
+        {
+            yield return $"mailbox-scope:{safeMailboxPattern}";
+        }
+
+        if (evidence.GrantedPermissions is { Count: > 0 })
+        {
+            string[] safePermissions = evidence.GrantedPermissions
+                .Select(SafeNoAtToken)
+                .Where(static permission => permission is not null)
+                .Select(static permission => permission!)
+                .ToArray();
+            if (safePermissions.Length > 0)
+            {
+                yield return $"granted-permissions:{string.Join('|', safePermissions)}";
+            }
+        }
+
+        if (evidence.RotationGeneration is { } rotationGeneration)
+        {
+            yield return $"rotation-generation:{rotationGeneration.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+        }
+
+        if (SafeNoAtToken(evidence.PredecessorGrantId) is { } safePredecessor)
+        {
+            yield return $"predecessor-grant:{safePredecessor}";
+        }
+
+        if (SafeNoAtToken(evidence.KeyFingerprint) is { } safeKeyFingerprint)
+        {
+            yield return $"key-fingerprint:{safeKeyFingerprint}";
+        }
+
+        if (SafeNoAtToken(evidence.InitiatorActorId) is { } safeInitiator)
+        {
+            yield return $"initiator:{safeInitiator}";
+        }
+
+        if (SafeNoAtToken(evidence.ApproverActorId) is { } safeApprover)
+        {
+            yield return $"approver:{safeApprover}";
+        }
+
+        if (SafeNoAtToken(evidence.PolicySnapshotId) is { } safePolicySnapshot)
+        {
+            yield return $"policy-snapshot:{safePolicySnapshot}";
+        }
     }
 
     private static IEnumerable<string> AdminEvidenceRefs(ChatBotGatewayContext context)
     {
         string commandType = context.Submission.Request.CommandType ?? string.Empty;
-        if (commandType is not (nameof(AssignTenantAdminRole)
+        if (commandType is not (nameof(GrantChatBotAuthority)
+            or nameof(RevokeChatBotAuthority)
+            or nameof(AssignTenantAdminRole)
             or nameof(ExecuteAdminQueueOperation)
             or nameof(SubmitTenantPolicyChange)
             or nameof(ApproveTenantPolicyChange)
@@ -1804,6 +1952,194 @@ internal static class AuditEnvelopeFactory
             }
         }
 
+        if (string.Equals(commandType, nameof(GrantChatBotAuthority), StringComparison.Ordinal))
+        {
+            bool isRotation = element.TryGetProperty("serviceGrant", out JsonElement grantForOp) &&
+                grantForOp.ValueKind == JsonValueKind.Object &&
+                TryReadString(grantForOp, "predecessorGrantId", out _);
+            yield return isRotation
+                ? "admin-operation:rotate-service-client-grant"
+                : "admin-operation:grant-authority";
+
+            if (SafeNoAtToken(context.TenantBinding.TenantId) is { } safeTenant)
+            {
+                yield return $"tenant:{safeTenant}";
+            }
+
+            if (TryReadString(element, "principalId", out string? principalId) &&
+                SafeNoAtToken(principalId) is { } safePrincipal)
+            {
+                yield return $"principal:{safePrincipal}";
+            }
+
+            if (TryReadString(element, "grantId", out string? grantId) &&
+                SafeNoAtToken(grantId) is { } safeGrant)
+            {
+                yield return $"grant:{safeGrant}";
+            }
+
+            if (TryReadString(element, "authority", out string? authority) &&
+                SafeNoAtToken(authority) is { } safeAuthority)
+            {
+                yield return $"authority:{safeAuthority}";
+            }
+
+            if (TryReadString(element, "operation", out string? targetOp) &&
+                SafeNoAtToken(targetOp) is { } safeTargetOp)
+            {
+                yield return $"target-operation:{safeTargetOp}";
+            }
+
+            if (TryReadDateTimeOffsetUtc(element, "expiresAt", out DateTimeOffset expiresAt))
+            {
+                yield return $"grant-expiry:{expiresAt.UtcDateTime.ToString("yyyyMMddTHHmmssZ", System.Globalization.CultureInfo.InvariantCulture)}";
+            }
+
+            if (TryReadInt64(element, "expectedRevision", out long expectedRevision))
+            {
+                yield return $"expected-revision:{expectedRevision.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+            }
+
+            string? initiatorFromCommand = TryReadString(element, "initiatorPrincipalId", out string? rawInitiator)
+                ? SafeNoAtToken(rawInitiator)
+                : null;
+            string? approverFromCommand = TryReadString(element, "approverPrincipalId", out string? rawApprover)
+                ? SafeNoAtToken(rawApprover)
+                : null;
+            string? serviceGrantInitiator = null;
+            string? serviceGrantApprover = null;
+            string? serviceGrantPolicySnapshot = null;
+
+            if (element.TryGetProperty("serviceGrant", out JsonElement serviceGrant) &&
+                serviceGrant.ValueKind == JsonValueKind.Object)
+            {
+                if (TryReadString(serviceGrant, "mailboxPatternRef", out string? mailboxPatternRef) &&
+                    SafeNoAtToken(mailboxPatternRef) is { } safeMailboxScope)
+                {
+                    yield return $"mailbox-scope:{safeMailboxScope}";
+                }
+
+                string[] grantedPermissions = SafeNoAtStringArray(serviceGrant, "grantedPermissions").ToArray();
+                if (grantedPermissions.Length > 0)
+                {
+                    yield return $"granted-permissions:{string.Join('|', grantedPermissions)}";
+                }
+
+                if (TryReadInt64(serviceGrant, "rotationGeneration", out long rotationGeneration))
+                {
+                    yield return $"rotation-generation:{rotationGeneration.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+                }
+
+                if (TryReadString(serviceGrant, "predecessorGrantId", out string? predecessorGrantId) &&
+                    SafeNoAtToken(predecessorGrantId) is { } safePredecessor)
+                {
+                    yield return $"predecessor-grant:{safePredecessor}";
+                }
+
+                if (TryReadString(serviceGrant, "keyFingerprint", out string? keyFingerprint) &&
+                    SafeNoAtToken(keyFingerprint) is { } safeKeyFingerprint)
+                {
+                    yield return $"key-fingerprint:{safeKeyFingerprint}";
+                }
+
+                if (TryReadString(serviceGrant, "initiatorActorId", out string? rawSgInitiator))
+                {
+                    serviceGrantInitiator = SafeNoAtToken(rawSgInitiator);
+                }
+
+                if (TryReadString(serviceGrant, "approverActorId", out string? rawSgApprover))
+                {
+                    serviceGrantApprover = SafeNoAtToken(rawSgApprover);
+                }
+
+                if (TryReadString(serviceGrant, "policySnapshotId", out string? rawSgPolicy))
+                {
+                    serviceGrantPolicySnapshot = SafeNoAtToken(rawSgPolicy);
+                }
+            }
+
+            string? effectiveInitiator = initiatorFromCommand ?? serviceGrantInitiator ?? SafeNoAtToken(context.Actor.ActorId);
+            if (effectiveInitiator is not null)
+            {
+                yield return $"initiator:{effectiveInitiator}";
+            }
+
+            string? effectiveApprover = approverFromCommand ?? serviceGrantApprover;
+            if (effectiveApprover is not null)
+            {
+                yield return $"approver:{effectiveApprover}";
+            }
+
+            if (!TryReadString(element, "policySnapshotId", out _) && serviceGrantPolicySnapshot is not null)
+            {
+                yield return $"policy-snapshot:{serviceGrantPolicySnapshot}";
+            }
+        }
+
+        if (string.Equals(commandType, nameof(RevokeChatBotAuthority), StringComparison.Ordinal))
+        {
+            yield return "admin-operation:revoke-authority";
+
+            if (SafeNoAtToken(context.TenantBinding.TenantId) is { } safeTenant)
+            {
+                yield return $"tenant:{safeTenant}";
+            }
+
+            if (TryReadString(element, "authorityKey", out string? authorityKey) &&
+                SafeNoAtToken(authorityKey) is { } safeAuthorityKey)
+            {
+                yield return $"authority-key:{safeAuthorityKey}";
+            }
+
+            if (TryReadString(element, "grantId", out string? grantId) &&
+                SafeNoAtToken(grantId) is { } safeGrant)
+            {
+                yield return $"grant:{safeGrant}";
+            }
+
+            if (TryReadString(element, "principalId", out string? principalId) &&
+                SafeNoAtToken(principalId) is { } safePrincipal)
+            {
+                yield return $"principal:{safePrincipal}";
+            }
+
+            if (TryReadString(element, "mailboxPatternRef", out string? mailboxPatternRef) &&
+                SafeNoAtToken(mailboxPatternRef) is { } safeMailboxScope)
+            {
+                yield return $"mailbox-scope:{safeMailboxScope}";
+            }
+
+            string[] grantedPermissions = SafeNoAtStringArray(element, "grantedPermissions").ToArray();
+            if (grantedPermissions.Length > 0)
+            {
+                yield return $"granted-permissions:{string.Join('|', grantedPermissions)}";
+            }
+
+            if (TryReadDateTimeOffsetUtc(element, "expiresAt", out DateTimeOffset expiresAt))
+            {
+                yield return $"grant-expiry:{expiresAt.UtcDateTime.ToString("yyyyMMddTHHmmssZ", System.Globalization.CultureInfo.InvariantCulture)}";
+            }
+
+            if (TryReadInt64(element, "expectedRevision", out long expectedRevision))
+            {
+                yield return $"expected-revision:{expectedRevision.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+            }
+
+            string? effectiveInitiator = TryReadString(element, "initiatorPrincipalId", out string? rawInitiator)
+                ? SafeNoAtToken(rawInitiator)
+                : SafeNoAtToken(context.Actor.ActorId);
+            if (effectiveInitiator is not null)
+            {
+                yield return $"initiator:{effectiveInitiator}";
+            }
+
+            if (TryReadString(element, "approverPrincipalId", out string? rawApprover) &&
+                SafeNoAtToken(rawApprover) is { } safeApprover)
+            {
+                yield return $"approver:{safeApprover}";
+            }
+        }
+
         if (string.Equals(commandType, nameof(AssignTenantAdminRole), StringComparison.Ordinal))
         {
             yield return "admin-operation:assign-role";
@@ -1815,9 +2151,26 @@ internal static class AuditEnvelopeFactory
             }
 
             if (TryReadString(element, "targetActorId", out string? targetActorId) &&
-                AuditMetadata.SafeOptionalToken(targetActorId) is { } safeTargetActor)
+                SafeNoAtToken(targetActorId) is { } safeTargetActor)
             {
                 yield return $"admin-subject:{safeTargetActor}";
+            }
+
+            if (TryReadString(element, "requesterRef", out string? requesterRef) &&
+                SafeNoAtToken(requesterRef) is { } safeRequester)
+            {
+                yield return $"initiator:{safeRequester}";
+            }
+
+            if (TryReadString(element, "approverRef", out string? approverRef) &&
+                SafeNoAtToken(approverRef) is { } safeApprover)
+            {
+                yield return $"approver:{safeApprover}";
+            }
+
+            if (TryReadInt64(element, "expectedRevision", out long expectedRevision))
+            {
+                yield return $"expected-revision:{expectedRevision.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
             }
         }
 
@@ -2009,6 +2362,12 @@ internal static class AuditEnvelopeFactory
                 yield return $"mailbox-config-source-version:{sourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
             }
 
+            if (TryReadString(element, "approverRef", out string? mailboxApproverRef) &&
+                SafeNoAtToken(mailboxApproverRef) is { } safeMailboxApprover)
+            {
+                yield return $"approver:{safeMailboxApprover}";
+            }
+
             if (element.TryGetProperty("changeSet", out JsonElement changeSet) &&
                 changeSet.ValueKind == JsonValueKind.Object)
             {
@@ -2020,6 +2379,22 @@ internal static class AuditEnvelopeFactory
                 foreach (string mailboxConfig in SafeObjectArrayRefs(changeSet, "monitoredPatterns", "patternRef"))
                 {
                     yield return $"mailbox-config:{mailboxConfig}";
+                }
+
+                foreach (string participationMode in SafeObjectArrayRefs(changeSet, "monitoredPatterns", "participationMode"))
+                {
+                    if (SafeNoAtToken(participationMode) is { } safeMode)
+                    {
+                        yield return $"mailbox-participation-mode:{safeMode}";
+                    }
+                }
+
+                foreach (string policyVersion in SafeObjectArrayRefs(changeSet, "monitoredPatterns", "policySnapshotVersion"))
+                {
+                    if (SafeNoAtToken(policyVersion) is { } safePolicyVersion)
+                    {
+                        yield return $"mailbox-policy-version:{safePolicyVersion}";
+                    }
                 }
 
                 foreach (string routingRule in SafeObjectArrayRefs(changeSet, "routingRules", "routingRuleId"))
@@ -3307,15 +3682,57 @@ internal static class AuditEnvelopeFactory
         }
 
         if (TryReadString(element, "policySnapshotId", out string? policySnapshotId) &&
-            AuditMetadata.SafeOptionalToken(policySnapshotId) is { } safePolicySnapshot)
+            SafeNoAtToken(policySnapshotId) is { } safePolicySnapshot)
         {
             yield return $"policy-snapshot:{safePolicySnapshot}";
         }
 
         if (TryReadString(element, "reasonCode", out string? reasonCode) &&
-            AuditMetadata.SafeOptionalToken(reasonCode) is { } safeReason)
+            SafeNoAtToken(reasonCode) is { } safeReason)
         {
             yield return $"reason:{safeReason}";
+        }
+    }
+
+    private static string? SafeNoAtToken(string? value)
+        => AuditMetadata.SafeOptionalToken(value) is { } safe &&
+            !safe.Contains('@', StringComparison.Ordinal) &&
+            !string.Equals(safe, "*", StringComparison.Ordinal)
+            ? safe
+            : null;
+
+    private static bool TryReadDateTimeOffsetUtc(JsonElement element, string propertyName, out DateTimeOffset value)
+    {
+        value = default;
+        if (element.ValueKind != JsonValueKind.Object ||
+            !element.TryGetProperty(propertyName, out JsonElement property) ||
+            property.ValueKind != JsonValueKind.String ||
+            !property.TryGetDateTimeOffset(out DateTimeOffset parsed) ||
+            parsed.Offset != TimeSpan.Zero)
+        {
+            return false;
+        }
+
+        value = parsed;
+        return true;
+    }
+
+    private static IEnumerable<string> SafeNoAtStringArray(JsonElement element, string propertyName)
+    {
+        if (element.ValueKind != JsonValueKind.Object ||
+            !element.TryGetProperty(propertyName, out JsonElement property) ||
+            property.ValueKind != JsonValueKind.Array)
+        {
+            yield break;
+        }
+
+        foreach (JsonElement item in property.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String &&
+                SafeNoAtToken(item.GetString()) is { } safeValue)
+            {
+                yield return safeValue;
+            }
         }
     }
 
