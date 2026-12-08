@@ -2777,7 +2777,7 @@ public static class GovernedOperationAggregateTests
     {
         CaptureMailboxMessageIntake command = MailboxCommand();
 
-        DomainResult result = GovernedOperationAggregate.Handle(command, state: null);
+        DomainResult result = GovernedOperationAggregate.Handle(command, state: null, MailboxEnvelope(command));
 
         result.IsSuccess.ShouldBeTrue();
         MailboxMessageIntakeCaptured captured = result.Events[0].ShouldBeOfType<MailboxMessageIntakeCaptured>();
@@ -2791,27 +2791,28 @@ public static class GovernedOperationAggregateTests
         captured.AttachmentReferences.Single().ProviderAttachmentId.ShouldBe("attachment-001");
         captured.ReceivedAtUtc.Offset.ShouldBe(TimeSpan.Zero);
         captured.ReceivedAtUtc.ShouldBe(new DateTimeOffset(2026, 5, 30, 8, 15, 0, TimeSpan.Zero));
+        captured.CapturedAtUtc.ShouldNotBeNull();
+        captured.CapturedAtUtc!.Value.Offset.ShouldBe(TimeSpan.Zero);
         captured.SourceTimezone.ShouldBe("W. Europe Standard Time");
         captured.SourceProvenance.ShouldBe("m365-mailbox-intake");
         captured.RedactionState.ShouldBe("metadata_only");
-        captured.RetentionClass.ShouldBe("collaboration_input");
+        captured.RetentionClass.ShouldBe(ComplianceRetentionClassIds.SourceEmailMetadata);
     }
 
     [Fact]
     public static void HandleMailboxIntakeShouldPersistAuthenticityMetadataWithoutBlockingMalformedVerdicts()
     {
-        CaptureMailboxMessageIntake command = MailboxCommand() with
+        CaptureMailboxMessageIntake command = MailboxCommand(hasAuthenticity: true) with
         {
             Authenticity = MailboxAuthenticity(),
         };
 
-        DomainResult result = GovernedOperationAggregate.Handle(command, state: null);
+        DomainResult result = GovernedOperationAggregate.Handle(command, state: null, MailboxEnvelope(command));
 
         result.IsSuccess.ShouldBeTrue();
-        MailboxAuthenticityMetadata authenticity = result.Events[0]
-            .ShouldBeOfType<MailboxMessageIntakeCaptured>()
-            .Authenticity
-            .ShouldNotBeNull();
+        MailboxMessageIntakeCaptured captured = result.Events[0].ShouldBeOfType<MailboxMessageIntakeCaptured>();
+        captured.IntakeOutcomeState.ShouldBe(MailboxIntakeOutcomeState.Review);
+        MailboxAuthenticityMetadata authenticity = captured.Authenticity.ShouldNotBeNull();
         authenticity.AuthenticationResults.Spf.ShouldBe(MailboxAuthenticationVerdictKind.Malformed);
         authenticity.AuthenticationResults.Dkim.ShouldBe(MailboxAuthenticationVerdictKind.NotSupplied);
         authenticity.HeaderInspection.From.ShouldBe(MailboxHeaderValueState.Malformed);
@@ -2821,7 +2822,7 @@ public static class GovernedOperationAggregateTests
     [Fact]
     public static void HandleMailboxIntakeShouldRejectUnboundedAuthenticityDiscrepancyShape()
     {
-        CaptureMailboxMessageIntake command = MailboxCommand() with
+        CaptureMailboxMessageIntake command = MailboxCommand(hasAuthenticity: true) with
         {
             Authenticity = MailboxAuthenticity() with
             {
@@ -2832,7 +2833,7 @@ public static class GovernedOperationAggregateTests
             },
         };
 
-        DomainResult result = GovernedOperationAggregate.Handle(command, state: null);
+        DomainResult result = GovernedOperationAggregate.Handle(command, state: null, MailboxEnvelope(command));
 
         result.IsSuccess.ShouldBeFalse();
         result.Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxMessageIntakeInvalidRejection>();
@@ -2841,7 +2842,7 @@ public static class GovernedOperationAggregateTests
     [Fact]
     public static void HandleMailboxIntakeShouldRejectDuplicateAuthenticityDiscrepancyCodes()
     {
-        CaptureMailboxMessageIntake command = MailboxCommand() with
+        CaptureMailboxMessageIntake command = MailboxCommand(hasAuthenticity: true) with
         {
             Authenticity = MailboxAuthenticity() with
             {
@@ -2856,7 +2857,7 @@ public static class GovernedOperationAggregateTests
             },
         };
 
-        DomainResult result = GovernedOperationAggregate.Handle(command, state: null);
+        DomainResult result = GovernedOperationAggregate.Handle(command, state: null, MailboxEnvelope(command));
 
         result.IsSuccess.ShouldBeFalse();
         result.Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxMessageIntakeInvalidRejection>();
@@ -2891,8 +2892,8 @@ public static class GovernedOperationAggregateTests
             },
         };
 
-        DomainResult missingPrincipalResult = GovernedOperationAggregate.Handle(missingPrincipal, state: null);
-        DomainResult notDelegatedResult = GovernedOperationAggregate.Handle(notDelegatedWithPrincipal, state: null);
+        DomainResult missingPrincipalResult = GovernedOperationAggregate.Handle(missingPrincipal, state: null, MailboxEnvelope(missingPrincipal));
+        DomainResult notDelegatedResult = GovernedOperationAggregate.Handle(notDelegatedWithPrincipal, state: null, MailboxEnvelope(notDelegatedWithPrincipal));
 
         missingPrincipalResult.IsSuccess.ShouldBeFalse();
         missingPrincipalResult.Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxMessageIntakeInvalidRejection>();
@@ -2926,8 +2927,8 @@ public static class GovernedOperationAggregateTests
             },
         };
 
-        DomainResult internalMarkedExternalResult = GovernedOperationAggregate.Handle(internalMarkedExternal, state: null);
-        DomainResult internalWithoutPartyRefResult = GovernedOperationAggregate.Handle(internalWithoutPartyRef, state: null);
+        DomainResult internalMarkedExternalResult = GovernedOperationAggregate.Handle(internalMarkedExternal, state: null, MailboxEnvelope(internalMarkedExternal));
+        DomainResult internalWithoutPartyRefResult = GovernedOperationAggregate.Handle(internalWithoutPartyRef, state: null, MailboxEnvelope(internalWithoutPartyRef));
 
         internalMarkedExternalResult.IsSuccess.ShouldBeFalse();
         internalMarkedExternalResult.Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxMessageIntakeInvalidRejection>();
@@ -2960,11 +2961,29 @@ public static class GovernedOperationAggregateTests
             "collaboration_input",
             1));
 
-        DomainResult result = GovernedOperationAggregate.Handle(MailboxCommand(), state);
+        CaptureMailboxMessageIntake duplicate = MailboxCommand();
+        DomainResult result = GovernedOperationAggregate.Handle(duplicate, state, MailboxEnvelope(duplicate));
 
         result.IsRejection.ShouldBeTrue();
         result.Events[0].ShouldBeOfType<MailboxMessageIntakeAlreadyCapturedRejection>().IntakeId.ShouldBe(IntakeId);
         result.Events[0].ShouldBeAssignableTo<IRejectionEvent>();
+    }
+
+    [Fact]
+    public static void CaptureMailboxMessageIntakeShouldRejectWhenEnvelopeAggregateIdDoesNotMatchIntakeId()
+    {
+        CaptureMailboxMessageIntake command = MailboxCommand();
+        CommandEnvelope mismatchedEnvelope = MailboxEnvelope(command) with
+        {
+            AggregateId = "01ARZ3NDEKTSV4RRFFQ69G5FB9",
+        };
+
+        DomainResult result = GovernedOperationAggregate.Handle(command, state: null, mismatchedEnvelope);
+
+        result.IsRejection.ShouldBeTrue();
+        MailboxMessageIntakeInvalidRejection rejection = result.Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxMessageIntakeInvalidRejection>();
+        rejection.IntakeId.ShouldBe(command.IntakeId);
+        rejection.ReasonCode.ShouldBe("invalid_intake_id");
     }
 
     [Fact]
@@ -4418,7 +4437,20 @@ public static class GovernedOperationAggregateTests
         return state;
     }
 
-    private static CaptureMailboxMessageIntake MailboxCommand()
+    private static CommandEnvelope MailboxEnvelope(CaptureMailboxMessageIntake command)
+        => new(
+            "01ARZ3NDEKTSV4RRFFQ69G5FB1",
+            "tenant-alpha",
+            "chatbot",
+            command.IntakeId,
+            nameof(CaptureMailboxMessageIntake),
+            JsonSerializer.SerializeToUtf8Bytes(command, new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+            "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+            null,
+            "mailbox-ingestion-client",
+            null);
+
+    private static CaptureMailboxMessageIntake MailboxCommand(bool hasAuthenticity = false)
         => new(
             IntakeId,
             new MailboxMessageSourceIdentity(
@@ -4435,7 +4467,34 @@ public static class GovernedOperationAggregateTests
                 "graph-message-v1",
                 1),
             [new MailboxRecipientIdentity("project@example.test", "Project", "to")],
-            [new MailboxAttachmentReference("attachment-001", "evidence.pdf", "application/pdf", 1024)]);
+            [new MailboxAttachmentReference("attachment-001", "evidence.pdf", "application/pdf", 1024)],
+            Authenticity: null,
+            ConsentBasis: new MailboxIntakeConsentBasisSnapshot(
+                [ConsentSubjectKinds.ExternalParticipant, ConsentSubjectKinds.RetainedContent, ConsentSubjectKinds.Attachment],
+                ConsentLawfulBases.LegitimateInterests,
+                "mailbox-intake-preservation",
+                "consent-policy-v1",
+                ComplianceRetentionClassIds.SourceEmailMetadata,
+                "sha256:consentbasisref001",
+                ConsentRecordStatuses.Active,
+                "consent-record-001"),
+            DataClassContract: new MailboxSourceDataClassContract(
+                MailboxSourceDataClassContract.CurrentContractVersion,
+                DataClassInventoryCatalog.Published.Version,
+                MailboxSourceDataClassContract.ApprovedCurrentStatus,
+                "a6-approval-ref-001",
+                ComplianceRetentionClassIds.SourceEmailMetadata,
+                ComplianceRetentionClassIds.Attachments,
+                hasAuthenticity ? ComplianceRetentionClassIds.EvidenceSnapshots : null,
+                ComplianceRetentionClassIds.SourceEmailMetadata,
+                365,
+                LegalHoldActive: false,
+                LegalHoldRef: null,
+                DataClassRedactionSensitivities.Restricted,
+                DataClassDeletionBehaviors.KeyShred,
+                DataClassExportEligibilities.RedactedExport,
+                "surviving-metadata:audit-tombstone-v1",
+                "tenant-partition:server-bound-v1"));
 
     private static MailboxAuthenticityMetadata MailboxAuthenticity()
         => new(

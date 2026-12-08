@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 
 using Hexalith.ChatBot.Contracts.Commands;
+using Hexalith.ChatBot.Contracts.Enums;
 
 namespace Hexalith.ChatBot.Server.Projections;
 
@@ -31,4 +32,12 @@ internal sealed record PublishedMailboxIntakeEvent(
     [property: JsonPropertyName("schemaVersion")] int SchemaVersion,
     [property: JsonPropertyName("authenticity")] MailboxAuthenticityMetadata? Authenticity = null,
     [property: JsonPropertyName("delegatedSender")] MailboxDelegatedSenderSnapshot? DelegatedSender = null,
-    [property: JsonPropertyName("externalSender")] MailboxExternalSenderPosture? ExternalSender = null);
+    [property: JsonPropertyName("externalSender")] MailboxExternalSenderPosture? ExternalSender = null,
+    [property: JsonPropertyName("capturedAtUtc")] DateTimeOffset? CapturedAtUtc = null,
+    [property: JsonPropertyName("providerEventId")] string? ProviderEventId = null,
+    [property: JsonPropertyName("contentProvenance")] MailboxContentProvenance? ContentProvenance = null,
+    [property: JsonPropertyName("consentBasis")] MailboxIntakeConsentBasisSnapshot? ConsentBasis = null,
+    [property: JsonPropertyName("dataClassContract")] MailboxSourceDataClassContract? DataClassContract = null,
+    [property: JsonPropertyName("intakeOutcomeState")] MailboxIntakeOutcomeState IntakeOutcomeState = MailboxIntakeOutcomeState.Captured,
+    [property: JsonPropertyName("authenticityReviewReasonCodes")] IReadOnlyList<string>? AuthenticityReviewReasonCodes = null,
+    [property: JsonPropertyName("authenticityVerdictProvenance")] string? AuthenticityVerdictProvenance = null);

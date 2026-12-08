@@ -308,7 +308,9 @@ internal sealed class AssociationProjectionHandler
             sourceVersion,
             correlationId);
         await _conversationStore.UpsertAttachmentReferencesAsync(attachments, cancellationToken).ConfigureAwait(false);
-        if (runSideEffects && captured.AttachmentReferences.Count > 0)
+        if (runSideEffects &&
+            captured.IntakeOutcomeState == Contracts.Enums.MailboxIntakeOutcomeState.Captured &&
+            captured.AttachmentReferences.Count > 0)
         {
             await CaptureAttachmentsAsync(
                 tenantId,

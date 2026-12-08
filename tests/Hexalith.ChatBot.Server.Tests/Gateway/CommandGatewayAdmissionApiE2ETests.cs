@@ -4528,7 +4528,37 @@ public sealed class CommandGatewayAdmissionApiE2ETests
                     "contentType": "application/pdf",
                     "sizeInBytes": 1024
                   }
-                ]
+                ],
+                "consentBasis": {
+                  "subjectKinds": [
+                    "external-participant",
+                    "retained-content",
+                    "attachment"
+                  ],
+                  "basis": "legitimate-interests",
+                  "purpose": "mailbox-intake-preservation",
+                  "policyVersion": "consent-policy-v1",
+                  "retentionClass": "source-email-metadata",
+                  "evidenceReference": "sha256:consentbasisref001",
+                  "recordStatus": "active",
+                  "consentRecordRef": "consent-record-001"
+                },
+                "dataClassContract": {
+                  "contractVersion": "a6-mailbox-source-contract.v1",
+                  "inventoryVersion": "data-class-inventory-v1",
+                  "approvalStatus": "approved-current",
+                  "approvalRef": "a6-approval-ref-001",
+                  "sourceEmailDataClassId": "source-email-metadata",
+                  "attachmentDataClassId": "attachments",
+                  "retentionClassId": "source-email-metadata",
+                  "retentionWindowDays": 365,
+                  "legalHoldActive": false,
+                  "redactionSensitivity": "restricted",
+                  "deletionBehavior": "key-shred",
+                  "exportEligibility": "redacted-export",
+                  "survivingMetadataPolicyRef": "surviving-metadata:audit-tombstone-v1",
+                  "tenantPartitionPolicyRef": "tenant-partition:server-bound-v1"
+                }
               },
               "requestSchemaVersion": "v1"
             }

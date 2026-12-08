@@ -411,6 +411,37 @@ internal static class ChatBotCompatibilityEndpointExtensions
                     problemDetailsFactory,
                     cancellationToken).ConfigureAwait(false);
             });
+        _ = app.MapGet(
+            "/api/v1/mailbox-sources/{intakeId}",
+            async (
+                string intakeId,
+                HttpContext httpContext,
+                IServiceProvider serviceProvider,
+                IChatBotProblemDetailsFactory problemDetailsFactory,
+                CancellationToken cancellationToken) =>
+            {
+                ChatBotCorrelationContext correlationContext = httpContext.GetCorrelationContext();
+                if (!MailboxMessageIntakeId.TryParse(intakeId, out MailboxMessageIntakeId parsedIntakeId) ||
+                    !string.Equals(parsedIntakeId.Value, intakeId, StringComparison.Ordinal))
+                {
+                    return CommandGatewayHttpResults.ToHttpResult(ChatBotGatewayResult.Denied(
+                        problemDetailsFactory.CreateAuthorizationProblem(
+                            ChatBotAuthorizationReasonCodes.SafeNotFound,
+                            correlationContext.CorrelationId,
+                            correlationContext.TaskId)));
+                }
+
+                return await ExecuteReadQueryAsync(
+                    parsedIntakeId.Value,
+                    ChatBotReadQueryTypes.MailboxSourceRecord,
+                    new MailboxSourceRecordQuery(
+                        parsedIntakeId.Value,
+                        correlationContext.TaskId),
+                    httpContext,
+                    serviceProvider,
+                    problemDetailsFactory,
+                    cancellationToken).ConfigureAwait(false);
+            });
     }
 
     private static async Task<IResult> ExecuteReadQueryAsync(

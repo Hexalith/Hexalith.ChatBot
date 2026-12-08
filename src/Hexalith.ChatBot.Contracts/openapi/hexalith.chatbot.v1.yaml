@@ -248,6 +248,42 @@ paths:
         tenantAuthority: authenticated-context
         responseVisibility: metadata-only
         unknownOrCrossTenantResult: safe_not_found
+  /api/v1/mailbox-sources/{intakeId}:
+    get:
+      tags:
+        - operations
+      operationId: GetMailboxSourceRecord
+      summary: Read an authorized, metadata-only immutable mailbox source record.
+      description: >
+        Returns intact, metadata-only provenance for a captured mailbox source record
+        under retention, redaction, and legal-hold policy. Never exposes plaintext email
+        content, raw participant email addresses, or unauthorized cross-tenant existence.
+      parameters:
+        - name: intakeId
+          in: path
+          required: true
+          description: Canonical ULID of the captured mailbox source record.
+          schema:
+            $ref: "#/components/schemas/MailboxMessageIntakeId"
+        - $ref: "#/components/parameters/CorrelationId"
+        - $ref: "#/components/parameters/TaskId"
+      responses:
+        "200":
+          description: Metadata-only immutable mailbox source record.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MailboxSourceRecordResponse"
+        "401":
+          $ref: "#/components/responses/SafeAuthorizationDenial401"
+        "403":
+          $ref: "#/components/responses/SafeAuthorizationDenial403"
+        "500":
+          $ref: "#/components/responses/InternalFailure"
+      x-hexalith-operation-status:
+        tenantAuthority: authenticated-context
+        responseVisibility: metadata-only
+        unknownOrCrossTenantResult: safe_not_found
   /api/v1/associations/{associationId}/routing-status:
     get:
       tags:
@@ -3820,6 +3856,9 @@ components:
         - canonical_execution_unavailable
         - classifier-indeterminate
         - approval-required
+        - authenticity_strictness_invalid
+        - consent_basis_missing
+        - a6_contract_unapproved
     ProblemDetails:
       type: object
       additionalProperties: false
@@ -3956,6 +3995,10 @@ components:
             $ref: "#/components/schemas/MailboxAttachmentReference"
         authenticity:
           $ref: "#/components/schemas/MailboxAuthenticityMetadata"
+        consentBasis:
+          $ref: "#/components/schemas/MailboxIntakeConsentBasisSnapshot"
+        dataClassContract:
+          $ref: "#/components/schemas/MailboxSourceDataClassContract"
     MailboxMessageSourceIdentity:
       type: object
       additionalProperties: false
@@ -4019,6 +4062,12 @@ components:
           $ref: "#/components/schemas/MailboxDelegatedSenderSnapshot"
         externalSender:
           $ref: "#/components/schemas/MailboxExternalSenderPosture"
+        providerEventId:
+          type: string
+          minLength: 1
+          maxLength: 512
+        contentProvenance:
+          $ref: "#/components/schemas/MailboxContentProvenance"
     MailboxParticipantIdentity:
       type: object
       additionalProperties: false
@@ -4293,6 +4342,310 @@ components:
         - unresolved
         - ambiguous
         - unavailable
+    MailboxIntakeOutcomeState:
+      type: string
+      enum:
+        - captured
+        - retryable
+        - review
+        - quarantined
+        - terminal
+    MailboxContentProvenance:
+      type: object
+      additionalProperties: false
+      required:
+        - subjectPresent
+        - contentPresent
+        - provenanceVersion
+      properties:
+        subjectPresent:
+          type: boolean
+        subjectDigestSha256:
+          type: string
+          minLength: 7
+          maxLength: 160
+        contentPresent:
+          type: boolean
+        contentMediaType:
+          type: string
+          minLength: 3
+          maxLength: 160
+        contentDigestSha256:
+          type: string
+          minLength: 7
+          maxLength: 160
+        contentByteLength:
+          type: integer
+          format: int64
+          minimum: 0
+        provenanceVersion:
+          type: string
+          minLength: 1
+          maxLength: 160
+    MailboxIntakeConsentBasisSnapshot:
+      type: object
+      additionalProperties: false
+      required:
+        - subjectKinds
+        - basis
+        - purpose
+        - policyVersion
+        - retentionClass
+        - evidenceReference
+        - recordStatus
+      properties:
+        subjectKinds:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items:
+            type: string
+            minLength: 1
+            maxLength: 120
+        basis:
+          type: string
+          minLength: 1
+          maxLength: 120
+        purpose:
+          type: string
+          minLength: 1
+          maxLength: 160
+        policyVersion:
+          type: string
+          minLength: 1
+          maxLength: 160
+        retentionClass:
+          type: string
+          minLength: 1
+          maxLength: 120
+        evidenceReference:
+          type: string
+          minLength: 1
+          maxLength: 200
+        recordStatus:
+          type: string
+          minLength: 1
+          maxLength: 64
+        consentRecordRef:
+          type: string
+          minLength: 1
+          maxLength: 200
+    MailboxSourceDataClassContract:
+      type: object
+      additionalProperties: false
+      required:
+        - contractVersion
+        - inventoryVersion
+        - approvalStatus
+        - approvalRef
+        - sourceEmailDataClassId
+        - retentionClassId
+        - retentionWindowDays
+        - legalHoldActive
+        - redactionSensitivity
+        - deletionBehavior
+        - exportEligibility
+        - survivingMetadataPolicyRef
+      properties:
+        contractVersion:
+          type: string
+          minLength: 1
+          maxLength: 160
+        inventoryVersion:
+          type: string
+          minLength: 1
+          maxLength: 160
+        approvalStatus:
+          type: string
+          minLength: 1
+          maxLength: 64
+        approvalRef:
+          type: string
+          minLength: 1
+          maxLength: 200
+        sourceEmailDataClassId:
+          type: string
+          minLength: 1
+          maxLength: 120
+        attachmentDataClassId:
+          type: string
+          minLength: 1
+          maxLength: 120
+        evidenceSnapshotDataClassId:
+          type: string
+          minLength: 1
+          maxLength: 120
+        retentionClassId:
+          type: string
+          minLength: 1
+          maxLength: 120
+        retentionWindowDays:
+          type: integer
+          format: int32
+          minimum: 1
+        legalHoldActive:
+          type: boolean
+        legalHoldRef:
+          type: string
+          minLength: 1
+          maxLength: 200
+        redactionSensitivity:
+          type: string
+          minLength: 1
+          maxLength: 120
+        deletionBehavior:
+          type: string
+          minLength: 1
+          maxLength: 120
+        exportEligibility:
+          type: string
+          minLength: 1
+          maxLength: 120
+        survivingMetadataPolicyRef:
+          type: string
+          minLength: 1
+          maxLength: 200
+        tenantPartitionPolicyRef:
+          type: string
+          minLength: 1
+          maxLength: 200
+    MailboxSourceRecordResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - intakeId
+        - mailboxId
+        - providerMessageId
+        - conversationId
+        - capturedAtUtc
+        - receivedAtUtc
+        - sourceContext
+        - sourceProvenance
+        - derivationKernelVersion
+        - redactionState
+        - retentionClass
+        - legalHoldActive
+        - isTombstoned
+        - intakeOutcomeState
+        - recipientCount
+        - attachmentCount
+        - schemaVersion
+        - sourceVersion
+      properties:
+        intakeId:
+          $ref: "#/components/schemas/MailboxMessageIntakeId"
+        mailboxId:
+          type: string
+          minLength: 1
+          maxLength: 512
+        providerMessageId:
+          type: string
+          minLength: 1
+          maxLength: 512
+        providerEventId:
+          type: string
+          minLength: 1
+          maxLength: 512
+        internetMessageIdDigestSha256:
+          type: string
+          minLength: 7
+          maxLength: 160
+        conversationId:
+          type: string
+          minLength: 1
+          maxLength: 512
+        threadId:
+          type: string
+          minLength: 1
+          maxLength: 512
+        capturedAtUtc:
+          type: string
+          format: date-time
+        receivedAtUtc:
+          type: string
+          format: date-time
+        sentAtUtc:
+          type: string
+          format: date-time
+        createdAtUtc:
+          type: string
+          format: date-time
+        sourceTimezone:
+          type: string
+          minLength: 1
+          maxLength: 120
+        sourceContext:
+          type: string
+          minLength: 1
+          maxLength: 120
+        sourceProvenance:
+          type: string
+          minLength: 1
+          maxLength: 120
+        derivationKernelVersion:
+          type: string
+          minLength: 1
+          maxLength: 160
+        redactionState:
+          type: string
+          minLength: 1
+          maxLength: 120
+        retentionClass:
+          type: string
+          minLength: 1
+          maxLength: 120
+        legalHoldActive:
+          type: boolean
+        legalHoldRef:
+          type: string
+          minLength: 1
+          maxLength: 200
+        isTombstoned:
+          type: boolean
+        survivingMetadataPolicyRef:
+          type: string
+          minLength: 1
+          maxLength: 200
+        intakeOutcomeState:
+          $ref: "#/components/schemas/MailboxIntakeOutcomeState"
+        recipientCount:
+          type: integer
+          format: int32
+          minimum: 0
+        attachmentCount:
+          type: integer
+          format: int32
+          minimum: 0
+        schemaVersion:
+          type: string
+          minLength: 1
+          maxLength: 160
+        sourceVersion:
+          type: integer
+          format: int64
+          minimum: 1
+        contentProvenance:
+          $ref: "#/components/schemas/MailboxContentProvenance"
+        authenticity:
+          $ref: "#/components/schemas/MailboxAuthenticityMetadata"
+        delegatedSenderState:
+          $ref: "#/components/schemas/MailboxDelegatedSenderState"
+        delegateDigestSha256:
+          type: string
+          minLength: 7
+          maxLength: 160
+        principalForDigestSha256:
+          type: string
+          minLength: 7
+          maxLength: 160
+        externalSender:
+          type: boolean
+        partyResolutionState:
+          $ref: "#/components/schemas/MailboxPartyResolutionState"
+        consentBasis:
+          $ref: "#/components/schemas/MailboxIntakeConsentBasisSnapshot"
+        dataClassContract:
+          $ref: "#/components/schemas/MailboxSourceDataClassContract"
     ResolveMailboxMessageParticipants:
       type: object
       additionalProperties: false

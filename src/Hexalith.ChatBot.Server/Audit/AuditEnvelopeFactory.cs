@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 using Hexalith.ChatBot.Contracts.Commands;
@@ -1685,40 +1687,89 @@ internal static class AuditEnvelopeFactory
             yield break;
         }
 
+        JsonSerializerOptions webJson = new(JsonSerializerDefaults.Web);
         JsonElement element = context.Submission.Request.Command is JsonElement json
             ? json
-            : JsonSerializer.SerializeToElement(context.Submission.Request.Command, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            : JsonSerializer.SerializeToElement(context.Submission.Request.Command, webJson);
 
-        if (element.TryGetProperty("source", out JsonElement source))
+        if (element.ValueKind == JsonValueKind.Object && element.TryGetProperty("source", out JsonElement source) &&
+            source.ValueKind == JsonValueKind.Object)
         {
-            if (TryReadString(source, "mailboxId", out string? mailboxId))
+            if (TryReadString(source, "mailboxId", out string? mailboxId) &&
+                SafeNoAtToken(mailboxId) is { } safeMailboxId)
             {
-                yield return $"mailbox:{AuditMetadata.SafeOptionalToken(mailboxId)}";
+                yield return $"mailbox:{safeMailboxId}";
             }
 
-            if (TryReadString(source, "providerMessageId", out string? providerMessageId))
+            if (TryReadString(source, "providerMessageId", out string? providerMessageId) &&
+                SafeNoAtToken(providerMessageId) is { } safeProviderMessageId)
             {
-                yield return $"provider-message:{AuditMetadata.SafeOptionalToken(providerMessageId)}";
+                yield return $"provider-message:{safeProviderMessageId}";
+            }
+
+            if (TryReadString(source, "providerEventId", out string? providerEventId) &&
+                SafeNoAtToken(providerEventId) is { } safeProviderEventId)
+            {
+                yield return $"provider-event:{safeProviderEventId}";
+            }
+
+            if (source.TryGetProperty("contentProvenance", out JsonElement contentProvenance) &&
+                contentProvenance.ValueKind == JsonValueKind.Object)
+            {
+                if (TryReadBool(contentProvenance, "subjectPresent", out bool subjectPresent))
+                {
+                    yield return $"content-subject-present:{subjectPresent.ToString().ToLowerInvariant()}";
+                }
+
+                if (TryReadString(contentProvenance, "subjectDigestSha256", out string? subjectDigest) &&
+                    SafeNoAtToken(subjectDigest) is { } safeSubjectDigest)
+                {
+                    yield return $"content-subject-digest:{safeSubjectDigest}";
+                }
+
+                if (TryReadBool(contentProvenance, "contentPresent", out bool contentPresent))
+                {
+                    yield return $"content-present:{contentPresent.ToString().ToLowerInvariant()}";
+                }
+
+                if (TryReadString(contentProvenance, "contentDigestSha256", out string? contentDigest) &&
+                    SafeNoAtToken(contentDigest) is { } safeContentDigest)
+                {
+                    yield return $"content-digest:{safeContentDigest}";
+                }
+
+                if (TryReadString(contentProvenance, "contentMediaType", out string? contentMediaType) &&
+                    MailboxIntakeStructuralValidator.IsSafeMediaTypeEssence(contentMediaType))
+                {
+                    yield return $"content-media-type:{contentMediaType}";
+                }
+
+                if (TryReadString(contentProvenance, "provenanceVersion", out string? provenanceVersion) &&
+                    SafeNoAtToken(provenanceVersion) is { } safeProvenanceVersion)
+                {
+                    yield return $"content-provenance-version:{safeProvenanceVersion}";
+                }
             }
 
             if (source.TryGetProperty("delegatedSender", out JsonElement delegatedSender) &&
                 delegatedSender.ValueKind == JsonValueKind.Object)
             {
-                if (TryReadString(delegatedSender, "state", out string? state))
+                if (TryReadString(delegatedSender, "state", out string? state) &&
+                    SafeNoAtToken(state) is { } safeState)
                 {
-                    yield return $"delegated-send:{AuditMetadata.SafeOptionalToken(state)}";
+                    yield return $"delegated-send:{safeState}";
                 }
 
                 if (delegatedSender.TryGetProperty("delegate", out JsonElement delegateIdentity) &&
                     TryReadString(delegateIdentity, "address", out string? delegateAddress))
                 {
-                    yield return $"delegate:{AuditMetadata.SafeOptionalToken(delegateAddress)}";
+                    yield return $"delegate-digest:{Sha256ShortDigest(delegateAddress!)}";
                 }
 
                 if (delegatedSender.TryGetProperty("principalFor", out JsonElement principalFor) &&
                     TryReadString(principalFor, "address", out string? principalAddress))
                 {
-                    yield return $"principal-for:{AuditMetadata.SafeOptionalToken(principalAddress)}";
+                    yield return $"principal-for-digest:{Sha256ShortDigest(principalAddress!)}";
                 }
             }
 
@@ -1730,73 +1781,179 @@ internal static class AuditEnvelopeFactory
                     yield return $"external-sender:{isExternal.ToString().ToLowerInvariant()}";
                 }
 
-                if (TryReadString(externalSender, "partyResolutionState", out string? state))
+                if (TryReadString(externalSender, "partyResolutionState", out string? state) &&
+                    SafeNoAtToken(state) is { } safeResolutionState)
                 {
-                    yield return $"party-resolution:{AuditMetadata.SafeOptionalToken(state)}";
+                    yield return $"party-resolution:{safeResolutionState}";
                 }
             }
         }
 
-        if (!element.TryGetProperty("authenticity", out JsonElement authenticity) ||
-            authenticity.ValueKind != JsonValueKind.Object)
+        if (element.ValueKind == JsonValueKind.Object &&
+            element.TryGetProperty("authenticity", out JsonElement authenticity) &&
+            authenticity.ValueKind == JsonValueKind.Object)
         {
+            if (authenticity.TryGetProperty("authenticationResults", out JsonElement authenticationResults) &&
+                authenticationResults.ValueKind == JsonValueKind.Object)
+            {
+                foreach ((string property, string prefix) in new[]
+                         {
+                             ("spf", "auth-spf"),
+                             ("dkim", "auth-dkim"),
+                             ("dmarc", "auth-dmarc"),
+                             ("compositeAuthentication", "auth-compauth"),
+                         })
+                {
+                    if (TryReadString(authenticationResults, property, out string? verdict) &&
+                        SafeNoAtToken(verdict) is { } safeVerdict)
+                    {
+                        yield return $"{prefix}:{safeVerdict}";
+                    }
+                }
+
+                if (TryReadString(authenticationResults, "compositeAuthenticationReason", out string? reason) &&
+                    SafeNoAtToken(reason) is { } safeReason)
+                {
+                    yield return $"auth-compauth-reason:{safeReason}";
+                }
+            }
+
+            if (authenticity.TryGetProperty("headerInspection", out JsonElement headerInspection) &&
+                headerInspection.ValueKind == JsonValueKind.Object)
+            {
+                foreach (string discrepancy in SafeRefArray(headerInspection, "discrepancies"))
+                {
+                    if (!discrepancy.Contains('@', StringComparison.Ordinal))
+                    {
+                        yield return $"header-discrepancy:{discrepancy}";
+                    }
+                }
+
+                foreach (string headerName in SelectedHeaderNames(headerInspection, "receivedHeaders"))
+                {
+                    if (!headerName.Contains('@', StringComparison.Ordinal))
+                    {
+                        yield return $"selected-header:{headerName}";
+                    }
+                }
+
+                foreach (string headerName in SelectedHeaderNames(headerInspection, "authenticationResultsHeaders"))
+                {
+                    if (!headerName.Contains('@', StringComparison.Ordinal))
+                    {
+                        yield return $"selected-header:{headerName}";
+                    }
+                }
+            }
+
+            if (authenticity.TryGetProperty("strictnessPolicy", out JsonElement strictnessPolicy) &&
+                strictnessPolicy.ValueKind == JsonValueKind.Object)
+            {
+                if (TryReadString(strictnessPolicy, "strictness", out string? strictness) &&
+                    SafeNoAtToken(strictness) is { } safeStrictness)
+                {
+                    yield return $"authenticity-strictness:{safeStrictness}";
+                }
+
+                if (TryReadString(strictnessPolicy, "reasonCode", out string? reason) &&
+                    SafeNoAtToken(reason) is { } safeStrictnessReason)
+                {
+                    yield return $"authenticity-strictness-reason:{safeStrictnessReason}";
+                }
+            }
+        }
+
+        CaptureMailboxMessageIntake? typedCommand = TryReadMailboxIntakeCommand(context.Submission.Request.Command, element, webJson);
+        if (typedCommand is null || !MailboxIntakeStructuralValidator.IsStructurallyValid(typedCommand))
+        {
+            yield return "intake-state:terminal";
             yield break;
         }
 
-        if (authenticity.TryGetProperty("authenticationResults", out JsonElement authenticationResults))
-        {
-            foreach ((string property, string prefix) in new[]
-                     {
-                         ("spf", "auth-spf"),
-                         ("dkim", "auth-dkim"),
-                         ("dmarc", "auth-dmarc"),
-                         ("compositeAuthentication", "auth-compauth"),
-                     })
-            {
-                if (TryReadString(authenticationResults, property, out string? verdict))
-                {
-                    yield return $"{prefix}:{AuditMetadata.SafeOptionalToken(verdict)}";
-                }
-            }
+        MailboxAuthenticityEvaluator authenticityEvaluator = new();
+        MailboxSourceDataClassContractEvaluator dataClassEvaluator = new();
+        MailboxIntakeConsentEvaluator consentEvaluator = new();
 
-            if (TryReadString(authenticationResults, "compositeAuthenticationReason", out string? reason))
+        MailboxAuthenticityDecision authenticityDecision = authenticityEvaluator.Evaluate(typedCommand);
+        MailboxSourceDataClassContractDecision dataClassDecision = dataClassEvaluator.Evaluate(typedCommand);
+        MailboxIntakeConsentDecision consentDecision = consentEvaluator.Evaluate(typedCommand);
+
+        yield return $"authenticity-provenance:{authenticityDecision.VerdictProvenance}";
+
+        foreach (string reviewReason in authenticityDecision.ReviewReasonCodes)
+        {
+            if (SafeNoAtToken(reviewReason) is { } safeReviewReason)
             {
-                yield return $"auth-compauth-reason:{AuditMetadata.SafeOptionalToken(reason)}";
+                yield return $"authenticity-review-reason:{safeReviewReason}";
             }
         }
 
-        if (authenticity.TryGetProperty("headerInspection", out JsonElement headerInspection))
+        foreach (string consentRef in consentDecision.SafeMetadataRefs)
         {
-            foreach (string discrepancy in SafeRefArray(headerInspection, "discrepancies"))
+            if (!consentRef.Contains('@', StringComparison.Ordinal))
             {
-                yield return $"header-discrepancy:{discrepancy}";
-            }
-
-            foreach (string headerName in SelectedHeaderNames(headerInspection, "receivedHeaders"))
-            {
-                yield return $"selected-header:{headerName}";
-            }
-
-            foreach (string headerName in SelectedHeaderNames(headerInspection, "authenticationResultsHeaders"))
-            {
-                yield return $"selected-header:{headerName}";
+                yield return consentRef;
             }
         }
 
-        if (authenticity.TryGetProperty("strictnessPolicy", out JsonElement strictnessPolicy) &&
-            strictnessPolicy.ValueKind == JsonValueKind.Object)
+        foreach (string dataClassRef in dataClassDecision.SafeMetadataRefs)
         {
-            if (TryReadString(strictnessPolicy, "strictness", out string? strictness))
+            if (!dataClassRef.Contains('@', StringComparison.Ordinal))
             {
-                yield return $"authenticity-strictness:{AuditMetadata.SafeOptionalToken(strictness)}";
+                yield return dataClassRef;
             }
+        }
 
-            if (TryReadString(strictnessPolicy, "reasonCode", out string? reason))
-            {
-                yield return $"authenticity-strictness-reason:{AuditMetadata.SafeOptionalToken(reason)}";
-            }
+        MailboxIntakeOutcomeState resolvedState =
+            authenticityDecision.IsInvalidPolicy || !dataClassDecision.IsApproved
+                ? MailboxIntakeOutcomeState.Terminal
+                : !consentDecision.IsSatisfied
+                    ? MailboxIntakeOutcomeState.Review
+                    : authenticityDecision.OutcomeState;
+
+        yield return $"intake-state:{MailboxIntakeOutcomeStateToken(resolvedState)}";
+    }
+
+    private static CaptureMailboxMessageIntake? TryReadMailboxIntakeCommand(
+        object? command,
+        JsonElement element,
+        JsonSerializerOptions options)
+    {
+        if (command is CaptureMailboxMessageIntake typed)
+        {
+            return typed;
+        }
+
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        try
+        {
+            return element.Deserialize<CaptureMailboxMessageIntake>(options);
+        }
+        catch (Exception exception) when (exception is JsonException or NotSupportedException or ArgumentException or InvalidOperationException)
+        {
+            return null;
         }
     }
+
+    private static string Sha256ShortDigest(string value)
+    {
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(value.Trim().ToLowerInvariant()));
+        return Convert.ToHexString(hash, 0, 8).ToLowerInvariant();
+    }
+
+    private static string MailboxIntakeOutcomeStateToken(MailboxIntakeOutcomeState state)
+        => state switch
+        {
+            MailboxIntakeOutcomeState.Captured => "captured",
+            MailboxIntakeOutcomeState.Retryable => "retryable",
+            MailboxIntakeOutcomeState.Review => "review",
+            MailboxIntakeOutcomeState.Quarantined => "quarantined",
+            _ => "terminal",
+        };
 
     private static IEnumerable<string> SelectedHeaderNames(JsonElement element, string propertyName)
     {
@@ -1809,9 +1966,10 @@ internal static class AuditEnvelopeFactory
 
         foreach (JsonElement item in property.EnumerateArray())
         {
-            if (TryReadString(item, "name", out string? value))
+            if (TryReadString(item, "name", out string? value) &&
+                AuditMetadata.SafeOptionalToken(value) is { } safeValue)
             {
-                yield return AuditMetadata.SafeOptionalToken(value)!;
+                yield return safeValue;
             }
         }
     }
@@ -3833,9 +3991,9 @@ internal static class AuditEnvelopeFactory
         foreach (JsonElement item in property.EnumerateArray())
         {
             string? value = item.ValueKind == JsonValueKind.String ? item.GetString() : null;
-            if (!string.IsNullOrWhiteSpace(value))
+            if (AuditMetadata.SafeOptionalToken(value) is { } safeValue)
             {
-                yield return AuditMetadata.SafeOptionalToken(value)!;
+                yield return safeValue;
             }
         }
     }

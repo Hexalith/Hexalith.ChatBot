@@ -14,4 +14,5 @@ internal static class ChatBotReadQueryTypes
     public const string GovernedOperation = "governed-operation";
     public const string ComplianceAuditSearch = "compliance-audit-search";
     public const string ComplianceAuditDetail = "compliance-audit-detail";
+    public const string MailboxSourceRecord = "mailbox-source-record";
 }

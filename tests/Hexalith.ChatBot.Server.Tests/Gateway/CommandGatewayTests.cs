@@ -4679,7 +4679,8 @@ public sealed partial class CommandGatewayTests
         record.OperationClass.ShouldBe(CoarseIdempotencyOperationClass.MessageIntake.Code);
         record.CommandType.ShouldBe(typeof(Hexalith.ChatBot.Contracts.Commands.CaptureMailboxMessageIntake).Name);
         record.CoarseKeyHash.Length.ShouldBe(64);
-        record.CanonicalEquivalenceHash.ShouldBe(record.CoarseKeyHash);
+        record.CanonicalEquivalenceHash.Length.ShouldBe(64);
+        record.CanonicalEquivalenceHash.ShouldNotBe(record.CoarseKeyHash);
     }
 
     [Fact]
@@ -4913,7 +4914,7 @@ public sealed partial class CommandGatewayTests
     }
 
     [Fact]
-    public async Task MailboxIntakeIdempotencyShouldIgnoreAuthenticityVerdictChanges()
+    public async Task MailboxIntakeIdempotencyShouldConflictOnDifferingAuthenticityVerdicts()
     {
         RecordingDispatcher dispatcher = new();
         InMemoryCoarseIdempotencyStore idempotencyStore = new(new FixedClock());
@@ -4930,7 +4931,7 @@ public sealed partial class CommandGatewayTests
                     authenticity: MailboxAuthenticity()),
                 origin: ChatBotSurfaceOrigin.Mailbox),
             TestContext.Current.CancellationToken);
-        ChatBotGatewayResult duplicate = await gateway.SubmitAsync(
+        ChatBotGatewayResult conflicting = await gateway.SubmitAsync(
             Submission(
                 Principal(BoundTenant),
                 MailboxCommand(
@@ -4941,10 +4942,12 @@ public sealed partial class CommandGatewayTests
             TestContext.Current.CancellationToken);
 
         first.IsAccepted.ShouldBeTrue();
-        duplicate.IsAccepted.ShouldBeTrue();
+        conflicting.IsAccepted.ShouldBeFalse();
+        conflicting.Problem.ShouldNotBeNull();
+        conflicting.Problem.Status.ShouldBe(409);
+        conflicting.Problem.Code.ShouldBe("idempotency_conflict_message_intake");
         dispatcher.DispatchCount.ShouldBe(1);
         idempotencyStore.RecordCount.ShouldBe(1);
-        duplicate.Accepted!.CommandId.ShouldBe(first.Accepted!.CommandId);
         idempotencyStore.Records.Single().OperationClass.ShouldBe(CoarseIdempotencyOperationClass.MessageIntake.Code);
     }
 
@@ -6652,7 +6655,9 @@ public sealed partial class CommandGatewayTests
         string intakeId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
         string mailboxId = "controlled-mailbox-001",
         string providerMessageId = "graph-message-001",
-        ContractMailboxAuthenticityMetadata? authenticity = null)
+        ContractMailboxAuthenticityMetadata? authenticity = null,
+        Hexalith.ChatBot.Contracts.Commands.MailboxIntakeConsentBasisSnapshot? consentBasis = null,
+        Hexalith.ChatBot.Contracts.Commands.MailboxSourceDataClassContract? dataClassContract = null)
         => new(
             intakeId,
             new Hexalith.ChatBot.Contracts.Commands.MailboxMessageSourceIdentity(
@@ -6670,7 +6675,43 @@ public sealed partial class CommandGatewayTests
                 1),
             [new Hexalith.ChatBot.Contracts.Commands.MailboxRecipientIdentity("project@example.test", "Project", "to")],
             [new Hexalith.ChatBot.Contracts.Commands.MailboxAttachmentReference("attachment-001", "evidence.pdf", "application/pdf", 1024)],
-            authenticity);
+            authenticity,
+            consentBasis ?? DefaultMailboxConsentBasis(),
+            dataClassContract ?? DefaultMailboxDataClassContract(hasAuthenticity: authenticity is not null));
+
+    private static Hexalith.ChatBot.Contracts.Commands.MailboxIntakeConsentBasisSnapshot DefaultMailboxConsentBasis()
+        => new(
+            [
+                Hexalith.ChatBot.Contracts.Commands.ConsentSubjectKinds.ExternalParticipant,
+                Hexalith.ChatBot.Contracts.Commands.ConsentSubjectKinds.RetainedContent,
+                Hexalith.ChatBot.Contracts.Commands.ConsentSubjectKinds.Attachment,
+            ],
+            Hexalith.ChatBot.Contracts.Commands.ConsentLawfulBases.LegitimateInterests,
+            "mailbox-intake-preservation",
+            "consent-policy-v1",
+            Hexalith.ChatBot.Contracts.Commands.ComplianceRetentionClassIds.SourceEmailMetadata,
+            "sha256:consentbasisref001",
+            Hexalith.ChatBot.Contracts.Commands.ConsentRecordStatuses.Active,
+            "consent-record-001");
+
+    private static Hexalith.ChatBot.Contracts.Commands.MailboxSourceDataClassContract DefaultMailboxDataClassContract(bool hasAuthenticity = false)
+        => new(
+            Hexalith.ChatBot.Contracts.Commands.MailboxSourceDataClassContract.CurrentContractVersion,
+            Hexalith.ChatBot.Contracts.Commands.DataClassInventoryCatalog.Published.Version,
+            Hexalith.ChatBot.Contracts.Commands.MailboxSourceDataClassContract.ApprovedCurrentStatus,
+            "a6-approval-ref-001",
+            Hexalith.ChatBot.Contracts.Commands.ComplianceRetentionClassIds.SourceEmailMetadata,
+            Hexalith.ChatBot.Contracts.Commands.ComplianceRetentionClassIds.Attachments,
+            hasAuthenticity ? Hexalith.ChatBot.Contracts.Commands.ComplianceRetentionClassIds.EvidenceSnapshots : null,
+            Hexalith.ChatBot.Contracts.Commands.ComplianceRetentionClassIds.SourceEmailMetadata,
+            365,
+            LegalHoldActive: false,
+            LegalHoldRef: null,
+            Hexalith.ChatBot.Contracts.Commands.DataClassRedactionSensitivities.Restricted,
+            Hexalith.ChatBot.Contracts.Commands.DataClassDeletionBehaviors.KeyShred,
+            Hexalith.ChatBot.Contracts.Commands.DataClassExportEligibilities.RedactedExport,
+            "surviving-metadata:audit-tombstone-v1",
+            "tenant-partition:server-bound-v1");
 
     private static ContractMailboxAuthenticityMetadata MailboxAuthenticity()
         => new(

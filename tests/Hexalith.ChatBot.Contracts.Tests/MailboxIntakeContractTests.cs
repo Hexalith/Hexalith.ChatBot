@@ -3,6 +3,7 @@ using System.Text.Json;
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Identities;
+using Hexalith.ChatBot.Contracts.Queries;
 
 using Shouldly;
 
@@ -142,6 +143,85 @@ public static class MailboxIntakeContractTests
         Mapping(schemas, nameof(MailboxDelegatedSenderSnapshot));
         Mapping(schemas, nameof(MailboxExternalSenderPosture));
         Mapping(schemas, nameof(MailboxAuthenticityStrictnessPolicySnapshot));
+        Mapping(schemas, nameof(MailboxContentProvenance));
+        Mapping(schemas, nameof(MailboxIntakeConsentBasisSnapshot));
+        Mapping(schemas, nameof(MailboxSourceDataClassContract));
+        Mapping(schemas, nameof(MailboxSourceRecordResponse));
+        Mapping(schemas, nameof(MailboxIntakeOutcomeState));
+
+        YamlMappingNode paths = Mapping(LoadContract(), "paths");
+        YamlMappingNode sourceRecordPath = Mapping(paths, "/api/v1/mailbox-sources/{intakeId}");
+        YamlMappingNode getOp = Mapping(sourceRecordPath, "get");
+        getOp.Children[new YamlScalarNode("operationId")].ShouldBeOfType<YamlScalarNode>().Value.ShouldBe("GetMailboxSourceRecord");
+    }
+
+    [Fact]
+    public static void MailboxContentProvenanceAndOutcomeStatesShouldPreserveNoBodyAndClosedWireValues()
+    {
+        CaptureMailboxMessageIntake command = ValidCommand() with
+        {
+            Source = ValidCommand().Source with
+            {
+                ProviderEventId = "graph-event-001",
+                ContentProvenance = new MailboxContentProvenance(
+                    SubjectPresent: true,
+                    SubjectDigestSha256: "sha256:abcdef0123456789",
+                    ContentPresent: true,
+                    ContentMediaType: "text/html",
+                    ContentDigestSha256: "sha256:0123456789abcdef",
+                    ContentByteLength: 2048,
+                    ProvenanceVersion: MailboxContentProvenance.CurrentProvenanceVersion),
+            },
+            ConsentBasis = new MailboxIntakeConsentBasisSnapshot(
+                [ConsentSubjectKinds.ExternalParticipant, ConsentSubjectKinds.RetainedContent, ConsentSubjectKinds.Attachment],
+                ConsentLawfulBases.LegitimateInterests,
+                "mailbox-intake-preservation",
+                "consent-policy-v1",
+                ComplianceRetentionClassIds.SourceEmailMetadata,
+                "sha256:consentref001",
+                ConsentRecordStatuses.Active,
+                "consent-record-001"),
+            DataClassContract = new MailboxSourceDataClassContract(
+                MailboxSourceDataClassContract.CurrentContractVersion,
+                DataClassInventoryCatalog.Published.Version,
+                MailboxSourceDataClassContract.ApprovedCurrentStatus,
+                "a6-approval-001",
+                ComplianceRetentionClassIds.SourceEmailMetadata,
+                ComplianceRetentionClassIds.Attachments,
+                ComplianceRetentionClassIds.EvidenceSnapshots,
+                ComplianceRetentionClassIds.SourceEmailMetadata,
+                365,
+                LegalHoldActive: true,
+                LegalHoldRef: "legal-hold-001",
+                DataClassRedactionSensitivities.Restricted,
+                DataClassDeletionBehaviors.KeyShred,
+                DataClassExportEligibilities.RedactedExport,
+                "surviving-metadata:audit-tombstone-v1",
+                "tenant-partition:server-bound-v1"),
+        };
+
+        string json = JsonSerializer.Serialize(command, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        json.ShouldContain("\"providerEventId\":\"graph-event-001\"");
+        json.ShouldContain("\"contentProvenance\"");
+        json.ShouldContain("\"consentBasis\"");
+        json.ShouldContain("\"dataClassContract\"");
+        json.ShouldNotContain("body", Case.Insensitive);
+
+        string[] outcomeWireValues = Enum.GetValues<MailboxIntakeOutcomeState>()
+            .Select(static state => JsonSerializer.Serialize(state, new JsonSerializerOptions(JsonSerializerDefaults.Web)).Trim('"'))
+            .ToArray();
+        outcomeWireValues.ShouldBe(["captured", "retryable", "review", "quarantined", "terminal"], ignoreOrder: false);
+
+        MailboxIntakeOutcomeClassifier.Classify("captured").State.ShouldBe(MailboxIntakeOutcomeState.Captured);
+        MailboxIntakeOutcomeClassifier.Classify("graph_throttled").State.ShouldBe(MailboxIntakeOutcomeState.Retryable);
+        MailboxIntakeOutcomeClassifier.Classify("consent_basis_missing").State.ShouldBe(MailboxIntakeOutcomeState.Review);
+        MailboxIntakeOutcomeClassifier.Classify("mailbox_source_quarantined").State.ShouldBe(MailboxIntakeOutcomeState.Quarantined);
+        MailboxIntakeOutcomeClassifier.Classify("service_client_quarantined").State.ShouldBe(MailboxIntakeOutcomeState.Quarantined);
+        MailboxIntakeOutcomeClassifier.Classify("command_capability_quarantined").State.ShouldBe(MailboxIntakeOutcomeState.Quarantined);
+        MailboxIntakeOutcomeClassifier.Classify("service_client_rate_limited").State.ShouldBe(MailboxIntakeOutcomeState.Retryable);
+        MailboxIntakeOutcomeClassifier.Classify("command_capability_rate_limited").State.ShouldBe(MailboxIntakeOutcomeState.Retryable);
+        MailboxIntakeOutcomeClassifier.Classify("a6_contract_unapproved").State.ShouldBe(MailboxIntakeOutcomeState.Terminal);
+        MailboxIntakeOutcomeClassifier.Classify("unknown_unrecognized_code").State.ShouldBe(MailboxIntakeOutcomeState.Terminal);
     }
 
     private static CaptureMailboxMessageIntake ValidCommand()

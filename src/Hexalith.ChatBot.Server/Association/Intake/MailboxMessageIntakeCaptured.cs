@@ -1,4 +1,5 @@
 using Hexalith.ChatBot.Contracts.Commands;
+using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.EventStore.Contracts.Events;
 
 namespace Hexalith.ChatBot.Server.Association.Intake;
@@ -28,4 +29,12 @@ public sealed record MailboxMessageIntakeCaptured(
     int SchemaVersion,
     MailboxAuthenticityMetadata? Authenticity = null,
     MailboxDelegatedSenderSnapshot? DelegatedSender = null,
-    MailboxExternalSenderPosture? ExternalSender = null) : IEventPayload;
+    MailboxExternalSenderPosture? ExternalSender = null,
+    DateTimeOffset? CapturedAtUtc = null,
+    string? ProviderEventId = null,
+    MailboxContentProvenance? ContentProvenance = null,
+    MailboxIntakeConsentBasisSnapshot? ConsentBasis = null,
+    MailboxSourceDataClassContract? DataClassContract = null,
+    MailboxIntakeOutcomeState IntakeOutcomeState = MailboxIntakeOutcomeState.Captured,
+    IReadOnlyList<string>? AuthenticityReviewReasonCodes = null,
+    string? AuthenticityVerdictProvenance = null) : IEventPayload;

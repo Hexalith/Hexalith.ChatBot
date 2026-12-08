@@ -82,4 +82,12 @@ public interface IChatBotClient
         string? correlationId = null,
         CancellationToken cancellationToken = default)
         => throw new NotSupportedException("Compliance audit detail is not supported by this client implementation.");
+
+    /// <summary>Reads an authorized, metadata-only immutable mailbox source record.</summary>
+    Task<MailboxSourceRecordResponse> GetMailboxSourceRecordAsync(
+        string intakeId,
+        string? correlationId = null,
+        string? taskId = null,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("Mailbox source record reads are not supported by this client implementation.");
 }

@@ -565,6 +565,9 @@ public static class ChatBotMessageCatalog
         new(ChatBotMessageCodes.IdempotencyConflictApprovalDecision, "Approval decision already submitted.", "This approval decision conflicts with an existing decision request.", ChatBotMessageNextActions.None, ChatBotDisabledActionReasons.StateNotPermitted, ChatBotDetailVisibility.MetadataOnly),
         new(ChatBotMessageCodes.IdempotencyConflictApprovedAiActionExecution, "Approved AI action already submitted.", "This approved AI action execution conflicts with an existing execution request.", ChatBotMessageNextActions.None, ChatBotDisabledActionReasons.StateNotPermitted, ChatBotDetailVisibility.MetadataOnly),
         new(ChatBotMessageCodes.IdempotencyConflictAiActionProposal, "AI action proposal already submitted.", "This AI action proposal conflicts with an existing proposal request.", ChatBotMessageNextActions.None, ChatBotDisabledActionReasons.StateNotPermitted, ChatBotDetailVisibility.MetadataOnly),
+        new(ChatBotMessageCodes.AuthenticityStrictnessInvalid, "Invalid authenticity policy.", "Mailbox authenticity strictness must be strict or paranoid.", ChatBotMessageNextActions.CorrectRequest, ChatBotDisabledActionReasons.PolicyBlocked, ChatBotDetailVisibility.MetadataOnly),
+        new(ChatBotMessageCodes.ConsentBasisMissing, "Consent or lawful basis required.", "Required consent or lawful-basis metadata must be active before protected persistence.", ChatBotMessageNextActions.Escalate, ChatBotDisabledActionReasons.PolicyBlocked, ChatBotDetailVisibility.MetadataOnly),
+        new(ChatBotMessageCodes.A6ContractUnapproved, "Data-class governance contract unapproved.", "An approved A6 data-class and retention contract is required before protected persistence.", ChatBotMessageNextActions.Escalate, ChatBotDisabledActionReasons.PolicyBlocked, ChatBotDetailVisibility.MetadataOnly),
     ];
 
     public static ChatBotMessageCatalogEntry Resolve(string? code)

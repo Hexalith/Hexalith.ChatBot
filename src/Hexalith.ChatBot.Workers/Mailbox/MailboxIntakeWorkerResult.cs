@@ -1,3 +1,6 @@
+using Hexalith.ChatBot.Contracts.Commands;
+using Hexalith.ChatBot.Contracts.Enums;
+
 namespace Hexalith.ChatBot.Workers.Mailbox;
 
 public sealed record MailboxIntakeWorkerResult(
@@ -10,9 +13,13 @@ public sealed record MailboxIntakeWorkerResult(
     DateTimeOffset? NextRetryAt,
     string OwnerRole,
     string SafeNextAction,
-    MailboxRateLimitObservation? RateLimit = null)
+    MailboxRateLimitObservation? RateLimit = null,
+    MailboxIntakeOutcomeState IntakeState = MailboxIntakeOutcomeState.Captured,
+    MailboxIntakeRecoveryMetadata? RecoveryMetadata = null)
 {
-    public static MailboxIntakeWorkerResult Submitted(string intakeId)
+    public static MailboxIntakeWorkerResult Submitted(
+        string intakeId,
+        MailboxIntakeRecoveryMetadata? recoveryMetadata = null)
         => new(
             MailboxIntakeWorkerResultKind.Submitted,
             "submitted",
@@ -22,39 +29,49 @@ public sealed record MailboxIntakeWorkerResult(
             MaxAttempts: 1,
             NextRetryAt: null,
             OwnerRole: "mailbox-operator",
-            SafeNextAction: "none");
+            SafeNextAction: "none",
+            RateLimit: null,
+            IntakeState: MailboxIntakeOutcomeState.Captured,
+            RecoveryMetadata: recoveryMetadata);
 
-    public static MailboxIntakeWorkerResult Recoverable(string reasonCode)
+    public static MailboxIntakeWorkerResult Recoverable(
+        string reasonCode,
+        MailboxIntakeRecoveryMetadata? recoveryMetadata = null,
+        MailboxIntakeOutcomeState? overrideState = null,
+        DateTimeOffset? nowUtc = null)
     {
         const int retryCount = 1;
-        const int maxAttempts = 5;
-        bool retryable = reasonCode is "graph_throttled"
-            or "graph_subscription_expired"
-            or "graph_token_expired"
-            or "graph_partial_access"
-            or "chatbot_submission_recoverable"
-            or "audit_unavailable"
-            // Story 7.14: a rate-limited source defers intake on the retryable/defer path (NextRetryAt set,
-            // retry-later, owner mailbox-operator) — queued for automatic retry, never dropped or escalated-to-admin.
-            or "mailbox_source_rate_limited";
+        const int maxAttempts = 8;
+        MailboxIntakeOutcomeClassification classification = MailboxIntakeOutcomeClassifier.Classify(reasonCode);
+        MailboxIntakeOutcomeState effectiveState = overrideState is { } explicitState && Enum.IsDefined(explicitState)
+            ? explicitState
+            : classification.State;
+        bool isRetryable = effectiveState == MailboxIntakeOutcomeState.Retryable && classification.IsRetryable;
+        string safeNextAction = isRetryable
+            ? "retry-later"
+            : string.Equals(classification.SafeNextAction, "retry-later", StringComparison.Ordinal)
+                ? "escalate"
+                : classification.SafeNextAction;
+        DateTimeOffset referenceUtc = (nowUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
 
         return new MailboxIntakeWorkerResult(
             MailboxIntakeWorkerResultKind.Recoverable,
-            reasonCode,
+            classification.ReasonCode,
             null,
             "message-intake",
             retryCount,
             maxAttempts,
-            retryable ? DateTimeOffset.UtcNow.AddSeconds(60) : null,
-            ResolveOwnerRole(reasonCode),
-            retryable ? "retry-later" : "escalate");
+            isRetryable ? referenceUtc.AddSeconds(60) : null,
+            classification.OwnerRole,
+            safeNextAction,
+            RateLimit: null,
+            IntakeState: effectiveState,
+            RecoveryMetadata: recoveryMetadata is null
+                ? null
+                : recoveryMetadata with
+                {
+                    ReasonCode = classification.ReasonCode,
+                    IntakeState = effectiveState,
+                });
     }
-
-    private static string ResolveOwnerRole(string reasonCode)
-        => reasonCode switch
-        {
-            "graph_subscription_expired" or "graph_token_expired" or "mailbox_scope_mismatch" or "mailbox_message_scope_mismatch" or "mailbox_source_disabled" or "mailbox_source_quarantined" => "mailbox-admin",
-            "graph_permission_revoked" or "graph_scope_mismatch" => "tenant-admin",
-            _ => "mailbox-operator",
-        };
 }

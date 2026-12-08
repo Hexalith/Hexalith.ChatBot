@@ -152,10 +152,69 @@ internal static class CoarseIdempotencyComposer
         CaptureMailboxMessageIntake command = ReadMailboxIntake(context);
         CoarseIdempotencyOperationClass operation = CoarseIdempotencyOperationClass.MessageIntake;
         string commandName = AuditMetadata.SafeCommandName(context.Submission.Request.CommandType);
-        string coarseKeyHash = HashParts(
-            context.TenantBinding.TenantId,
-            command.Source.MailboxId,
-            command.Source.ProviderMessageId);
+        MailboxMessageSourceIdentity? source = command.Source;
+        string tenantId = NormalizeNfc(context.TenantBinding.TenantId);
+        string mailboxId = NormalizeNfc(source?.MailboxId);
+        string providerMessageId = NormalizeNfc(source?.ProviderMessageId);
+
+        string coarseKeyHash = HashParts(tenantId, mailboxId, providerMessageId);
+
+        object canonicalPayload = new
+        {
+            tenantId,
+            source = source is null
+                ? null
+                : new
+                {
+                    providerMessageId,
+                    internetMessageId = NormalizeNfc(source.InternetMessageId),
+                    conversationId = NormalizeNfc(source.ConversationId),
+                    threadId = NormalizeOptionalNfc(source.ThreadId),
+                    mailboxId,
+                    sender = source.Sender is null
+                        ? null
+                        : new
+                        {
+                            address = NormalizeNfc(source.Sender.Address),
+                            displayName = NormalizeOptionalNfc(source.Sender.DisplayName),
+                        },
+                    receivedAtUtc = source.ReceivedAt.ToUniversalTime(),
+                    sentAtUtc = source.SentAt?.ToUniversalTime(),
+                    createdAtUtc = source.CreatedAt?.ToUniversalTime(),
+                    sourceTimezone = NormalizeOptionalNfc(source.SourceTimezone),
+                    sourceContext = NormalizeNfc(source.SourceContext),
+                    sourceSchemaVersion = source.SourceSchemaVersion,
+                    delegatedSender = source.DelegatedSender,
+                    externalSender = source.ExternalSender,
+                    contentProvenance = source.ContentProvenance,
+                },
+            recipients = (command.Recipients ?? [])
+                .Select(static recipient => recipient is null
+                    ? null
+                    : new
+                    {
+                        address = NormalizeNfc(recipient.Address),
+                        displayName = NormalizeOptionalNfc(recipient.DisplayName),
+                        kind = NormalizeNfc(recipient.Kind),
+                    })
+                .ToArray(),
+            attachments = (command.Attachments ?? [])
+                .Select(static attachment => attachment is null
+                    ? null
+                    : new
+                    {
+                        providerAttachmentId = NormalizeNfc(attachment.ProviderAttachmentId),
+                        name = NormalizeOptionalNfc(attachment.Name),
+                        contentType = NormalizeOptionalNfc(attachment.ContentType),
+                        sizeInBytes = attachment.SizeInBytes,
+                    })
+                .ToArray(),
+            authenticity = command.Authenticity,
+            consentBasis = command.ConsentBasis,
+            dataClassContract = command.DataClassContract,
+        };
+
+        string equivalenceHash = HashCommandInput(canonicalPayload);
         DateTimeOffset expiresAt = operation.ReplayWindow is { } replayWindow
             ? now.Add(replayWindow)
             : DateTimeOffset.MaxValue;
@@ -164,7 +223,7 @@ internal static class CoarseIdempotencyComposer
             context.TenantBinding.TenantId,
             operation.Code,
             coarseKeyHash,
-            coarseKeyHash,
+            equivalenceHash,
             context.Submission.CorrelationId,
             context.Submission.TaskId,
             context.Submission.Request.CommandId,
@@ -174,6 +233,12 @@ internal static class CoarseIdempotencyComposer
             expiresAt,
             PriorOutcome: null);
     }
+
+    private static string NormalizeNfc(string? value)
+        => (value ?? string.Empty).Normalize(NormalizationForm.FormC);
+
+    private static string? NormalizeOptionalNfc(string? value)
+        => value?.Normalize(NormalizationForm.FormC);
 
     private static bool IsMailboxIntake(ChatBotGatewayContext context)
         => string.Equals(context.Submission.Request.CommandType, nameof(CaptureMailboxMessageIntake), StringComparison.Ordinal);

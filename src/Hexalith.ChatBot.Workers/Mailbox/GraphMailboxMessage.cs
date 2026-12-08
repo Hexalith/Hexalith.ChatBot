@@ -15,4 +15,11 @@ public sealed record GraphMailboxMessage(
     DateTimeOffset? CreatedAt,
     string? SourceTimezone,
     IReadOnlyList<GraphMailboxAttachment> Attachments,
-    IReadOnlyList<GraphMailboxInternetMessageHeader> InternetMessageHeaders);
+    IReadOnlyList<GraphMailboxInternetMessageHeader> InternetMessageHeaders,
+    string? ProviderEventId = null,
+    bool? SubjectPresent = null,
+    string? SubjectDigestSha256 = null,
+    bool? ContentPresent = null,
+    string? ContentMediaType = null,
+    string? ContentDigestSha256 = null,
+    long? ContentByteLength = null);
