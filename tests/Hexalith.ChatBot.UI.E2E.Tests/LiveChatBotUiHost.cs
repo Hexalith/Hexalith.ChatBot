@@ -30,9 +30,11 @@ namespace Hexalith.ChatBot.UI.E2E.Tests;
 /// </summary>
 /// <param name="submissionErrorCode">Optional rejection code for the typed client test seam.</param>
 /// <param name="createClient">Optional factory for the client used in each test service scope.</param>
+/// <param name="configureServices">Optional per-test boundary seam registrations.</param>
 internal sealed class LiveChatBotUiHost(
     string? submissionErrorCode = null,
-    Func<IChatBotClient>? createClient = null) : WebApplicationFactory<Program>
+    Func<IChatBotClient>? createClient = null,
+    Action<IServiceCollection>? configureServices = null) : WebApplicationFactory<Program>
 {
     private IHost? _kestrelHost;
 
@@ -66,6 +68,7 @@ internal sealed class LiveChatBotUiHost(
                 options.UserClaimTypes.Add("sub");
             });
             services.AddSingleton<IStartupFilter, SafeOutcomeTestAuthenticationStartupFilter>();
+            configureServices?.Invoke(services);
         });
     }
 

@@ -65,13 +65,23 @@ public static class ChatBotCatalogDeclarations
         ComplianceAuditSearchQueryHandler.CatalogDeclaration,
         ComplianceAuditDetailQueryHandler.CatalogDeclaration,
         MailboxSourceRecordQueryHandler.CatalogDeclaration,
+        MailboxAssociationContextQueryHandler.CatalogDeclaration,
     ]);
 
     /// <summary>The actual legacy dispatcher returns one chatbot summary; its outputs are not callable handlers.</summary>
-    public static IReadOnlyList<RouteContractDeclaration> Projections { get; } = Array.AsReadOnly<RouteContractDeclaration>([
+    public static IReadOnlyList<RouteContractDeclaration> LegacyProjections { get; } = Array.AsReadOnly<RouteContractDeclaration>([
         new("chatbot-legacy-projection", "projection", "chatbot", null, "chatbot", "v1", null,
             "workload", EventStoreOperationIdentifiers.DomainServiceProject, null, [],
             new(typeof(ChatBotDomainProjectionHandler).FullName!, "exact", ["chatbot"], "domain-service", null, ["chatbot"])),
+    ]);
+
+    /// <summary>The existing dispatcher and separate named mailbox association projection.</summary>
+    public static IReadOnlyList<RouteContractDeclaration> Projections { get; } = Array.AsReadOnly<RouteContractDeclaration>([
+        .. LegacyProjections,
+        new("chatbot-projection-mailbox-association-context", "projection", "chatbot", null, MailboxAssociationContextProjection.Name, "v1", null,
+            "workload", EventStoreOperationIdentifiers.DomainServiceProject, null, [],
+            new(typeof(MailboxAssociationContextProjection).FullName!, "exact", [MailboxAssociationContextProjection.Name],
+                "domain-service", null, [MailboxAssociationContextProjection.Name])),
     ]);
 
     /// <summary>Complete finite owner inventory, independent of deployment settings.</summary>
@@ -85,7 +95,7 @@ public static class ChatBotCatalogDeclarations
         {
             "command" => "process",
             "query" => "query",
-            _ => "project",
+            _ => route.ProjectionType == MailboxAssociationContextProjection.Name ? "project/v2" : "project",
         }, StringComparer.Ordinal);
 
     /// <summary>Actual workload-only receiver contracts. Enrollment does not introduce a machine gateway surface.</summary>
@@ -95,6 +105,7 @@ public static class ChatBotCatalogDeclarations
         {
             "command" => (CommandTypes.Single(type => type.FullName == route.Execution!.HandlerType), typeof(DomainServiceWireResult)),
             "query" => (QueryPayloadType(route.MessageType!), typeof(QueryResult)),
+            _ when route.ProjectionType == MailboxAssociationContextProjection.Name => (typeof(ProjectionDispatchRequest), typeof(ProjectionDispatchResponse)),
             _ => (typeof(ProjectionRequest), typeof(ProjectionResponse)),
         };
         return RouteOperationSchema.Create(route, request, result, "internal", "UI-only",
@@ -134,6 +145,7 @@ public static class ChatBotCatalogDeclarations
         ChatBotReadQueryTypes.ComplianceAuditSearch => typeof(ComplianceAuditSearchQuery),
         ChatBotReadQueryTypes.ComplianceAuditDetail => typeof(ComplianceAuditDetailQuery),
         ChatBotReadQueryTypes.MailboxSourceRecord => typeof(MailboxSourceRecordQuery),
+        ChatBotReadQueryTypes.MailboxAssociationContext => typeof(MailboxAssociationContextQuery),
         _ => throw new InvalidOperationException("The query has no owned payload contract."),
     };
 }

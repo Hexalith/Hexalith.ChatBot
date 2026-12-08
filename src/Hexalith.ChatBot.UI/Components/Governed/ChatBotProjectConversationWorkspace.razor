@@ -1,11 +1,13 @@
 @namespace Hexalith.ChatBot.UI.Components.Governed
 @using Hexalith.ChatBot.Contracts.Messages
+@using Hexalith.ChatBot.UI.State.AssociationReview
 @inherits FluxorComponent
 @implements IAsyncDisposable
 @inject IState<ProjectConversationState> State
 @inject IDispatcher Dispatcher
 @inject ChatBotUiTextLocalizer UiText
 @inject ChatBotHubEndpoint ChatBotHubEndpoint
+@inject IServiceProvider Services
 
 <ChatBotConversationShell ShellLabel="@HeadingText"
                           MainLabel="@UiText[ChatBotUiTextKey.ProjectConversationStream]"
@@ -226,6 +228,7 @@
         {
             <ChatBotWhyProjectPanel Panel="@whyPanel"
                                     OnClose="@CloseWhyThisProject"
+                                    OnRetry="@(() => OpenWhyThisProjectByAssociation(whyPanel.AssociationId))"
                                     OnOpenAssociation="@OpenWhyThisProjectByAssociation" />
         }
 
@@ -348,6 +351,8 @@
     // Story 10.6b reuse transport: the subscriber (constructed per component instance) owns the tenant-scoped
     // project-conversation projection-changed SignalR subscription and fail-open teardown.
     private ProjectConversationStreamingSubscriber? _streamingSubscriber;
+    private MailboxAssociationProjectionSubscription? _associationProjectionSubscription;
+    private bool _associationProjectionRefreshPending;
 
     private readonly string _composerInputId = $"project-conversation-composer-input-{Guid.NewGuid():N}";
 
@@ -367,6 +372,14 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         await base.OnAfterRenderAsync(firstRender);
+        if (firstRender && Services.GetService<MailboxAssociationProjectionSubscription>() is { } subscription)
+        {
+            _associationProjectionSubscription = subscription;
+            subscription.RefreshRequested += OnAssociationProjectionRefreshAsync;
+            await subscription.ConnectAsync();
+        }
+
+        RefreshWhyPanelIfPending();
         if (_disposed || _streamingSubscriber is not { } subscriber || string.IsNullOrWhiteSpace(ProjectId))
         {
             return;
@@ -406,6 +419,31 @@
         finally
         {
             _ = Interlocked.Exchange(ref _subscribing, 0);
+        }
+    }
+
+    private Task OnAssociationProjectionRefreshAsync() => InvokeAsync(() =>
+    {
+        _associationProjectionRefreshPending = true;
+        RefreshWhyPanelIfPending();
+    });
+
+    private void RefreshWhyPanelIfPending()
+    {
+        if (_disposed || !_associationProjectionRefreshPending || _associationProjectionSubscription?.CanRefresh != true)
+        {
+            return;
+        }
+
+        ProjectConversationState current = State.Value;
+        if (!current.IsWhyPanelLoading)
+        {
+            _associationProjectionRefreshPending = false;
+            if (string.Equals(current.WhyPanelProjectId, ProjectId, StringComparison.Ordinal)
+                && current.WhyPanelAssociationId is { } associationId)
+            {
+                Dispatcher.Dispatch(new OpenProjectAssociationWhyPanelAction(ProjectId, associationId));
+            }
         }
     }
 
@@ -459,6 +497,12 @@
         }
 
         _disposed = true;
+        if (_associationProjectionSubscription is { } associationSubscription)
+        {
+            associationSubscription.RefreshRequested -= OnAssociationProjectionRefreshAsync;
+            _associationProjectionSubscription = null;
+        }
+
         if (_streamingSubscriber is { } subscriber)
         {
             await subscriber.DisposeAsync();

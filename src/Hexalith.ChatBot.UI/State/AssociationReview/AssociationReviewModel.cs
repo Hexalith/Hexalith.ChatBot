@@ -1,3 +1,4 @@
+using Hexalith.ChatBot.Client.Generated;
 using Hexalith.ChatBot.UI.Design;
 
 namespace Hexalith.ChatBot.UI.State.AssociationReview;
@@ -40,6 +41,12 @@ public sealed record AssociationReviewModel(
     string? ResponsibleOwnerRole = null,
     string? SafeNextAction = null)
 {
+    /// <summary>Freshness from the typed, authorized mailbox association status read.</summary>
+    public MailboxAssociationContextStatus? MailboxAssociationContext { get; init; }
+
+    /// <summary>Indicates that context-dependent review controls must not be shown.</summary>
+    public bool IsMailboxContextBlocked => MailboxAssociationContext is { State: not MailboxAssociationContextState.Current };
+
     public bool HasAuthorizedCandidates => Candidates.Count > 0;
 
     /// <summary>

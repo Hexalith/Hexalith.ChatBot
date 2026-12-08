@@ -1,6 +1,7 @@
 @page "/association-review/{AssociationId}"
 @namespace Hexalith.ChatBot.UI.Components.Pages
 @inherits FluxorComponent
+@implements IAsyncDisposable
 @using Microsoft.JSInterop
 @inject IJSRuntime JSRuntime
 @inject IState<AssociationReviewState> State
@@ -8,6 +9,7 @@
 @inject ChatBotUiTextLocalizer UiText
 @inject ChatBotCultureFormatter Formatter
 @inject AssociationReviewFocusState FailureFocus
+@inject IServiceProvider Services
 
 <ChatBotConversationShell ShellLabel="@UiText[ChatBotUiTextKey.AssociationReviewTitle]"
                           MainLabel="@UiText[ChatBotUiTextKey.AssociationReviewCandidates]"
@@ -90,7 +92,14 @@
                                      LiveRegionPoliteness="@ChatBotLiveRegionPoliteness.Polite" />
             }
 
-            @if (Review is { } review)
+            @if (CurrentReview?.MailboxAssociationContext is { } contextStatus)
+            {
+                <ChatBotMailboxAssociationStatus ContextStatus="@contextStatus"
+                                                 StableId="association-review-mailbox-context"
+                                                 OnRetry="@RetryLoad" />
+            }
+
+            @if (CurrentReview is { IsMailboxContextBlocked: false } review)
             {
                 <ChatBotStatusBanner Kind="@StatusKind"
                                      Message="@ReviewStateLabel"
@@ -213,7 +222,7 @@
             </section>
         }
 
-        @if (Review is { } review)
+        @if (CurrentReview is { IsMailboxContextBlocked: false } review)
         {
             @* UX "Page sections" rule (Story 13.7): the two sibling titled complementary sections (evidence
                comparison + source metadata) group in one FluentAccordion (each item expanded by default). The
@@ -259,10 +268,17 @@
 
     private AssociationReviewModel? Review => State.Value.Review;
 
+    // Keep local drafts in state, but remove authorization-dependent display while a refresh is
+    // pending or has failed. A previous successful read is not proof of current access.
+    private AssociationReviewModel? CurrentReview
+        => State.Value.IsLoading || State.Value.ErrorScope == AssociationReviewErrorScope.Load || Review?.AssociationId != AssociationId
+            ? null
+            : Review;
+
     private ElementReference? _errorSummary;
 
-    private bool CanReadEvidence => Review?.AssociationId == AssociationId && !State.Value.IsLoading
-        && State.Value.ErrorScope is not AssociationReviewErrorScope.Load;
+    private bool CanReadEvidence => CurrentReview is { IsMailboxContextBlocked: false } review
+        && review.AssociationId == AssociationId;
 
     private (AssociationEvidenceModel Evidence, string ChipId)? ActiveEvidence
         => _openEvidence is { } open && CanReadEvidence && ReferenceEquals(open.Review, Review)
@@ -284,6 +300,15 @@
     {
         await base.OnAfterRenderAsync(firstRender).ConfigureAwait(true);
 
+        if (firstRender && Services.GetService<MailboxAssociationProjectionSubscription>() is { } subscription)
+        {
+            _projectionSubscription = subscription;
+            subscription.RefreshRequested += OnProjectionRefreshAsync;
+            await subscription.ConnectAsync();
+        }
+
+        RefreshAssociationIfPending();
+
         if (ActiveEvidence is null)
         {
             _openEvidence = null;
@@ -303,21 +328,57 @@
         }
     }
 
+    private MailboxAssociationProjectionSubscription? _projectionSubscription;
+    private bool _projectionRefreshPending;
+
+    private Task OnProjectionRefreshAsync() => InvokeAsync(() =>
+    {
+        _projectionRefreshPending = true;
+        RefreshAssociationIfPending();
+    });
+
+    private void RefreshAssociationIfPending()
+    {
+        if (_projectionRefreshPending && _projectionSubscription?.CanRefresh == true
+            && !State.Value.IsLoading && !State.Value.IsSubmitting
+            && !string.IsNullOrWhiteSpace(AssociationId))
+        {
+            _projectionRefreshPending = false;
+            Dispatcher.Dispatch(new LoadAssociationReviewAction(AssociationId));
+        }
+    }
+
+    async ValueTask IAsyncDisposable.DisposeAsync()
+    {
+        if (_projectionSubscription is { } subscription)
+        {
+            subscription.RefreshRequested -= OnProjectionRefreshAsync;
+            _projectionSubscription = null;
+        }
+
+        await base.DisposeAsync();
+    }
+
     private string BusyText => State.Value.IsLoading ? "true" : "false";
 
     private string ReviewStateLabel
-        => Review is null
-            ? UiText[ChatBotUiTextKey.AssociationReviewLoading]
-            : UiText.Get(
+        => CurrentReview switch
+        {
+            { IsMailboxContextBlocked: true, MailboxAssociationContext: { } blocked }
+                => UiText.MailboxAssociationContextLabel(blocked.State),
+            { } review => UiText.Get(
                 ChatBotUiTextKey.AssociationReviewStateSummaryTemplate,
-                UiText.AssociationLifecycleStateLabel(Review.LifecycleState),
-                UiText.AssociationOutcomeLabel(Review.Outcome),
-                Formatter.FormatConfidence(Review.ConfidenceScore));
+                UiText.AssociationLifecycleStateLabel(review.LifecycleState),
+                UiText.AssociationOutcomeLabel(review.Outcome),
+                Formatter.FormatConfidence(review.ConfidenceScore)),
+            _ => UiText[ChatBotUiTextKey.AssociationReviewLoading],
+        };
 
     private ChatBotFeedbackKind StatusKind
-        => Review switch
+        => CurrentReview switch
         {
             null => ChatBotFeedbackKind.Info,
+            { IsMailboxContextBlocked: true } => ChatBotFeedbackKind.Warning,
             { IsTerminalSuccess: true } => ChatBotFeedbackKind.Success,
             { IsTerminalFailure: true } => ChatBotFeedbackKind.Warning,
             { HasAuthorizedCandidates: false } => ChatBotFeedbackKind.Warning,

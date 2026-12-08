@@ -90,4 +90,12 @@ public interface IChatBotClient
         string? taskId = null,
         CancellationToken cancellationToken = default)
         => throw new NotSupportedException("Mailbox source record reads are not supported by this client implementation.");
+
+    /// <summary>Reads safe projection status for a mailbox source the human caller is authorized to inspect.</summary>
+    Task<MailboxAssociationContextStatus> GetMailboxAssociationContextAsync(
+        string intakeId,
+        string? correlationId = null,
+        string? taskId = null,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("Mailbox association context reads are not supported by this client implementation.");
 }

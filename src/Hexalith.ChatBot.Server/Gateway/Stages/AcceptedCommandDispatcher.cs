@@ -139,7 +139,7 @@ internal sealed class AcceptedCommandDispatcher(
             return new ChatBotDispatchResult(context.PreparedAcceptedAt ?? clock.UtcNow.ToUniversalTime(), plan.AggregateId);
         }
         catch (Exception exception) when (
-            exception is not (ChatBotAuthorityLapsedException or CommandDispatchValidationException)
+            exception is not (ChatBotAuthorityLapsedException or CommandDispatchValidationException or MailboxAssociationContextUnavailableException)
             && (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             && !context.ExternalEffectAttempted)
         {

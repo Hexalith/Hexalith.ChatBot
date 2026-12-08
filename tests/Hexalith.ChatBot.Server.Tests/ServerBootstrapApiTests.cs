@@ -38,6 +38,7 @@ using Hexalith.ChatBot.Server.Operations.PeriodicEnforcement;
 using Hexalith.ChatBot.Server.Projections;
 using Hexalith.ChatBot.Server.Queries;
 using Hexalith.ChatBot.Server.Tests.Authentication;
+using Hexalith.ChatBot.Server.Tests.Projections;
 using Hexalith.ChatBot.Server.Tests.TrustedAuthority;
 using Hexalith.ChatBot.Tests.TrustedAuthority;
 using Hexalith.EventStore.Client.Gateway;
@@ -103,6 +104,7 @@ public sealed class ServerBootstrapApiTests
                         Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.AddOwners(services);
                         Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.AddSyntheticAdmission(services);
                         services.AddSingleton<IAssociationProjectionStore>(associationStore);
+                        MailboxAssociationProjectionTestSource.RegisterCurrent(services, AssociationRoutingViewWithEvidence());
                     }));
 
         using IServiceScope scope = factory.Services.CreateScope();
@@ -2087,7 +2089,11 @@ public sealed class ServerBootstrapApiTests
             .ConfigureAwait(true);
         using WebApplicationFactory<Program> factory = AuthenticatedFactory(
             "tenant-alpha",
-            services => services.AddSingleton<IAssociationProjectionStore>(store));
+            services =>
+            {
+                services.AddSingleton<IAssociationProjectionStore>(store);
+                MailboxAssociationProjectionTestSource.RegisterCurrent(services, AssociationRoutingViewWithEvidence());
+            });
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response = await client
@@ -2100,6 +2106,7 @@ public sealed class ServerBootstrapApiTests
             .ConfigureAwait(true);
         using JsonDocument status = JsonDocument.Parse(body);
         JsonElement root = status.RootElement;
+        root.GetProperty("mailboxAssociationContext").GetProperty("state").GetString().ShouldBe("current");
         root.GetProperty("decisionActorId").GetString().ShouldBe("actor-safe");
         root.GetProperty("decisionActorType").GetString().ShouldBe("human");
         root.GetProperty("thresholdPolicyVersion").GetString().ShouldBe("association-thresholds.m0.default.v1");
@@ -2141,7 +2148,11 @@ public sealed class ServerBootstrapApiTests
             .ConfigureAwait(true);
         using WebApplicationFactory<Program> factory = AuthenticatedFactory(
             "tenant-alpha",
-            services => services.AddSingleton<IAssociationProjectionStore>(store));
+            services =>
+            {
+                services.AddSingleton<IAssociationProjectionStore>(store);
+                MailboxAssociationProjectionTestSource.RegisterCurrent(services, AssociationRoutingViewWithEvidence());
+            });
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response = await client
@@ -2154,6 +2165,7 @@ public sealed class ServerBootstrapApiTests
             .ConfigureAwait(true);
         using JsonDocument status = JsonDocument.Parse(body);
         JsonElement root = status.RootElement;
+        root.GetProperty("mailboxAssociationContext").GetProperty("state").GetString().ShouldBe("current");
         root.GetProperty("routingReason").GetString().ShouldBe("external-sender-strict-review");
         root.GetProperty("externalSender").GetProperty("externalSender").GetBoolean().ShouldBeTrue();
         root.GetProperty("externalSender").GetProperty("partyResolutionState").GetString().ShouldBe("unresolved");
@@ -3325,6 +3337,7 @@ public sealed class ServerBootstrapApiTests
             {
                 services.AddSingleton<ISpineCommandAllowlist, ChatBotSpineCommandAllowlist>();
                 services.AddSingleton<IProjectDirectory>(projectDirectory);
+                MailboxAssociationProjectionTestSource.RegisterCurrent(services);
                 services.AddSingleton<IEventStoreGatewayClient>(eventStore);
             });
         using HttpClient client = factory.CreateClient();
@@ -3375,6 +3388,7 @@ public sealed class ServerBootstrapApiTests
             {
                 services.AddSingleton<ISpineCommandAllowlist, ChatBotSpineCommandAllowlist>();
                 services.AddSingleton<IProjectDirectory>(projectDirectory);
+                MailboxAssociationProjectionTestSource.RegisterCurrent(services);
                 services.AddSingleton<IEventStoreGatewayClient>(eventStore);
             });
         using HttpClient client = factory.CreateClient();

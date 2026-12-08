@@ -3,6 +3,7 @@ using System.Text.Json;
 
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Server.Operations;
+using Hexalith.ChatBot.Server.Projections;
 using Hexalith.ChatBot.Server.Routing;
 using Hexalith.EventStore.Contracts.Commands;
 using Hexalith.EventStore.Contracts.Routing;
@@ -26,23 +27,26 @@ public sealed class ChatBotCatalogTests
         ChatBotCatalogDeclarations.CommandTypes.OrderBy(type => type.FullName)
             .ShouldBe(actual.OrderBy(type => type.FullName));
         IReadOnlyList<RouteContractDeclaration> queries = DomainCatalogCapabilities.Queries(typeof(GovernedOperationAggregate).Assembly);
-        queries.Count.ShouldBe(12);
+        queries.Count.ShouldBe(13);
         queries.Select(RouteCatalogCodec.ComputeDeclarationDigest).Order()
             .ShouldBe(ChatBotCatalogDeclarations.Queries.Select(RouteCatalogCodec.ComputeDeclarationDigest).Order());
-        ChatBotCatalogDeclarations.Routes.Count.ShouldBe(78);
+        ChatBotCatalogDeclarations.Routes.Count.ShouldBe(80);
         CompiledRouteCatalogDeclarations.Read([typeof(GovernedOperationAggregate).Assembly]).Select(route => route.RouteId).Order()
             .ShouldBe(ChatBotCatalogDeclarations.Routes.Select(route => route.RouteId).Order());
         foreach (RouteContractDeclaration route in ChatBotCatalogDeclarations.Routes) { RouteCatalogValidator.ValidateDeclaration(route); }
-        ChatBotCatalogDeclarations.Projections.ShouldHaveSingleItem().Execution!.ProjectionOutputs.ShouldBe(["chatbot"]);
-        ChatBotCatalogDeclarations.Operations.Count.ShouldBe(78);
+        ChatBotCatalogDeclarations.LegacyProjections.ShouldHaveSingleItem().Execution!.ProjectionOutputs.ShouldBe(["chatbot"]);
+        RouteContractDeclaration named = ChatBotCatalogDeclarations.Projections.Single(projection => projection.ProjectionType == MailboxAssociationContextProjection.Name);
+        named.Execution!.ProjectionOutputs.ShouldBe([MailboxAssociationContextProjection.Name]);
+        ChatBotCatalogDeclarations.Operations.Count.ShouldBe(80);
         ChatBotCatalogDeclarations.Operations.ShouldAllBe(operation => operation.Ingress == "internal" && operation.Eligibility == "UI-only");
-        ChatBotCatalogDeclarations.ReceiverMethods.Count.ShouldBe(78);
+        ChatBotCatalogDeclarations.ReceiverMethods.Count.ShouldBe(80);
         ChatBotCatalogDeclarations.Commands.ShouldAllBe(command =>
             ChatBotCatalogDeclarations.ReceiverMethods[command.Route.RouteId] == "process");
         ChatBotCatalogDeclarations.Queries.ShouldAllBe(query =>
             ChatBotCatalogDeclarations.ReceiverMethods[query.RouteId] == "query");
-        ChatBotCatalogDeclarations.Projections.ShouldAllBe(projection =>
+        ChatBotCatalogDeclarations.LegacyProjections.ShouldAllBe(projection =>
             ChatBotCatalogDeclarations.ReceiverMethods[projection.RouteId] == "project");
+        ChatBotCatalogDeclarations.ReceiverMethods[named.RouteId].ShouldBe("project/v2");
     }
 
     /// <summary>Every actual payload has one typed adapter, and extra payload members cannot silently collide.</summary>

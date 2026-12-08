@@ -233,6 +233,26 @@ public sealed partial class ChatBotClient : IChatBotClient
         return _transportClient.GetMailboxSourceRecordAsync(parsedIntakeId.Value, effectiveCorrelationId, effectiveTaskId, cancellationToken);
     }
 
+    /// <inheritdoc />
+    public Task<MailboxAssociationContextStatus> GetMailboxAssociationContextAsync(
+        string intakeId,
+        string? correlationId = null,
+        string? taskId = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!MailboxMessageIntakeId.TryParse(intakeId, out MailboxMessageIntakeId parsed) ||
+            !string.Equals(parsed.Value, intakeId, StringComparison.Ordinal))
+        {
+            throw new ArgumentException("Mailbox intake identifiers must be canonical uppercase ULIDs.", nameof(intakeId));
+        }
+
+        return _transportClient.GetMailboxAssociationContextAsync(
+            parsed.Value,
+            NormalizeCorrelationId(correlationId),
+            NormalizeTaskId(taskId),
+            cancellationToken);
+    }
+
     private static string ResolveCommandType(IChatBotCommand command)
     {
         string commandType = command.GetType().Name;

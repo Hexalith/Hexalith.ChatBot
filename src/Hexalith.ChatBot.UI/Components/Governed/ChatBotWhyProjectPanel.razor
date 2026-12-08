@@ -21,6 +21,15 @@
         </FluentButton>
     </header>
 
+    @if (Panel.MailboxAssociationContext is { } contextStatus)
+    {
+        <ChatBotMailboxAssociationStatus ContextStatus="@contextStatus"
+                                         StableId="why-project-mailbox-context"
+                                         OnRetry="@OnRetry" />
+    }
+
+    @if (!Panel.IsMailboxContextBlocked)
+    {
     <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem" Class="chatbot-why-project-panel__metadata">
         @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.OperationLabel], Panel.AssociationId)
         @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.WhyProjectSignalClassLabel], PrimarySignalClassLabel)
@@ -95,6 +104,7 @@
             </ol>
         }
     </section>
+    }
     </FluentCard>
 </aside>
 
@@ -108,6 +118,10 @@
 
     [Parameter]
     public EventCallback OnClose { get; set; }
+
+    /// <summary>Re-queries the panel status when the typed response permits retry.</summary>
+    [Parameter]
+    public EventCallback OnRetry { get; set; }
 
     [Parameter]
     public EventCallback<string> OnOpenAssociation { get; set; }

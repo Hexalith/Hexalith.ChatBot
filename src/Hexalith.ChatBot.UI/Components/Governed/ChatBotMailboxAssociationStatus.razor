@@ -1,0 +1,54 @@
+@namespace Hexalith.ChatBot.UI.Components.Governed
+@using GatewayContextState = Hexalith.ChatBot.Client.Generated.MailboxAssociationContextState
+@using GatewayContextAction = Hexalith.ChatBot.Client.Generated.MailboxAssociationContextNextAction
+@inject ChatBotUiTextLocalizer UiText
+
+<ChatBotStatusBanner Kind="@(IsBlocked ? ChatBotFeedbackKind.Warning : ChatBotFeedbackKind.Info)"
+                     Message="@StateLabel"
+                     AccessibleLabel="@StateLabel"
+                     StableId="@StableId"
+                     AnnouncementKey="@($"{StableId}-{ContextStatus.State}")">
+    <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
+        <FluentText>@StateLabel</FluentText>
+        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.MailboxContextSourceVersion],
+            ContextStatus.SourceVersion?.ToString(System.Globalization.CultureInfo.InvariantCulture))
+        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.CorrelationIdLabel], ContextStatus.CorrelationId)
+        @if (ContextStatus.NextSafeAction == GatewayContextAction.RetryStatus && OnRetry.HasDelegate)
+        {
+            <ChatBotGovernedAction Label="@UiText[ChatBotUiTextKey.MailboxContextRetry]"
+                                   StableId="@($"{StableId}-retry")"
+                                   State="@ChatBotGovernedActionState.Enabled"
+                                   OnActivate="@OnRetry" />
+        }
+        else
+        {
+            @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.SafeNextActionsLabel], NextAction)
+        }
+    </FluentStack>
+</ChatBotStatusBanner>
+
+@code {
+    /// <summary>The safe status from the authorized typed query.</summary>
+    [Parameter, EditorRequired]
+    public Hexalith.ChatBot.Client.Generated.MailboxAssociationContextStatus ContextStatus { get; set; } = default!;
+
+    /// <summary>The stable identifier of this view's status.</summary>
+    [Parameter, EditorRequired]
+    public string StableId { get; set; } = string.Empty;
+
+    /// <summary>Re-queries status when the typed response permits it.</summary>
+    [Parameter]
+    public EventCallback OnRetry { get; set; }
+
+    private bool IsBlocked => ContextStatus.State != GatewayContextState.Current;
+
+    private string StateLabel => UiText.MailboxAssociationContextLabel(ContextStatus.State);
+
+    private string? NextAction => ContextStatus.NextSafeAction switch
+    {
+        GatewayContextAction.WaitForProjection => UiText[ChatBotUiTextKey.MailboxContextWait],
+        GatewayContextAction.RetryStatus => UiText[ChatBotUiTextKey.MailboxContextRetry],
+        GatewayContextAction.ContactOperator => UiText[ChatBotUiTextKey.MailboxContextContact],
+        _ => null,
+    };
+}

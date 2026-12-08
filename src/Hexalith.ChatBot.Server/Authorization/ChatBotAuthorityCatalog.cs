@@ -87,6 +87,7 @@ internal sealed class ChatBotAuthorityCatalog
         new(ChatBotReadQueryTypes.ComplianceAuditSearch, true, "compliance", null, false, false),
         new(ChatBotReadQueryTypes.ComplianceAuditDetail, true, "compliance", "AuditRecordRef", false, false),
         new(ChatBotReadQueryTypes.MailboxSourceRecord, true, null, "IntakeId", false, false),
+        new(ChatBotReadQueryTypes.MailboxAssociationContext, true, null, "IntakeId", false, false, RequiresHuman: true),
         new(AiExecutionRecoveryOperations.List, true, "operate", null, false, false),
         new(AiExecutionRecoveryOperations.Recover, false, "operate", null, false, false),
     ];

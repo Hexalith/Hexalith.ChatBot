@@ -16,6 +16,7 @@ using Hexalith.ChatBot.Server.Projections;
 using Hexalith.ChatBot.Server.Routing;
 using Hexalith.ChatBot.Server.Projections.DerivedStores;
 using Hexalith.EventStore.Client.Registration;
+using Hexalith.EventStore.Client.Subscriptions;
 using Hexalith.EventStore.DomainService;
 
 using Microsoft.AspNetCore.DataProtection;
@@ -26,7 +27,7 @@ WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
 _ = builder.AddEventStoreDomainService(typeof(GovernedOperationAggregate).Assembly);
 _ = builder.Services.AddChatBotApplicationBoundaryPolicy();
-_ = builder.Services.AddSingleton(new LegacyProjectionCatalogRegistration(ChatBotCatalogDeclarations.Projections));
+_ = builder.Services.AddSingleton(new LegacyProjectionCatalogRegistration(ChatBotCatalogDeclarations.LegacyProjections));
 _ = builder.Services.AddEventStoreDevelopmentDomainCatalog(builder.Configuration, typeof(ChatBotCatalogDeclarations).Assembly);
 
 // Resolve the identity EventStore negotiates named projections against. The SDK derives an unconfigured AppId
@@ -154,15 +155,22 @@ if (jwtAuthentication)
 }
 
 _ = app.UseChatBotCorrelation();
-_ = app.UseCloudEvents();
-_ = app.UseEventStoreDomainService();
+if (app.Services.GetService<EventStoreDomainEventProcessor>() is null)
+{
+    _ = app.UseCloudEvents();
+}
+
+// Let the existing compatibility routes own shared subscription discovery. If a dedicated SDK consumer
+// is enrolled, the SDK reuses discovery but installs its own trusted CloudEvent forwarding and callback.
 _ = app.MapChatBotProjectionSubscriptionCompatibilityEndpoints();
+_ = app.UseEventStoreDomainService();
 _ = app.MapChatBotCompatibilityEndpoints();
 _ = app.MapAiExecutionRecoveryEndpoints();
 
 if (projectionChangeNotificationsEnabled)
 {
-    _ = app.MapHub<ChatBotProjectConversationHub>(ChatBotProjectConversationHub.HubPath)
+    _ = app.MapHub<ChatBotProjectConversationHub>(ChatBotProjectConversationHub.HubPath,
+        options => options.CloseOnAuthenticationExpiration = true)
         .RequireAuthorization(ChatBotApplicationBoundaryPolicy.Name);
 }
 

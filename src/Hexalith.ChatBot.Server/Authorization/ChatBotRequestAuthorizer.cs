@@ -176,7 +176,11 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
         return allowed;
     }
 
-    internal async Task<bool> HasQueueResourceAuthoritiesAsync(ChatBotAuthorityPrincipal principal, string[] resources, string operation, CancellationToken token)
+    internal Task<bool> HasQueueResourceAuthoritiesAsync(ChatBotAuthorityPrincipal principal, string[] resources, string operation, CancellationToken token)
+        => HasOperationResourceAuthoritiesAsync(principal, resources, operation, token);
+
+    /// <summary>Collects exact ChatBot operation-resource evidence and retains its authority windows.</summary>
+    internal async Task<bool> HasOperationResourceAuthoritiesAsync(ChatBotAuthorityPrincipal principal, string[] resources, string operation, CancellationToken token)
     {
         if (resources.Length is 0 or > MaxDistinctOwnerReferences) { return false; }
         DateTimeOffset started = clock.UtcNow;
@@ -200,7 +204,7 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
             return Denied(operation);
         }
 
-        if (context.IsMachine && row.AdminScope is not null)
+        if ((row.RequiresHuman && context.ActorClass != "human") || (context.IsMachine && row.AdminScope is not null))
         {
             return Denied(operation);
         }
@@ -592,6 +596,11 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
             return ServiceClientGrantResolution.Denied(ChatBotAuthorizationReasonCodes.ServiceClientGrantMissing);
         }
 
+        if (catalog.Find(operation, isQuery) is { RequiresHuman: true })
+        {
+            return ServiceClientGrantResolution.Denied(ChatBotAuthorizationReasonCodes.ServiceClientGrantUnderScoped);
+        }
+
         ChatBotOwnerAuthorityRequest request = Request(context, "ChatBot", context.ServiceClientId, operation, "service-grant", requireCurrent);
         ChatBotOwnerAuthorityEvidence? evidence = requireCurrent ? null : grants.TryGetEvidence(request);
         DateTimeOffset started = clock.UtcNow;
@@ -777,8 +786,8 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
 
     private bool HasValidGrantScopes(ServiceClientGrant grant)
         => grant.Scopes.All(static scope => AuditMetadata.IsSafeStableIdentifier(scope) && scope != "*" && !scope.Contains('@', StringComparison.Ordinal)) &&
-            grant.AllowedCommandNames.All(name => AuditMetadata.IsSafeStableIdentifier(name) && name != "*" && catalog.Find(name, false) is not null) &&
-            grant.AllowedQueryNames.All(name => AuditMetadata.IsSafeStableIdentifier(name) && name != "*" && catalog.Find(name, true) is not null);
+            grant.AllowedCommandNames.All(name => AuditMetadata.IsSafeStableIdentifier(name) && name != "*" && catalog.Find(name, false) is { RequiresHuman: false }) &&
+            grant.AllowedQueryNames.All(name => AuditMetadata.IsSafeStableIdentifier(name) && name != "*" && catalog.Find(name, true) is { RequiresHuman: false });
 
     /// <summary>Checks the original request binding, observation, revocation freshness, and expiry bounds.</summary>
     internal static bool IsValidEvidence(ChatBotOwnerAuthorityEvidence evidence, ChatBotOwnerAuthorityRequest request, DateTimeOffset started, DateTimeOffset now)

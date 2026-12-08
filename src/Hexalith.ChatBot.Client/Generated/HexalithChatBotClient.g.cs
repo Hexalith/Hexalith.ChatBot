@@ -188,6 +188,33 @@ namespace Hexalith.ChatBot.Client.Generated
         System.Threading.Tasks.Task<MailboxSourceRecordResponse> GetMailboxSourceRecordAsync(string intakeId, string? x_Correlation_Id, string? x_Hexalith_Task_Id, System.Threading.CancellationToken cancellationToken);
 
         /// <summary>
+        /// Read the status of an authorized mailbox source's association projection.
+        /// </summary>
+        /// <remarks>
+        /// For an authorized human, reports safe projection freshness, the verified capture version when known, and the next permitted action. The projection is not owner authority. Unknown or foreign sources are indistinguishable from one another. Machine callers are not admitted.
+        /// </remarks>
+        /// <param name="intakeId">Canonical ULID of the immutable mailbox source.</param>
+        /// <param name="x_Correlation_Id">Opaque caller-supplied or client-generated correlation identifier.</param>
+        /// <param name="x_Hexalith_Task_Id">Opaque caller-supplied task identifier for long-running operation tracking.</param>
+        /// <returns>Metadata-only projection status, including degraded states.</returns>
+        /// <exception cref="HexalithChatBotApiException">A server side error occurred.</exception>
+        System.Threading.Tasks.Task<MailboxAssociationContextStatus> GetMailboxAssociationContextAsync(string intakeId, string? x_Correlation_Id, string? x_Hexalith_Task_Id);
+
+        /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
+        /// <summary>
+        /// Read the status of an authorized mailbox source's association projection.
+        /// </summary>
+        /// <remarks>
+        /// For an authorized human, reports safe projection freshness, the verified capture version when known, and the next permitted action. The projection is not owner authority. Unknown or foreign sources are indistinguishable from one another. Machine callers are not admitted.
+        /// </remarks>
+        /// <param name="intakeId">Canonical ULID of the immutable mailbox source.</param>
+        /// <param name="x_Correlation_Id">Opaque caller-supplied or client-generated correlation identifier.</param>
+        /// <param name="x_Hexalith_Task_Id">Opaque caller-supplied task identifier for long-running operation tracking.</param>
+        /// <returns>Metadata-only projection status, including degraded states.</returns>
+        /// <exception cref="HexalithChatBotApiException">A server side error occurred.</exception>
+        System.Threading.Tasks.Task<MailboxAssociationContextStatus> GetMailboxAssociationContextAsync(string intakeId, string? x_Correlation_Id, string? x_Hexalith_Task_Id, System.Threading.CancellationToken cancellationToken);
+
+        /// <summary>
         /// Read metadata-only association routing status.
         /// </summary>
         /// <remarks>
@@ -1164,6 +1191,143 @@ namespace Hexalith.ChatBot.Client.Generated
                         if (status_ == 200)
                         {
                             var objectResponse_ = await ReadObjectResponseAsync<MailboxSourceRecordResponse>(response_, headers_, cancellationToken).ConfigureAwait(false);
+                            if (objectResponse_.Object == null)
+                            {
+                                throw new HexalithChatBotApiException("Response was null which was not expected.", status_, objectResponse_.Text, headers_, null);
+                            }
+                            return objectResponse_.Object;
+                        }
+                        else
+                        if (status_ == 401)
+                        {
+                            var objectResponse_ = await ReadObjectResponseAsync<ProblemDetails>(response_, headers_, cancellationToken).ConfigureAwait(false);
+                            if (objectResponse_.Object == null)
+                            {
+                                throw new HexalithChatBotApiException("Response was null which was not expected.", status_, objectResponse_.Text, headers_, null);
+                            }
+                            throw new HexalithChatBotApiException<ProblemDetails>("Metadata-only authentication failure.", status_, objectResponse_.Text, headers_, objectResponse_.Object, null);
+                        }
+                        else
+                        if (status_ == 403)
+                        {
+                            var objectResponse_ = await ReadObjectResponseAsync<ProblemDetails>(response_, headers_, cancellationToken).ConfigureAwait(false);
+                            if (objectResponse_.Object == null)
+                            {
+                                throw new HexalithChatBotApiException("Response was null which was not expected.", status_, objectResponse_.Text, headers_, null);
+                            }
+                            throw new HexalithChatBotApiException<ProblemDetails>("Metadata-only authorization denial.", status_, objectResponse_.Text, headers_, objectResponse_.Object, null);
+                        }
+                        else
+                        if (status_ == 500)
+                        {
+                            var objectResponse_ = await ReadObjectResponseAsync<ProblemDetails>(response_, headers_, cancellationToken).ConfigureAwait(false);
+                            if (objectResponse_.Object == null)
+                            {
+                                throw new HexalithChatBotApiException("Response was null which was not expected.", status_, objectResponse_.Text, headers_, null);
+                            }
+                            throw new HexalithChatBotApiException<ProblemDetails>("Metadata-only internal failure response.", status_, objectResponse_.Text, headers_, objectResponse_.Object, null);
+                        }
+                        else
+                        {
+                            var responseData_ = response_.Content == null ? null : await ReadAsStringAsync(response_.Content, cancellationToken).ConfigureAwait(false);
+                            throw new HexalithChatBotApiException("The HTTP status code of the response was not expected (" + status_ + ").", status_, responseData_, headers_, null);
+                        }
+                    }
+                    finally
+                    {
+                        if (disposeResponse_)
+                            response_.Dispose();
+                    }
+                }
+            }
+            finally
+            {
+                if (disposeClient_)
+                    client_.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Read the status of an authorized mailbox source's association projection.
+        /// </summary>
+        /// <remarks>
+        /// For an authorized human, reports safe projection freshness, the verified capture version when known, and the next permitted action. The projection is not owner authority. Unknown or foreign sources are indistinguishable from one another. Machine callers are not admitted.
+        /// </remarks>
+        /// <param name="intakeId">Canonical ULID of the immutable mailbox source.</param>
+        /// <param name="x_Correlation_Id">Opaque caller-supplied or client-generated correlation identifier.</param>
+        /// <param name="x_Hexalith_Task_Id">Opaque caller-supplied task identifier for long-running operation tracking.</param>
+        /// <returns>Metadata-only projection status, including degraded states.</returns>
+        /// <exception cref="HexalithChatBotApiException">A server side error occurred.</exception>
+        public virtual System.Threading.Tasks.Task<MailboxAssociationContextStatus> GetMailboxAssociationContextAsync(string intakeId, string? x_Correlation_Id, string? x_Hexalith_Task_Id)
+        {
+            return GetMailboxAssociationContextAsync(intakeId, x_Correlation_Id, x_Hexalith_Task_Id, System.Threading.CancellationToken.None);
+        }
+
+        /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
+        /// <summary>
+        /// Read the status of an authorized mailbox source's association projection.
+        /// </summary>
+        /// <remarks>
+        /// For an authorized human, reports safe projection freshness, the verified capture version when known, and the next permitted action. The projection is not owner authority. Unknown or foreign sources are indistinguishable from one another. Machine callers are not admitted.
+        /// </remarks>
+        /// <param name="intakeId">Canonical ULID of the immutable mailbox source.</param>
+        /// <param name="x_Correlation_Id">Opaque caller-supplied or client-generated correlation identifier.</param>
+        /// <param name="x_Hexalith_Task_Id">Opaque caller-supplied task identifier for long-running operation tracking.</param>
+        /// <returns>Metadata-only projection status, including degraded states.</returns>
+        /// <exception cref="HexalithChatBotApiException">A server side error occurred.</exception>
+        public virtual async System.Threading.Tasks.Task<MailboxAssociationContextStatus> GetMailboxAssociationContextAsync(string intakeId, string? x_Correlation_Id, string? x_Hexalith_Task_Id, System.Threading.CancellationToken cancellationToken)
+        {
+            if (intakeId == null)
+                throw new System.ArgumentNullException("intakeId");
+
+            var client_ = _httpClient;
+            var disposeClient_ = false;
+            try
+            {
+                using (var request_ = new System.Net.Http.HttpRequestMessage())
+                {
+
+                    if (x_Correlation_Id != null)
+                        request_.Headers.TryAddWithoutValidation("X-Correlation-Id", ConvertToString(x_Correlation_Id, System.Globalization.CultureInfo.InvariantCulture));
+
+                    if (x_Hexalith_Task_Id != null)
+                        request_.Headers.TryAddWithoutValidation("X-Hexalith-Task-Id", ConvertToString(x_Hexalith_Task_Id, System.Globalization.CultureInfo.InvariantCulture));
+                    request_.Method = new System.Net.Http.HttpMethod("GET");
+                    request_.Headers.Accept.Add(System.Net.Http.Headers.MediaTypeWithQualityHeaderValue.Parse("application/json"));
+
+                    var urlBuilder_ = new System.Text.StringBuilder();
+                
+                    // Operation Path: "api/v1/mailbox-sources/{intakeId}/association-context"
+                    urlBuilder_.Append("api/v1/mailbox-sources/");
+                    urlBuilder_.Append(System.Uri.EscapeDataString(ConvertToString(intakeId, System.Globalization.CultureInfo.InvariantCulture)));
+                    urlBuilder_.Append("/association-context");
+
+                    PrepareRequest(client_, request_, urlBuilder_);
+
+                    var url_ = urlBuilder_.ToString();
+                    request_.RequestUri = new System.Uri(url_, System.UriKind.RelativeOrAbsolute);
+
+                    PrepareRequest(client_, request_, url_);
+
+                    var response_ = await client_.SendAsync(request_, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                    var disposeResponse_ = true;
+                    try
+                    {
+                        var headers_ = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.IEnumerable<string>>();
+                        foreach (var item_ in response_.Headers)
+                            headers_[item_.Key] = item_.Value;
+                        if (response_.Content != null && response_.Content.Headers != null)
+                        {
+                            foreach (var item_ in response_.Content.Headers)
+                                headers_[item_.Key] = item_.Value;
+                        }
+
+                        ProcessResponse(client_, response_);
+
+                        var status_ = (int)response_.StatusCode;
+                        if (status_ == 200)
+                        {
+                            var objectResponse_ = await ReadObjectResponseAsync<MailboxAssociationContextStatus>(response_, headers_, cancellationToken).ConfigureAwait(false);
                             if (objectResponse_.Object == null)
                             {
                                 throw new HexalithChatBotApiException("Response was null which was not expected.", status_, objectResponse_.Text, headers_, null);
@@ -5674,6 +5838,9 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
         public ProblemDetailsDetailsVisibility Visibility { get; set; } = default!;
 
+        [Newtonsoft.Json.JsonProperty("mailboxAssociationContext", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public MailboxAssociationContextStatus? MailboxAssociationContext { get; set; } = default!;
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -9112,6 +9279,68 @@ namespace Hexalith.ChatBot.Client.Generated
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum MailboxAssociationContextState
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"current")]
+        Current = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"missing")]
+        Missing = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"stale")]
+        Stale = 2,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"rebuilding")]
+        Rebuilding = 3,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"unavailable")]
+        Unavailable = 4,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum MailboxAssociationContextNextAction
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"none")]
+        None = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"wait-for-projection")]
+        WaitForProjection = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"retry-status")]
+        RetryStatus = 2,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"contact-operator")]
+        ContactOperator = 3,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class MailboxAssociationContextStatus
+    {
+
+        [Newtonsoft.Json.JsonProperty("state", Required = Newtonsoft.Json.Required.Always)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public MailboxAssociationContextState State { get; set; } = default!;
+
+        /// <summary>
+        /// Authoritative capture version, or null when it cannot be verified.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("sourceVersion", Required = Newtonsoft.Json.Required.AllowNull)]
+        public long? SourceVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("correlationId", Required = Newtonsoft.Json.Required.Always)]
+        public string CorrelationId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("nextSafeAction", Required = Newtonsoft.Json.Required.Always)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public MailboxAssociationContextNextAction NextSafeAction { get; set; } = default!;
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
     public partial class AssociationRoutingStatus
     {
 
@@ -9162,6 +9391,9 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [Newtonsoft.Json.JsonProperty("routingReason", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string? RoutingReason { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("mailboxAssociationContext", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public MailboxAssociationContextStatus? MailboxAssociationContext { get; set; } = default!;
 
         [Newtonsoft.Json.JsonProperty("thresholdPolicyVersion", Required = Newtonsoft.Json.Required.Always)]
         public string ThresholdPolicyVersion { get; set; } = default!;

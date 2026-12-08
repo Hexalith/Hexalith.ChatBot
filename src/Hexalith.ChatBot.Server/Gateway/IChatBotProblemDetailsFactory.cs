@@ -77,6 +77,30 @@ internal interface IChatBotProblemDetailsFactory
     /// <summary>Returns a safe transient dependency failure without attributing it to audit or conflicting content.</summary>
     ProblemDetails CreateDependencyUnavailable(string correlationId, string? taskId) => CreateDispatchUnavailable(correlationId, taskId);
 
+    /// <summary>Adds only a separately authorized typed status to the existing redacted dependency failure.</summary>
+    ProblemDetails CreateMailboxAssociationContextUnavailable(string correlationId, string? taskId,
+        Contracts.Queries.MailboxAssociationContextStatus? status)
+    {
+        ProblemDetails problem = CreateDependencyUnavailable(correlationId, taskId);
+        if (status is { SourceVersion: > 0 } && problem.Details is not null)
+        {
+            problem.Details.MailboxAssociationContext = new MailboxAssociationContextStatus
+            {
+                State = Enum.Parse<MailboxAssociationContextState>(status.State.ToString()),
+                SourceVersion = status.SourceVersion,
+                CorrelationId = problem.CorrelationId,
+                NextSafeAction = Enum.Parse<MailboxAssociationContextNextAction>(status.NextSafeAction.ToString()),
+            };
+            if (status.NextSafeAction == Contracts.Enums.MailboxAssociationContextNextAction.ContactOperator)
+            {
+                problem.Retryable = false;
+                problem.ClientAction = ProblemDetailsClientAction.Escalate;
+            }
+        }
+
+        return problem;
+    }
+
     /// <summary>Returns the retryable, metadata-only outcome for an AI context package that is not yet available.</summary>
     ProblemDetails CreateProjectAiContextPackageUnavailable(string correlationId, string? taskId)
     {

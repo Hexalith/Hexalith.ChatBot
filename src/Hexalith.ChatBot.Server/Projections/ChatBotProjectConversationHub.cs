@@ -1,5 +1,6 @@
 using System.Security.Claims;
 
+using Hexalith.ChatBot.Contracts.Queries;
 using Hexalith.ChatBot.Server.Authentication;
 
 using Microsoft.AspNetCore.Authorization;
@@ -10,9 +11,10 @@ namespace Hexalith.ChatBot.Server.Projections;
 
 /// <summary>
 /// ChatBot-owned, metadata-only SignalR hub (Story 10.6b transport): broadcasts an advisory "project-conversation
-/// changed" signal to a tenant group so subscribed UI clients re-query the typed read state. The signal carries ONLY
-/// the tenant id — never response text, raw provider chunks, prompts, or any content — and is never authoritative; the
-/// client always re-queries authoritative server state. Colocated with the in-process ChatBot read model (unlike the
+/// changed" signal to a tenant group so subscribed UI clients re-query the typed read state. The project-conversation
+/// signal carries only the tenant id, and mailbox association invalidations use the bounded FrontComposer detail shape
+/// in a separate authenticated tenant group. Neither signal is authoritative or carries domain content. Colocated with
+/// the in-process ChatBot read model (unlike the
 /// cross-host EventStore relay, which the real topology cannot wire), so it is directly verifiable in one host.
 /// </summary>
 /// <remarks>
@@ -28,13 +30,23 @@ internal sealed class ChatBotProjectConversationHub(IConfiguration configuration
     private readonly IConfiguration _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
 
     /// <summary>The hub endpoint path mapped by the ChatBot server host.</summary>
-    public const string HubPath = "/hubs/chatbot/project-conversation-changes";
+    public const string HubPath = MailboxAssociationProjectionChange.HubPath;
 
     /// <summary>The client-facing broadcast method name.</summary>
     public const string ProjectConversationChangedClientMethod = "ProjectConversationChanged";
 
     /// <summary>The SignalR group name for a tenant's project-conversation change signals.</summary>
     public static string GroupFor(string tenantId) => $"project-conversation:{tenantId}";
+
+    /// <summary>Returns the group name for the mailbox association projection in one trusted tenant.</summary>
+    internal static string MailboxAssociationGroupFor(string tenantId)
+        => $"{MailboxAssociationProjectionChange.ProjectionType}:{tenantId}";
+
+    /// <summary>Checks that a tenant fits the bounded, unambiguous SignalR group segment.</summary>
+    internal static bool IsMailboxAssociationTenant(string? tenantId)
+        => tenantId is { Length: > 0 and <= 64 }
+            && !string.IsNullOrWhiteSpace(tenantId)
+            && !tenantId.Any(static character => character == ':' || char.IsControl(character));
 
     /// <summary>
     /// Joins the caller to the tenant's project-conversation change group. Fails closed on a malformed tenant, on a
@@ -64,6 +76,35 @@ internal sealed class ChatBotProjectConversationHub(IConfiguration configuration
         => string.IsNullOrWhiteSpace(tenantId)
             ? Task.CompletedTask
             : Groups.RemoveFromGroupAsync(Context.ConnectionId, GroupFor(tenantId));
+
+    /// <summary>Joins the tenant-wide FrontComposer group for mailbox association invalidations.</summary>
+    [Authorize(Policy = ChatBotApplicationBoundaryPolicy.Name)]
+    public Task JoinGroup(string projectionType, string tenantId)
+    {
+        RequireMailboxAssociationGroup(projectionType, tenantId);
+        return Groups.AddToGroupAsync(Context.ConnectionId, MailboxAssociationGroupFor(tenantId));
+    }
+
+    /// <summary>Leaves the tenant-wide FrontComposer group for mailbox association invalidations.</summary>
+    [Authorize(Policy = ChatBotApplicationBoundaryPolicy.Name)]
+    public Task LeaveGroup(string projectionType, string tenantId)
+    {
+        RequireMailboxAssociationGroup(projectionType, tenantId);
+        return Groups.RemoveFromGroupAsync(Context.ConnectionId, MailboxAssociationGroupFor(tenantId));
+    }
+
+    private void RequireMailboxAssociationGroup(string projectionType, string tenantId)
+    {
+        if (!string.Equals(projectionType, MailboxAssociationProjectionChange.ProjectionType, StringComparison.Ordinal)
+            || !IsMailboxAssociationTenant(tenantId)
+            || Context.User is not { } principal
+            || !ChatBotRequestContextResolver.TryResolve(principal, Contracts.Enums.ChatBotSurfaceOrigin.Ui, out ChatBotRequestContext? context, out _)
+            || context is not { IsMachine: false }
+            || !string.Equals(context.TenantId, tenantId, StringComparison.Ordinal))
+        {
+            throw new HubException("tenant-forbidden");
+        }
+    }
 
     private bool IsTenantAuthorized(string tenantId)
     {

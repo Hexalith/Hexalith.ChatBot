@@ -189,6 +189,15 @@ internal sealed class CommandGateway(
             await AbortUndispatchedIndependentlyAsync(idempotency, response).ConfigureAwait(false);
             return Denied(await admission.RejectAuthorityLapseAsync(context, cancellationToken).ConfigureAwait(false));
         }
+        catch (MailboxAssociationContextUnavailableException blocked) when (!context.ExternalEffectAttempted)
+        {
+            await AbortUndispatchedIndependentlyAsync(idempotency, response).ConfigureAwait(false);
+            // Release can await a store. Revalidate both owner windows at the final disclosure boundary.
+            Contracts.Queries.MailboxAssociationContextStatus? status = context.Actor.Principal is ChatBotAuthorityPrincipal
+                { Context.ActorClass: "human" } principal && principal.IsCurrent(clock.UtcNow) ? blocked.AuthorizedStatus : null;
+            return ChatBotGatewayResult.Denied(problemDetailsFactory.CreateMailboxAssociationContextUnavailable(
+                submission.CorrelationId, submission.TaskId, status));
+        }
         catch (CommandDispatchValidationException) when (!context.ExternalEffectAttempted)
         {
             await AbortUndispatchedIndependentlyAsync(idempotency, response).ConfigureAwait(false);

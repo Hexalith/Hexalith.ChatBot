@@ -7,4 +7,5 @@ namespace Hexalith.ChatBot.Server.Authorization;
 /// <param name="ResourceProperty">The payload property carrying the primary resource.</param>
 /// <param name="RequiresProject">Whether current Projects authority is mandatory.</param>
 /// <param name="RequiresParties">Whether current Parties evidence is mandatory.</param>
-internal sealed record ChatBotAuthorityRequirement(string Operation, bool IsQuery, string? AdminScope, string? ResourceProperty, bool RequiresProject, bool RequiresParties);
+/// <param name="RequiresHuman">Whether only human callers may use this operation.</param>
+internal sealed record ChatBotAuthorityRequirement(string Operation, bool IsQuery, string? AdminScope, string? ResourceProperty, bool RequiresProject, bool RequiresParties, bool RequiresHuman = false);

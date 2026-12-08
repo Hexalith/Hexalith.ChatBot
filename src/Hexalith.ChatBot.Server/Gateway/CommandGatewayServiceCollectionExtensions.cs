@@ -136,6 +136,14 @@ internal static class CommandGatewayServiceCollectionExtensions
         // response progress row is materialized. The no-op publisher is the safe default (no transport); a host enables
         // the DAPR pub/sub relay to EventStore's ProjectionChangedHub via AddChatBotProjectionChangeNotifications.
         services.TryAddSingleton<IProjectConversationChangePublisher, NoOpProjectConversationChangePublisher>();
+        services.TryAddSingleton<IMailboxAssociationChangePublisher, NoOpMailboxAssociationChangePublisher>();
+        services.TryAddSingleton<MailboxAssociationProjectionBindings>();
+        services.TryAddSingleton<MailboxAssociationProjectionDiagnostics>();
+        services.TryAddScoped<MailboxAssociationSourceReader>();
+        services.TryAddScoped<MailboxAssociationContextReader>();
+        services.AddKeyedScoped<Hexalith.EventStore.Client.Streams.IAuthoritativeEventStreamReader>(MailboxAssociationSourceReader.ReaderKey,
+            (provider, _) => new Hexalith.EventStore.Client.Streams.AuthoritativeEventStreamReader(
+                provider.GetRequiredService<ChatBotBoundOwnerStreamGateway>(), TimeProvider.System, TimeSpan.FromSeconds(5), requireNativeProof: true));
         services.TryAddSingleton<IProjectConversationProjectionStore, InMemoryProjectConversationProjectionStore>();
         services.TryAddSingleton<IMailboxAttachmentContentSource, UnavailableMailboxAttachmentContentSource>();
         // Story 9.4 (FR95/FR95a): replay/simulation outbound isolation. The production outbound sender stays the

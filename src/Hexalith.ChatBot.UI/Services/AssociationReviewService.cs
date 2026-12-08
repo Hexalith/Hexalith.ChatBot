@@ -86,7 +86,10 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
             status.PropagationEstimatedCompletionAtUtc,
             status.IsCorrectedContextStale ?? false,
             status.ResponsibleOwnerRole,
-            status.SafeNextAction);
+            status.SafeNextAction)
+        {
+            MailboxAssociationContext = MailboxAssociationReviewStatus.FromRouting(status),
+        };
     }
 
     public async Task<AssociationDecisionSubmitResult> SubmitDecisionAsync(

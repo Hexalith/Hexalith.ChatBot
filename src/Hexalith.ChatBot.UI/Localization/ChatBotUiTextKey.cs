@@ -236,6 +236,15 @@ public static class ChatBotUiTextKey
     public const string AssociationReviewCorrectionPriorProject = "AssociationReview_Correction_PriorProject";
     public const string AssociationReviewLoadingBusy = "AssociationReview_Loading_Busy";
     public const string AssociationReviewTitle = "AssociationReview_Title";
+    public const string MailboxContextCurrent = "MailboxContext_Current";
+    public const string MailboxContextMissing = "MailboxContext_Missing";
+    public const string MailboxContextStale = "MailboxContext_Stale";
+    public const string MailboxContextRebuilding = "MailboxContext_Rebuilding";
+    public const string MailboxContextUnavailable = "MailboxContext_Unavailable";
+    public const string MailboxContextSourceVersion = "MailboxContext_SourceVersion";
+    public const string MailboxContextWait = "MailboxContext_Wait";
+    public const string MailboxContextRetry = "MailboxContext_Retry";
+    public const string MailboxContextContact = "MailboxContext_Contact";
     public const string AssociationReviewValidationCandidateRequired = "AssociationReview_Validation_CandidateRequired";
     public const string AssociationReviewValidationDecisionUnavailable = "AssociationReview_Validation_DecisionUnavailable";
     /// <summary>The localized heading for the confidential association selection page.</summary>
@@ -1215,6 +1224,15 @@ public static class ChatBotUiTextKey
         AssociationReviewCorrectionPriorProject,
         AssociationReviewLoadingBusy,
         AssociationReviewTitle,
+        MailboxContextCurrent,
+        MailboxContextMissing,
+        MailboxContextStale,
+        MailboxContextRebuilding,
+        MailboxContextUnavailable,
+        MailboxContextSourceVersion,
+        MailboxContextWait,
+        MailboxContextRetry,
+        MailboxContextContact,
         AssociationReviewValidationCandidateRequired,
         AssociationReviewValidationDecisionUnavailable,
         AssociationSelectionTitle,

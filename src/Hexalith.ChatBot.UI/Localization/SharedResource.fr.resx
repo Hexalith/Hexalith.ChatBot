@@ -90,6 +90,15 @@
   <data name="AssociationReview_EvidenceTitle" xml:space="preserve"><value>Preuve à l’appui</value></data>
   <data name="AssociationReview_Loading" xml:space="preserve"><value>Chargement de la revue d'association.</value></data>
   <data name="AssociationReview_Metadata" xml:space="preserve"><value>Métadonnées d'association</value></data>
+  <data name="MailboxContext_Current" xml:space="preserve"><value>Le contexte d’association de la boîte aux lettres est à jour.</value></data>
+  <data name="MailboxContext_Missing" xml:space="preserve"><value>Le contexte d’association de la boîte aux lettres n’est pas encore prêt.</value></data>
+  <data name="MailboxContext_Stale" xml:space="preserve"><value>Le contexte d’association de la boîte aux lettres n’est plus à jour.</value></data>
+  <data name="MailboxContext_Rebuilding" xml:space="preserve"><value>Le contexte d’association de la boîte aux lettres est en cours de reconstruction.</value></data>
+  <data name="MailboxContext_Unavailable" xml:space="preserve"><value>Le contexte d’association de la boîte aux lettres ne peut pas être vérifié.</value></data>
+  <data name="MailboxContext_SourceVersion" xml:space="preserve"><value>Version vérifiée de la source du courriel</value></data>
+  <data name="MailboxContext_Wait" xml:space="preserve"><value>Attendez la fin de la mise à jour du contexte.</value></data>
+  <data name="MailboxContext_Retry" xml:space="preserve"><value>Vérifier de nouveau l’état</value></data>
+  <data name="MailboxContext_Contact" xml:space="preserve"><value>Contactez un opérateur autorisé.</value></data>
   <data name="AssociationReview_SafeNextAction" xml:space="preserve"><value>Revoyez les métadonnées autorisées, puis différez ou escaladez jusqu'à ce que l'enregistrement de décision soit disponible.</value></data>
   <data name="AssociationReview_SourceMetadata" xml:space="preserve"><value>Métadonnées source</value></data>
   <data name="AssociationReview_Candidate_FallbackLabelTemplate" xml:space="preserve"><value>Projet candidat {0}</value></data>
@@ -1118,6 +1127,12 @@
   <data name="Failure_CatalogReason_idempotency_conflict_approved_ai_action_execution" xml:space="preserve"><value>Cette exécution d’action IA approuvée est en conflit avec une demande d’exécution existante.</value></data>
   <data name="Failure_Catalog_idempotency_conflict_ai_action_proposal" xml:space="preserve"><value>Proposition d’action IA déjà soumise.</value></data>
   <data name="Failure_CatalogReason_idempotency_conflict_ai_action_proposal" xml:space="preserve"><value>Cette proposition d’action IA est en conflit avec une demande de proposition existante.</value></data>
+  <data name="Failure_Catalog_authenticity_strictness_invalid" xml:space="preserve"><value>Politique d’authenticité non valide.</value></data>
+  <data name="Failure_CatalogReason_authenticity_strictness_invalid" xml:space="preserve"><value>Le niveau de contrôle d’authenticité de la boîte aux lettres doit être « strict » ou « paranoid ».</value></data>
+  <data name="Failure_Catalog_consent_basis_missing" xml:space="preserve"><value>Consentement ou base légale requis.</value></data>
+  <data name="Failure_CatalogReason_consent_basis_missing" xml:space="preserve"><value>Un consentement valide ou une base légale doit être enregistré avant tout stockage protégé.</value></data>
+  <data name="Failure_Catalog_a6_contract_unapproved" xml:space="preserve"><value>Contrat de gouvernance des données non approuvé.</value></data>
+  <data name="Failure_CatalogReason_a6_contract_unapproved" xml:space="preserve"><value>Un contrat approuvé de classification et de conservation des données est requis avant tout stockage protégé.</value></data>
   <data name="Failure_Catalog_canonical_execution_unavailable" xml:space="preserve"><value>Exécution de la commande indisponible.</value></data>
   <data name="Failure_CatalogReason_canonical_execution_unavailable" xml:space="preserve"><value>Cette commande est indisponible dans la configuration actuelle.</value></data>
   <data name="Failure_Catalog_approval-required" xml:space="preserve"><value>Approbation humaine requise.</value></data>
