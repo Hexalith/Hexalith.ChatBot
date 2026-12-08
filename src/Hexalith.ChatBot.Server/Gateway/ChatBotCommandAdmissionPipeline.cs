@@ -14,10 +14,12 @@ using Hexalith.ChatBot.Server.Gateway.Stages;
 using Hexalith.ChatBot.Server.Lifecycle.StateModel;
 using Hexalith.ChatBot.Server.Observability;
 using Hexalith.ChatBot.Contracts.Messages;
+using Hexalith.ChatBot.Server.Governance.Mailbox;
 using Hexalith.ChatBot.Server.Governance.Policy;
 using Hexalith.ChatBot.Server.Operations;
 using Hexalith.EventStore.Contracts.Commands;
 
+using ContractCaptureMailboxMessageIntake = Hexalith.ChatBot.Contracts.Commands.CaptureMailboxMessageIntake;
 using WireLifecycleState = Hexalith.ChatBot.Client.Generated.LifecycleState;
 
 namespace Hexalith.ChatBot.Server.Gateway;
@@ -43,7 +45,10 @@ internal sealed class ChatBotCommandAdmissionPipeline(
     ChatBotCommandAdmissionCatalog? admissionCatalog = null,
     IChatBotCommittedReceiptReader? committedReceipts = null,
     ChatBotAttemptRecorder? attempts = null,
-    PolicyRefusalQualificationObservation? qualificationObservation = null)
+    PolicyRefusalQualificationObservation? qualificationObservation = null,
+    MailboxAuthenticityEvaluator? mailboxAuthenticityEvaluator = null,
+    MailboxSourceDataClassContractEvaluator? mailboxDataClassEvaluator = null,
+    MailboxIntakeConsentEvaluator? mailboxConsentEvaluator = null)
 {
     /// <summary>Revalidates retained owner bounds immediately before SDK admission effects.</summary>
     public bool IsCurrent(ChatBotAuthorityPrincipal principal) => requestAuthorizer.IsCurrent(principal);
@@ -61,6 +66,9 @@ internal sealed class ChatBotCommandAdmissionPipeline(
 
     private readonly IChatBotAdmissionEvidenceValidator _admissionEvidence = admissionEvidence ?? new ChatBotAdmissionEvidenceValidator();
     private readonly ChatBotCommandAdmissionCatalog _admissionCatalog = admissionCatalog ?? new();
+    private readonly MailboxAuthenticityEvaluator _mailboxAuthenticityEvaluator = mailboxAuthenticityEvaluator ?? new();
+    private readonly MailboxSourceDataClassContractEvaluator _mailboxDataClassEvaluator = mailboxDataClassEvaluator ?? new();
+    private readonly MailboxIntakeConsentEvaluator _mailboxConsentEvaluator = mailboxConsentEvaluator ?? new();
 
     private readonly IChatBotMetrics _metrics = metrics ?? NullChatBotMetrics.Instance;
     private static readonly JsonSerializerOptions CommandJson = new(JsonSerializerDefaults.Web);
@@ -422,6 +430,46 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         if (!lifecycleTransition.IsValid)
         {
             return await RefuseFreshAsync(context, LifecycleTransitionReasonCodes.InvalidTransition, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (IsMailboxIntake(submission))
+        {
+            string? mailboxAdmissionFailure = ValidateMailboxIntakeAdmission(context);
+            if (mailboxAdmissionFailure is not null)
+            {
+                AuditEnvelope preCommitEnvelope = AuditEnvelopeFactory.PreCommit(context, lifecycleTransition.Transition, clock.UtcNow);
+                AuditWriteResult preCommitAudit;
+                try
+                {
+                    preCommitAudit = await auditWriter.RecordPreCommitAsync(preCommitEnvelope, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return ChatBotCommandAdmissionDecision.Rejected(
+                        AuditFailureReasonCodes.AuditUnavailable,
+                        submission.CorrelationId,
+                        submission.TaskId);
+                }
+
+                if (!preCommitAudit.Succeeded)
+                {
+                    await QueuePreCommitReplayAsync(
+                        preCommitEnvelope,
+                        preCommitAudit.ReasonCode,
+                        cancellationToken)
+                        .ConfigureAwait(false);
+                    await AlertAsync(OperatorAlertKind.AuditUnavailable, preCommitEnvelope, preCommitAudit.ReasonCode, cancellationToken)
+                        .ConfigureAwait(false);
+
+                    return ChatBotCommandAdmissionDecision.Rejected(
+                        AuditFailureReasonCodes.AuditUnavailable,
+                        submission.CorrelationId,
+                        submission.TaskId);
+                }
+
+                return await RefuseFreshAsync(context, mailboxAdmissionFailure, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         context.SetAdmissionEnvelope(AuditEnvelopeFactory.PreCommit(context, lifecycleTransition.Transition, clock.UtcNow));
@@ -814,7 +862,8 @@ internal sealed class ChatBotCommandAdmissionPipeline(
     {
         bool transition = code is LifecycleTransitionReasonCodes.InvalidTransition or ChatBotRefusalReasonCodes.ApprovalStateInvalid;
         bool ai = context.AdmissionProfile is ChatBotAdmissionProfile.AiRead or ChatBotAdmissionProfile.AiEffect;
-        if (attempts is not null && (transition || ai || approvalRefusal))
+        bool mailboxIntake = context.AdmissionProfile == ChatBotAdmissionProfile.MailboxIntake;
+        if (attempts is not null && (transition || ai || approvalRefusal || mailboxIntake))
         {
             ChatBotAuthorityPrincipal? principal = context.Actor.Principal as ChatBotAuthorityPrincipal;
             bool current = principal is not null && requestAuthorizer.IsCurrent(principal);
@@ -838,7 +887,9 @@ internal sealed class ChatBotCommandAdmissionPipeline(
                 ? proof.AuthorizedDecisionSlotId : null;
             string? policyRef = current ? AttemptPolicyReference(context, now, approvalRefusal) : null;
             ChatBotAttemptKind kind = transition ? ChatBotAttemptKind.InvalidTransition :
-                ai ? ChatBotAttemptKind.BlockedAi : ChatBotAttemptKind.AuthorizationDenial;
+                ai ? ChatBotAttemptKind.BlockedAi :
+                mailboxIntake && context.Actor.RequestContext?.IsMachine == true ? ChatBotAttemptKind.ServiceClientFailure :
+                ChatBotAttemptKind.AuthorizationDenial;
             _ = await attempts.RecordAsync(kind, context.Actor.RequestContext, request.CommandType, storedReason ?? code,
                 context.Submission.CorrelationId, cancellationToken, scope, policyRef, context.AuthorityEvidenceReferences,
                 operationId, decisionSlot).ConfigureAwait(false);
@@ -941,6 +992,50 @@ internal sealed class ChatBotCommandAdmissionPipeline(
             submission.Request.CommandType,
             nameof(Contracts.Commands.CaptureMailboxMessageIntake),
             StringComparison.Ordinal);
+
+    private string? ValidateMailboxIntakeAdmission(ChatBotGatewayContext context)
+    {
+        ContractCaptureMailboxMessageIntake? command;
+        try
+        {
+            command = context.Submission.Request.Command switch
+            {
+                ContractCaptureMailboxMessageIntake typed => typed,
+                JsonElement element when element.ValueKind == JsonValueKind.Object => element.Deserialize<ContractCaptureMailboxMessageIntake>(CommandJson),
+                null => null,
+                object other => JsonSerializer.SerializeToElement(other, CommandJson).Deserialize<ContractCaptureMailboxMessageIntake>(CommandJson),
+            };
+        }
+        catch (Exception exception) when (exception is JsonException or NotSupportedException or ArgumentException or InvalidOperationException)
+        {
+            return ChatBotMessageCodes.CommandContractInvalid;
+        }
+
+        if (!MailboxIntakeStructuralValidator.IsStructurallyValid(command))
+        {
+            return ChatBotMessageCodes.CommandContractInvalid;
+        }
+
+        MailboxAuthenticityDecision authenticity = _mailboxAuthenticityEvaluator.Evaluate(command!);
+        if (authenticity.IsInvalidPolicy)
+        {
+            return authenticity.ReasonCode;
+        }
+
+        MailboxSourceDataClassContractDecision dataClass = _mailboxDataClassEvaluator.Evaluate(command!);
+        if (!dataClass.IsApproved)
+        {
+            return dataClass.ReasonCode;
+        }
+
+        MailboxIntakeConsentDecision consent = _mailboxConsentEvaluator.Evaluate(command!);
+        if (!consent.IsSatisfied)
+        {
+            return consent.ReasonCode;
+        }
+
+        return null;
+    }
 
     private async ValueTask<CoarseIdempotencyDecision> RestoreQueuedOutcomeAsync(
         DaprCoarseIdempotencyStore store,

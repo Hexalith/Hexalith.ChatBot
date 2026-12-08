@@ -1,3 +1,4 @@
+using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
 
 namespace Hexalith.ChatBot.Workers.Mailbox;
@@ -24,10 +25,20 @@ namespace Hexalith.ChatBot.Workers.Mailbox;
 /// <param name="DegradationReasonCode">
 /// Optional bounded safe reason code explaining why the mailbox source is inactive, degraded, or blocked.
 /// </param>
+/// <param name="AuthenticityStrictness">Configured inbound authenticity strictness policy (<c>Strict</c> or <c>Paranoid</c>; <c>Permissive</c> is forbidden).</param>
+/// <param name="AuthenticityPolicyVersion">Policy version token for the authenticity strictness snapshot.</param>
+/// <param name="AuthenticityPolicyReasonCode">Reason token for the authenticity strictness snapshot.</param>
+/// <param name="ConsentBasis">Optional tenant-bound consent/lawful-basis snapshot attached to intake commands.</param>
+/// <param name="DataClassContract">Optional A6 field-level data-class contract attached to intake commands.</param>
 public sealed record ControlledMailboxPattern(
     string MailboxId,
     string SourceContext,
     MailboxSourceControlState ControlState = MailboxSourceControlState.Active,
     MailboxRateLimitState? RateLimit = null,
     MailboxSourceActivationState ActivationState = MailboxSourceActivationState.Active,
-    string? DegradationReasonCode = null);
+    string? DegradationReasonCode = null,
+    MailboxAuthenticityStrictness AuthenticityStrictness = MailboxAuthenticityStrictness.Strict,
+    string AuthenticityPolicyVersion = "policy-unavailable",
+    string AuthenticityPolicyReasonCode = "policy-unavailable",
+    MailboxIntakeConsentBasisSnapshot? ConsentBasis = null,
+    MailboxSourceDataClassContract? DataClassContract = null);

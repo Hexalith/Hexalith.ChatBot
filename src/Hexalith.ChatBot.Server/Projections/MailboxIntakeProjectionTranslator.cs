@@ -52,7 +52,15 @@ internal static class MailboxIntakeProjectionTranslator
             published.SchemaVersion,
             published.Authenticity,
             published.DelegatedSender,
-            published.ExternalSender);
+            published.ExternalSender,
+            published.CapturedAtUtc,
+            published.ProviderEventId,
+            published.ContentProvenance,
+            published.ConsentBasis,
+            published.DataClassContract,
+            published.IntakeOutcomeState,
+            published.AuthenticityReviewReasonCodes,
+            published.AuthenticityVerdictProvenance);
 
         return new MailboxIntakeProjectionNotification(
             published.TenantId,

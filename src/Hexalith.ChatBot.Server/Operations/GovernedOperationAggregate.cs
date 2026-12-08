@@ -1862,11 +1862,28 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         });
     }
 
-    public static DomainResult Handle(CaptureMailboxMessageIntake command, GovernedOperationState? state)
+    /// <summary>Captures a governed, write-once mailbox source record stamped with server UTC.</summary>
+    public static DomainResult Handle(CaptureMailboxMessageIntake command, GovernedOperationState? state, CommandEnvelope envelope)
+        => HandleCaptureMailboxMessageIntakeAt(command, state, envelope, new SystemClock());
+
+    /// <summary>
+    /// Captures a governed, write-once mailbox source record evaluated against an explicit <see cref="ISystemClock"/>,
+    /// enforcing structural integrity, non-permissive authenticity policy, approved A6 data-class contract, and
+    /// required consent/lawful-basis metadata without inferring any Project association.
+    /// </summary>
+    internal static DomainResult HandleCaptureMailboxMessageIntakeAt(
+        CaptureMailboxMessageIntake command,
+        GovernedOperationState? state,
+        CommandEnvelope envelope,
+        ISystemClock clock)
     {
         ArgumentNullException.ThrowIfNull(command);
+        ArgumentNullException.ThrowIfNull(envelope);
+        ArgumentNullException.ThrowIfNull(clock);
 
-        if (!MailboxMessageIntakeId.TryParse(command.IntakeId, out _))
+        if (!MailboxMessageIntakeId.TryParse(command.IntakeId, out MailboxMessageIntakeId parsedId) ||
+            !string.Equals(parsedId.Value, command.IntakeId, StringComparison.Ordinal) ||
+            !string.Equals(parsedId.Value, envelope.AggregateId, StringComparison.Ordinal))
         {
             return Invalid(command.IntakeId, "invalid_intake_id");
         }
@@ -1879,26 +1896,33 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             });
         }
 
-        if (command.Source is null ||
-            command.Recipients is null ||
-            command.Attachments is null ||
-            command.Source.Sender is null ||
-            string.IsNullOrWhiteSpace(command.Source.ProviderMessageId) ||
-            string.IsNullOrWhiteSpace(command.Source.MailboxId) ||
-            string.IsNullOrWhiteSpace(command.Source.InternetMessageId) ||
-            string.IsNullOrWhiteSpace(command.Source.ConversationId) ||
-            string.IsNullOrWhiteSpace(command.Source.SourceContext) ||
-            string.IsNullOrWhiteSpace(command.Source.Sender.Address) ||
-            command.Source.SourceSchemaVersion <= 0 ||
-            command.Recipients.Count == 0 ||
-            command.Recipients.Any(static recipient => string.IsNullOrWhiteSpace(recipient.Address) || string.IsNullOrWhiteSpace(recipient.Kind)) ||
-            command.Attachments.Any(static attachment => string.IsNullOrWhiteSpace(attachment.ProviderAttachmentId)) ||
-            !IsValidAuthenticity(command.Authenticity) ||
-            !IsValidDelegatedSender(command.Source.DelegatedSender) ||
-            !IsValidExternalSender(command.Source.ExternalSender))
+        if (!Governance.Mailbox.MailboxIntakeStructuralValidator.IsStructurallyValid(command))
         {
             return Invalid(command.IntakeId, "missing_source_identity");
         }
+
+        Governance.Mailbox.MailboxAuthenticityEvaluator authenticityEvaluator = new();
+        Governance.Mailbox.MailboxAuthenticityDecision authenticityDecision = authenticityEvaluator.Evaluate(command);
+        if (authenticityDecision.IsInvalidPolicy)
+        {
+            return Invalid(command.IntakeId, authenticityDecision.ReasonCode);
+        }
+
+        Governance.Mailbox.MailboxSourceDataClassContractEvaluator dataClassEvaluator = new();
+        Governance.Mailbox.MailboxSourceDataClassContractDecision dataClassDecision = dataClassEvaluator.Evaluate(command);
+        if (!dataClassDecision.IsApproved)
+        {
+            return Invalid(command.IntakeId, dataClassDecision.ReasonCode);
+        }
+
+        Governance.Mailbox.MailboxIntakeConsentEvaluator consentEvaluator = new();
+        Governance.Mailbox.MailboxIntakeConsentDecision consentDecision = consentEvaluator.Evaluate(command);
+        if (!consentDecision.IsSatisfied)
+        {
+            return Invalid(command.IntakeId, consentDecision.ReasonCode);
+        }
+
+        DateTimeOffset capturedAtUtc = clock.UtcNow.ToUniversalTime();
 
         return DomainResult.Success(new IEventPayload[]
         {
@@ -1920,11 +1944,19 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                 "m365-mailbox-intake",
                 "mailbox-intake.kernel.v1",
                 "metadata_only",
-            "collaboration_input",
-            command.Source.SourceSchemaVersion,
-            command.Authenticity,
-            command.Source.DelegatedSender,
-            command.Source.ExternalSender),
+                dataClassDecision.EffectiveRetentionClassId!,
+                command.Source.SourceSchemaVersion,
+                command.Authenticity,
+                command.Source.DelegatedSender,
+                command.Source.ExternalSender,
+                capturedAtUtc,
+                command.Source.ProviderEventId,
+                command.Source.ContentProvenance,
+                command.ConsentBasis,
+                command.DataClassContract,
+                authenticityDecision.OutcomeState,
+                authenticityDecision.ReviewReasonCodes,
+                authenticityDecision.VerdictProvenance),
         });
     }
 

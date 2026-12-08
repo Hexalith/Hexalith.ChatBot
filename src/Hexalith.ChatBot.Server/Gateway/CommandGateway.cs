@@ -379,9 +379,12 @@ internal sealed class CommandGateway(
         {
             return ChatBotGatewayResult.Denied(problemDetailsFactory.CreateClassifierIndeterminate(decision.CorrelationId, decision.TaskId));
         }
-        if (reasonCode == Contracts.Messages.ChatBotMessageCodes.CommandContractInvalid)
+        if (reasonCode is Contracts.Messages.ChatBotMessageCodes.CommandContractInvalid
+            or Contracts.Messages.ChatBotMessageCodes.AuthenticityStrictnessInvalid
+            or Contracts.Messages.ChatBotMessageCodes.ConsentBasisMissing
+            or Contracts.Messages.ChatBotMessageCodes.A6ContractUnapproved)
         {
-            return ChatBotGatewayResult.Denied(problemDetailsFactory.CreateValidationProblem(decision.CorrelationId, decision.TaskId));
+            return ChatBotGatewayResult.Denied(problemDetailsFactory.CreateValidationProblem(decision.CorrelationId, decision.TaskId, reasonCode));
         }
 
         if (reasonCode == Contracts.Messages.ChatBotMessageCodes.CanonicalExecutionUnavailable)

@@ -1,5 +1,6 @@
-using Hexalith.ChatBot.Server.Association.Intake;
 using Hexalith.ChatBot.Contracts.Commands;
+using Hexalith.ChatBot.Contracts.Enums;
+using Hexalith.ChatBot.Server.Association.Intake;
 
 namespace Hexalith.ChatBot.Server.Projections;
 
@@ -24,7 +25,17 @@ internal sealed record ProjectConversationSourceEmailView(
     string CorrelationId,
     MailboxAuthenticityMetadata? Authenticity = null,
     MailboxDelegatedSenderSnapshot? DelegatedSender = null,
-    MailboxExternalSenderPosture? ExternalSender = null)
+    MailboxExternalSenderPosture? ExternalSender = null,
+    DateTimeOffset? CapturedAtUtc = null,
+    string? ProviderEventId = null,
+    MailboxContentProvenance? ContentProvenance = null,
+    MailboxIntakeConsentBasisSnapshot? ConsentBasis = null,
+    MailboxSourceDataClassContract? DataClassContract = null,
+    MailboxIntakeOutcomeState IntakeOutcomeState = MailboxIntakeOutcomeState.Captured,
+    string? DerivationKernelVersion = null,
+    string? SourceContext = null,
+    int RecipientCount = 0,
+    int AttachmentCount = 0)
 {
     public const string CurrentSchemaVersion = "chatbot.project-conversation-source-email.v1";
 
@@ -65,7 +76,17 @@ internal sealed record ProjectConversationSourceEmailView(
             correlationId,
             captured.Authenticity,
             captured.DelegatedSender,
-            captured.ExternalSender);
+            captured.ExternalSender,
+            (captured.CapturedAtUtc ?? captured.ReceivedAtUtc).ToUniversalTime(),
+            captured.ProviderEventId,
+            captured.ContentProvenance,
+            captured.ConsentBasis,
+            captured.DataClassContract,
+            captured.IntakeOutcomeState,
+            captured.DerivationKernelVersion,
+            captured.SourceContext,
+            captured.Recipients?.Count ?? 0,
+            captured.AttachmentReferences?.Count ?? 0);
     }
 
     public static bool ShouldReplace(ProjectConversationSourceEmailView existing, ProjectConversationSourceEmailView incoming)

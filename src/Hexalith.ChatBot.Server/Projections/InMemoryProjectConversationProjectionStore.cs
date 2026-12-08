@@ -92,6 +92,20 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         return Task.FromResult(source);
     }
 
+    /// <inheritdoc />
+    public async Task<ProjectConversationSourceEmailView?> ReadSourceEmailAsync(
+        string tenantId,
+        string intakeId,
+        CancellationToken cancellationToken = default)
+    {
+        ProjectConversationSourceEmailView? source = await GetSourceEmailAsync(tenantId, intakeId, cancellationToken).ConfigureAwait(false);
+        return source is not null &&
+            string.Equals(source.TenantId, tenantId, StringComparison.Ordinal) &&
+            string.Equals(source.IntakeId, intakeId, StringComparison.Ordinal)
+            ? source
+            : null;
+    }
+
     public Task UpsertSourceEmailAsync(ProjectConversationSourceEmailView source, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);

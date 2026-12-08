@@ -21,8 +21,12 @@ internal sealed class ChatBotProblemDetailsFactory : IChatBotProblemDetailsFacto
     }
 
     public ProblemDetails CreateValidationProblem(string correlationId, string? taskId)
+        => CreateValidationProblem(correlationId, taskId, ChatBotMessageCodes.CommandContractInvalid);
+
+    /// <summary>Returns a metadata-only HTTP 400 validation failure using a specific catalog-backed reason code.</summary>
+    public ProblemDetails CreateValidationProblem(string correlationId, string? taskId, string catalogCode)
     {
-        ChatBotMessageCatalogEntry entry = ChatBotMessageCatalog.Resolve(ChatBotMessageCodes.CommandContractInvalid);
+        ChatBotMessageCatalogEntry entry = ChatBotMessageCatalog.Resolve(catalogCode);
 
         return _redactionStage.Apply(new ProblemDetails
         {

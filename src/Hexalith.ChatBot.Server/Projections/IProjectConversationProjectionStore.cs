@@ -12,6 +12,12 @@ internal interface IProjectConversationProjectionStore
         string intakeId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Reads an immutable source email projection by tenant and intake ID with zero Project association side effects.</summary>
+    Task<ProjectConversationSourceEmailView?> ReadSourceEmailAsync(
+        string tenantId,
+        string intakeId,
+        CancellationToken cancellationToken = default);
+
     Task UpsertSourceEmailAsync(
         ProjectConversationSourceEmailView source,
         CancellationToken cancellationToken = default);

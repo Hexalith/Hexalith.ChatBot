@@ -66,21 +66,44 @@ public sealed class GraphMailboxIntakeWorker
             .ConfigureAwait(false);
         if (pattern is null)
         {
-            return MailboxIntakeWorkerResult.Recoverable("mailbox_scope_mismatch");
+            return FailureResult(
+                mailboxId: null,
+                providerMessageId: null,
+                providerEventId: null,
+                "mailbox_scope_mismatch");
+        }
+
+        // Closed authenticity strictness check (AD-8): reject permissive or undefined policy BEFORE any Graph fetch.
+        if (pattern.AuthenticityStrictness is not (MailboxAuthenticityStrictness.Strict or MailboxAuthenticityStrictness.Paranoid))
+        {
+            return FailureResult(
+                pattern.MailboxId,
+                notification.ProviderMessageId,
+                notification.ProviderEventId,
+                "authenticity_strictness_invalid",
+                MailboxIntakeOutcomeState.Terminal);
         }
 
         // Governed activation gate (R18/AC5/AC6): an inactive, degraded, or A6/A13-blocked mailbox source fails closed
         // before any Graph fetch or CaptureMailboxMessageIntake submission so 0 email records are fetched or persisted.
         if (pattern.ActivationState != MailboxSourceActivationState.Active)
         {
-            return MailboxIntakeWorkerResult.Recoverable(SafeActivationReason(pattern.ActivationState, pattern.DegradationReasonCode));
+            return FailureResult(
+                pattern.MailboxId,
+                notification.ProviderMessageId,
+                notification.ProviderEventId,
+                SafeActivationReason(pattern.ActivationState, pattern.DegradationReasonCode));
         }
 
         // FR74: a mailbox source disabled under the two-person admin path blocks all future intake before any
         // Graph fetch or CaptureMailboxMessageIntake submission. Existing captured records are untouched.
         if (pattern.ControlState == MailboxSourceControlState.Disabled)
         {
-            return MailboxIntakeWorkerResult.Recoverable("mailbox_source_disabled");
+            return FailureResult(
+                pattern.MailboxId,
+                notification.ProviderMessageId,
+                notification.ProviderEventId,
+                "mailbox_source_disabled");
         }
 
         // FR74 (Story 7.13): a mailbox source quarantined under the two-person admin path routes new intake to a
@@ -88,7 +111,11 @@ public sealed class GraphMailboxIntakeWorker
         // restricted content (body, addresses, attachments) is read. Existing captured records are untouched.
         if (pattern.ControlState == MailboxSourceControlState.Quarantined)
         {
-            return MailboxIntakeWorkerResult.Recoverable("mailbox_source_quarantined");
+            return FailureResult(
+                pattern.MailboxId,
+                notification.ProviderMessageId,
+                notification.ProviderEventId,
+                "mailbox_source_quarantined");
         }
 
         // Story 7.14 (AC5/AC6): when the Active source carries a rate-limit budget and its trailing-window intake count
@@ -106,7 +133,11 @@ public sealed class GraphMailboxIntakeWorker
             int effectiveBudget = rateLimit.EffectiveBudget;
             if (observed >= effectiveBudget)
             {
-                return MailboxIntakeWorkerResult.Recoverable("mailbox_source_rate_limited")
+                return FailureResult(
+                    pattern.MailboxId,
+                    notification.ProviderMessageId,
+                    notification.ProviderEventId,
+                    "mailbox_source_rate_limited")
                     with { RateLimit = new MailboxRateLimitObservation(effectiveBudget, observed, Deferred: true) };
             }
 
@@ -116,29 +147,40 @@ public sealed class GraphMailboxIntakeWorker
         GraphMailboxFetchResult fetch = await _source.FetchMessageAsync(notification, cancellationToken).ConfigureAwait(false);
         if (fetch.Kind != GraphMailboxFetchResultKind.Found)
         {
-            return MailboxIntakeWorkerResult.Recoverable(fetch.ReasonCode);
+            return FailureResult(
+                pattern.MailboxId,
+                notification.ProviderMessageId,
+                notification.ProviderEventId,
+                fetch.ReasonCode);
         }
 
         GraphMailboxMessage message = fetch.Message!;
         if (!MatchesNotificationScope(pattern, notification, message))
         {
-            return MailboxIntakeWorkerResult.Recoverable("mailbox_message_scope_mismatch");
+            return FailureResult(
+                pattern.MailboxId,
+                notification.ProviderMessageId,
+                notification.ProviderEventId,
+                "mailbox_message_scope_mismatch");
         }
 
-        CaptureMailboxMessageIntake command = ToCommand(pattern, message);
+        string? effectiveProviderEventId = ResolveProviderEventId(notification, message);
+        CaptureMailboxMessageIntake command = ToCommand(pattern, message, effectiveProviderEventId);
         try
         {
             _ = await _client
                 .SubmitAsync(command, correlationId, taskId: null, ChatBotSurfaceOrigin.Mailbox, cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (GeneratedProblemDetailsApiException ex) when (IsRecoverableSubmissionFailure(ex.StatusCode))
+        catch (GeneratedProblemDetailsApiException ex)
         {
-            return MailboxIntakeWorkerResult.Recoverable(SafeSubmissionReason(ex.Result?.Code));
+            (string reasonCode, MailboxIntakeOutcomeState state) = ClassifySubmissionFailure(ex.StatusCode, ex.Result?.Code);
+            return FailureResult(pattern.MailboxId, notification.ProviderMessageId, effectiveProviderEventId, reasonCode, state);
         }
-        catch (GeneratedApiException ex) when (IsRecoverableSubmissionFailure(ex.StatusCode))
+        catch (GeneratedApiException ex)
         {
-            return MailboxIntakeWorkerResult.Recoverable("chatbot_submission_recoverable");
+            (string reasonCode, MailboxIntakeOutcomeState state) = ClassifySubmissionFailure(ex.StatusCode, problemCode: null);
+            return FailureResult(pattern.MailboxId, notification.ProviderMessageId, effectiveProviderEventId, reasonCode, state);
         }
 
         // Advance the per-source trailing-window counter only on a successful capture (Story 7.14). Recorded only when a
@@ -148,7 +190,37 @@ public sealed class GraphMailboxIntakeWorker
             _intakeHistory.RecordIntake(_tenantId, pattern.MailboxId, _clock.UtcNow);
         }
 
-        return MailboxIntakeWorkerResult.Submitted(command.IntakeId) with { RateLimit = rateLimitObservation };
+        MailboxIntakeRecoveryMetadata submittedMetadata = MailboxIntakeRecoveryMetadata.CreateSafe(
+            pattern.MailboxId,
+            notification.ProviderMessageId,
+            effectiveProviderEventId,
+            "captured",
+            MailboxIntakeOutcomeState.Captured);
+
+        return MailboxIntakeWorkerResult.Submitted(command.IntakeId, submittedMetadata) with { RateLimit = rateLimitObservation };
+    }
+
+    private MailboxIntakeWorkerResult FailureResult(
+        string? mailboxId,
+        string? providerMessageId,
+        string? providerEventId,
+        string reasonCode,
+        MailboxIntakeOutcomeState? overrideState = null)
+    {
+        MailboxIntakeOutcomeClassification classification = MailboxIntakeOutcomeClassifier.Classify(reasonCode);
+        MailboxIntakeOutcomeState effectiveState = overrideState ?? classification.State;
+        MailboxIntakeRecoveryMetadata metadata = MailboxIntakeRecoveryMetadata.CreateSafe(
+            mailboxId,
+            providerMessageId,
+            providerEventId,
+            classification.ReasonCode,
+            effectiveState);
+
+        return MailboxIntakeWorkerResult.Recoverable(
+            classification.ReasonCode,
+            metadata,
+            effectiveState,
+            _clock.UtcNow);
     }
 
     private static bool MatchesNotificationScope(ControlledMailboxPattern pattern, GraphMailboxNotification notification, GraphMailboxMessage message)
@@ -156,15 +228,135 @@ public sealed class GraphMailboxIntakeWorker
             string.Equals(message.MailboxId, notification.MailboxId, StringComparison.Ordinal) &&
             string.Equals(message.ProviderMessageId, notification.ProviderMessageId, StringComparison.Ordinal);
 
-    private static bool IsRecoverableSubmissionFailure(int statusCode)
-        => statusCode is 401 or 403 or 503;
+    private static (string ReasonCode, MailboxIntakeOutcomeState State) ClassifySubmissionFailure(int statusCode, string? problemCode)
+    {
+        string? safeCode = SafeRecognizedProblemCode(problemCode);
+        if (safeCode is not null)
+        {
+            MailboxIntakeOutcomeClassification classified = MailboxIntakeOutcomeClassifier.Classify(safeCode);
+            // Status 400/401/403/409/422 are non-retryable even if an unrecognized code is sent.
+            if (statusCode is 400 or 401 or 403 or 409 or 422 && classified.State == MailboxIntakeOutcomeState.Retryable)
+            {
+                return (safeCode, MailboxIntakeOutcomeState.Terminal);
+            }
 
-    private static string SafeSubmissionReason(string? problemCode)
-        => string.IsNullOrWhiteSpace(problemCode) ||
-            problemCode.Any(static character => char.IsControl(character) || char.IsWhiteSpace(character)
-                || !(char.IsLetterOrDigit(character) || character is '_' or '-'))
-            ? "chatbot_submission_recoverable"
-            : problemCode;
+            return (classified.ReasonCode, classified.State);
+        }
+
+        return statusCode switch
+        {
+            400 or 422 => ("command_contract_invalid", MailboxIntakeOutcomeState.Terminal),
+            409 => ("idempotency_conflict_message_intake", MailboxIntakeOutcomeState.Terminal),
+            401 or 403 => ("authorization_denied", MailboxIntakeOutcomeState.Terminal),
+            429 or 500 or 502 or 503 or 504 => ("chatbot_submission_recoverable", MailboxIntakeOutcomeState.Retryable),
+            _ => ("command_contract_invalid", MailboxIntakeOutcomeState.Terminal),
+        };
+    }
+
+    private static string? SafeRecognizedProblemCode(string? problemCode)
+    {
+        if (!MailboxIntakeOutcomeClassifier.IsSafeReasonToken(problemCode))
+        {
+            return null;
+        }
+
+        return problemCode switch
+        {
+            "command_contract_invalid" or
+            "idempotency_conflict_message_intake" or
+            "authorization_denied" or
+            "authentication_denied" or
+            "tenant_missing" or
+            "tenant_mismatch" or
+            "audit_unavailable" or
+            "dependency_degraded" or
+            "policy_snapshot_unavailable" or
+            "idempotency_outcome_unavailable" or
+            "canonical_execution_unavailable" or
+            "authenticity_strictness_invalid" or
+            "authenticity_review_required" or
+            "authenticity_blocked" or
+            "consent_basis_missing" or
+            "a6_contract_unapproved" or
+            "mailbox_source_disabled" or
+            "mailbox_source_quarantined" or
+            "mailbox_source_rate_limited" or
+            "service_client_quarantined" or
+            "command_capability_quarantined" or
+            "service_client_rate_limited" or
+            "command_capability_rate_limited" or
+            "chatbot_submission_recoverable" => problemCode,
+            _ => null,
+        };
+    }
+
+    private static string? ResolveProviderEventId(GraphMailboxNotification notification, GraphMailboxMessage message)
+    {
+        if (!string.IsNullOrWhiteSpace(message.ProviderEventId))
+        {
+            return message.ProviderEventId.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(notification.ProviderEventId))
+        {
+            return notification.ProviderEventId.Trim();
+        }
+
+        return null;
+    }
+
+    private static MailboxContentProvenance? BuildContentProvenance(GraphMailboxMessage message)
+    {
+        if (message.SubjectPresent is null &&
+            message.SubjectDigestSha256 is null &&
+            message.ContentPresent is null &&
+            message.ContentMediaType is null &&
+            message.ContentDigestSha256 is null &&
+            message.ContentByteLength is null)
+        {
+            return null;
+        }
+
+        bool subjectPresent = message.SubjectPresent ?? !string.IsNullOrWhiteSpace(message.SubjectDigestSha256);
+        bool contentPresent = message.ContentPresent ?? !string.IsNullOrWhiteSpace(message.ContentDigestSha256);
+        string? normalizedMediaType = contentPresent ? NormalizeMediaTypeEssence(message.ContentMediaType) : null;
+
+        return new MailboxContentProvenance(
+            subjectPresent,
+            subjectPresent ? message.SubjectDigestSha256?.Trim() : null,
+            contentPresent,
+            normalizedMediaType,
+            contentPresent ? message.ContentDigestSha256?.Trim() : null,
+            contentPresent ? message.ContentByteLength : null,
+            MailboxContentProvenance.CurrentProvenanceVersion);
+    }
+
+    private static string? NormalizeMediaTypeEssence(string? rawMediaType)
+    {
+        if (string.IsNullOrWhiteSpace(rawMediaType))
+        {
+            return null;
+        }
+
+        int semicolon = rawMediaType.IndexOf(';', StringComparison.Ordinal);
+        string essence = (semicolon >= 0 ? rawMediaType[..semicolon] : rawMediaType).Trim().ToLowerInvariant();
+        if (essence.Length is < 3 or > 160 ||
+            essence.Contains('@', StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        int slash = essence.IndexOf('/', StringComparison.Ordinal);
+        if (slash <= 0 || slash == essence.Length - 1 || essence.IndexOf('/', slash + 1) >= 0)
+        {
+            return null;
+        }
+
+        return essence.All(static character =>
+            char.IsAsciiLetterOrDigit(character) || character is '/' or '-' or '.' or '+' or '_')
+            ? essence
+            : null;
+    }
 
     private static string SafeActivationReason(MailboxSourceActivationState state, string? reasonCode)
     {
@@ -183,7 +375,10 @@ public sealed class GraphMailboxIntakeWorker
         };
     }
 
-    private static CaptureMailboxMessageIntake ToCommand(ControlledMailboxPattern pattern, GraphMailboxMessage message)
+    private static CaptureMailboxMessageIntake ToCommand(
+        ControlledMailboxPattern pattern,
+        GraphMailboxMessage message,
+        string? effectiveProviderEventId)
     {
         ArgumentNullException.ThrowIfNull(message);
 
@@ -194,7 +389,7 @@ public sealed class GraphMailboxIntakeWorker
         MailboxParticipantIdentity authoritySender = IsDifferentParticipant(providerSender, providerFrom)
             ? providerSender!
             : providerFrom;
-        MailboxAuthenticityMetadata authenticity = BuildAuthenticityMetadata(message);
+        MailboxAuthenticityMetadata authenticity = BuildAuthenticityMetadata(pattern, message);
 
         return new CaptureMailboxMessageIntake(
             MailboxMessageIntakeId.New().Value,
@@ -216,7 +411,9 @@ public sealed class GraphMailboxIntakeWorker
                     ExternalSender: true,
                     MailboxPartyResolutionState.Unavailable,
                     ResolvedPartyRef: null,
-                    ["external-sender:true", "party-resolution:unavailable"])),
+                    ["external-sender:true", "party-resolution:unavailable"]),
+                ProviderEventId: effectiveProviderEventId,
+                ContentProvenance: BuildContentProvenance(message)),
             message.Recipients
                 .Select(static recipient => new MailboxRecipientIdentity(recipient.Address, recipient.DisplayName, recipient.Kind))
                 .ToArray(),
@@ -227,7 +424,9 @@ public sealed class GraphMailboxIntakeWorker
                     attachment.ContentType,
                     attachment.SizeInBytes))
                 .ToArray(),
-            authenticity);
+            authenticity,
+            pattern.ConsentBasis,
+            pattern.DataClassContract);
     }
 
     private static ControlledMailboxPattern RequirePattern(ControlledMailboxPattern pattern)
@@ -248,7 +447,7 @@ public sealed class GraphMailboxIntakeWorker
                     : null);
     }
 
-    private static MailboxAuthenticityMetadata BuildAuthenticityMetadata(GraphMailboxMessage message)
+    private static MailboxAuthenticityMetadata BuildAuthenticityMetadata(ControlledMailboxPattern pattern, GraphMailboxMessage message)
     {
         IReadOnlyList<MailboxSelectedHeaderSnapshot> received = SelectedHeaders(message, "Received");
         IReadOnlyList<MailboxSelectedHeaderSnapshot> authenticationResults = SelectedHeaders(message, "Authentication-Results");
@@ -269,9 +468,9 @@ public sealed class GraphMailboxIntakeWorker
                 originalSender.State,
                 discrepancies),
             new MailboxAuthenticityStrictnessPolicySnapshot(
-                MailboxAuthenticityStrictness.Strict,
-                "policy-unavailable",
-                "policy-unavailable"));
+                pattern.AuthenticityStrictness,
+                pattern.AuthenticityPolicyVersion,
+                pattern.AuthenticityPolicyReasonCode));
     }
 
     private static MailboxDelegatedSenderSnapshot BuildDelegatedSender(

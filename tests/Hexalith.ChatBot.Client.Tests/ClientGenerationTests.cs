@@ -243,6 +243,14 @@ public static class ClientGenerationTests
         Should.Throw<ArgumentException>(() => client.GetOperationAuditHistoryAsync("not-a-ulid"));
         Should.Throw<ArgumentException>(() => client.GetAssociationRoutingStatusAsync("not-a-ulid"));
         Should.Throw<ArgumentException>(() => client.GetProjectConversationAsync("unsafe project value"));
+
+        Generated.MailboxSourceRecordResponse sourceRecord = await client.GetMailboxSourceRecordAsync(
+            "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+            "01arz3ndektsv4rrffq69g5faw",
+            cancellationToken: TestContext.Current.CancellationToken);
+        sourceRecord.IntakeId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAZ");
+        Should.Throw<ArgumentException>(() => client.GetMailboxSourceRecordAsync("01arz3ndektsv4rrffq69g5faz"));
+        Should.Throw<ArgumentException>(() => client.GetMailboxSourceRecordAsync("not-a-ulid"));
     }
 
     [Fact]
@@ -1268,6 +1276,43 @@ public static class ClientGenerationTests
         {
             LastCorrelationId = correlationId;
             return Task.FromResult(Hexalith.ChatBot.Client.ComplianceAuditDetailView.Restricted);
+        }
+
+        public Task<Generated.MailboxSourceRecordResponse> GetMailboxSourceRecordAsync(
+            string intakeId,
+            string? x_Correlation_Id,
+            string? x_Hexalith_Task_Id)
+            => GetMailboxSourceRecordAsync(intakeId, x_Correlation_Id, x_Hexalith_Task_Id, CancellationToken.None);
+
+        public Task<Generated.MailboxSourceRecordResponse> GetMailboxSourceRecordAsync(
+            string intakeId,
+            string? x_Correlation_Id,
+            string? x_Hexalith_Task_Id,
+            CancellationToken cancellationToken)
+        {
+            LastCorrelationId = x_Correlation_Id;
+            LastTaskId = x_Hexalith_Task_Id;
+            return Task.FromResult(new Generated.MailboxSourceRecordResponse
+            {
+                IntakeId = intakeId,
+                MailboxId = "controlled-mailbox-001",
+                ProviderMessageId = "graph-message-001",
+                ConversationId = "graph-conversation-001",
+                CapturedAtUtc = DateTimeOffset.UnixEpoch,
+                ReceivedAtUtc = DateTimeOffset.UnixEpoch,
+                SourceContext = "graph-message-v1",
+                SourceProvenance = "m365-mailbox-intake",
+                DerivationKernelVersion = "mailbox-intake.kernel.v1",
+                RedactionState = "metadata_only",
+                RetentionClass = "source-email-metadata",
+                LegalHoldActive = false,
+                IsTombstoned = false,
+                IntakeOutcomeState = Generated.MailboxIntakeOutcomeState.Captured,
+                RecipientCount = 1,
+                AttachmentCount = 0,
+                SchemaVersion = "chatbot.mailbox-source-record.v1",
+                SourceVersion = 1,
+            });
         }
     }
 }

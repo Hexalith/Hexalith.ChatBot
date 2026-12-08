@@ -5,22 +5,27 @@ namespace Hexalith.ChatBot.Server.Gateway;
 internal interface IChatBotProblemDetailsFactory
 {
     ProblemDetails CreateValidationProblem(string correlationId, string? taskId)
+        => CreateValidationProblem(correlationId, taskId, Hexalith.ChatBot.Contracts.Messages.ChatBotMessageCodes.CommandContractInvalid);
+
+    /// <summary>Returns a metadata-only HTTP 400 validation failure using a specific catalog-backed reason code.</summary>
+    ProblemDetails CreateValidationProblem(string correlationId, string? taskId, string catalogCode)
     {
         Hexalith.ChatBot.Contracts.Messages.ChatBotMessageCatalogEntry entry =
-            Hexalith.ChatBot.Contracts.Messages.ChatBotMessageCatalog.Resolve(
-                Hexalith.ChatBot.Contracts.Messages.ChatBotMessageCodes.CommandContractInvalid);
+            Hexalith.ChatBot.Contracts.Messages.ChatBotMessageCatalog.Resolve(catalogCode);
         return new()
         {
             Type = ChatBotProblemTypes.ValidationFailure,
             Title = entry.Headline,
             Status = StatusCodes.Status400BadRequest,
             Category = ProblemDetailsCategory.Validation_error,
-            Code = Hexalith.ChatBot.Contracts.Messages.ChatBotMessageCodes.CommandContractInvalid,
+            Code = entry.Code,
             Message = entry.Reason,
             CorrelationId = correlationId,
             TaskId = taskId,
             Retryable = false,
-            ClientAction = ProblemDetailsClientAction.CorrectRequest,
+            ClientAction = entry.NextAction == Hexalith.ChatBot.Contracts.Messages.ChatBotMessageNextActions.Escalate
+                ? ProblemDetailsClientAction.Escalate
+                : ProblemDetailsClientAction.CorrectRequest,
             Details = new ProblemDetailsDetails { Visibility = ProblemDetailsDetailsVisibility.Metadata_only },
             SchemaVersion = Hexalith.ChatBot.Contracts.Messages.ChatBotMessageCatalogVersion.Current,
         };

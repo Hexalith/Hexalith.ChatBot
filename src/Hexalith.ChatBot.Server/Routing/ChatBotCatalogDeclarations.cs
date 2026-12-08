@@ -64,6 +64,7 @@ public static class ChatBotCatalogDeclarations
         GovernedOperationQueryHandler.CatalogDeclaration,
         ComplianceAuditSearchQueryHandler.CatalogDeclaration,
         ComplianceAuditDetailQueryHandler.CatalogDeclaration,
+        MailboxSourceRecordQueryHandler.CatalogDeclaration,
     ]);
 
     /// <summary>The actual legacy dispatcher returns one chatbot summary; its outputs are not callable handlers.</summary>
@@ -132,6 +133,7 @@ public static class ChatBotCatalogDeclarations
         ChatBotReadQueryTypes.GovernedOperation => typeof(GovernedOperationQuery),
         ChatBotReadQueryTypes.ComplianceAuditSearch => typeof(ComplianceAuditSearchQuery),
         ChatBotReadQueryTypes.ComplianceAuditDetail => typeof(ComplianceAuditDetailQuery),
+        ChatBotReadQueryTypes.MailboxSourceRecord => typeof(MailboxSourceRecordQuery),
         _ => throw new InvalidOperationException("The query has no owned payload contract."),
     };
 }

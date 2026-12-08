@@ -26,17 +26,17 @@ public sealed class ChatBotCatalogTests
         ChatBotCatalogDeclarations.CommandTypes.OrderBy(type => type.FullName)
             .ShouldBe(actual.OrderBy(type => type.FullName));
         IReadOnlyList<RouteContractDeclaration> queries = DomainCatalogCapabilities.Queries(typeof(GovernedOperationAggregate).Assembly);
-        queries.Count.ShouldBe(11);
+        queries.Count.ShouldBe(12);
         queries.Select(RouteCatalogCodec.ComputeDeclarationDigest).Order()
             .ShouldBe(ChatBotCatalogDeclarations.Queries.Select(RouteCatalogCodec.ComputeDeclarationDigest).Order());
-        ChatBotCatalogDeclarations.Routes.Count.ShouldBe(77);
+        ChatBotCatalogDeclarations.Routes.Count.ShouldBe(78);
         CompiledRouteCatalogDeclarations.Read([typeof(GovernedOperationAggregate).Assembly]).Select(route => route.RouteId).Order()
             .ShouldBe(ChatBotCatalogDeclarations.Routes.Select(route => route.RouteId).Order());
         foreach (RouteContractDeclaration route in ChatBotCatalogDeclarations.Routes) { RouteCatalogValidator.ValidateDeclaration(route); }
         ChatBotCatalogDeclarations.Projections.ShouldHaveSingleItem().Execution!.ProjectionOutputs.ShouldBe(["chatbot"]);
-        ChatBotCatalogDeclarations.Operations.Count.ShouldBe(77);
+        ChatBotCatalogDeclarations.Operations.Count.ShouldBe(78);
         ChatBotCatalogDeclarations.Operations.ShouldAllBe(operation => operation.Ingress == "internal" && operation.Eligibility == "UI-only");
-        ChatBotCatalogDeclarations.ReceiverMethods.Count.ShouldBe(77);
+        ChatBotCatalogDeclarations.ReceiverMethods.Count.ShouldBe(78);
         ChatBotCatalogDeclarations.Commands.ShouldAllBe(command =>
             ChatBotCatalogDeclarations.ReceiverMethods[command.Route.RouteId] == "process");
         ChatBotCatalogDeclarations.Queries.ShouldAllBe(query =>

@@ -124,4 +124,7 @@ public static class ChatBotMessageCodes
     public const string OutboundChannelDisabled = "outbound_channel_disabled";
     public const string OutboundChannelQuarantined = "outbound_channel_quarantined";
     public const string OutboundChannelRateLimited = "outbound_channel_rate_limited";
+    public const string AuthenticityStrictnessInvalid = "authenticity_strictness_invalid";
+    public const string ConsentBasisMissing = "consent_basis_missing";
+    public const string A6ContractUnapproved = "a6_contract_unapproved";
 }

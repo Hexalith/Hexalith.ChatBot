@@ -13,6 +13,7 @@ using ContractMailboxAuthenticityStrictness = Hexalith.ChatBot.Contracts.Enums.M
 using ContractMailboxDelegatedSenderState = Hexalith.ChatBot.Contracts.Enums.MailboxDelegatedSenderState;
 using ContractMailboxHeaderDiscrepancyKind = Hexalith.ChatBot.Contracts.Enums.MailboxHeaderDiscrepancyKind;
 using ContractMailboxHeaderValueState = Hexalith.ChatBot.Contracts.Enums.MailboxHeaderValueState;
+using ContractMailboxIntakeOutcomeState = Hexalith.ChatBot.Contracts.Enums.MailboxIntakeOutcomeState;
 using ContractMailboxPartyResolutionState = Hexalith.ChatBot.Contracts.Enums.MailboxPartyResolutionState;
 using MailboxSourceControlState = Hexalith.ChatBot.Contracts.Enums.MailboxSourceControlState;
 using MailboxRateLimitWindow = Hexalith.ChatBot.Contracts.Enums.MailboxRateLimitWindow;
@@ -397,6 +398,122 @@ public sealed class GraphMailboxIntakeWorkerTests
     }
 
     [Fact]
+    public async Task WhitespaceMessageProviderEventIdShouldFallbackToNotificationProviderEventId()
+    {
+        RecordingChatBotClient client = new();
+        GraphMailboxMessage message = Message() with { ProviderEventId = "   " };
+        GraphMailboxIntakeWorker worker = new(Pattern(), new FakeGraphSource(GraphMailboxFetchResult.Found(message)), client);
+
+        MailboxIntakeWorkerResult result = await worker.ProcessAsync(
+            new GraphMailboxNotification("controlled-mailbox-001", "graph-message-001", "opaque-delta-token", "notif-event-001"),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        result.Kind.ShouldBe(MailboxIntakeWorkerResultKind.Submitted);
+        result.IntakeState.ShouldBe(ContractMailboxIntakeOutcomeState.Captured);
+        result.RecoveryMetadata.ShouldNotBeNull();
+        result.RecoveryMetadata.ProviderEventId.ShouldBe("notif-event-001");
+        ContractCaptureMailboxMessageIntake command = client.Submissions.Single().Command.ShouldBeOfType<ContractCaptureMailboxMessageIntake>();
+        command.Source.ProviderEventId.ShouldBe("notif-event-001");
+    }
+
+    [Fact]
+    public async Task ParameterizedMimeMediaTypeShouldNormalizeToEssenceInContentProvenance()
+    {
+        RecordingChatBotClient client = new();
+        GraphMailboxMessage message = Message() with
+        {
+            SubjectPresent = true,
+            SubjectDigestSha256 = "sha256:1111222233334444",
+            ContentPresent = true,
+            ContentMediaType = "TEXT/HTML; charset=utf-8; boundary=abc",
+            ContentDigestSha256 = "sha256:5555666677778888",
+            ContentByteLength = 512,
+        };
+        GraphMailboxIntakeWorker worker = new(Pattern(), new FakeGraphSource(GraphMailboxFetchResult.Found(message)), client);
+
+        MailboxIntakeWorkerResult result = await worker.ProcessAsync(
+            new GraphMailboxNotification("controlled-mailbox-001", "graph-message-001", "opaque-delta-token"),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        result.Kind.ShouldBe(MailboxIntakeWorkerResultKind.Submitted);
+        ContractCaptureMailboxMessageIntake command = client.Submissions.Single().Command.ShouldBeOfType<ContractCaptureMailboxMessageIntake>();
+        command.Source.ContentProvenance.ShouldNotBeNull();
+        command.Source.ContentProvenance.ContentMediaType.ShouldBe("text/html");
+        command.Source.ContentProvenance.SubjectPresent.ShouldBeTrue();
+        command.Source.ContentProvenance.ContentByteLength.ShouldBe(512);
+    }
+
+    [Theory]
+    [InlineData(ContractMailboxAuthenticityStrictness.Permissive)]
+    [InlineData((ContractMailboxAuthenticityStrictness)99)]
+    public async Task DisallowedOrUndefinedAuthenticityStrictnessShouldFailClosedBeforeGraphFetch(
+        ContractMailboxAuthenticityStrictness strictness)
+    {
+        FakeGraphSource source = new(GraphMailboxFetchResult.Found(Message()));
+        RecordingChatBotClient client = new();
+        ControlledMailboxPattern pattern = Pattern() with { AuthenticityStrictness = strictness };
+        GraphMailboxIntakeWorker worker = new(pattern, source, client);
+
+        MailboxIntakeWorkerResult result = await worker.ProcessAsync(
+            new GraphMailboxNotification("controlled-mailbox-001", "graph-message-001", "opaque", "notif-event-002"),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        result.Kind.ShouldBe(MailboxIntakeWorkerResultKind.Recoverable);
+        result.IntakeState.ShouldBe(ContractMailboxIntakeOutcomeState.Terminal);
+        result.ReasonCode.ShouldBe("authenticity_strictness_invalid");
+        result.NextRetryAt.ShouldBeNull();
+        source.FetchCount.ShouldBe(0);
+        client.Submissions.ShouldBeEmpty();
+        result.RecoveryMetadata.ShouldNotBeNull();
+        result.RecoveryMetadata.MailboxId.ShouldBe("controlled-mailbox-001");
+        result.RecoveryMetadata.ProviderEventId.ShouldBe("notif-event-002");
+        result.RecoveryMetadata.IntakeState.ShouldBe(ContractMailboxIntakeOutcomeState.Terminal);
+    }
+
+    [Theory]
+    [InlineData(400, null, "command_contract_invalid", ContractMailboxIntakeOutcomeState.Terminal, false)]
+    [InlineData(422, null, "command_contract_invalid", ContractMailboxIntakeOutcomeState.Terminal, false)]
+    [InlineData(409, null, "idempotency_conflict_message_intake", ContractMailboxIntakeOutcomeState.Terminal, false)]
+    [InlineData(401, null, "authorization_denied", ContractMailboxIntakeOutcomeState.Terminal, false)]
+    [InlineData(403, null, "authorization_denied", ContractMailboxIntakeOutcomeState.Terminal, false)]
+    [InlineData(429, null, "chatbot_submission_recoverable", ContractMailboxIntakeOutcomeState.Retryable, true)]
+    [InlineData(500, null, "chatbot_submission_recoverable", ContractMailboxIntakeOutcomeState.Retryable, true)]
+    [InlineData(502, null, "chatbot_submission_recoverable", ContractMailboxIntakeOutcomeState.Retryable, true)]
+    [InlineData(504, null, "chatbot_submission_recoverable", ContractMailboxIntakeOutcomeState.Retryable, true)]
+    [InlineData(400, "consent_basis_missing", "consent_basis_missing", ContractMailboxIntakeOutcomeState.Review, false)]
+    [InlineData(400, "a6_contract_unapproved", "a6_contract_unapproved", ContractMailboxIntakeOutcomeState.Terminal, false)]
+    [InlineData(409, "idempotency_conflict_message_intake", "idempotency_conflict_message_intake", ContractMailboxIntakeOutcomeState.Terminal, false)]
+    public async Task HttpSubmissionFailuresShouldClassifyDeterministicallyWithoutBlindRetry(
+        int statusCode,
+        string? problemCode,
+        string expectedReason,
+        ContractMailboxIntakeOutcomeState expectedState,
+        bool expectedRetryable)
+    {
+        IChatBotClient client = problemCode is null
+            ? new StatusOnlyRejectingChatBotClient(statusCode)
+            : new RejectingChatBotClient(statusCode, problemCode);
+        GraphMailboxIntakeWorker worker = new(Pattern(), new FakeGraphSource(GraphMailboxFetchResult.Found(Message())), client);
+
+        MailboxIntakeWorkerResult result = await worker.ProcessAsync(
+            new GraphMailboxNotification("controlled-mailbox-001", "graph-message-001", "opaque-secret-delta-token", "evt-99"),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        result.Kind.ShouldBe(MailboxIntakeWorkerResultKind.Recoverable);
+        result.ReasonCode.ShouldBe(expectedReason);
+        result.IntakeState.ShouldBe(expectedState);
+        (result.NextRetryAt is not null).ShouldBe(expectedRetryable);
+        result.RecoveryMetadata.ShouldNotBeNull();
+        result.RecoveryMetadata.MailboxId.ShouldBe("controlled-mailbox-001");
+        result.RecoveryMetadata.ProviderMessageId.ShouldBe("graph-message-001");
+        result.RecoveryMetadata.ProviderEventId.ShouldBe("evt-99");
+        result.RecoveryMetadata.ReasonCode.ShouldBe(expectedReason);
+        result.RecoveryMetadata.IntakeState.ShouldBe(expectedState);
+        result.ToString().ShouldNotContain("@", Case.Sensitive);
+        result.ToString().ShouldNotContain("opaque-secret-delta-token", Case.Sensitive);
+    }
+
+    [Fact]
     public async Task ForeignMailboxShouldFailClosedBeforeGraphFetch()
     {
         FakeGraphSource source = new(GraphMailboxFetchResult.Found(Message()));
@@ -768,6 +885,45 @@ public sealed class GraphMailboxIntakeWorkerTests
         GraphMailboxIntakeWorker.LeastPrivilegeGraphPermission.ShouldBe("Mail.Read");
     }
 
+    [Fact]
+    public static void RecoverableResultDowngradedToTerminalShouldNeverEmitRetryLaterAction()
+    {
+        MailboxIntakeWorkerResult downgraded = MailboxIntakeWorkerResult.Recoverable(
+            "chatbot_submission_recoverable",
+            overrideState: ContractMailboxIntakeOutcomeState.Terminal);
+
+        downgraded.IntakeState.ShouldBe(ContractMailboxIntakeOutcomeState.Terminal);
+        downgraded.NextRetryAt.ShouldBeNull();
+        downgraded.SafeNextAction.ShouldBe("escalate");
+    }
+
+    [Theory]
+    [InlineData(403, "tenant_missing", ContractMailboxIntakeOutcomeState.Terminal, "escalate")]
+    [InlineData(403, "tenant_mismatch", ContractMailboxIntakeOutcomeState.Terminal, "escalate")]
+    [InlineData(403, "service_client_quarantined", ContractMailboxIntakeOutcomeState.Quarantined, "escalate")]
+    [InlineData(403, "command_capability_quarantined", ContractMailboxIntakeOutcomeState.Quarantined, "escalate")]
+    [InlineData(429, "service_client_rate_limited", ContractMailboxIntakeOutcomeState.Retryable, "retry-later")]
+    [InlineData(429, "command_capability_rate_limited", ContractMailboxIntakeOutcomeState.Retryable, "retry-later")]
+    public async Task WorkerShouldPreserveRecognizedTenantQuarantineAndRateLimitProblemCodes(
+        int statusCode,
+        string problemCode,
+        ContractMailboxIntakeOutcomeState expectedState,
+        string expectedNextAction)
+    {
+        FakeGraphSource source = new(GraphMailboxFetchResult.Found(Message()));
+        RejectingChatBotClient client = new(statusCode, problemCode);
+        GraphMailboxIntakeWorker worker = new(Pattern(), source, client);
+
+        MailboxIntakeWorkerResult result = await worker.ProcessAsync(
+            new GraphMailboxNotification("controlled-mailbox-001", "graph-message-001", "opaque"),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        result.Kind.ShouldBe(MailboxIntakeWorkerResultKind.Recoverable);
+        result.ReasonCode.ShouldBe(problemCode);
+        result.IntakeState.ShouldBe(expectedState);
+        result.SafeNextAction.ShouldBe(expectedNextAction);
+    }
+
     private static ControlledMailboxPattern Pattern()
         => new("controlled-mailbox-001", "graph-message-v1");
 
@@ -935,6 +1091,52 @@ public sealed class GraphMailboxIntakeWorkerTests
                     CorrelationId = correlationId ?? "01ARZ3NDEKTSV4RRFFQ69G5FAW",
                     Details = new ProblemDetailsDetails { Visibility = ProblemDetailsDetailsVisibility.Metadata_only },
                 },
+                innerException: null);
+
+        public Task<OperationStatus> GetOperationStatusAsync(
+            string operationId,
+            string? correlationId = null,
+            string? taskId = null,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<OperationAuditHistory> GetOperationAuditHistoryAsync(
+            string operationId,
+            string? correlationId = null,
+            string? taskId = null,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(
+            string associationId,
+            string? correlationId = null,
+            string? taskId = null,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<ProjectConversationResponse> GetProjectConversationAsync(
+            string projectId,
+            string? cursor = null,
+            int pageSize = 25,
+            string? correlationId = null,
+            string? taskId = null,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+    }
+
+    private sealed class StatusOnlyRejectingChatBotClient(int statusCode) : IChatBotClient
+    {
+        public Task<CommandSubmissionResponse> SubmitAsync(
+            IChatBotCommand command,
+            string? correlationId = null,
+            string? taskId = null,
+            ChatBotSurfaceOrigin origin = ChatBotSurfaceOrigin.Api,
+            CancellationToken cancellationToken = default)
+            => throw new HexalithChatBotApiException(
+                "HTTP failure without ProblemDetails.",
+                statusCode,
+                null,
+                new Dictionary<string, IEnumerable<string>>(StringComparer.Ordinal),
                 innerException: null);
 
         public Task<OperationStatus> GetOperationStatusAsync(

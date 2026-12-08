@@ -17,6 +17,8 @@ namespace Hexalith.ChatBot.Contracts.Commands;
 /// <param name="SourceSchemaVersion">Version of this source identity mapping.</param>
 /// <param name="DelegatedSender">Optional delegated-send posture snapshot.</param>
 /// <param name="ExternalSender">Optional external sender posture snapshot.</param>
+/// <param name="ProviderEventId">Optional distinct provider event or delivery identifier for intake provenance and deduplication.</param>
+/// <param name="ContentProvenance">Optional metadata-only subject/content provenance summary without raw plaintext.</param>
 public sealed record MailboxMessageSourceIdentity(
     string ProviderMessageId,
     string InternetMessageId,
@@ -31,4 +33,6 @@ public sealed record MailboxMessageSourceIdentity(
     string SourceContext,
     int SourceSchemaVersion,
     MailboxDelegatedSenderSnapshot? DelegatedSender = null,
-    MailboxExternalSenderPosture? ExternalSender = null);
+    MailboxExternalSenderPosture? ExternalSender = null,
+    string? ProviderEventId = null,
+    MailboxContentProvenance? ContentProvenance = null);

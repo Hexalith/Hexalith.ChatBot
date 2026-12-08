@@ -161,6 +161,33 @@ namespace Hexalith.ChatBot.Client.Generated
         System.Threading.Tasks.Task<ComplianceAuditDetail> GetComplianceAuditDetailAsync(string auditRecordRef, string? x_Correlation_Id, string? x_Hexalith_Task_Id, System.Threading.CancellationToken cancellationToken);
 
         /// <summary>
+        /// Read an authorized, metadata-only immutable mailbox source record.
+        /// </summary>
+        /// <remarks>
+        /// Returns intact, metadata-only provenance for a captured mailbox source record under retention, redaction, and legal-hold policy. Never exposes plaintext email content, raw participant email addresses, or unauthorized cross-tenant existence.
+        /// </remarks>
+        /// <param name="intakeId">Canonical ULID of the captured mailbox source record.</param>
+        /// <param name="x_Correlation_Id">Opaque caller-supplied or client-generated correlation identifier.</param>
+        /// <param name="x_Hexalith_Task_Id">Opaque caller-supplied task identifier for long-running operation tracking.</param>
+        /// <returns>Metadata-only immutable mailbox source record.</returns>
+        /// <exception cref="HexalithChatBotApiException">A server side error occurred.</exception>
+        System.Threading.Tasks.Task<MailboxSourceRecordResponse> GetMailboxSourceRecordAsync(string intakeId, string? x_Correlation_Id, string? x_Hexalith_Task_Id);
+
+        /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
+        /// <summary>
+        /// Read an authorized, metadata-only immutable mailbox source record.
+        /// </summary>
+        /// <remarks>
+        /// Returns intact, metadata-only provenance for a captured mailbox source record under retention, redaction, and legal-hold policy. Never exposes plaintext email content, raw participant email addresses, or unauthorized cross-tenant existence.
+        /// </remarks>
+        /// <param name="intakeId">Canonical ULID of the captured mailbox source record.</param>
+        /// <param name="x_Correlation_Id">Opaque caller-supplied or client-generated correlation identifier.</param>
+        /// <param name="x_Hexalith_Task_Id">Opaque caller-supplied task identifier for long-running operation tracking.</param>
+        /// <returns>Metadata-only immutable mailbox source record.</returns>
+        /// <exception cref="HexalithChatBotApiException">A server side error occurred.</exception>
+        System.Threading.Tasks.Task<MailboxSourceRecordResponse> GetMailboxSourceRecordAsync(string intakeId, string? x_Correlation_Id, string? x_Hexalith_Task_Id, System.Threading.CancellationToken cancellationToken);
+
+        /// <summary>
         /// Read metadata-only association routing status.
         /// </summary>
         /// <remarks>
@@ -1001,6 +1028,142 @@ namespace Hexalith.ChatBot.Client.Generated
                         if (status_ == 200)
                         {
                             var objectResponse_ = await ReadObjectResponseAsync<ComplianceAuditDetail>(response_, headers_, cancellationToken).ConfigureAwait(false);
+                            if (objectResponse_.Object == null)
+                            {
+                                throw new HexalithChatBotApiException("Response was null which was not expected.", status_, objectResponse_.Text, headers_, null);
+                            }
+                            return objectResponse_.Object;
+                        }
+                        else
+                        if (status_ == 401)
+                        {
+                            var objectResponse_ = await ReadObjectResponseAsync<ProblemDetails>(response_, headers_, cancellationToken).ConfigureAwait(false);
+                            if (objectResponse_.Object == null)
+                            {
+                                throw new HexalithChatBotApiException("Response was null which was not expected.", status_, objectResponse_.Text, headers_, null);
+                            }
+                            throw new HexalithChatBotApiException<ProblemDetails>("Metadata-only authentication failure.", status_, objectResponse_.Text, headers_, objectResponse_.Object, null);
+                        }
+                        else
+                        if (status_ == 403)
+                        {
+                            var objectResponse_ = await ReadObjectResponseAsync<ProblemDetails>(response_, headers_, cancellationToken).ConfigureAwait(false);
+                            if (objectResponse_.Object == null)
+                            {
+                                throw new HexalithChatBotApiException("Response was null which was not expected.", status_, objectResponse_.Text, headers_, null);
+                            }
+                            throw new HexalithChatBotApiException<ProblemDetails>("Metadata-only authorization denial.", status_, objectResponse_.Text, headers_, objectResponse_.Object, null);
+                        }
+                        else
+                        if (status_ == 500)
+                        {
+                            var objectResponse_ = await ReadObjectResponseAsync<ProblemDetails>(response_, headers_, cancellationToken).ConfigureAwait(false);
+                            if (objectResponse_.Object == null)
+                            {
+                                throw new HexalithChatBotApiException("Response was null which was not expected.", status_, objectResponse_.Text, headers_, null);
+                            }
+                            throw new HexalithChatBotApiException<ProblemDetails>("Metadata-only internal failure response.", status_, objectResponse_.Text, headers_, objectResponse_.Object, null);
+                        }
+                        else
+                        {
+                            var responseData_ = response_.Content == null ? null : await ReadAsStringAsync(response_.Content, cancellationToken).ConfigureAwait(false);
+                            throw new HexalithChatBotApiException("The HTTP status code of the response was not expected (" + status_ + ").", status_, responseData_, headers_, null);
+                        }
+                    }
+                    finally
+                    {
+                        if (disposeResponse_)
+                            response_.Dispose();
+                    }
+                }
+            }
+            finally
+            {
+                if (disposeClient_)
+                    client_.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Read an authorized, metadata-only immutable mailbox source record.
+        /// </summary>
+        /// <remarks>
+        /// Returns intact, metadata-only provenance for a captured mailbox source record under retention, redaction, and legal-hold policy. Never exposes plaintext email content, raw participant email addresses, or unauthorized cross-tenant existence.
+        /// </remarks>
+        /// <param name="intakeId">Canonical ULID of the captured mailbox source record.</param>
+        /// <param name="x_Correlation_Id">Opaque caller-supplied or client-generated correlation identifier.</param>
+        /// <param name="x_Hexalith_Task_Id">Opaque caller-supplied task identifier for long-running operation tracking.</param>
+        /// <returns>Metadata-only immutable mailbox source record.</returns>
+        /// <exception cref="HexalithChatBotApiException">A server side error occurred.</exception>
+        public virtual System.Threading.Tasks.Task<MailboxSourceRecordResponse> GetMailboxSourceRecordAsync(string intakeId, string? x_Correlation_Id, string? x_Hexalith_Task_Id)
+        {
+            return GetMailboxSourceRecordAsync(intakeId, x_Correlation_Id, x_Hexalith_Task_Id, System.Threading.CancellationToken.None);
+        }
+
+        /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
+        /// <summary>
+        /// Read an authorized, metadata-only immutable mailbox source record.
+        /// </summary>
+        /// <remarks>
+        /// Returns intact, metadata-only provenance for a captured mailbox source record under retention, redaction, and legal-hold policy. Never exposes plaintext email content, raw participant email addresses, or unauthorized cross-tenant existence.
+        /// </remarks>
+        /// <param name="intakeId">Canonical ULID of the captured mailbox source record.</param>
+        /// <param name="x_Correlation_Id">Opaque caller-supplied or client-generated correlation identifier.</param>
+        /// <param name="x_Hexalith_Task_Id">Opaque caller-supplied task identifier for long-running operation tracking.</param>
+        /// <returns>Metadata-only immutable mailbox source record.</returns>
+        /// <exception cref="HexalithChatBotApiException">A server side error occurred.</exception>
+        public virtual async System.Threading.Tasks.Task<MailboxSourceRecordResponse> GetMailboxSourceRecordAsync(string intakeId, string? x_Correlation_Id, string? x_Hexalith_Task_Id, System.Threading.CancellationToken cancellationToken)
+        {
+            if (intakeId == null)
+                throw new System.ArgumentNullException("intakeId");
+
+            var client_ = _httpClient;
+            var disposeClient_ = false;
+            try
+            {
+                using (var request_ = new System.Net.Http.HttpRequestMessage())
+                {
+
+                    if (x_Correlation_Id != null)
+                        request_.Headers.TryAddWithoutValidation("X-Correlation-Id", ConvertToString(x_Correlation_Id, System.Globalization.CultureInfo.InvariantCulture));
+
+                    if (x_Hexalith_Task_Id != null)
+                        request_.Headers.TryAddWithoutValidation("X-Hexalith-Task-Id", ConvertToString(x_Hexalith_Task_Id, System.Globalization.CultureInfo.InvariantCulture));
+                    request_.Method = new System.Net.Http.HttpMethod("GET");
+                    request_.Headers.Accept.Add(System.Net.Http.Headers.MediaTypeWithQualityHeaderValue.Parse("application/json"));
+
+                    var urlBuilder_ = new System.Text.StringBuilder();
+                
+                    // Operation Path: "api/v1/mailbox-sources/{intakeId}"
+                    urlBuilder_.Append("api/v1/mailbox-sources/");
+                    urlBuilder_.Append(System.Uri.EscapeDataString(ConvertToString(intakeId, System.Globalization.CultureInfo.InvariantCulture)));
+
+                    PrepareRequest(client_, request_, urlBuilder_);
+
+                    var url_ = urlBuilder_.ToString();
+                    request_.RequestUri = new System.Uri(url_, System.UriKind.RelativeOrAbsolute);
+
+                    PrepareRequest(client_, request_, url_);
+
+                    var response_ = await client_.SendAsync(request_, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                    var disposeResponse_ = true;
+                    try
+                    {
+                        var headers_ = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.IEnumerable<string>>();
+                        foreach (var item_ in response_.Headers)
+                            headers_[item_.Key] = item_.Value;
+                        if (response_.Content != null && response_.Content.Headers != null)
+                        {
+                            foreach (var item_ in response_.Content.Headers)
+                                headers_[item_.Key] = item_.Value;
+                        }
+
+                        ProcessResponse(client_, response_);
+
+                        var status_ = (int)response_.StatusCode;
+                        if (status_ == 200)
+                        {
+                            var objectResponse_ = await ReadObjectResponseAsync<MailboxSourceRecordResponse>(response_, headers_, cancellationToken).ConfigureAwait(false);
                             if (objectResponse_.Object == null)
                             {
                                 throw new HexalithChatBotApiException("Response was null which was not expected.", status_, objectResponse_.Text, headers_, null);
@@ -5442,6 +5605,15 @@ namespace Hexalith.ChatBot.Client.Generated
         [System.Runtime.Serialization.EnumMember(Value = @"approval-required")]
         ApprovalRequired = 96,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"authenticity_strictness_invalid")]
+        Authenticity_strictness_invalid = 97,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"consent_basis_missing")]
+        Consent_basis_missing = 98,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"a6_contract_unapproved")]
+        A6_contract_unapproved = 99,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -5523,6 +5695,12 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("authenticity", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public MailboxAuthenticityMetadata? Authenticity { get; set; } = default!;
 
+        [Newtonsoft.Json.JsonProperty("consentBasis", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public MailboxIntakeConsentBasisSnapshot? ConsentBasis { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("dataClassContract", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public MailboxSourceDataClassContract? DataClassContract { get; set; } = default!;
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -5579,6 +5757,12 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [Newtonsoft.Json.JsonProperty("externalSender", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public MailboxExternalSenderPosture? ExternalSender { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("providerEventId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? ProviderEventId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("contentProvenance", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public MailboxContentProvenance? ContentProvenance { get; set; } = default!;
 
     }
 
@@ -5920,6 +6104,252 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [System.Runtime.Serialization.EnumMember(Value = @"unavailable")]
         Unavailable = 4,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum MailboxIntakeOutcomeState
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"captured")]
+        Captured = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"retryable")]
+        Retryable = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"review")]
+        Review = 2,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"quarantined")]
+        Quarantined = 3,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"terminal")]
+        Terminal = 4,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class MailboxContentProvenance
+    {
+
+        [Newtonsoft.Json.JsonProperty("subjectPresent", Required = Newtonsoft.Json.Required.Always)]
+        public bool SubjectPresent { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("subjectDigestSha256", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? SubjectDigestSha256 { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("contentPresent", Required = Newtonsoft.Json.Required.Always)]
+        public bool ContentPresent { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("contentMediaType", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? ContentMediaType { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("contentDigestSha256", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? ContentDigestSha256 { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("contentByteLength", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public long? ContentByteLength { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("provenanceVersion", Required = Newtonsoft.Json.Required.Always)]
+        public string ProvenanceVersion { get; set; } = default!;
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class MailboxIntakeConsentBasisSnapshot
+    {
+
+        [Newtonsoft.Json.JsonProperty("subjectKinds", Required = Newtonsoft.Json.Required.Always)]
+        public System.Collections.Generic.ICollection<string> SubjectKinds { get; set; } = new System.Collections.Generic.List<string>();
+
+        [Newtonsoft.Json.JsonProperty("basis", Required = Newtonsoft.Json.Required.Always)]
+        public string Basis { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("purpose", Required = Newtonsoft.Json.Required.Always)]
+        public string Purpose { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("policyVersion", Required = Newtonsoft.Json.Required.Always)]
+        public string PolicyVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("retentionClass", Required = Newtonsoft.Json.Required.Always)]
+        public string RetentionClass { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("evidenceReference", Required = Newtonsoft.Json.Required.Always)]
+        public string EvidenceReference { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("recordStatus", Required = Newtonsoft.Json.Required.Always)]
+        public string RecordStatus { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("consentRecordRef", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? ConsentRecordRef { get; set; } = default!;
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class MailboxSourceDataClassContract
+    {
+
+        [Newtonsoft.Json.JsonProperty("contractVersion", Required = Newtonsoft.Json.Required.Always)]
+        public string ContractVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("inventoryVersion", Required = Newtonsoft.Json.Required.Always)]
+        public string InventoryVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("approvalStatus", Required = Newtonsoft.Json.Required.Always)]
+        public string ApprovalStatus { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("approvalRef", Required = Newtonsoft.Json.Required.Always)]
+        public string ApprovalRef { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceEmailDataClassId", Required = Newtonsoft.Json.Required.Always)]
+        public string SourceEmailDataClassId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("attachmentDataClassId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? AttachmentDataClassId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("evidenceSnapshotDataClassId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? EvidenceSnapshotDataClassId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("retentionClassId", Required = Newtonsoft.Json.Required.Always)]
+        public string RetentionClassId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("retentionWindowDays", Required = Newtonsoft.Json.Required.Always)]
+        public int RetentionWindowDays { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("legalHoldActive", Required = Newtonsoft.Json.Required.Always)]
+        public bool LegalHoldActive { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("legalHoldRef", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? LegalHoldRef { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("redactionSensitivity", Required = Newtonsoft.Json.Required.Always)]
+        public string RedactionSensitivity { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("deletionBehavior", Required = Newtonsoft.Json.Required.Always)]
+        public string DeletionBehavior { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("exportEligibility", Required = Newtonsoft.Json.Required.Always)]
+        public string ExportEligibility { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("survivingMetadataPolicyRef", Required = Newtonsoft.Json.Required.Always)]
+        public string SurvivingMetadataPolicyRef { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("tenantPartitionPolicyRef", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? TenantPartitionPolicyRef { get; set; } = default!;
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class MailboxSourceRecordResponse
+    {
+
+        [Newtonsoft.Json.JsonProperty("intakeId", Required = Newtonsoft.Json.Required.Always)]
+        public string IntakeId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("mailboxId", Required = Newtonsoft.Json.Required.Always)]
+        public string MailboxId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("providerMessageId", Required = Newtonsoft.Json.Required.Always)]
+        public string ProviderMessageId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("providerEventId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? ProviderEventId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("internetMessageIdDigestSha256", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? InternetMessageIdDigestSha256 { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("conversationId", Required = Newtonsoft.Json.Required.Always)]
+        public string ConversationId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("threadId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? ThreadId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("capturedAtUtc", Required = Newtonsoft.Json.Required.Always)]
+        public System.DateTimeOffset CapturedAtUtc { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("receivedAtUtc", Required = Newtonsoft.Json.Required.Always)]
+        public System.DateTimeOffset ReceivedAtUtc { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sentAtUtc", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTimeOffset? SentAtUtc { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("createdAtUtc", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTimeOffset? CreatedAtUtc { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceTimezone", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? SourceTimezone { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceContext", Required = Newtonsoft.Json.Required.Always)]
+        public string SourceContext { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceProvenance", Required = Newtonsoft.Json.Required.Always)]
+        public string SourceProvenance { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("derivationKernelVersion", Required = Newtonsoft.Json.Required.Always)]
+        public string DerivationKernelVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("redactionState", Required = Newtonsoft.Json.Required.Always)]
+        public string RedactionState { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("retentionClass", Required = Newtonsoft.Json.Required.Always)]
+        public string RetentionClass { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("legalHoldActive", Required = Newtonsoft.Json.Required.Always)]
+        public bool LegalHoldActive { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("legalHoldRef", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? LegalHoldRef { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("isTombstoned", Required = Newtonsoft.Json.Required.Always)]
+        public bool IsTombstoned { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("survivingMetadataPolicyRef", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? SurvivingMetadataPolicyRef { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("intakeOutcomeState", Required = Newtonsoft.Json.Required.Always)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public MailboxIntakeOutcomeState IntakeOutcomeState { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("recipientCount", Required = Newtonsoft.Json.Required.Always)]
+        public int RecipientCount { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("attachmentCount", Required = Newtonsoft.Json.Required.Always)]
+        public int AttachmentCount { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("schemaVersion", Required = Newtonsoft.Json.Required.Always)]
+        public string SchemaVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceVersion", Required = Newtonsoft.Json.Required.Always)]
+        public long SourceVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("contentProvenance", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public MailboxContentProvenance? ContentProvenance { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("authenticity", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public MailboxAuthenticityMetadata? Authenticity { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("delegatedSenderState", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public MailboxDelegatedSenderState? DelegatedSenderState { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("delegateDigestSha256", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? DelegateDigestSha256 { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("principalForDigestSha256", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? PrincipalForDigestSha256 { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("externalSender", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? ExternalSender { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("partyResolutionState", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public MailboxPartyResolutionState? PartyResolutionState { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("consentBasis", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public MailboxIntakeConsentBasisSnapshot? ConsentBasis { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("dataClassContract", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public MailboxSourceDataClassContract? DataClassContract { get; set; } = default!;
 
     }
 

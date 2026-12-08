@@ -120,6 +120,9 @@ public sealed class GovernedOperationState
 
     public string? MailboxIntakeId { get; private set; }
 
+    /// <summary>Gets the write-once immutable mailbox source record captured on this stream, if any.</summary>
+    public MailboxSourceRecord? MailboxSourceRecord { get; private set; }
+
     public IReadOnlySet<string> ParticipantResolutionIds => _participantResolutionIds;
 
     public IReadOnlySet<string> AssociationIds => _associationIds;
@@ -370,6 +373,7 @@ public sealed class GovernedOperationState
 
         IsMailboxIntakeCaptured = true;
         MailboxIntakeId = e.IntakeId;
+        MailboxSourceRecord = Association.Intake.MailboxSourceRecord.FromCaptured(e);
     }
 
     public void Apply(WorkflowRetryRequested e)
