@@ -115,7 +115,10 @@ public sealed class ProjectConversationService(IChatBotClient client)
             status.PropagationStatus,
             status.DownstreamImpactStatus,
             status.IsCorrectedContextStale ?? false,
-            string.IsNullOrWhiteSpace(status.SafeNextAction) ? "none" : status.SafeNextAction);
+            string.IsNullOrWhiteSpace(status.SafeNextAction) ? "none" : status.SafeNextAction)
+        {
+            MailboxAssociationContext = MailboxAssociationReviewStatus.FromRouting(status),
+        };
     }
 
     public async Task<TaskIntentReviewModel> GetTaskIntentReviewAsync(

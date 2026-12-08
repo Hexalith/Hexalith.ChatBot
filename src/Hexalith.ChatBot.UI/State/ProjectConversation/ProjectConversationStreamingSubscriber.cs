@@ -1,3 +1,5 @@
+using Hexalith.ChatBot.Contracts.Queries;
+
 using Microsoft.AspNetCore.SignalR.Client;
 
 namespace Hexalith.ChatBot.UI.State.ProjectConversation;
@@ -16,10 +18,12 @@ internal sealed class ProjectConversationStreamingSubscriber : IAsyncDisposable
     private const string RelativeHubPath = "hubs/chatbot/project-conversation-changes";
     private const string ProjectConversationChangedClientMethod = "ProjectConversationChanged";
     private const string JoinTenantHubMethod = "JoinTenant";
+    private const string JoinProjectionGroupMethod = "JoinGroup";
 
     private readonly ChatBotHubEndpoint _endpoint;
     private readonly IProjectConversationHubConnectionFactory _connectionFactory;
     private readonly TimeSpan _initialRecoveryDelay;
+    private readonly bool _useMailboxAssociationGroup;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _subscriptionChanges = new(1, 1);
 
@@ -36,11 +40,13 @@ internal sealed class ProjectConversationStreamingSubscriber : IAsyncDisposable
     public ProjectConversationStreamingSubscriber(
         ChatBotHubEndpoint endpoint,
         IProjectConversationHubConnectionFactory? connectionFactory = null,
-        TimeSpan? initialRecoveryDelay = null)
+        TimeSpan? initialRecoveryDelay = null,
+        bool useMailboxAssociationGroup = false)
     {
         _endpoint = endpoint ?? throw new ArgumentNullException(nameof(endpoint));
         _connectionFactory = connectionFactory ?? SignalRProjectConversationHubConnectionFactory.Instance;
         _initialRecoveryDelay = initialRecoveryDelay ?? TimeSpan.FromMilliseconds(250);
+        _useMailboxAssociationGroup = useMailboxAssociationGroup;
     }
 
     /// <summary>
@@ -129,14 +135,19 @@ internal sealed class ProjectConversationStreamingSubscriber : IAsyncDisposable
 
         try
         {
-            connection.RegisterChanged(ProjectConversationChangedClientMethod, async signalTenantId =>
+            if (_useMailboxAssociationGroup)
             {
-                if (IsCurrentConnection(connection) &&
-                    string.Equals(signalTenantId, _subscribedTenant, StringComparison.Ordinal))
-                {
-                    await NotifyAsync(connection, _onChanged).ConfigureAwait(false);
-                }
-            });
+                connection.RegisterDetail(MailboxAssociationProjectionChange.DetailMethod, detail =>
+                    string.Equals(detail.ProjectionType, MailboxAssociationProjectionChange.ProjectionType, StringComparison.Ordinal)
+                    && detail.GroupScope is null
+                        ? NotifyTenantChangedAsync(connection, detail.TenantId)
+                        : Task.CompletedTask);
+            }
+            else
+            {
+                connection.RegisterChanged(ProjectConversationChangedClientMethod, signalTenantId =>
+                    NotifyTenantChangedAsync(connection, signalTenantId));
+            }
 
             // On reconnect, SignalR drops group memberships AND does not replay signals missed during the disconnect
             // window, so rejoin the tenant group and then re-query authoritative server state via the reconnect callback. [AC5]
@@ -245,7 +256,15 @@ internal sealed class ProjectConversationStreamingSubscriber : IAsyncDisposable
         {
             try
             {
-                await connection.InvokeAsync(JoinTenantHubMethod, _subscribedTenant).ConfigureAwait(false);
+                if (_useMailboxAssociationGroup)
+                {
+                    await connection.InvokeAsync(JoinProjectionGroupMethod, MailboxAssociationProjectionChange.ProjectionType, _subscribedTenant)
+                        .ConfigureAwait(false);
+                }
+                else
+                {
+                    await connection.InvokeAsync(JoinTenantHubMethod, _subscribedTenant).ConfigureAwait(false);
+                }
                 return IsCurrentConnection(connection);
             }
             catch (Exception)
@@ -259,6 +278,11 @@ internal sealed class ProjectConversationStreamingSubscriber : IAsyncDisposable
 
     private bool IsCurrentConnection(IProjectConversationHubConnection connection)
         => !_disposeRequested && ReferenceEquals(_connection, connection);
+
+    private Task NotifyTenantChangedAsync(IProjectConversationHubConnection connection, string signalTenantId)
+        => string.Equals(signalTenantId, _subscribedTenant, StringComparison.Ordinal)
+            ? NotifyAsync(connection, _onChanged)
+            : Task.CompletedTask;
 
     // Dispatch outside the subscription lock and keep the selected callback with its connection.
     private async Task NotifyAsync(IProjectConversationHubConnection? connection, Func<Task>? callback)

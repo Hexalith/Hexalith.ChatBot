@@ -38,7 +38,7 @@ internal static class RecoveryTargets
     /// Story 9.12 (NFR57) also consumes this value as the canonical <b>projection-rebuild duration target</b>: NFR57's
     /// "rebuild within the 4-hr target" bound is the same 4-hr recovery time, so the
     /// <see cref="ProjectionRebuildValidationCoordinator"/> compares a measured rebuild duration against
-    /// <see cref="MaxRto"/> — it is never re-typed as a second hard-coded <c>4</c>/<c>FromHours(4)</c>.
+    /// <see cref="MaxRto"/>. Mailbox association qualification compares its measured rebuild against this same target.
     /// </para>
     /// </summary>
     public static readonly TimeSpan MaxRto = TimeSpan.FromHours(4);

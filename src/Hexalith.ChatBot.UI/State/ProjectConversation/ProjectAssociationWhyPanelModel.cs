@@ -1,3 +1,5 @@
+using Hexalith.ChatBot.Client.Generated;
+
 namespace Hexalith.ChatBot.UI.State.ProjectConversation;
 
 public sealed record ProjectAssociationWhyPanelModel(
@@ -36,5 +38,11 @@ public sealed record ProjectAssociationWhyPanelModel(
     bool IsCorrectedContextStale,
     string SafeNextAction)
 {
+    /// <summary>Freshness from the typed, authorized mailbox association status read.</summary>
+    public MailboxAssociationContextStatus? MailboxAssociationContext { get; init; }
+
+    /// <summary>Indicates that context-dependent evidence must not be shown.</summary>
+    public bool IsMailboxContextBlocked => MailboxAssociationContext is { State: not MailboxAssociationContextState.Current };
+
     public bool IsEmpty => Evidence.Count == 0;
 }

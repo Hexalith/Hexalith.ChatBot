@@ -26,6 +26,7 @@ public static class ProjectConversationChangeNotificationServiceCollectionExtens
         ArgumentNullException.ThrowIfNull(services);
         _ = services.AddSignalR();
         services.Replace(ServiceDescriptor.Singleton<IProjectConversationChangePublisher, SignalRProjectConversationChangePublisher>());
+        services.Replace(ServiceDescriptor.Singleton<IMailboxAssociationChangePublisher, SignalRMailboxAssociationChangePublisher>());
         return services;
     }
 }

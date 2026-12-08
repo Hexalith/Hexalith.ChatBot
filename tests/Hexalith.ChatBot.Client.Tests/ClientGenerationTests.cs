@@ -1278,6 +1278,19 @@ public static class ClientGenerationTests
             return Task.FromResult(Hexalith.ChatBot.Client.ComplianceAuditDetailView.Restricted);
         }
 
+        public Task<Generated.MailboxAssociationContextStatus> GetMailboxAssociationContextAsync(
+            string intakeId,
+            string? x_Correlation_Id,
+            string? x_Hexalith_Task_Id)
+            => GetMailboxAssociationContextAsync(intakeId, x_Correlation_Id, x_Hexalith_Task_Id, CancellationToken.None);
+
+        public Task<Generated.MailboxAssociationContextStatus> GetMailboxAssociationContextAsync(
+            string intakeId,
+            string? x_Correlation_Id,
+            string? x_Hexalith_Task_Id,
+            CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+
         public Task<Generated.MailboxSourceRecordResponse> GetMailboxSourceRecordAsync(
             string intakeId,
             string? x_Correlation_Id,

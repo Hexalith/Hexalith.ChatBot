@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
 
@@ -63,4 +65,9 @@ public sealed record AssociationRoutingStatus(
     IReadOnlyList<string>? FailedStoreKeys = null,
     MailboxExternalSenderPosture? ExternalSender = null,
     MailboxAuthenticityStrictnessPolicySnapshot? StrictnessPolicy = null,
-    string? RoutingReason = null);
+    string? RoutingReason = null)
+{
+    /// <summary>Gets the authorized intake projection status when the source link was verified.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MailboxAssociationContextStatus? MailboxAssociationContext { get; init; }
+}

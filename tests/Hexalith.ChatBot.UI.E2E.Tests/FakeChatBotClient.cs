@@ -20,6 +20,9 @@ internal sealed class FakeChatBotClient(string? submissionErrorCode = null) : IC
     /// <summary>Gets optional server-labelled association evidence for rendering boundary tests.</summary>
     public AssociationEvidenceReference? AssociationEvidenceOverride { get; init; }
 
+    /// <summary>Gets an optional callback for adjusting the typed association result at read time.</summary>
+    public Action<AssociationRoutingStatus>? ConfigureAssociationRead { get; init; }
+
     /// <summary>Gets an optional complete audit response for metadata-boundary render tests.</summary>
     public OperationAuditHistory? AuditHistoryOverride { get; init; }
 
@@ -164,7 +167,7 @@ internal sealed class FakeChatBotClient(string? submissionErrorCode = null) : IC
             EvidenceKind = "subject-signal",
         };
 
-        return Task.FromResult(new AssociationRoutingStatus
+        AssociationRoutingStatus status = new()
         {
             AssociationId = associationId,
             IntakeId = "01ARZ3NDEKTSV4RRFFQ69G5FBA",
@@ -202,7 +205,9 @@ internal sealed class FakeChatBotClient(string? submissionErrorCode = null) : IC
             CorrelationId = CorrelationId,
             DisabledActionReasonCodes = [],
             NextActionReasonCodes = [ChatBotMessageCode.Association_ambiguous_routed],
-        });
+        };
+        ConfigureAssociationRead?.Invoke(status);
+        return Task.FromResult(status);
     }
 
     public Task<ProjectConversationResponse> GetProjectConversationAsync(

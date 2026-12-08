@@ -284,6 +284,44 @@ paths:
         tenantAuthority: authenticated-context
         responseVisibility: metadata-only
         unknownOrCrossTenantResult: safe_not_found
+  /api/v1/mailbox-sources/{intakeId}/association-context:
+    get:
+      tags:
+        - operations
+      operationId: GetMailboxAssociationContext
+      summary: Read the status of an authorized mailbox source's association projection.
+      description: >
+        For an authorized human, reports safe projection freshness, the verified
+        capture version when known, and the next permitted action. The projection
+        is not owner authority. Unknown or foreign sources are indistinguishable
+        from one another. Machine callers are not admitted.
+      parameters:
+        - name: intakeId
+          in: path
+          required: true
+          description: Canonical ULID of the immutable mailbox source.
+          schema:
+            $ref: "#/components/schemas/MailboxMessageIntakeId"
+        - $ref: "#/components/parameters/CorrelationId"
+        - $ref: "#/components/parameters/TaskId"
+      responses:
+        "200":
+          description: Metadata-only projection status, including degraded states.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MailboxAssociationContextStatus"
+        "401":
+          $ref: "#/components/responses/SafeAuthorizationDenial401"
+        "403":
+          $ref: "#/components/responses/SafeAuthorizationDenial403"
+        "500":
+          $ref: "#/components/responses/InternalFailure"
+      x-hexalith-operation-status:
+        actorClass: human
+        tenantAuthority: authenticated-context
+        responseVisibility: metadata-only
+        unknownOrCrossTenantResult: safe_not_found
   /api/v1/associations/{associationId}/routing-status:
     get:
       tags:
@@ -3941,6 +3979,8 @@ components:
           type: string
           enum:
             - metadata_only
+        mailboxAssociationContext:
+          $ref: "#/components/schemas/MailboxAssociationContextStatus"
     CommandId:
       type: string
       minLength: 26
@@ -8006,6 +8046,42 @@ components:
           type: string
           minLength: 1
           maxLength: 160
+    MailboxAssociationContextState:
+      type: string
+      enum:
+        - current
+        - missing
+        - stale
+        - rebuilding
+        - unavailable
+    MailboxAssociationContextNextAction:
+      type: string
+      enum:
+        - none
+        - wait-for-projection
+        - retry-status
+        - contact-operator
+    MailboxAssociationContextStatus:
+      type: object
+      additionalProperties: false
+      required:
+        - state
+        - sourceVersion
+        - correlationId
+        - nextSafeAction
+      properties:
+        state:
+          $ref: "#/components/schemas/MailboxAssociationContextState"
+        sourceVersion:
+          type: integer
+          format: int64
+          minimum: 1
+          nullable: true
+          description: Authoritative capture version, or null when it cannot be verified.
+        correlationId:
+          $ref: "#/components/schemas/CorrelationId"
+        nextSafeAction:
+          $ref: "#/components/schemas/MailboxAssociationContextNextAction"
     AssociationRoutingStatus:
       type: object
       additionalProperties: false
@@ -8083,6 +8159,8 @@ components:
           type: string
           minLength: 1
           maxLength: 160
+        mailboxAssociationContext:
+          $ref: "#/components/schemas/MailboxAssociationContextStatus"
         thresholdPolicyVersion:
           type: string
           minLength: 1

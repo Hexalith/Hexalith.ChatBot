@@ -2,6 +2,9 @@ using System.Net;
 using System.Text.Json;
 
 using Hexalith.ChatBot.Conformance.Tests.Harness;
+using Hexalith.ChatBot.Server.Projections;
+
+using Microsoft.Extensions.DependencyInjection;
 
 using Shouldly;
 
@@ -237,38 +240,21 @@ public sealed class CrossTenantReadSurfaceIsolationTests
     }
 
     [Fact]
-    public async Task AssociationRoutingStatusForeignRecordShouldExistForItsOwnerYetBeDeniedToTheBoundCaller()
+    public async Task AssociationRoutingStatusDeniesExistingRowsWhenTheirIntakeLinkIsNotVerified()
     {
         using Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory = IsolationHttpHost.CreateSeeded();
         using HttpClient client = factory.CreateClient();
         CancellationToken token = TestContext.Current.CancellationToken;
+        IAssociationProjectionStore store = factory.Services.GetRequiredService<IAssociationProjectionStore>();
+        (await store.GetAsync(CrossTenantLeakageCorpus.ForeignTenant, CrossTenantLeakageCorpus.ForeignOperationId, token)).ShouldNotBeNull();
+        (await store.GetAsync(CrossTenantLeakageCorpus.BoundTenant, CrossTenantLeakageCorpus.OwnOperationId, token)).ShouldNotBeNull();
 
-        Response owner = await SendAsync(client, IsolationHttpHost.AssociationRoutingStatusRequest(CrossTenantLeakageCorpus.ForeignOperationId, CrossTenantLeakageCorpus.ForeignTenant), token);
-        owner.Status.ShouldBe(HttpStatusCode.OK);
-        AssociationIdOf(owner.Body).ShouldBe(CrossTenantLeakageCorpus.ForeignOperationId);
-        owner.Body.ShouldContain("matchedValueDisplayToken");
-        owner.Body.ShouldNotContain("\"decisionNote\":", Case.Sensitive);
-        owner.Body.ShouldNotContain("\"correctionRationale\":", Case.Sensitive);
-        CrossTenantLeakageScanner.Scan(
-            "owner",
-            "association-routing-status-owner-200",
-            owner.Body,
-            CrossTenantLeakageCorpus.SentinelsExcluding(CrossTenantLeakageCorpus.ForeignOperationId, "foreign-project"));
+        Response foreign = await SendAsync(client, IsolationHttpHost.AssociationRoutingStatusRequest(CrossTenantLeakageCorpus.ForeignOperationId, CrossTenantLeakageCorpus.BoundTenant), token);
+        Response unverifiedOwner = await SendAsync(client, IsolationHttpHost.AssociationRoutingStatusRequest(CrossTenantLeakageCorpus.ForeignOperationId, CrossTenantLeakageCorpus.ForeignTenant), token);
+        Response unverifiedOwn = await SendAsync(client, IsolationHttpHost.AssociationRoutingStatusRequest(CrossTenantLeakageCorpus.OwnOperationId, CrossTenantLeakageCorpus.BoundTenant), token);
+        Response missing = await SendAsync(client, IsolationHttpHost.AssociationRoutingStatusRequest(CrossTenantLeakageCorpus.UnknownId, CrossTenantLeakageCorpus.BoundTenant), token);
 
-        Response denied = await SendAsync(client, IsolationHttpHost.AssociationRoutingStatusRequest(CrossTenantLeakageCorpus.ForeignOperationId, CrossTenantLeakageCorpus.BoundTenant), token);
-        denied.Status.ShouldBe(HttpStatusCode.Forbidden);
-        CrossTenantLeakageScanner.ScanAll("bound-caller", "association-routing-status-denial", denied.Body);
-
-        Response own = await SendAsync(client, IsolationHttpHost.AssociationRoutingStatusRequest(CrossTenantLeakageCorpus.OwnOperationId, CrossTenantLeakageCorpus.BoundTenant), token);
-        own.Status.ShouldBe(HttpStatusCode.OK);
-        AssociationIdOf(own.Body).ShouldBe(CrossTenantLeakageCorpus.OwnOperationId);
-        own.Body.ShouldContain("matchedValueDisplayToken");
-        own.Body.ShouldContain("metadata_only");
-        own.Body.ShouldNotContain(CrossTenantLeakageCorpus.ForeignOperationId, Case.Sensitive);
-        own.Body.ShouldNotContain("foreign-project", Case.Sensitive);
-        own.Body.ShouldNotContain("\"decisionNote\":", Case.Sensitive);
-        own.Body.ShouldNotContain("\"correctionRationale\":", Case.Sensitive);
-        CrossTenantLeakageScanner.ScanAll("bound-caller", "association-routing-status-own-200", own.Body);
+        AssertIndistinguishableSafeDenial("association-routing-status-unverified", foreign, unverifiedOwner, unverifiedOwn, missing);
     }
 
     private static void AssertIndistinguishableSafeDenial(string surface, Response foreign, params Response[] collapsed)
@@ -306,12 +292,6 @@ public sealed class CrossTenantReadSurfaceIsolationTests
     {
         using JsonDocument document = JsonDocument.Parse(body);
         return document.RootElement.GetProperty("projectId").GetString();
-    }
-
-    private static string? AssociationIdOf(string body)
-    {
-        using JsonDocument document = JsonDocument.Parse(body);
-        return document.RootElement.GetProperty("associationId").GetString();
     }
 
     private static async Task<Response> SendAsync(HttpClient client, HttpRequestMessage request, CancellationToken cancellationToken)

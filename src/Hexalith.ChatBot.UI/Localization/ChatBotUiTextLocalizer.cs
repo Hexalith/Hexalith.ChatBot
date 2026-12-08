@@ -106,6 +106,19 @@ public sealed class ChatBotUiTextLocalizer(IStringLocalizer<SharedResource> loca
             _ => ChatBotUiTextKey.AssociationLifecycleUnknown,
         });
 
+    /// <summary>Describes the authorized mailbox projection freshness without implying source authority.</summary>
+    /// <param name="state">The state carried by the typed query.</param>
+    /// <returns>The localized status.</returns>
+    public string MailboxAssociationContextLabel(Client.Generated.MailboxAssociationContextState state)
+        => Get(state switch
+        {
+            Client.Generated.MailboxAssociationContextState.Current => ChatBotUiTextKey.MailboxContextCurrent,
+            Client.Generated.MailboxAssociationContextState.Missing => ChatBotUiTextKey.MailboxContextMissing,
+            Client.Generated.MailboxAssociationContextState.Stale => ChatBotUiTextKey.MailboxContextStale,
+            Client.Generated.MailboxAssociationContextState.Rebuilding => ChatBotUiTextKey.MailboxContextRebuilding,
+            _ => ChatBotUiTextKey.MailboxContextUnavailable,
+        });
+
     public string AssociationOutcomeLabel(string? outcome)
         => Get(outcome switch
         {

@@ -5,6 +5,7 @@ using Hexalith.ChatBot.UI.Hosting;
 using Hexalith.ChatBot.UI.Localization;
 using Hexalith.ChatBot.UI.Registration;
 using Hexalith.ChatBot.UI.Services;
+using Hexalith.ChatBot.UI.State.AssociationReview;
 using Hexalith.FrontComposer.Shell.Extensions;
 using Hexalith.FrontComposer.Shell.Services.Auth;
 
@@ -67,6 +68,7 @@ _ = builder.Services.AddScoped<GovernedOperationService>();
 _ = builder.Services.AddScoped<OperationalDashboardService>();
 _ = builder.Services.AddScoped<AssociationReviewService>();
 _ = builder.Services.AddScoped<AssociationReviewFocusState>();
+_ = builder.Services.AddScoped<MailboxAssociationProjectionSubscription>();
 _ = builder.Services.AddScoped<ComplianceAuditService>();
 _ = builder.Services.AddScoped<ProjectConversationService>();
 _ = builder.Services.AddScoped<ChatBotAnnouncementDeduplicationState>();

@@ -9,3 +9,11 @@
 - source_plan: `_bmad-output/initiative-chatbot/tickets/epic-first-safe-governed-action-command-spine/tickets/story-complete-the-first-governed-ui-action-plan.md`
   summary: Forward the governed operation lookup's help and validation semantics to the native Fluent textbox when the component supports it.
   evidence: The pinned Fluent v5 text input leaves aria-invalid and aria-describedby on the host. Story 1.10 supplies a named accessible group and moves focus to the localized validation error. Follow up with FrontComposer/Fluent maintainers and verify the actual focusable textbox reports invalid state and both relevant descriptions, then clears the invalid/error association on correction.
+
+- source_plan: `_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/story-separate-immutable-mail-sources-from-rebuildable-projections-plan.md`
+  summary: Require EventStore-owned canonical delivery recovery before enrolling the mailbox association subscriber in product.
+  evidence: The pinned SDK selects a durable message fingerprint before the ChatBot handler can verify the canonical capture, and release does not admit a different fingerprint. The EventStore owner must provide a supported pre-admission source check or recovery path and prove valid redelivery after a rejected conflict. The product binding stays disabled.
+
+- source_plan: `_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/story-separate-immutable-mail-sources-from-rebuildable-projections-plan.md`
+  summary: Qualify authorized named mailbox association replay and post-promotion invalidation in the EventStore operator path.
+  evidence: The pinned admin replay couples domain and projection name and requires GlobalAdministrator. The named SDK rebuild succeeds in a disposable fixture but there is no product tenant-authorized trigger or committed replay notification hook. EventStore and ChatBot owners must demonstrate the scoped operator call, immutable source end-state, measured recovery, and a tenant-only post-commit refresh with accepted A6 and native/API evidence before activation.

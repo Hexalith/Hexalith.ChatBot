@@ -2,17 +2,23 @@ using System.Diagnostics;
 
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
+using Hexalith.ChatBot.Contracts.Queries;
 using Hexalith.ChatBot.Server.Adapters.Projects;
 using Hexalith.ChatBot.Server.Association.Scoring;
 using Hexalith.ChatBot.Server.Audit;
+using Hexalith.ChatBot.Server.Authorization;
 using Hexalith.ChatBot.Server.Observability;
+using Hexalith.ChatBot.Server.Projections;
+using Hexalith.ChatBot.Server.Queries;
 
 namespace Hexalith.ChatBot.Server.Gateway.Stages;
 
 internal sealed class AssociationScoringOrchestrator(
     IProjectDirectory projectDirectory,
     ISystemClock clock,
-    IChatBotMetrics? metrics = null) : IAssociationScoringOrchestrator
+    IChatBotMetrics? metrics = null,
+    MailboxAssociationContextReader? mailboxContext = null,
+    ChatBotRequestAuthorizer? authorizer = null) : IAssociationScoringOrchestrator
 {
     private readonly IChatBotMetrics _metrics = metrics ?? NullChatBotMetrics.Instance;
 
@@ -41,17 +47,49 @@ internal sealed class AssociationScoringOrchestrator(
         ChatBotGatewayContext context,
         CancellationToken cancellationToken)
     {
+        string tenant = context.TenantBinding.TenantId;
+        if (context.Actor.Principal is not ChatBotAuthorityPrincipal authority || authority.Context.TenantId != tenant ||
+            authorizer is null || !MailboxAssociationProjectionBinding.IsIntakeId(command.IntakeId) ||
+            !await authorizer.HasOperationResourceAuthoritiesAsync(authority, [command.IntakeId], nameof(ScoreMailboxMessageAssociation),
+                cancellationToken).ConfigureAwait(false))
+        {
+            // Association authority is not intake authority, and denial must not disclose whether the intake exists.
+            throw new MailboxAssociationContextUnavailableException(null);
+        }
+
+        (MailboxAssociationContextStatus? status, MailboxAssociationContextView? source) = mailboxContext is null
+            ? default : await mailboxContext.ReadAsync(tenant, command.IntakeId, context.Submission.CorrelationId, cancellationToken).ConfigureAwait(false);
+        if (source is null || source.MailboxId != command.SourceMailboxId || source.ConversationId != command.SourceConversationId ||
+            source.ThreadId != command.SourceThreadId)
+        {
+            if (source is not null)
+            {
+                // A caller-selected conflicting locator is not a trusted association-to-intake link.
+                status = null;
+            }
+
+            MailboxAssociationContextStatus? authorized = await AuthorizeFailureDetailsAsync(context, command.IntakeId, status, cancellationToken).ConfigureAwait(false);
+            throw new MailboxAssociationContextUnavailableException(authorized);
+        }
+
+        if (!authority.IsCurrent(clock.UtcNow))
+        {
+            throw new ChatBotAuthorityLapsedException();
+        }
+
         AssociationThresholdPolicySnapshot policy = command.ThresholdPolicy ?? AssociationThresholdPolicySnapshot.DefaultM0;
         ProjectDirectoryAssociationResult directory = await projectDirectory
             .FindAuthorizedCandidatesAsync(
                 new ProjectDirectoryAssociationRequest(
-                    context.TenantBinding.TenantId,
-                    command.SourceConversationId,
-                    command.SourceThreadId,
+                    tenant,
+                    source.ConversationId,
+                    source.ThreadId,
                     command.DeterministicSignals,
                     context.Submission.CorrelationId),
                 cancellationToken)
             .ConfigureAwait(false);
+
+        if (!authority.IsCurrent(clock.UtcNow)) { throw new ChatBotAuthorityLapsedException(); }
 
         AssociationScoringComputation computation = directory.IsAvailable
             ? DeterministicAssociationScorer.Score(new AssociationScoringInput(
@@ -82,6 +120,22 @@ internal sealed class AssociationScoringOrchestrator(
             Result = computation.Result,
             ScoringKernelVersion = computation.Result.KernelVersion,
         };
+    }
+
+    private async ValueTask<MailboxAssociationContextStatus?> AuthorizeFailureDetailsAsync(ChatBotGatewayContext context,
+        string intakeId, MailboxAssociationContextStatus? status, CancellationToken cancellationToken)
+    {
+        if (status is null || authorizer is null || context.Actor.Principal is not ChatBotAuthorityPrincipal principal ||
+            principal.Context.ActorClass != "human" || !principal.IsCurrent(clock.UtcNow))
+        {
+            return null;
+        }
+
+        ChatBotAuthorityDecision consent = await authorizer.AuthorizeAsync(principal.Context, ChatBotReadQueryTypes.MailboxAssociationContext,
+            true, new MailboxAssociationContextQuery(intakeId), cancellationToken).ConfigureAwait(false);
+        if (consent.Principal is not { } intakePrincipal || !intakePrincipal.IsCurrent(clock.UtcNow)) { return null; }
+        principal.RetainValidatedPrincipal(intakePrincipal);
+        return principal.IsCurrent(clock.UtcNow) ? status : null;
     }
 
     private static AssociationScoringComputation FailClosed(

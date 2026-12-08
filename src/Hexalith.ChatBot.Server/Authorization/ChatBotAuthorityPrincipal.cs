@@ -76,6 +76,13 @@ internal sealed class ChatBotAuthorityPrincipal : ClaimsPrincipal
         while (!ReferenceEquals(Interlocked.CompareExchange(ref _supplementalEvidence, [.. before, .. additional], before), before));
     }
 
+    /// <summary>Keeps the exact authority windows of an independently authorized, supplemental operation.</summary>
+    internal void RetainValidatedPrincipal(ChatBotAuthorityPrincipal principal)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        RetainValidatedEvidence(principal._evidence.Concat(principal._supplementalEvidence));
+    }
+
     /// <summary>Exact owner scopes bound during authorization, excluding supplemental query reads.</summary>
     internal IReadOnlyList<ChatBotOwnerAuthorityRequest> ReceiptScope => _evidence.Select(static item => item.Evidence.Request).ToArray();
 

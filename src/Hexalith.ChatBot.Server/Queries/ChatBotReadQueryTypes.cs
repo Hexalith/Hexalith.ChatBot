@@ -15,4 +15,5 @@ internal static class ChatBotReadQueryTypes
     public const string ComplianceAuditSearch = "compliance-audit-search";
     public const string ComplianceAuditDetail = "compliance-audit-detail";
     public const string MailboxSourceRecord = "mailbox-source-record";
+    public const string MailboxAssociationContext = "mailbox-association-context";
 }
