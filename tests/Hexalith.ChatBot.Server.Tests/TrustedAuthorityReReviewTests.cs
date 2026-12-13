@@ -78,20 +78,33 @@ public sealed class TrustedAuthorityReReviewTests
         allowed.EvidenceReferences.ShouldContain("Projects:synthetic-evidence:v1");
     }
 
-    /// <summary>Machines must prove requester Parties identity for identity-bearing operations.</summary>
+    /// <summary>Resolution workers use machine grants without weakening the existing task-actor Party gate.</summary>
     [Theory]
     [InlineData("service", nameof(ResolveMailboxMessageParticipants))]
     [InlineData("ai", nameof(ResolveMailboxMessageParticipants))]
     [InlineData("service", nameof(CaptureTaskIntent))]
     [InlineData("ai", nameof(CaptureTaskIntent))]
-    public async Task PartiesRequiredMachineOperationCannotSkipRequesterIdentity(string actorClass, string operation)
+    public async Task ResolutionWorkersDoNotInventPartiesOrRemoveExistingActorGates(string actorClass, string operation)
     {
         TrustedAuthorityClock clock = new();
-        SyntheticOwnerAuthorityProvider owner = new(clock) { Allows = static request => request.Owner != "Parties" || request.ResourceId != "actor-alpha" };
-        ChatBotAuthorityDecision result = await TrustedAuthorityFixture.Authorizer(clock, owner).AuthorizeAsync(TrustedAuthorityFixture.Context(actorClass: actorClass), operation, false,
-            new { ResolutionId = Note, ProjectId = "project-alpha" }, TestContext.Current.CancellationToken);
-        result.IsAllowed.ShouldBeFalse();
-        owner.Requests.ShouldContain(request => request.Owner == "Parties" && request.Authority == "identity" && request.ResourceId == "actor-alpha" && request.ActorClass == actorClass && request.RequireCurrent);
+        SyntheticOwnerAuthorityProvider owner = new(clock) { Allows = static request => request.Owner != "Parties" };
+        object payload = operation == nameof(ResolveMailboxMessageParticipants)
+            ? new ResolveMailboxMessageParticipants(Note, "01ARZ3NDEKTSV4RRFFQ69G5FAZ", "mailbox-001", [], [], [], "v1")
+            : new { ProjectId = "project-alpha" };
+        ChatBotAuthorityDecision result = await TrustedAuthorityFixture.Authorizer(clock, owner).AuthorizeAsync(
+            TrustedAuthorityFixture.Context(actorClass: actorClass, origin: ChatBotSurfaceOrigin.Worker),
+            operation, false, payload, TestContext.Current.CancellationToken);
+        if (operation == nameof(ResolveMailboxMessageParticipants))
+        {
+            result.IsAllowed.ShouldBeTrue($"{result.ReasonCode}, owner requests: {string.Join(", ", owner.Requests.Select(static request => request.Authority))}");
+            owner.Requests.ShouldNotContain(static request => request.Owner == "Parties");
+            owner.Requests.ShouldContain(request => request.Owner == "ChatBot" && request.Authority == "service-grant" && request.ActorClass == actorClass);
+        }
+        else
+        {
+            result.IsAllowed.ShouldBeFalse();
+            owner.Requests.ShouldContain(request => request.Owner == "Parties" && request.Authority == "identity" && request.ResourceId == "actor-alpha");
+        }
     }
 
     /// <summary>A grant for another tenant cannot authorize reads or command admission.</summary>

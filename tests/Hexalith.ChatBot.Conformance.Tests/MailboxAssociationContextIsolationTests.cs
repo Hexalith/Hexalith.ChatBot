@@ -9,6 +9,7 @@ using Hexalith.ChatBot.Server.Projections;
 using Hexalith.ChatBot.Server.Queries;
 using Hexalith.ChatBot.Tests.TrustedAuthority;
 using Hexalith.EventStore.Client.Streams;
+using Hexalith.EventStore.Contracts.Identity;
 using Hexalith.EventStore.Contracts.Queries;
 
 using Microsoft.AspNetCore.Hosting;
@@ -112,7 +113,9 @@ public sealed class MailboxAssociationContextIsolationTests
         JsonElement body = document.RootElement;
         body.GetProperty("intakeId").GetString().ShouldBe(MailboxAssociationConformanceSources.LinkedIntake);
         body.GetProperty("candidates").GetArrayLength().ShouldBe(0);
+        body.GetProperty("exclusions").GetArrayLength().ShouldBe(0);
         body.GetProperty("evidenceRefs").GetArrayLength().ShouldBe(0);
+        body.GetProperty("confidenceScore").GetDouble().ShouldBe(0);
         body.GetProperty("routingReason").GetString().ShouldBe("mailbox-association-context-unavailable");
         Newtonsoft.Json.JsonConvert.DeserializeObject<Hexalith.ChatBot.Client.Generated.AssociationRoutingStatus>(payload)
             .ShouldNotBeNull().DisabledActionReasonCodes.ShouldContain("projection-pending");
@@ -160,28 +163,60 @@ public sealed class MailboxAssociationContextIsolationTests
         var clock = new SystemClock();
         var owner = new SyntheticOwnerAuthorityProvider(clock);
         ChatBotRequestAuthorizer authorizer = TrustedAuthorityFixture.Authorizer(clock, owner);
-        ChatBotRequestContextResolver resolver = TrustedAuthorityFixture.Resolver(TrustedAuthorityFixture.Principal(actorClass: actorClass));
-        int sourceReads = 0;
-        var source = new MailboxAssociationSourceReader(new MailboxAssociationConformanceSources(observeRead: () => sourceReads++));
-        var context = new MailboxAssociationContextReader(new([]), source,
-            new(NullLogger<MailboxAssociationProjectionDiagnostics>.Instance));
-        var queryHandler = new AssociationRoutingStatusQueryHandler(resolver, authorizer,
-            host.Services.GetRequiredService<IAssociationProjectionStore>(), mailboxContext: context, mailboxSource: source);
+        string tenant = CrossTenantLeakageCorpus.BoundTenant;
+        ChatBotRequestContext caller = TrustedAuthorityFixture.Context(tenant, actorClass);
+        ChatBotRequestContextResolver resolver = TrustedAuthorityFixture.Resolver(caller.Principal);
+        CancellationToken token = TestContext.Current.CancellationToken;
 
         string association = CrossTenantLeakageCorpus.OwnOperationId;
-        var query = new QueryEnvelope(CrossTenantLeakageCorpus.BoundTenant, ChatBotReadQueryTypes.Domain, association,
+        IAssociationProjectionStore associationStore = host.Services.GetRequiredService<IAssociationProjectionStore>();
+        var seeded = (await associationStore.GetAsync(tenant, association, token)).ShouldNotBeNull()
+            with { IntakeId = MailboxAssociationConformanceSources.LinkedIntake };
+        await associationStore.SaveAsync(seeded with { SourceVersion = seeded.SourceVersion + 1 }, token);
+        var candidate = seeded.Candidates.ShouldHaveSingleItem();
+        List<AggregateIdentity> sourceReads = [];
+        var source = new MailboxAssociationSourceReader(new MailboxAssociationConformanceSources(
+            verifyLink: true, observeRead: sourceReads.Add, linkedCandidate: candidate));
+        var context = new MailboxAssociationContextReader(new([]), source,
+            new(NullLogger<MailboxAssociationProjectionDiagnostics>.Instance));
+        var queryHandler = new AssociationRoutingStatusQueryHandler(resolver, authorizer, associationStore,
+            mailboxContext: context, mailboxSource: source);
+
+        var query = new QueryEnvelope(tenant, ChatBotReadQueryTypes.Domain, association,
             ChatBotReadQueryTypes.AssociationRoutingStatus,
             JsonSerializer.SerializeToUtf8Bytes(new AssociationRoutingStatusQuery(association, null), JsonSerializerOptions.Web),
-            CrossTenantIsolationHarness.CorrelationId, TrustedAuthorityFixture.Context(actorClass: actorClass).SubjectId);
-        QueryResult result = await queryHandler.ExecuteAsync(query, TestContext.Current.CancellationToken);
+            CrossTenantIsolationHarness.CorrelationId, caller.SubjectId);
+        QueryResult result = await queryHandler.ExecuteAsync(query, token);
 
         result.Success.ShouldBeTrue();
         using JsonDocument payload = JsonDocument.Parse(result.PayloadBytes.ShouldNotBeNull());
         payload.RootElement.GetProperty("associationId").GetString().ShouldBe(association);
         payload.RootElement.GetProperty("evidenceRefs").GetArrayLength().ShouldBeGreaterThan(0);
         payload.RootElement.TryGetProperty("mailboxAssociationContext", out _).ShouldBeFalse();
-        sourceReads.ShouldBe(0);
-        owner.Requests.ShouldAllBe(static request => request.Operation == ChatBotReadQueryTypes.AssociationRoutingStatus);
+        AssertOnlyAssociationScopeRead();
+
+        // An extra Project reference supplied solely by the derived view cannot reach a machine reader.
+        sourceReads.Clear();
+        owner.Requests.Clear();
+        await associationStore.SaveAsync(seeded with
+        {
+            SourceVersion = seeded.SourceVersion + 2,
+            CorrectedProjectId = "unverified-project",
+        }, token);
+        QueryResult denied = await queryHandler.ExecuteAsync(query, token);
+        denied.ErrorMessage.ShouldBe(Hexalith.ChatBot.Server.Gateway.ChatBotAuthorizationReasonCodes.SafeNotFound);
+        denied.PayloadBytes.ShouldBeNull();
+        AssertOnlyAssociationScopeRead();
+
+        void AssertOnlyAssociationScopeRead()
+        {
+            sourceReads.ShouldHaveSingleItem().ShouldBe(new AggregateIdentity(tenant, "chatbot", association));
+            owner.Requests.ShouldAllBe(static request => request.Operation == ChatBotReadQueryTypes.AssociationRoutingStatus);
+            var project = owner.Requests.Where(static request => request.Owner == "Projects").ShouldHaveSingleItem();
+            project.ResourceId.ShouldBe(candidate.ProjectId);
+            project.TenantId.ShouldBe(tenant);
+            project.RequireCurrent.ShouldBeTrue();
+        }
     }
 
     private static void AssertOnlySafeDegradedStatus(HttpStatusCode status, string body)

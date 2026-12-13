@@ -26,16 +26,68 @@ internal sealed class AssociationRoutingStatusQueryHandler(
 
     protected override async Task<QueryResult> ExecuteAsync(QueryEnvelope query, AssociationRoutingStatusQuery request, ChatBotAuthorityPrincipal principal, CancellationToken cancellationToken)
     {
-        if (!AssociationWorkflowId.TryParse(request.AssociationId, out AssociationWorkflowId parsedAssociationId))
+        if (!AssociationWorkflowId.TryParse(request.AssociationId, out AssociationWorkflowId parsedAssociationId) ||
+            parsedAssociationId.Value != request.AssociationId || query.AggregateId != parsedAssociationId.Value)
         {
             return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
         }
 
+        RequireCurrentAuthority(principal);
+        if (mailboxSource is null)
+        {
+            return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
+        }
+
+        AssociationRoutingScope? scope;
+        try
+        {
+            scope = await mailboxSource.ReadRoutingScopeAsync(query.TenantId, parsedAssociationId.Value, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            scope = null;
+        }
+
+        if (scope is null)
+        {
+            return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
+        }
+
+        ChatBotAuthorityPrincipal? intakePrincipal = null;
+        if (!principal.Context.IsMachine)
+        {
+            if (principal.Context.ActorClass != "human" || mailboxContext is null)
+            {
+                return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
+            }
+
+            // The association grant and native link do not themselves grant intake context.
+            ChatBotAuthorityDecision intake = await RequestAuthorizer.AuthorizeAsync(principal.Context,
+                ChatBotReadQueryTypes.MailboxAssociationContext, true, new MailboxAssociationContextQuery(scope.IntakeId), cancellationToken)
+                .ConfigureAwait(false);
+            if (intake.Principal is not { } exactIntake)
+            {
+                return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
+            }
+
+            intakePrincipal = exactIntake;
+            principal.RetainValidatedPrincipal(exactIntake);
+        }
+
+        if (scope.ProjectIds.Count > 0 && !await RequestAuthorizer.HasProjectAuthoritiesAsync(
+            principal.Context, scope.ProjectIds, QueryType, cancellationToken, principal).ConfigureAwait(false))
+        {
+            return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
+        }
+
+        RequireCurrentAuthority(principal);
         AssociationCandidateView? view = await projectionStore
             .GetAsync(query.TenantId, parsedAssociationId.Value, cancellationToken)
             .ConfigureAwait(false);
 
-        if (view is null || view.TenantId != query.TenantId || view.AssociationId != parsedAssociationId.Value)
+        if (view is null || view.TenantId != query.TenantId || view.AssociationId != parsedAssociationId.Value ||
+            view.IntakeId != scope.IntakeId)
         {
             return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
         }
@@ -43,50 +95,34 @@ internal sealed class AssociationRoutingStatusQueryHandler(
         RequireCurrentAuthority(principal);
         if (principal.Context.IsMachine)
         {
-            // Legacy machine reads retain their original authorized status and never load the human-only context.
-            return Payload(ChatBotReadQueryResultMapper.BuildAssociationRoutingStatus(view, query.CorrelationId), ResponseSchemaVersion);
+            // Exact machine operation and Project authority permit routing status, never human-only mailbox context.
+            return ViewMatchesAuthorizedScope(view, scope.ProjectIds)
+                ? Payload(ChatBotReadQueryResultMapper.BuildAssociationRoutingStatus(view, query.CorrelationId), ResponseSchemaVersion)
+                : QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
         }
 
-        if (principal.Context.ActorClass != "human" || mailboxContext is null || mailboxSource is null ||
-            !MailboxAssociationProjectionBinding.IsIntakeId(view.IntakeId))
-        {
-            return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
-        }
-
-        // Routing authority is not intake authority, and neither the request nor the view proves the link.
-        ChatBotAuthorityDecision intake = await RequestAuthorizer.AuthorizeAsync(principal.Context,
-            ChatBotReadQueryTypes.MailboxAssociationContext, true, new MailboxAssociationContextQuery(view.IntakeId), cancellationToken)
-            .ConfigureAwait(false);
-        if (intake.Principal is not { } intakePrincipal)
-        {
-            return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
-        }
-
-        RequireCurrentAuthority(principal);
-        RequireCurrentAuthority(intakePrincipal);
-        bool linked;
-        try
-        {
-            linked = await mailboxSource.IsAssociationLinkedAsync(query.TenantId, view.AssociationId, view.IntakeId, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
-        {
-            linked = false;
-        }
-
-        if (!linked) { return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound); }
-        RequireCurrentAuthority(principal);
-        RequireCurrentAuthority(intakePrincipal);
-        var (status, _) = await mailboxContext.ReadAsync(query.TenantId, view.IntakeId, query.CorrelationId, cancellationToken).ConfigureAwait(false);
+        var (status, _) = await mailboxContext!.ReadAsync(query.TenantId, scope.IntakeId, query.CorrelationId, cancellationToken).ConfigureAwait(false);
         if (status is null) { return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound); }
 
-        RequireCurrentAuthority(intakePrincipal);
-        principal.RetainValidatedPrincipal(intakePrincipal);
-        return status.State == MailboxAssociationContextState.Current
+        RequireCurrentAuthority(intakePrincipal!);
+        if (status.State != MailboxAssociationContextState.Current)
+        {
+            // The authorized link and intake status are proven. No candidate or correction data is disclosed.
+            return Payload(SafeDegraded(parsedAssociationId.Value, scope.IntakeId, view.SourceVersion, query.CorrelationId, status), ResponseSchemaVersion);
+        }
+
+        return ViewMatchesAuthorizedScope(view, scope.ProjectIds)
             ? Payload(ChatBotReadQueryResultMapper.BuildAssociationRoutingStatus(view, query.CorrelationId) with
                 { MailboxAssociationContext = status }, ResponseSchemaVersion)
-            : Payload(SafeDegraded(view.AssociationId, view.IntakeId, view.SourceVersion, query.CorrelationId, status), ResponseSchemaVersion);
+            : QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
     }
+
+    private static bool ViewMatchesAuthorizedScope(AssociationCandidateView view, IReadOnlySet<string> authorized)
+        => view.Candidates is not null && view.Exclusions is not null &&
+            new[] { view.ProjectId, view.PriorProjectId, view.CorrectedProjectId }
+                .All(project => project is null || authorized.Contains(project)) &&
+            view.Candidates.All(candidate => candidate is not null && authorized.Contains(candidate.ProjectId)) &&
+            view.Exclusions.All(exclusion => exclusion is not null && authorized.Contains(exclusion.ProjectId));
 
     private static object SafeDegraded(string associationId, string verifiedIntakeId, long associationVersion,
         string correlationId, MailboxAssociationContextStatus status)

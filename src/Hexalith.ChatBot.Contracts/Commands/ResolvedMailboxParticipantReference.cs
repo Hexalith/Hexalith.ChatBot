@@ -11,4 +11,7 @@ public sealed record ResolvedMailboxParticipantReference(
     string PartyTenantId,
     string EvidenceReference,
     string EvidenceFingerprint,
-    ParticipantResolutionStatus Status);
+    ParticipantResolutionStatus Status,
+    MailboxPartyResolutionState? ParticipantType = null,
+    string? PartyOwnerVersion = null,
+    string? PartyEvidenceRef = null);

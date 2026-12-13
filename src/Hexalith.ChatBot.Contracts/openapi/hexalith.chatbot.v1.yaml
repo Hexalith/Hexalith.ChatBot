@@ -2778,7 +2778,9 @@ components:
         participantResolutionId:
           $ref: "#/components/schemas/ParticipantResolutionId"
         sourceParticipantId:
-          $ref: "#/components/schemas/ParticipantResolutionId"
+          type: string
+          description: Opaque capture slot reference. Older retained observations may use a ULID.
+          pattern: '^(?:[0-9A-HJKMNP-TV-Z]{26}|[0-9A-F]{64})$'
         partyId:
           type: string
           minLength: 1
@@ -4689,6 +4691,9 @@ components:
     ResolveMailboxMessageParticipants:
       type: object
       additionalProperties: false
+      description: >
+        Resolves the exact committed capture. Legacy source and outcome arrays must be empty.
+        A reviewer may link one existing unresolved slot using its workflow ID and revision.
       required:
         - resolutionId
         - intakeId
@@ -4697,6 +4702,7 @@ components:
         - resolvedParticipants
         - unresolvedParticipants
         - resolutionKernelVersion
+        - expectedRevision
       properties:
         resolutionId:
           $ref: "#/components/schemas/ParticipantResolutionId"
@@ -4708,21 +4714,79 @@ components:
           maxLength: 512
         sourceParticipants:
           type: array
-          minItems: 1
+          maxItems: 0
           items:
             $ref: "#/components/schemas/MailboxParticipantSourceReference"
         resolvedParticipants:
           type: array
+          maxItems: 0
           items:
             $ref: "#/components/schemas/ResolvedMailboxParticipantReference"
         unresolvedParticipants:
           type: array
+          maxItems: 0
           items:
             $ref: "#/components/schemas/UnresolvedMailboxParticipantEvidence"
         resolutionKernelVersion:
           type: string
           minLength: 1
           maxLength: 120
+        expectedRevision:
+          type: integer
+          format: int64
+          minimum: 0
+        sourceParticipantId:
+          $ref: "#/components/schemas/ParticipantSlotReference"
+        participantWorkflowId:
+          $ref: "#/components/schemas/ParticipantResolutionId"
+    ParticipantSlotReference:
+      type: string
+      pattern: '^[0-9A-F]{64}$'
+    MarkParticipantResolutionDisposition:
+      type: object
+      additionalProperties: false
+      required: [resolutionId, intakeId, participantWorkflowId, sourceParticipantId, expectedRevision, disposition, reason]
+      properties:
+        resolutionId:
+          $ref: "#/components/schemas/ParticipantResolutionId"
+        intakeId:
+          $ref: "#/components/schemas/MailboxMessageIntakeId"
+        participantWorkflowId:
+          $ref: "#/components/schemas/ParticipantResolutionId"
+        sourceParticipantId:
+          $ref: "#/components/schemas/ParticipantSlotReference"
+        expectedRevision:
+          type: integer
+          format: int64
+          minimum: 1
+        disposition:
+          type: string
+          enum: [rejected, quarantined]
+        reason:
+          $ref: "#/components/schemas/ParticipantResolutionBlockedReason"
+    ResumeParticipantResolutionReview:
+      type: object
+      additionalProperties: false
+      required: [resolutionId, intakeId, sourceMailboxId, participantWorkflowId, sourceParticipantId, successorWorkflowId, expectedRevision]
+      properties:
+        resolutionId:
+          $ref: "#/components/schemas/ParticipantResolutionId"
+        intakeId:
+          $ref: "#/components/schemas/MailboxMessageIntakeId"
+        sourceMailboxId:
+          type: string
+          minLength: 1
+          maxLength: 512
+        participantWorkflowId:
+          $ref: "#/components/schemas/ParticipantResolutionId"
+        sourceParticipantId:
+          $ref: "#/components/schemas/ParticipantSlotReference"
+        successorWorkflowId:
+          $ref: "#/components/schemas/ParticipantResolutionId"
+        expectedRevision:
+          type: integer
+          format: int64
+          minimum: 1
     MailboxParticipantSourceReference:
       type: object
       additionalProperties: false
@@ -4731,17 +4795,14 @@ components:
         - role
         - evidenceReference
         - evidenceFingerprint
-        - addressEvidence
       properties:
         sourceParticipantId:
-          $ref: "#/components/schemas/ParticipantResolutionId"
+          $ref: "#/components/schemas/ParticipantSlotReference"
         role:
           type: string
           enum:
             - sender
-            - to
-            - cc
-            - bcc
+            - recipient
         evidenceReference:
           type: string
           minLength: 1
@@ -4769,7 +4830,7 @@ components:
         - status
       properties:
         sourceParticipantId:
-          $ref: "#/components/schemas/ParticipantResolutionId"
+          $ref: "#/components/schemas/ParticipantSlotReference"
         partyId:
           type: string
           minLength: 1
@@ -4789,6 +4850,14 @@ components:
           maxLength: 128
         status:
           $ref: "#/components/schemas/ParticipantResolutionStatus"
+        participantType:
+          $ref: "#/components/schemas/MailboxPartyResolutionState"
+        partyOwnerVersion:
+          type: string
+          maxLength: 160
+        partyEvidenceRef:
+          type: string
+          maxLength: 256
     UnresolvedMailboxParticipantEvidence:
       type: object
       additionalProperties: false
@@ -4800,7 +4869,7 @@ components:
         - allowedReviewActions
       properties:
         sourceParticipantId:
-          $ref: "#/components/schemas/ParticipantResolutionId"
+          $ref: "#/components/schemas/ParticipantSlotReference"
         evidenceReference:
           type: string
           minLength: 1
@@ -4845,6 +4914,7 @@ components:
         - create-pending
         - reject
         - quarantine
+        - resume
     ScoreMailboxMessageAssociation:
       type: object
       additionalProperties: false

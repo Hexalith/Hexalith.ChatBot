@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 
+using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
 
 namespace Hexalith.ChatBot.Server.Projections;
@@ -20,4 +21,13 @@ internal sealed record PublishedParticipantResolutionEvent(
     [property: JsonPropertyName("reason")] ParticipantResolutionBlockedReason? Reason,
     [property: JsonPropertyName("allowedReviewActions")] IReadOnlyList<ParticipantReviewAction>? AllowedReviewActions,
     [property: JsonPropertyName("evidenceReference")] string? EvidenceReference,
-    [property: JsonPropertyName("evidenceFingerprint")] string? EvidenceFingerprint);
+    [property: JsonPropertyName("evidenceFingerprint")] string? EvidenceFingerprint,
+    string? ResolutionId = null,
+    string? PartyTenantId = null,
+    MailboxPartyResolutionState? ParticipantType = null,
+    string? PartyOwnerVersion = null,
+    string? PartyEvidenceRef = null,
+    ParticipantResolutionObservation? Observation = null,
+    ParticipantResolutionStatus? Status = null,
+    string? ParticipantWorkflowId = null,
+    string? PredecessorWorkflowId = null);

@@ -120,10 +120,11 @@ public sealed class ServerBootstrapApiTests
             "actor-alpha");
 
         Microsoft.AspNetCore.Http.IHttpContextAccessor accessor = scope.ServiceProvider.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>();
+        ClaimsPrincipal establishedReviewer = Hexalith.ChatBot.Tests.TrustedAuthority.TrustedAuthorityFixture.Principal("tenant-alpha");
+        ((ClaimsIdentity)establishedReviewer.Identity!).AddClaim(new(ParticipantAuthorizationStage.ProjectOwnerClaim, "project-001"));
         accessor.HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext
         {
-            User = Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.SetEvidence(
-                Hexalith.ChatBot.Tests.TrustedAuthority.TrustedAuthorityFixture.Principal("tenant-alpha")),
+            User = Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.SetEvidence(establishedReviewer),
         };
         QueryResult result = await DomainQueryDispatcher
             .ExecuteAsync(scope.ServiceProvider, envelope, TestContext.Current.CancellationToken)

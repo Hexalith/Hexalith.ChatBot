@@ -1,9 +1,9 @@
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Server.Adapters.Parties;
 using Hexalith.Parties.Client.Abstractions;
+
 using Hexalith.Parties.Contracts.Models;
 using Hexalith.Parties.Contracts.ValueObjects;
-
 using Shouldly;
 
 namespace Hexalith.ChatBot.Server.Tests.Adapters;
@@ -11,173 +11,35 @@ namespace Hexalith.ChatBot.Server.Tests.Adapters;
 public sealed class ParticipantDirectoryTests
 {
     [Fact]
-    public static void CanonicalizationShouldTrimNormalizeAndLowercaseEmailEvidence()
+    public async Task PinnedSearchAndDetailAreNeverConsultedForUniqueEmailProof()
     {
-        PartiesParticipantDirectory.TryCanonicalizeEmailEvidence("  USER@Example.COM  ", out string? canonical).ShouldBeTrue();
-        canonical.ShouldBe("user@example.com");
-    }
+        var parties = new RecordingPartiesQueryClient();
+        var lookup = new ParticipantDirectoryLookup("tenant-alpha", "source-slot", "Sender@example.test", "source-evidence", "slot-fingerprint");
+        var result = await new PartiesParticipantDirectory(parties).ResolveEmailEvidenceAsync(lookup, TestContext.Current.CancellationToken);
 
-    [Fact]
-    public async Task ResolveShouldReturnTenantScopedPartyIdWithoutRawEvidence()
-    {
-        RecordingPartiesQueryClient parties = new()
-        {
-            SearchResult = Page([Search("tenant-alpha:parties:party-001")]),
-            Detail = Detail("tenant-alpha:parties:party-001"),
-        };
-        PartiesParticipantDirectory directory = new(parties);
-
-        ParticipantDirectoryResolution result = await directory.ResolveEmailEvidenceAsync(
-            Lookup("  Sender@Example.TEST "),
-            TestContext.Current.CancellationToken);
-
-        result.Resolved.ShouldNotBeNull();
-        result.Resolved.PartyId.ShouldBe("tenant-alpha:parties:party-001");
-        result.Resolved.PartyTenantId.ShouldBe("tenant-alpha");
-        result.Unresolved.ShouldBeNull();
-        parties.LastQuery.ShouldBe("sender@example.test");
+        result.Status.ShouldBe(ParticipantResolutionStatus.Unresolved);
+        result.Resolved.ShouldBeNull();
+        result.BindingProof.ShouldBeNull();
+        result.Unresolved!.Reason.ShouldBe(ParticipantResolutionBlockedReason.DirectoryDegraded);
+        result.Unresolved.AllowedReviewActions.ShouldNotContain(ParticipantReviewAction.CreatePending);
+        (parties.SearchCount + parties.GetCount).ShouldBe(0);
     }
 
     [Theory]
-    [InlineData(0, ParticipantResolutionBlockedReason.NotFound)]
-    [InlineData(2, ParticipantResolutionBlockedReason.AmbiguousMatch)]
-    public async Task ResolveShouldReturnExplicitUnresolvedOutcomes(int resultCount, ParticipantResolutionBlockedReason expectedReason)
+    [InlineData("Given Family <person@example.test>")]
+    [InlineData("person@example.test,other@example.test")]
+    [InlineData("not-an-address")]
+    [InlineData("person@example.test\r\nX-Test: injected")]
+    public async Task InvalidOrUnsafeEvidenceIsContainedWithoutOwnerIo(string address)
     {
-        RecordingPartiesQueryClient parties = new()
-        {
-            SearchResult = Page(Enumerable.Range(0, resultCount).Select(index => Search($"tenant-alpha:parties:party-{index}")).ToArray()),
-        };
-        PartiesParticipantDirectory directory = new(parties);
+        var parties = new RecordingPartiesQueryClient();
+        var result = await new PartiesParticipantDirectory(parties).ResolveEmailEvidenceAsync(
+            new("tenant-alpha", "source-slot", address, "source-evidence", "slot-fingerprint"), TestContext.Current.CancellationToken);
 
-        ParticipantDirectoryResolution result = await directory.ResolveEmailEvidenceAsync(
-            Lookup("sender@example.test"),
-            TestContext.Current.CancellationToken);
-
-        result.Resolved.ShouldBeNull();
-        result.Unresolved.ShouldNotBeNull();
-        result.Unresolved.Reason.ShouldBe(expectedReason);
-        result.Unresolved.AllowedReviewActions.ShouldBe(RequiredReviewActions());
+        result.Unresolved!.Reason.ShouldBe(ParticipantResolutionBlockedReason.InvalidEvidence);
+        result.Unresolved.EvidenceReference.ShouldBe("source-evidence");
+        (parties.SearchCount + parties.GetCount).ShouldBe(0);
     }
-
-    [Fact]
-    public async Task ResolveShouldTreatTotalCountGreaterThanOneAsAmbiguous()
-    {
-        RecordingPartiesQueryClient parties = new()
-        {
-            SearchResult = Page([Search("tenant-alpha:parties:party-001")], totalCount: 2),
-        };
-        PartiesParticipantDirectory directory = new(parties);
-
-        ParticipantDirectoryResolution result = await directory.ResolveEmailEvidenceAsync(
-            Lookup("sender@example.test"),
-            TestContext.Current.CancellationToken);
-
-        result.Resolved.ShouldBeNull();
-        result.Unresolved.ShouldNotBeNull();
-        result.Unresolved.Reason.ShouldBe(ParticipantResolutionBlockedReason.AmbiguousMatch);
-        parties.GetCount.ShouldBe(0);
-    }
-
-    [Fact]
-    public async Task ResolveShouldRejectInvalidEmailEvidenceWithoutQueryingParties()
-    {
-        RecordingPartiesQueryClient parties = new();
-        PartiesParticipantDirectory directory = new(parties);
-
-        ParticipantDirectoryResolution result = await directory.ResolveEmailEvidenceAsync(
-            Lookup("not-an-email"),
-            TestContext.Current.CancellationToken);
-
-        result.Resolved.ShouldBeNull();
-        result.Unresolved.ShouldNotBeNull();
-        result.Unresolved.Reason.ShouldBe(ParticipantResolutionBlockedReason.InvalidEvidence);
-        result.Unresolved.AllowedReviewActions.ShouldBe(RequiredReviewActions());
-        parties.SearchCount.ShouldBe(0);
-    }
-
-    [Theory]
-    [InlineData(ProjectionFreshnessStatus.Stale)]
-    [InlineData(ProjectionFreshnessStatus.Rebuilding)]
-    [InlineData(ProjectionFreshnessStatus.Degraded)]
-    [InlineData(ProjectionFreshnessStatus.Unavailable)]
-    public async Task ResolveShouldFailClosedWhenPartiesProjectionIsNotCurrent(ProjectionFreshnessStatus status)
-    {
-        RecordingPartiesQueryClient parties = new()
-        {
-            SearchResult = Page([Search("tenant-alpha:parties:party-001")], status),
-        };
-        PartiesParticipantDirectory directory = new(parties);
-
-        ParticipantDirectoryResolution result = await directory.ResolveEmailEvidenceAsync(
-            Lookup("sender@example.test"),
-            TestContext.Current.CancellationToken);
-
-        result.Resolved.ShouldBeNull();
-        result.Unresolved.ShouldNotBeNull();
-        result.Unresolved.Reason.ShouldBe(ParticipantResolutionBlockedReason.DirectoryDegraded);
-        parties.GetCount.ShouldBe(0);
-    }
-
-    [Fact]
-    public async Task ResolveShouldReturnDirectoryUnavailableWithoutRawExceptionDetail()
-    {
-        RecordingPartiesQueryClient parties = new()
-        {
-            SearchException = new HttpRequestException("raw endpoint tenant-alpha sender@example.test"),
-        };
-        PartiesParticipantDirectory directory = new(parties);
-
-        ParticipantDirectoryResolution result = await directory.ResolveEmailEvidenceAsync(
-            Lookup("sender@example.test"),
-            TestContext.Current.CancellationToken);
-
-        result.Resolved.ShouldBeNull();
-        result.Unresolved.ShouldNotBeNull();
-        result.Unresolved.Reason.ShouldBe(ParticipantResolutionBlockedReason.DirectoryUnavailable);
-        result.Unresolved.EvidenceFingerprint.ShouldBe("evidence-sha256");
-        result.Unresolved.ToString().ShouldNotContain("raw endpoint", Case.Insensitive);
-        result.Unresolved.ToString().ShouldNotContain("sender@example.test", Case.Insensitive);
-    }
-
-    [Fact]
-    public async Task ResolveShouldFailClosedForRestrictedErasedAndCrossTenantParties()
-    {
-        (await ReasonFor(Search("tenant-beta:parties:party-001"))).ShouldBe(ParticipantResolutionBlockedReason.TenantMismatch);
-        (await ReasonFor(Search("tenant-alpha:parties:party-001") with { Party = Search("tenant-alpha:parties:party-001").Party with { IsErased = true } }))
-            .ShouldBe(ParticipantResolutionBlockedReason.ErasedParty);
-        (await ReasonFor(Search("tenant-alpha:parties:party-001"), Detail("tenant-alpha:parties:party-001") with { IsRestricted = true }))
-            .ShouldBe(ParticipantResolutionBlockedReason.RestrictedParty);
-    }
-
-    private static async Task<ParticipantResolutionBlockedReason> ReasonFor(PartySearchResult result, PartyDetail? detail = null)
-    {
-        RecordingPartiesQueryClient parties = new()
-        {
-            SearchResult = Page([result]),
-            Detail = detail ?? Detail(result.Party.Id),
-        };
-        PartiesParticipantDirectory directory = new(parties);
-
-        ParticipantDirectoryResolution resolution = await directory.ResolveEmailEvidenceAsync(
-            Lookup("sender@example.test"),
-            TestContext.Current.CancellationToken)
-            .ConfigureAwait(false);
-
-        return resolution.Unresolved.ShouldNotBeNull().Reason;
-    }
-
-    private static ParticipantDirectoryLookup Lookup(string address)
-        => new("tenant-alpha", "01ARZ3NDEKTSV4RRFFQ69G5FAZ", address, "mailbox:intake:sender", "evidence-sha256");
-
-    private static IReadOnlyList<ParticipantReviewAction> RequiredReviewActions()
-        =>
-        [
-            ParticipantReviewAction.Link,
-            ParticipantReviewAction.CreatePending,
-            ParticipantReviewAction.Reject,
-            ParticipantReviewAction.Quarantine,
-        ];
-
     private static PagedResult<PartySearchResult> Page(
         IReadOnlyList<PartySearchResult> items,
         ProjectionFreshnessStatus status = ProjectionFreshnessStatus.Current,

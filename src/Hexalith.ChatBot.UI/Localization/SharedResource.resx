@@ -237,6 +237,7 @@
   <data name="Participant_ReviewAction_Link" xml:space="preserve"><value>Link participant</value></data>
   <data name="Participant_ReviewAction_Quarantine" xml:space="preserve"><value>Quarantine participant</value></data>
   <data name="Participant_ReviewAction_Reject" xml:space="preserve"><value>Reject participant</value></data>
+  <data name="Participant_ReviewAction_Resume" xml:space="preserve"><value>Recheck evidence and resume review</value></data>
   <data name="Participant_ReviewAction_Unknown" xml:space="preserve"><value>Review action unavailable</value></data>
   <data name="Participant_Status_Blocked" xml:space="preserve"><value>Blocked</value></data>
   <data name="Participant_Status_Label" xml:space="preserve"><value>Participant status</value></data>

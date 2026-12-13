@@ -36,6 +36,8 @@ internal static class ChatBotAuditPathMap
         [nameof(DeferEmailProjectAssociation)] = "ambiguous-user-association",
         [nameof(RejectEmailProjectAssociation)] = "ambiguous-user-association",
         [nameof(ResolveMailboxMessageParticipants)] = "ambiguous-user-association",
+        [nameof(MarkParticipantResolutionDisposition)] = "ambiguous-user-association",
+        [nameof(ResumeParticipantResolutionReview)] = "ambiguous-user-association",
 
         // correction
         [nameof(CorrectEmailProjectAssociation)] = "correction",

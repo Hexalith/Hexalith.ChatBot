@@ -476,7 +476,6 @@ public sealed class TrustedAuthorityTests
     [Theory]
     [InlineData(nameof(SubmitTenantPolicyChange), "PolicyChangeId", "RequesterRef")]
     [InlineData(nameof(ApproveTenantPolicyChange), "PolicyChangeId", "ApproverRef")]
-    [InlineData(nameof(ResolveMailboxMessageParticipants), "ResolutionId", "ResolvedPartyRef")]
     [InlineData(nameof(ProposeAIAction), "ProjectId", "RecipientReferences")]
     [InlineData(nameof(ExecuteApprovedAIAction), "ProjectId", "RecipientReferences")]
     public async Task DeniedContractPartyReferencesHaveNoProtectedEffects(string operation, string resourceProperty, string referenceProperty)

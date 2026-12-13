@@ -315,12 +315,12 @@ internal sealed class ChatBotDomainProjectionHandler(
             ParticipantResolutionProjectionTranslator.TryCreateNotification(participantEvent) is { } participantNotification)
         {
             var participant = participantNotification;
-            bool resolved = participant.Status == ParticipantResolutionStatus.Resolved;
+            bool terminal = participant.Status is ParticipantResolutionStatus.Resolved or ParticipantResolutionStatus.Rejected;
             string participantKey = ProjectConversationStableId.Hash(JsonSerializer.Serialize(new[] { participant.IntakeId, participant.SourceParticipantId }));
             await PersistQueueAsync(Fact(OperationalQueueFamily.UnresolvedParticipant, participantKey, null, [],
-                participant.Status.ToString(), resolved, participant.Reason?.ToString(), "participant-reviewer",
-                resolved ? "none" : participant.AllowedReviewActions.Count == 0 ? "review" : participant.AllowedReviewActions[0].ToString())
-                with { Mailbox = participant.SourceMailboxId, Intake = participant.IntakeId, OpensWork = !resolved }, cancellationToken).ConfigureAwait(false);
+                participant.Status.ToString(), terminal, participant.Reason?.ToString(), "participant-reviewer",
+                terminal ? "none" : participant.Status == ParticipantResolutionStatus.Quarantined ? "recheck-participant-evidence" : "review")
+                with { Mailbox = participant.SourceMailboxId, Intake = participant.IntakeId, OpensWork = !terminal }, cancellationToken).ConfigureAwait(false);
             _ = await participantResolutionHandler.HandleAsync(participantNotification, cancellationToken).ConfigureAwait(false);
             return true;
         }
@@ -351,7 +351,7 @@ internal sealed class ChatBotDomainProjectionHandler(
             eventType == typeof(AiActionApprovalRequested).FullName || eventType == typeof(AiActionApprovalDecisionRecorded).FullName ||
             eventType == typeof(ApprovedAiActionExecutionFailed).FullName || eventType == typeof(LowRiskAiAssistanceExecutionFailed).FullName ||
             eventType == typeof(AiActionProposalInvalidatedByCorrection).FullName ||
-            eventType == ParticipantResolutionProjectionTranslator.ResolvedEventType || eventType == ParticipantResolutionProjectionTranslator.UnresolvedEventType ||
+            ParticipantResolutionProjectionTranslator.IsParticipantEvent(eventType) ||
             AssociationProjectionTranslator.IsAssociationEvent(eventType);
 
     private async Task StartRetriesAsync(IEnumerable<Lifecycle.Workflows.WorkflowReviewRetry> ready, CancellationToken token)

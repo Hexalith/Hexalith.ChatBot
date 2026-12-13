@@ -36,7 +36,7 @@ public sealed class ParticipantResolutionProjectionTests
         view.PartyId.ShouldBe("tenant-alpha:parties:party-001");
         view.Status.ShouldBe(ParticipantResolutionStatus.Resolved);
         view.DisplayKind.ShouldBe(ProjectConversationParticipantDisplayKind.InternalParticipant);
-        view.SafeDisplayLabel.ShouldBe("Internal participant");
+        view.SafeDisplayLabel.ShouldBeEmpty();
         view.RedactionState.ShouldBe(ParticipantResolutionView.MetadataOnlyRedactionState);
         view.CorrelationId.ShouldBe(CorrelationId);
         (await store.GetAsync(OtherTenant, ResolutionId, SourceParticipantId, TestContext.Current.CancellationToken)).ShouldBeNull();
@@ -87,6 +87,52 @@ public sealed class ParticipantResolutionProjectionTests
         ParticipantResolutionProjectionTranslator.TryCreateNotification(PublishedResolved(0)).ShouldBeNull();
     }
 
+    [Fact]
+    public static void ForeignOrLegacyPartyProofProjectsOnlyUnresolvedMetadata()
+    {
+        var other = ParticipantResolutionProjectionTranslator.TryCreateNotification(PublishedResolved(3) with { PartyTenantId = OtherTenant });
+        other.ShouldNotBeNull().PartyId.ShouldBeNull();
+        other.Status.ShouldBe(ParticipantResolutionStatus.Unresolved);
+        other.AllowedReviewActions.ShouldNotContain(ParticipantReviewAction.CreatePending);
+        var legacy = ParticipantResolutionProjectionTranslator.TryCreateNotification(PublishedResolved(3) with { Observation = null });
+        legacy.ShouldNotBeNull().PartyId.ShouldBeNull();
+        legacy.Status.ShouldBe(ParticipantResolutionStatus.Unresolved);
+    }
+
+    [Fact]
+    public async Task ResumedProjectionKeepsTheResolutionRootAndRetainsWorkflowLinksSeparately()
+    {
+        const string successor = "01ARZ3NDEKTSV4RRFFQ69G5FB0";
+        CancellationToken token = TestContext.Current.CancellationToken;
+        InMemoryParticipantResolutionProjectionStore store = new();
+        ParticipantResolutionProjectionHandler handler = new(store, new FixedClock(), new FakeParticipantDisplayDirectory());
+        var notification = ParticipantResolutionProjectionTranslator.TryCreateNotification(PublishedResolved(3) with
+        {
+            EventTypeName = ParticipantResolutionProjectionTranslator.ResumedEventType,
+            PartyId = null,
+            Reason = ParticipantResolutionBlockedReason.DirectoryDegraded,
+            ParticipantWorkflowId = successor,
+            PredecessorWorkflowId = ResolutionId,
+        }).ShouldNotBeNull();
+        _ = await handler.HandleAsync(notification, token);
+        var participant = (await store.GetAsync(Tenant, ResolutionId, SourceParticipantId, token)).ShouldNotBeNull();
+
+        InMemoryAssociationProjectionStore associations = new();
+        var associated = AssociationProjectionTranslator.TryCreateNotification(AssociationProjectionTests.Published(1)).ShouldNotBeNull();
+        _ = await new AssociationProjectionHandler(associations, new FixedClock()).HandleAsync(associated, token);
+        var association = (await associations.GetAsync(Tenant, associated.AssociationId, token)).ShouldNotBeNull();
+        var item = ProjectConversationItemView.FromParticipant(participant, ProjectConversationItemView.FromAssociation(association).ShouldNotBeNull());
+
+        participant.ParticipantWorkflowId.ShouldBe(successor);
+        participant.PredecessorWorkflowId.ShouldBe(ResolutionId);
+        (await store.GetAsync(Tenant, successor, SourceParticipantId, token)).ShouldBeNull();
+        item.ParticipantResolutionId.ShouldBe(ResolutionId);
+        item.ParticipantStatus.ShouldBe(ParticipantResolutionStatus.Unresolved);
+        item.ParticipantBlockedReason.ShouldBe(ParticipantResolutionBlockedReason.DirectoryDegraded);
+        item.SafeNextAction.ShouldBe("review-participant-evidence");
+        item.PartyId.ShouldBeNull();
+    }
+
     private static ParticipantResolutionNotification Notification(long sourceVersion)
         => new(
             Tenant,
@@ -102,7 +148,7 @@ public sealed class ParticipantResolutionProjectionTests
             "evidence-sha256",
             sourceVersion,
             RecordedAt,
-            CorrelationId);
+            CorrelationId, MailboxPartyResolutionState.ResolvedInternal, Tenant);
 
     internal static PublishedParticipantResolutionEvent PublishedResolved(long sourceVersion)
         => new(
@@ -121,7 +167,8 @@ public sealed class ParticipantResolutionProjectionTests
             null,
             null,
             "mailbox:intake:sender",
-            "evidence-sha256");
+            "evidence-sha256", ResolutionId, Tenant, MailboxPartyResolutionState.ResolvedInternal,
+            "owner-revision-17", "owner-proof", new("reviewer", RecordedAt, "tenant-policy-v2", "capture-hash", CorrelationId));
 
     private sealed class FixedClock : ISystemClock
     {

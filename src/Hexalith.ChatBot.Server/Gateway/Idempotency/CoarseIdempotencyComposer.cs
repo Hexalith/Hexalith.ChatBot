@@ -248,22 +248,18 @@ internal static class CoarseIdempotencyComposer
         ResolveMailboxMessageParticipants command = ReadParticipantResolution(context);
         CoarseIdempotencyOperationClass operation = CoarseIdempotencyOperationClass.ParticipantResolution;
         string commandName = AuditMetadata.SafeCommandName(context.Submission.Request.CommandType);
-        string participantFingerprint = string.Join(
-            ',',
-            (command.SourceParticipants ?? Array.Empty<MailboxParticipantSourceReference>())
-                .Select(static source => (source.EvidenceFingerprint ?? string.Empty).Normalize(NormalizationForm.FormC))
-                .Order(StringComparer.Ordinal));
-        string coarseKeyHash = HashParts(
-            context.TenantBinding.TenantId,
-            command.IntakeId ?? string.Empty,
-            participantFingerprint,
-            command.ResolutionKernelVersion ?? string.Empty);
+        string coarseKeyHash = command.ExpectedRevision == 0
+            ? HashParts(context.TenantBinding.TenantId, command.IntakeId ?? string.Empty, "initial")
+            : HashParts(context.TenantBinding.TenantId, command.IntakeId ?? string.Empty, command.ResolutionId ?? string.Empty,
+                command.ParticipantWorkflowId ?? string.Empty, command.SourceParticipantId ?? string.Empty,
+                command.ExpectedRevision.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        string payloadFingerprint = HashParts(coarseKeyHash, command.ResolutionId ?? string.Empty, command.SourceMailboxId ?? string.Empty);
 
         return new CoarseIdempotencyRecord(
             context.TenantBinding.TenantId,
             operation.Code,
             coarseKeyHash,
-            coarseKeyHash,
+            payloadFingerprint,
             context.Submission.CorrelationId,
             context.Submission.TaskId,
             context.Submission.Request.CommandId,

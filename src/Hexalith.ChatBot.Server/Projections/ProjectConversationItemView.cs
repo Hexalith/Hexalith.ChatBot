@@ -1087,7 +1087,12 @@ internal sealed record ProjectConversationItemView(
             participant.SourceVersion,
             participant.CorrelationId,
             null,
-            association.SafeNextAction,
+            participant.Status switch
+            {
+                ParticipantResolutionStatus.Quarantined => "recheck-participant-evidence",
+                ParticipantResolutionStatus.Unresolved => "review-participant-evidence",
+                _ => "none",
+            },
             participant.ResolutionId,
             participant.SourceParticipantId,
             participant.PartyId,

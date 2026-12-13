@@ -17,6 +17,8 @@ internal sealed class ChatBotSpineCommandAllowlist : ISpineCommandAllowlist
             nameof(RevokeChatBotAuthority),
             nameof(CaptureMailboxMessageIntake),
             nameof(ResolveMailboxMessageParticipants),
+            nameof(MarkParticipantResolutionDisposition),
+            nameof(ResumeParticipantResolutionReview),
             nameof(ScoreMailboxMessageAssociation),
             nameof(AssociateEmailToProject),
             nameof(RejectEmailProjectAssociation),

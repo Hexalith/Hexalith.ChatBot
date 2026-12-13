@@ -1,7 +1,11 @@
 using System.Security.Cryptography;
 using System.Text;
 
+using Hexalith.ChatBot.Contracts.Commands;
+using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Identities;
+using Hexalith.ChatBot.Server.Association.Intake;
+using Hexalith.ChatBot.Server.Governance.Mailbox;
 using Hexalith.ChatBot.Contracts.Queries;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Authentication;
@@ -15,14 +19,13 @@ namespace Hexalith.ChatBot.Server.Queries;
 
 /// <summary>
 /// Authorized, tenant-isolated read-only <see cref="Hexalith.EventStore.DomainService.IDomainQueryHandler"/>
-/// returning intact, metadata-only provenance for an immutable captured mailbox source record under
-/// retention, redaction, and legal-hold policy (R10).
+/// returning only the independently permitted email-only review summary of an immutable capture.
 /// </summary>
 internal sealed class MailboxSourceRecordQueryHandler(
     ChatBotRequestContextResolver requestContextResolver,
     ChatBotRequestAuthorizer requestAuthorizer,
-    IProjectConversationProjectionStore projectionStore,
-    ChatBotAttemptRecorder? attempts = null)
+    ChatBotAttemptRecorder? attempts = null,
+    MailboxAssociationSourceReader? mailboxSource = null)
     : ChatBotReadQueryHandler<MailboxSourceRecordQuery>(requestContextResolver, requestAuthorizer, attempts)
 {
     private const string ResponseSchemaVersion = "chatbot.mailbox-source-record.v1";
@@ -46,67 +49,68 @@ internal sealed class MailboxSourceRecordQueryHandler(
         cancellationToken.ThrowIfCancellationRequested();
 
         if (!MailboxMessageIntakeId.TryParse(request.IntakeId, out MailboxMessageIntakeId parsedIntakeId) ||
-            !string.Equals(parsedIntakeId.Value, request.IntakeId, StringComparison.Ordinal))
+            parsedIntakeId.Value != request.IntakeId || query.AggregateId != parsedIntakeId.Value)
         {
             return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
         }
 
-        ProjectConversationSourceEmailView? source = await projectionStore
-            .ReadSourceEmailAsync(query.TenantId, parsedIntakeId.Value, cancellationToken)
-            .ConfigureAwait(false);
+        (MailboxSourceRecord Record, string Fingerprint, long Sequence)? capture;
+        try
+        {
+            capture = mailboxSource is null ? null : await mailboxSource.ReadSourceRecordAsync(
+                query.TenantId, request.IntakeId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            capture = null;
+        }
+
         RequireCurrentAuthority(principal);
-
-        if (source is null ||
-            !string.Equals(source.TenantId, query.TenantId, StringComparison.Ordinal) ||
-            !string.Equals(source.IntakeId, parsedIntakeId.Value, StringComparison.Ordinal))
+        if (capture is not { } exact)
         {
             return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
         }
 
-        bool legalHoldActive = source.DataClassContract?.LegalHoldActive == true;
-        string? legalHoldRef = legalHoldActive ? source.DataClassContract?.LegalHoldRef : null;
-        bool isTombstoned = !legalHoldActive &&
-            (string.Equals(source.RedactionState, "tombstoned", StringComparison.Ordinal) ||
-             string.Equals(source.RedactionState, "redacted", StringComparison.Ordinal));
+        // A capture proves which evidence was retained. It cannot verify a Party binding or
+        // open a richer internal read. The pinned Parties contract has no such proof.
+        return await ReadExternalReviewAsync(principal, exact.Record, exact.Sequence, cancellationToken).ConfigureAwait(false);
+    }
 
-        MailboxSourceRecordResponse response = new(
-            IntakeId: source.IntakeId,
-            MailboxId: SanitizeRequiredToken(source.SourceMailboxId, "redacted"),
-            ProviderMessageId: SanitizeRequiredToken(source.SourceProviderMessageId, "redacted"),
-            ProviderEventId: SanitizeOptionalToken(source.ProviderEventId),
-            InternetMessageIdDigestSha256: isTombstoned ? null : Sha256Prefixed(source.InternetMessageId),
-            ConversationId: SanitizeRequiredToken(source.SourceConversationId, "redacted"),
-            ThreadId: SanitizeOptionalToken(source.SourceThreadId),
-            CapturedAtUtc: (source.CapturedAtUtc ?? source.SourceReceivedAtUtc).ToUniversalTime(),
-            ReceivedAtUtc: source.SourceReceivedAtUtc.ToUniversalTime(),
-            SentAtUtc: source.SourceSentAtUtc?.ToUniversalTime(),
-            CreatedAtUtc: source.SourceCreatedAtUtc?.ToUniversalTime(),
-            SourceTimezone: isTombstoned ? null : SanitizeOptionalToken(source.SourceTimezone),
-            SourceContext: SanitizeRequiredToken(source.SourceContext, "m365-mailbox-intake"),
-            SourceProvenance: source.SourceProvenance,
-            DerivationKernelVersion: source.DerivationKernelVersion ?? "mailbox-intake.kernel.v1",
-            RedactionState: legalHoldActive ? "legal_hold_preserved" : source.RedactionState,
-            RetentionClass: source.RetentionClass,
-            LegalHoldActive: legalHoldActive,
-            LegalHoldRef: legalHoldRef,
-            IsTombstoned: isTombstoned,
-            SurvivingMetadataPolicyRef: source.DataClassContract?.SurvivingMetadataPolicyRef,
-            IntakeOutcomeState: source.IntakeOutcomeState,
-            RecipientCount: source.RecipientCount,
-            AttachmentCount: source.AttachmentCount,
-            SchemaVersion: ResponseSchemaVersion,
-            SourceVersion: source.SourceVersion,
-            ContentProvenance: isTombstoned ? null : source.ContentProvenance,
-            Authenticity: isTombstoned ? null : source.Authenticity,
-            DelegatedSenderState: source.DelegatedSender?.State,
-            DelegateDigestSha256: isTombstoned ? null : Sha256Prefixed(source.DelegatedSender?.Delegate?.Address),
-            PrincipalForDigestSha256: isTombstoned ? null : Sha256Prefixed(source.DelegatedSender?.PrincipalFor?.Address),
-            ExternalSender: source.ExternalSender?.ExternalSender,
-            PartyResolutionState: source.ExternalSender?.PartyResolutionState,
-            ConsentBasis: source.ConsentBasis,
-            DataClassContract: source.DataClassContract);
+    private async Task<QueryResult> ReadExternalReviewAsync(ChatBotAuthorityPrincipal principal,
+        MailboxSourceRecord exact, long sourceVersion, CancellationToken cancellationToken)
+    {
+        if (principal.Context.IsMachine ||
+            exact.ExternalSender is not { ExternalSender: true, ResolvedPartyRef: null } posture)
+        {
+            return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
+        }
 
-        return Payload(response, ResponseSchemaVersion);
+        ChatBotOwnerAuthorityEvidence? permission = await RequestAuthorizer.ReadParticipantPolicyAsync(principal, QueryType,
+            exact.IntakeId, "email-only-participation", cancellationToken).ConfigureAwait(false);
+        RequireCurrentAuthority(principal);
+        if (permission is null ||
+            posture.PartyResolutionState is not (MailboxPartyResolutionState.Unresolved or MailboxPartyResolutionState.Ambiguous or MailboxPartyResolutionState.Unavailable) ||
+            exact.ConsentBasis is not { RecordStatus: ConsentRecordStatuses.Active } basis || basis.PolicyVersion != permission.Version ||
+            basis.RetentionClass != exact.DataClassContract?.RetentionClassId ||
+            exact.AttachmentReferences is null || exact.Recipients is null ||
+            !new MailboxSourceDataClassContractEvaluator().Evaluate(exact.DataClassContract,
+                exact.AttachmentReferences.Count > 0, exact.Authenticity is not null).IsApproved ||
+            !new MailboxIntakeConsentEvaluator().Evaluate(basis, posture, exact.ContentProvenance, exact.AttachmentReferences.Count > 0).IsSatisfied)
+        {
+            return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
+        }
+
+        // Do not surface provider IDs, recipient identities, content, or any interpreted Party/Project
+        // fields in the email-only posture, even when supplied by a source projection.
+        return Payload(new MailboxSourceRecordResponse(
+            IntakeId: exact.IntakeId, MailboxId: SanitizeRequiredToken(exact.MailboxId, "redacted"), ProviderMessageId: "redacted",
+            ProviderEventId: null, InternetMessageIdDigestSha256: null, ConversationId: "redacted", ThreadId: null,
+            CapturedAtUtc: exact.CapturedAtUtc, ReceivedAtUtc: exact.ReceivedAtUtc, SentAtUtc: null, CreatedAtUtc: null, SourceTimezone: null,
+            SourceContext: "m365-mailbox-intake", SourceProvenance: "m365-mailbox-intake", DerivationKernelVersion: exact.DerivationKernelVersion,
+            RedactionState: "metadata_only", RetentionClass: basis.RetentionClass, LegalHoldActive: exact.DataClassContract!.LegalHoldActive,
+            LegalHoldRef: null, IsTombstoned: false, SurvivingMetadataPolicyRef: null, IntakeOutcomeState: exact.IntakeOutcomeState,
+            RecipientCount: 0, AttachmentCount: 0, SchemaVersion: ResponseSchemaVersion, SourceVersion: sourceVersion,
+            ExternalSender: true, PartyResolutionState: MailboxPartyResolutionState.Unresolved), ResponseSchemaVersion);
     }
 
     private static string SanitizeRequiredToken(string? value, string fallback)

@@ -7,6 +7,8 @@ using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Server.Authorization;
 using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Stages;
+using Hexalith.ChatBot.Server.Gateway.Idempotency;
+using Hexalith.ChatBot.Server.Gateway.Status;
 using Hexalith.ChatBot.Server.Projections;
 using Hexalith.ChatBot.Tests.TrustedAuthority;
 
@@ -41,6 +43,56 @@ public sealed class TrustedAuthorityParityTests
         { "worker", "service", "tenant-beta" }, { "mailbox", "service", "tenant-beta" },
         { "api", "service", "tenant-beta" }, { "ai", "ai", "tenant-beta" },
     };
+
+    [Theory]
+    [InlineData("tenant-alpha", true)]
+    [InlineData("tenant-beta", false)]
+    public async Task ParticipantCommandsBindSameLogicalIntakeToCurrentTenantAndKeepCanonicalRefusal(string tenant, bool allowed)
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        TrustedAuthorityClock clock = new();
+        SyntheticOwnerAuthorityProvider owner = new(clock)
+        {
+            Allows = request => request.Owner != "ChatBot" || request.ResourceId != Note || request.TenantId == "tenant-alpha",
+        };
+        var idempotency = new InMemoryCoarseIdempotencyStore(clock);
+        var statuses = new InMemoryOperationStatusStore();
+        using WebApplicationFactory<Program> factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.AddFixturePrincipalAuthentication().AddSingleton<IStartupFilter>(new TrustedAuthorityHttpStartupFilter(tenant, "human"));
+            services.AddSingleton<Hexalith.ChatBot.Server.Audit.ISystemClock>(clock);
+            services.AddSingleton<IChatBotOwnerAuthorityProvider>(owner);
+            services.AddSingleton<IIdempotencyStore>(idempotency);
+            services.AddSingleton<IOperationStatusStore>(statuses);
+        }));
+        using HttpClient client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Hexalith-Surface-Origin", "api");
+        client.DefaultRequestHeaders.Add("X-Correlation-Id", "01ARZ3NDEKTSV4RRFFQ69G5FAW");
+        string resolution = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        using HttpResponseMessage response = await client.PostAsJsonAsync("/api/v1/commands", new
+        {
+            commandId = AuthorizedMissing,
+            commandType = nameof(ResolveMailboxMessageParticipants),
+            requestSchemaVersion = "v1",
+            command = new
+            {
+                resolutionId = resolution, intakeId = Note, sourceMailboxId = "mailbox-001", expectedRevision = 0,
+                resolutionKernelVersion = "participant-resolution.kernel.v1",
+                sourceParticipants = Array.Empty<object>(), resolvedParticipants = Array.Empty<object>(), unresolvedParticipants = Array.Empty<object>(),
+            },
+        }, token);
+        response.StatusCode.ShouldBe(allowed ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.Forbidden);
+        string body = await response.Content.ReadAsStringAsync(token);
+        body.ShouldContain("01ARZ3NDEKTSV4RRFFQ69G5FAW");
+        body.ShouldNotContain(Note);
+        body.ShouldNotContain(resolution);
+        owner.Requests.ShouldContain(request => request.Owner == "ChatBot" && request.ResourceId == Note && request.RequireCurrent);
+        owner.Requests.ShouldAllBe(request => request.TenantId == tenant);
+        owner.Requests.ShouldNotContain(request => request.Authority == "participant-resolution-policy" || request.Authority == "email-only-participation");
+        idempotency.Records.ShouldBeEmpty();
+        (await statuses.TryGetAsync(tenant, AuthorizedMissing, token)).ShouldBeNull();
+        factory.Services.GetRequiredService<InMemoryAuditWriter>().Envelopes.ShouldBeEmpty();
+    }
 
     [Theory]
     [MemberData(nameof(RealActors))]

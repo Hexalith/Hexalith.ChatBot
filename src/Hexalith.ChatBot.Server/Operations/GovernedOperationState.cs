@@ -34,6 +34,18 @@ public sealed class GovernedOperationState
     }
 
     private readonly HashSet<string> _participantResolutionIds = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Workflow, string Slot), ParticipantWorkflowSlot> _participantSlots = [];
+    private readonly Dictionary<(string Workflow, string Slot), string> _participantSuccessors = [];
+
+    /// <summary>Returns the current folded record for an attempt and its exact captured slot.</summary>
+    internal ParticipantWorkflowSlot? FindParticipantSlot(string workflow, string slot)
+        => _participantSlots.GetValueOrDefault((workflow, slot));
+
+    /// <summary>Reports whether a quarantined attempt already has a successor.</summary>
+    internal bool HasParticipantSuccessor(string workflow, string slot) => _participantSuccessors.ContainsKey((workflow, slot));
+
+    /// <summary>Prevents an existing workflow ID from being reused as a successor.</summary>
+    internal bool HasParticipantWorkflow(string workflow) => _participantSlots.Keys.Any(key => key.Workflow == workflow);
     private readonly HashSet<string> _associationIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _associationDecisionIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _associationCorrectionIds = new(StringComparer.Ordinal);
@@ -832,6 +844,12 @@ public sealed class GovernedOperationState
         ArgumentNullException.ThrowIfNull(e);
         NoteApplied();
         _ = _participantResolutionIds.Add(e.ResolutionId);
+        string workflow = e.ParticipantWorkflowId ?? e.ResolutionId;
+        var key = (workflow, e.SourceParticipantId);
+        var previous = _participantSlots.GetValueOrDefault(key);
+        _participantSlots[key] = new(e.ResolutionId, e.IntakeId, e.SourceParticipantId, workflow, e.SourceMailboxId,
+            e.EvidenceReference, e.EvidenceFingerprint, ParticipantResolutionStatus.Resolved, e.Observation,
+            previous?.PredecessorWorkflowId, previous?.FreshEvidenceRef);
     }
 
     public void Apply(MailboxParticipantUnresolved e)
@@ -839,6 +857,33 @@ public sealed class GovernedOperationState
         ArgumentNullException.ThrowIfNull(e);
         NoteApplied();
         _ = _participantResolutionIds.Add(e.ResolutionId);
+        string workflow = e.ParticipantWorkflowId ?? e.ResolutionId;
+        _participantSlots[(workflow, e.SourceParticipantId)] = new(e.ResolutionId, e.IntakeId, e.SourceParticipantId,
+            workflow, e.SourceMailboxId, e.EvidenceReference, e.EvidenceFingerprint, ParticipantResolutionStatus.Unresolved, e.Observation);
+    }
+
+    /// <summary>Replays the terminal or quarantined disposition of the exact slot.</summary>
+    public void Apply(ParticipantResolutionDispositioned disposition)
+    {
+        ArgumentNullException.ThrowIfNull(disposition);
+        NoteApplied();
+        var key = (disposition.ParticipantWorkflowId, disposition.SourceParticipantId);
+        if (_participantSlots.TryGetValue(key, out ParticipantWorkflowSlot? previous))
+        {
+            _participantSlots[key] = previous with { Status = disposition.Status };
+        }
+    }
+
+    /// <summary>Replays the successor and link without changing its quarantined predecessor.</summary>
+    public void Apply(ParticipantResolutionResumed resumed)
+    {
+        ArgumentNullException.ThrowIfNull(resumed);
+        NoteApplied();
+        _participantSuccessors[(resumed.PredecessorWorkflowId, resumed.SourceParticipantId)] = resumed.ParticipantWorkflowId;
+        _participantSlots[(resumed.ParticipantWorkflowId, resumed.SourceParticipantId)] = new(
+            resumed.ResolutionId, resumed.IntakeId, resumed.SourceParticipantId, resumed.ParticipantWorkflowId,
+            resumed.SourceMailboxId, resumed.EvidenceReference, resumed.EvidenceFingerprint, ParticipantResolutionStatus.Unresolved,
+            resumed.Observation, resumed.PredecessorWorkflowId, resumed.FreshEvidenceRef);
     }
 
     public void Apply(MailboxAssociationCandidatesGenerated e)

@@ -8,8 +8,10 @@ using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Contracts.Queries;
 using Hexalith.ChatBot.Server.Association;
 using Hexalith.ChatBot.Server.Audit;
+using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Stages;
 using Hexalith.ChatBot.Server.Projections;
+using Hexalith.ChatBot.Server.Tests.Audit;
 using Hexalith.ChatBot.Tests.TrustedAuthority;
 
 using Microsoft.AspNetCore.Builder;
@@ -78,6 +80,117 @@ public sealed class AssociationProjectionTests
         body.ShouldNotContain("raw provider payload", Case.Insensitive);
         body.ShouldNotContain("restricted@example.com", Case.Insensitive);
         body.ShouldNotContain("Secret Project", Case.Insensitive);
+    }
+
+    [Theory]
+    [InlineData("missing-project-grant")]
+    [InlineData("unresolved-party")]
+    [InlineData("revoked-party")]
+    [InlineData("foreign-tenant")]
+    public async Task RoutingDeniesBeforeTheCandidateViewAndRetainsOnlySafeCorrelation(string scenario)
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        const string operation = Hexalith.ChatBot.Server.Queries.ChatBotReadQueryTypes.AssociationRoutingStatus;
+        TrustedAuthorityClock clock = new();
+        string tenant = scenario == "foreign-tenant" ? OtherTenant : Tenant;
+        SyntheticOwnerAuthorityProvider owner = new(clock)
+        {
+            Allows = request => !(request.Owner == "Projects" && scenario == "missing-project-grant" ||
+                request.Owner == "Parties" && scenario == "unresolved-party"),
+            Transform = evidence => evidence.Request.Owner == "Parties" && scenario == "revoked-party"
+                ? evidence with { IsRevoked = true } : evidence,
+        };
+        RecordingAttemptSink sink = new();
+        var view = NeedsReviewView();
+        var store = new FailOnAssociationViewRead(view);
+
+        using (WebApplicationFactory<Program> denied = Host(tenant))
+        {
+            using HttpClient client = Client(denied);
+            using HttpResponseMessage response = await client.GetAsync($"/api/v1/associations/{AssociationId}/routing-status", token);
+            response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+            string body = await response.Content.ReadAsStringAsync(token);
+            body.ShouldContain(CorrelationId);
+            body.ShouldNotContain("Project One");
+            body.ShouldNotContain("project-001");
+            body.ShouldNotContain(IntakeId);
+
+            var sdk = await ReadSdkAsync(denied, tenant);
+            sdk.ErrorMessage.ShouldBe(ChatBotAuthorizationReasonCodes.SafeNotFound);
+            sdk.PayloadBytes.ShouldBeNull();
+            (store.Reads, store.Writes).ShouldBe((0, 0));
+            owner.Requests.ShouldAllBe(request => request.TenantId == tenant);
+            if (scenario == "missing-project-grant")
+            {
+                owner.Requests.ShouldContain(static request => request.Owner == "Projects" && request.ResourceId == "project-001" && request.RequireCurrent);
+            }
+            else
+            {
+                owner.Requests.ShouldNotContain(static request => request.Owner == "Projects");
+            }
+        }
+
+        var denials = sink.Records.Where(attempt => attempt.Operation == operation).ToArray();
+        denials.Length.ShouldBe(2);
+        foreach (var attempt in denials)
+        {
+            attempt.CorrelationId.ShouldBe(CorrelationId);
+            attempt.TenantId.ShouldBe(tenant);
+            attempt.ActorId.ShouldBe("actor-001");
+            attempt.Decision.ShouldBe(ChatBotAttemptKind.RestrictedReadDenied);
+            attempt.ReasonCode.ShouldBe(scenario is "unresolved-party" or "revoked-party"
+                ? ChatBotAuthorizationReasonCodes.AuthorizationDenied : ChatBotAuthorizationReasonCodes.SafeNotFound);
+            attempt.Redaction.ShouldBe("metadata_only");
+            attempt.Scope.ShouldBe(ChatBotAttemptRecorder.Unavailable);
+            attempt.EvidenceReferences.ShouldBe([ChatBotAttemptRecorder.Unavailable]);
+        }
+
+        // Equal logical IDs are not globally denied. The actual owner with current grants can read
+        // the seeded candidate through both paths without reusing any denied authority.
+        owner.Allows = static _ => true;
+        owner.Transform = static evidence => evidence;
+        store.PermitOwnerReads = true;
+        using WebApplicationFactory<Program> allowed = Host(Tenant);
+        using HttpClient ownerClient = Client(allowed);
+        using HttpResponseMessage authorized = await ownerClient.GetAsync($"/api/v1/associations/{AssociationId}/routing-status", token);
+        authorized.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var ownerBody = (await authorized.Content.ReadFromJsonAsync<AssociationRoutingStatus>(token)).ShouldNotBeNull();
+        ownerBody.AssociationId.ShouldBe(AssociationId);
+        ownerBody.Candidates.ShouldHaveSingleItem().ProjectId.ShouldBe("project-001");
+        var ownerSdk = await ReadSdkAsync(allowed, Tenant);
+        ownerSdk.Success.ShouldBeTrue();
+        (store.Reads, store.Writes).ShouldBe((2, 0));
+        sink.Records.Where(attempt => attempt.Operation == operation).Count().ShouldBe(2);
+
+        WebApplicationFactory<Program> Host(string boundTenant)
+            => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+                builder.ConfigureServices(services =>
+                {
+                    services.AddFixturePrincipalAuthentication().AddSingleton<IStartupFilter>(new TestPrincipalStartupFilter(boundTenant));
+                    services.AddSingleton<ISystemClock>(clock);
+                    services.AddSingleton<Hexalith.ChatBot.Server.Authorization.IChatBotOwnerAuthorityProvider>(owner);
+                    services.AddSingleton(new ChatBotAttemptRecorder(clock, sink));
+                    services.AddSingleton<IAssociationProjectionStore>(store);
+                    MailboxAssociationProjectionTestSource.RegisterCurrent(services, view);
+                }));
+
+        static HttpClient Client(WebApplicationFactory<Program> factory)
+        {
+            HttpClient client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Correlation-Id", CorrelationId);
+            return client;
+        }
+
+        async Task<Hexalith.EventStore.Contracts.Queries.QueryResult> ReadSdkAsync(WebApplicationFactory<Program> factory, string boundTenant)
+        {
+            using IServiceScope requestScope = factory.Services.CreateScope();
+            requestScope.ServiceProvider.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>().HttpContext =
+                new Microsoft.AspNetCore.Http.DefaultHttpContext { User = TrustedAuthorityFixture.Principal(boundTenant, subject: "actor-001") };
+            var sdkQuery = new Hexalith.EventStore.Contracts.Queries.QueryEnvelope(boundTenant, "chatbot", AssociationId, operation,
+                System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { associationId = AssociationId }), CorrelationId, "actor-001");
+            return await Hexalith.EventStore.DomainService.DomainQueryDispatcher.ExecuteAsync(requestScope.ServiceProvider,
+                sdkQuery, token).ConfigureAwait(true);
+        }
     }
 
     [Theory]
@@ -515,6 +628,7 @@ public sealed class AssociationProjectionTests
                 Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.AddOwners(services);
                 Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.AddSyntheticAdmission(services);
                 services.AddSingleton<IAssociationProjectionStore>(store);
+                MailboxAssociationProjectionTestSource.RegisterCurrent(services, NeedsReviewView());
                 if (authenticated)
                 {
                     services.AddFixturePrincipalAuthentication().AddSingleton<IStartupFilter>(new TestPrincipalStartupFilter());
@@ -575,7 +689,7 @@ public sealed class AssociationProjectionTests
         public DateTimeOffset UtcNow { get; } = new(2026, 5, 31, 10, 0, 0, TimeSpan.Zero);
     }
 
-    private sealed class TestPrincipalStartupFilter : IStartupFilter
+    private sealed class TestPrincipalStartupFilter(string tenant = Tenant) : IStartupFilter
     {
         public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
             => app =>
@@ -585,8 +699,8 @@ public sealed class AssociationProjectionTests
                     context.User = Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.Principal(new ClaimsPrincipal(new ClaimsIdentity(
                         [
                             new Claim("sub", "actor-001"),
-                            new Claim("eventstore:tenant", Tenant),
-                            new Claim(ParticipantAuthorizationStage.ProjectOwnerClaim, "*"),
+                            new Claim("eventstore:tenant", tenant),
+                            new Claim(ParticipantAuthorizationStage.ProjectOwnerClaim, "project-001"),
                         ],
                         "test")));
                     await continuation().ConfigureAwait(false);

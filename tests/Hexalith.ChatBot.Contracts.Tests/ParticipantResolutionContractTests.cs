@@ -26,15 +26,15 @@ public static class ParticipantResolutionContractTests
     }
 
     [Fact]
-    public static void ResolutionCommandShouldSerializeCamelCaseAndKeepPartyIdStable()
+    public static void ResolutionRequestShouldSerializeWithoutCallerEvidence()
     {
         ResolveMailboxMessageParticipants command = ValidCommand();
 
         string json = JsonSerializer.Serialize(command, new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
         json.ShouldContain("\"resolutionId\"");
-        json.ShouldContain("\"partyId\":\"tenant-alpha:parties:party-001\"");
-        json.ShouldContain("\"addressEvidence\":\"sender@example.test\"");
+        json.ShouldContain("\"sourceParticipants\":[]");
+        json.ShouldNotContain("addressEvidence");
         json.ShouldNotContain("ResolutionId", Case.Sensitive);
         json.ShouldNotContain("Guid", Case.Sensitive);
     }
@@ -48,7 +48,7 @@ public static class ParticipantResolutionContractTests
         Sequence(command, "required").Children.OfType<YamlScalarNode>()
             .Select(static node => node.Value.ShouldNotBeNull())
             .ShouldBe(
-                ["resolutionId", "intakeId", "sourceMailboxId", "sourceParticipants", "resolvedParticipants", "unresolvedParticipants", "resolutionKernelVersion"],
+                ["resolutionId", "intakeId", "sourceMailboxId", "sourceParticipants", "resolvedParticipants", "unresolvedParticipants", "resolutionKernelVersion", "expectedRevision"],
                 ignoreOrder: false);
 
         Sequence(Mapping(schemas, nameof(ParticipantResolutionStatus)), "enum").Children.OfType<YamlScalarNode>()
@@ -59,7 +59,21 @@ public static class ParticipantResolutionContractTests
             .ShouldContain("directory-unavailable");
         Sequence(Mapping(schemas, nameof(ParticipantReviewAction)), "enum").Children.OfType<YamlScalarNode>()
             .Select(static node => node.Value.ShouldNotBeNull())
-            .ShouldBe(["link", "create-pending", "reject", "quarantine"], ignoreOrder: false);
+            .ShouldBe(["link", "create-pending", "reject", "quarantine", "resume"], ignoreOrder: false);
+    }
+
+    [Fact]
+    public static void MarkDoesNotAcceptAnUnknownOrNumericDispositionReason()
+    {
+        const string body = """
+            {"resolutionId":"01ARZ3NDEKTSV4RRFFQ69G5FAV","intakeId":"01ARZ3NDEKTSV4RRFFQ69G5FAY",
+             "participantWorkflowId":"01ARZ3NDEKTSV4RRFFQ69G5FAV","sourceParticipantId":"opaque",
+             "expectedRevision":1,"disposition":"quarantined","reason":"ambiguous-match"}
+            """;
+        JsonSerializer.Deserialize<MarkParticipantResolutionDisposition>(body, JsonSerializerOptions.Web).ShouldNotBeNull()
+            .Reason.ShouldBe(ParticipantResolutionBlockedReason.AmbiguousMatch);
+        Should.Throw<JsonException>(() => JsonSerializer.Deserialize<MarkParticipantResolutionDisposition>(
+            body.Replace("\"ambiguous-match\"", "2", StringComparison.Ordinal), JsonSerializerOptions.Web));
     }
 
     private static ResolveMailboxMessageParticipants ValidCommand()
@@ -67,9 +81,7 @@ public static class ParticipantResolutionContractTests
             "01ARZ3NDEKTSV4RRFFQ69G5FAV",
             "01ARZ3NDEKTSV4RRFFQ69G5FAY",
             "controlled-mailbox-001",
-            [new MailboxParticipantSourceReference("01ARZ3NDEKTSV4RRFFQ69G5FAZ", "sender", "mailbox:intake:sender", "evidence-sha256", "sender@example.test", "Sender")],
-            [new ResolvedMailboxParticipantReference("01ARZ3NDEKTSV4RRFFQ69G5FAZ", "tenant-alpha:parties:party-001", "tenant-alpha", "mailbox:intake:sender", "evidence-sha256", ParticipantResolutionStatus.Resolved)],
-            [],
+            [], [], [],
             "participant-resolution.kernel.v1");
 
     private static YamlMappingNode LoadContract()

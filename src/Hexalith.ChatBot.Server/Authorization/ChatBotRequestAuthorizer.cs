@@ -7,6 +7,7 @@ using Hexalith.ChatBot.Server.Authentication;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Stages;
+using Hexalith.ChatBot.Server.Queries;
 
 namespace Hexalith.ChatBot.Server.Authorization;
 
@@ -176,6 +177,27 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
         return allowed;
     }
 
+    /// <summary>Reads exact tenant-owned participation policy, separate from actor and Project grants.</summary>
+    internal async ValueTask<ChatBotOwnerAuthorityEvidence?> ReadParticipantPolicyAsync(
+        ChatBotAuthorityPrincipal principal, string operation, string intakeId, string authority,
+        CancellationToken cancellationToken)
+    {
+        if (!IsCurrent(principal) || principal.Context.TenantId is null ||
+            !MailboxMessageIntakeId.TryParse(intakeId, out MailboxMessageIntakeId parsed) || parsed.Value != intakeId ||
+            authority is not ("participant-resolution-policy" or "email-only-participation") ||
+            catalog.Find(operation, false) is null && catalog.Find(operation, true) is null)
+        {
+            return null;
+        }
+
+        DateTimeOffset started = clock.UtcNow;
+        ChatBotOwnerAuthorityEvidence? evidence = await GetEvidenceAsync(
+            Request(principal.Context, "Tenants", intakeId, operation, authority, true), started, cancellationToken).ConfigureAwait(false);
+        if (evidence is null || evidence.Version == "unavailable" || !IsCurrent(principal)) { return null; }
+        principal.RetainValidatedEvidence([(evidence, started)]);
+        return evidence;
+    }
+
     internal Task<bool> HasQueueResourceAuthoritiesAsync(ChatBotAuthorityPrincipal principal, string[] resources, string operation, CancellationToken token)
         => HasOperationResourceAuthoritiesAsync(principal, resources, operation, token);
 
@@ -279,10 +301,53 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
             requests.Add(Request(context, "Tenants", context.TenantId, operation, "TenantOwner", true));
         }
 
-        // Human identity itself is trust bearing and requires current Parties membership evidence.
+        bool participantWorkflow = operation is nameof(ResolveMailboxMessageParticipants) or
+            nameof(MarkParticipantResolutionDisposition) or nameof(ResumeParticipantResolutionReview);
+        if (participantWorkflow)
+        {
+            string? intakeId = ReadString(json, "IntakeId");
+            string[] fields = operation switch
+            {
+                nameof(ResolveMailboxMessageParticipants) => ["ResolutionId", "IntakeId", "SourceMailboxId",
+                    "SourceParticipants", "ResolvedParticipants", "UnresolvedParticipants", "ResolutionKernelVersion",
+                    "ExpectedRevision", "SourceParticipantId", "ParticipantWorkflowId", "Observation"],
+                nameof(MarkParticipantResolutionDisposition) => ["ResolutionId", "IntakeId", "ParticipantWorkflowId",
+                    "SourceParticipantId", "ExpectedRevision", "Disposition", "Reason"],
+                _ => ["ResolutionId", "IntakeId", "SourceMailboxId", "ParticipantWorkflowId", "SourceParticipantId",
+                    "SuccessorWorkflowId", "ExpectedRevision", "Observation", "FreshEvidenceRef"],
+            };
+            var supplied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (json.EnumerateObject().Any(property => !supplied.Add(property.Name) ||
+                !fields.Contains(property.Name, StringComparer.OrdinalIgnoreCase)))
+            {
+                return Denied(operation);
+            }
+
+            if (!MailboxMessageIntakeId.TryParse(intakeId, out MailboxMessageIntakeId intake) || intake.Value != intakeId ||
+                !TryReadOptionalPropertyPresence(json, "Observation", out bool callerObserved) || callerObserved ||
+                !TryReadOptionalPropertyPresence(json, "FreshEvidenceRef", out bool callerEvidence) || callerEvidence ||
+                (operation == nameof(ResolveMailboxMessageParticipants) &&
+                 (!TryReadOptionalInt64(json, "ExpectedRevision", out long? revision) || revision is < 0 ||
+                  revision is > 0 && context.IsMachine ||
+                  json.EnumerateObject().Any(static property =>
+                     (property.Name.Equals("SourceParticipants", StringComparison.OrdinalIgnoreCase) ||
+                      property.Name.Equals("ResolvedParticipants", StringComparison.OrdinalIgnoreCase) ||
+                      property.Name.Equals("UnresolvedParticipants", StringComparison.OrdinalIgnoreCase)) &&
+                     (property.Value.ValueKind != JsonValueKind.Array || property.Value.GetArrayLength() != 0)))))
+            {
+                return Denied(operation);
+            }
+
+            requests.Add(Request(context, "ChatBot", intakeId, operation, "operation", true));
+        }
+
+        // Resolution workers use their separate machine grant and exact intake scope, not a fictional machine Party.
+        // Preserve the established Parties requirements on other identity-bearing operations.
+        bool projectBoundary = row.RequiresProject || operation == ChatBotReadQueryTypes.AssociationRoutingStatus ||
+            json.EnumerateObject().Any(static property => property.Name.Equals("ProjectId", StringComparison.OrdinalIgnoreCase));
         if (!context.IsMachine || row.RequiresParties)
         {
-            requests.Add(Request(context, "Parties", context.SubjectId, operation, "identity", !isQuery));
+            requests.Add(Request(context, "Parties", context.SubjectId, operation, "identity", !isQuery || projectBoundary));
         }
 
         CollectReferences(json, ["ProjectId", "ProjectRef", "TargetProjectId", "PriorProjectId", "ProjectScopeRef", "ProjectIds", "ProjectRefs", "ProjectScopeRefs"], projects);
@@ -308,7 +373,7 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
 
         foreach (string project in exactProjectReferences)
         {
-            requests.Add(Request(context, "Projects", project, operation, "project", !isQuery));
+            requests.Add(Request(context, "Projects", project, operation, "project", true));
         }
 
         if (!isQuery && operation == nameof(AssignTenantAdminRole))
@@ -393,7 +458,7 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
 
         if (context.IsMachine)
         {
-            ServiceClientGrantResolution resolution = await ResolveServiceGrantResolutionCoreAsync(context, operation, isQuery, !isQuery, cancellationToken, collectedEvidence).ConfigureAwait(false);
+            ServiceClientGrantResolution resolution = await ResolveServiceGrantResolutionCoreAsync(context, operation, isQuery, !isQuery || projectBoundary, cancellationToken, collectedEvidence).ConfigureAwait(false);
             if (!resolution.IsResolved)
             {
                 return new ChatBotAuthorityDecision(null, resolution.ReasonCode, []);

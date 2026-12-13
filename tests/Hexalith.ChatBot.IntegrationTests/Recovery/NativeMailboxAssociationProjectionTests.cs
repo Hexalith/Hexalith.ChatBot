@@ -77,6 +77,23 @@ public sealed class NativeMailboxAssociationProjectionTests(ITestOutputHelper ou
         string immutableAlpha = Digest(alphaSourceBefore.Value.ShouldNotBeNull());
         string immutableBeta = Digest(betaSourceBefore.Value.ShouldNotBeNull());
 
+        // Participant resolution uses the exact native capture path and not the derived context.
+        var alphaCaptureReader = new MailboxAssociationSourceReader(alphaSource);
+        var betaCaptureReader = new MailboxAssociationSourceReader(betaSource);
+        var alphaExact = (await alphaCaptureReader.ReadSourceRecordAsync(Alpha, Intake, token)).ShouldNotBeNull();
+        var betaExact = (await betaCaptureReader.ReadSourceRecordAsync(Beta, Intake, token)).ShouldNotBeNull();
+        alphaExact.Record.Sender.ShouldBe(alphaCapture.Sender);
+        betaExact.Record.Sender.ShouldBe(betaCapture.Sender);
+        alphaExact.Record.Recipients.ShouldBe(alphaCapture.Recipients);
+        betaExact.Record.Recipients.ShouldBe(betaCapture.Recipients);
+        alphaExact.Sequence.ShouldBe(alphaEvents[1].SequenceNumber);
+        betaExact.Sequence.ShouldBe(betaEvents[1].SequenceNumber);
+        alphaExact.Fingerprint.ShouldBe(Hexalith.EventStore.Client.Subscriptions.EventStorePayloadFingerprint.Compute(alphaEvents[1].Payload));
+        betaExact.Fingerprint.ShouldBe(Hexalith.EventStore.Client.Subscriptions.EventStorePayloadFingerprint.Compute(betaEvents[1].Payload));
+        alphaExact.Fingerprint.ShouldNotBe(betaExact.Fingerprint);
+        (await alphaCaptureReader.ReadSourceRecordAsync(Beta, Intake, token)).ShouldBeNull();
+        (await betaCaptureReader.ReadSourceRecordAsync(Alpha, Intake, token)).ShouldBeNull();
+
         // The baseline is independently stamped directly from the pinned input, not materialized by the fold.
         MailboxAssociationContextView alphaExpected = Baseline(Alpha, alphaCapture, alphaEvents[1]);
         MailboxAssociationContextView betaExpected = Baseline(Beta, betaCapture, betaEvents[1]);

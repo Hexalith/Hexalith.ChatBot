@@ -755,133 +755,35 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         (await statuses.TryGetAsync("tenant-alpha", taskId, TestContext.Current.CancellationToken)).ShouldBeNull();
     }
 
-    [Fact]
-    public async Task CommandGatewayApi_ShouldResolveMailboxParticipantsBeforeEventStoreSubmission()
+    [Theory]
+    [InlineData("01ARZ3NDEKTSV4RRFFQ69G5FBZ")]
+    [InlineData("not-an-intake-ulid")]
+    public async Task CommandGatewayApiRejectsCallerParticipantEvidenceBeforeDirectoryOrStateAccess(string intakeId)
     {
         RecordingEventStoreGatewayClient eventStore = new();
         RecordingAuditWriter auditWriter = new();
         RecordingParticipantDirectory directory = new();
         InMemoryCoarseIdempotencyStore idempotencyStore = new(new SystemClock());
-        using WebApplicationFactory<Program> factory = ParticipantResolutionGatewayFactory(
-            "tenant-alpha",
-            eventStore,
-            auditWriter,
-            directory,
-            idempotencyStore);
-        using HttpClient client = factory.CreateClient();
-
-        using HttpResponseMessage response = await client
-            .SendAsync(ParticipantResolutionSubmissionRequest(), TestContext.Current.CancellationToken)
-            .ConfigureAwait(true);
-
-        response.StatusCode.ShouldBe(HttpStatusCode.Accepted);
-        directory.Lookups.Select(static lookup => lookup.SourceParticipantId).ShouldBe(
-            ["01ARZ3NDEKTSV4RRFFQ69G5FAZ", "01ARZ3NDEKTSV4RRFFQ69G5FBA"]);
-        directory.Lookups.ShouldAllBe(static lookup => lookup.TenantId == "tenant-alpha");
-
-        SubmitCommandRequest submitted = eventStore.Submitted.ShouldHaveSingleItem();
-        submitted.Tenant.ShouldBe("tenant-alpha");
-        submitted.Domain.ShouldBe("chatbot");
-        submitted.AggregateId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAV");
-        submitted.CommandType.ShouldBe(nameof(ResolveMailboxMessageParticipants));
-        submitted.Extensions.ShouldNotBeNull();
-        submitted.Extensions["surfaceOrigin"].ShouldBe("mailbox");
-
-        JsonElement payload = submitted.Payload;
-        payload.GetProperty("ResolvedParticipants").EnumerateArray().ShouldHaveSingleItem()
-            .GetProperty("PartyId").GetString().ShouldBe("tenant-alpha:parties:party-001");
-        JsonElement unresolved = payload.GetProperty("UnresolvedParticipants").EnumerateArray().ShouldHaveSingleItem();
-        unresolved.GetProperty("Reason").GetString().ShouldBe(nameof(ParticipantResolutionBlockedReason.NotFound));
-        unresolved.GetProperty("AllowedReviewActions").EnumerateArray().Select(static item => item.GetString()).ShouldBe(
-            [
-                nameof(ParticipantReviewAction.Link),
-                nameof(ParticipantReviewAction.CreatePending),
-                nameof(ParticipantReviewAction.Reject),
-                nameof(ParticipantReviewAction.Quarantine),
-            ]);
-
-        auditWriter.AuthorizationFailures.ShouldBeEmpty();
-        auditWriter.Envelopes.Select(static envelope => envelope.Phase).ShouldBe(
-            [AuditCommitPhase.PreCommit, AuditCommitPhase.PostCommit]);
-        auditWriter.Envelopes.ShouldAllBe(static envelope => envelope.CommandName == nameof(ResolveMailboxMessageParticipants));
-        idempotencyStore.Records.ShouldHaveSingleItem().OperationClass.ShouldBe(
-            CoarseIdempotencyOperationClass.ParticipantResolution.Code);
-
-        string body = await response.Content
-            .ReadAsStringAsync(TestContext.Current.CancellationToken)
-            .ConfigureAwait(true);
-        using JsonDocument accepted = JsonDocument.Parse(body);
-        JsonElement root = accepted.RootElement;
-        root.GetProperty("commandId").GetString().ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAY");
-        root.GetProperty("correlationId").GetString().ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAW");
-        root.GetProperty("taskId").GetString().ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAX");
-        root.GetProperty("lifecycleState").GetString().ShouldBe("Proposed");
-        body.ShouldNotContain("tenant-alpha", Case.Insensitive);
-        body.ShouldNotContain("sender@example.test", Case.Insensitive);
-        body.ShouldNotContain("unresolved@example.test", Case.Insensitive);
-        body.ShouldNotContain("Sender Raw", Case.Insensitive);
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task CommandGatewayApi_ShouldDistinguishInvalidDispatchMetadataFromDirectoryFailure(bool malformed)
-    {
-        RecordingEventStoreGatewayClient eventStore = new();
-        RecordingAuditWriter auditWriter = new();
-        RecordingParticipantDirectory directory = new()
-        {
-            Failure = malformed ? null : new JsonException("Synthetic malformed directory response."),
-        };
-        InMemoryCoarseIdempotencyStore idempotencyStore = new(new SystemClock());
         InMemoryOperationStatusStore statuses = new();
-        InMemoryAuditReplayIntentQueue replay = new();
-        InMemoryOperatorAlertSink alerts = new();
         using WebApplicationFactory<Program> factory = ParticipantResolutionGatewayFactory(
             "tenant-alpha", eventStore, auditWriter, directory, idempotencyStore)
-            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
-            {
-                services.AddSingleton<IOperationStatusStore>(statuses);
-                services.AddSingleton<IAuditReplayIntentQueue>(replay);
-                services.AddSingleton<IOperatorAlertSink>(alerts);
-            }));
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services => services.AddSingleton<IOperationStatusStore>(statuses)));
         using HttpClient client = factory.CreateClient();
-        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
-        string intakeId = malformed ? "not-an-intake-ulid" : "01ARZ3NDEKTSV4RRFFQ69G5FBZ";
+        using HttpRequestMessage request = ParticipantResolutionSubmissionRequest(intakeId);
+        CancellationToken token = TestContext.Current.CancellationToken;
+        using HttpResponseMessage response = await client.SendAsync(request, token);
 
-        for (int attempt = 0; attempt < 2; attempt++)
-        {
-            using HttpRequestMessage request = ParticipantResolutionSubmissionRequest(intakeId);
-            using HttpResponseMessage response = await client.SendAsync(request, cancellationToken);
-
-            response.StatusCode.ShouldBe(malformed ? HttpStatusCode.BadRequest : HttpStatusCode.ServiceUnavailable);
-            string body = await response.Content.ReadAsStringAsync(cancellationToken);
-            using JsonDocument problem = JsonDocument.Parse(body);
-            problem.RootElement.GetProperty("type").GetString().ShouldBe(
-                malformed ? ChatBotProblemTypes.ValidationFailure : ChatBotProblemTypes.DispatchUnavailable);
-            problem.RootElement.GetProperty("code").GetString().ShouldBe(
-                malformed ? ChatBotMessageCodes.CommandContractInvalid : ChatBotMessageCodes.AuditUnavailable);
-            problem.RootElement.GetProperty("retryable").GetBoolean().ShouldBe(!malformed);
-            problem.RootElement.GetProperty("clientAction").GetString().ShouldBe(malformed ? "correct-request" : "retry-later");
-            body.ShouldNotContain("not-an-intake-ulid");
-            body.ShouldNotContain("Synthetic malformed directory response.");
-            idempotencyStore.Records.ShouldBeEmpty();
-            (await statuses.TryGetAsync("tenant-alpha", "01ARZ3NDEKTSV4RRFFQ69G5FAY", cancellationToken)).ShouldBeNull();
-            string taskId = request.Headers.GetValues("X-Hexalith-Task-Id").Single();
-            (await statuses.TryGetAsync("tenant-alpha", taskId, cancellationToken)).ShouldBeNull();
-        }
-
+        response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        string body = await response.Content.ReadAsStringAsync(token);
+        body.ShouldContain("01ARZ3NDEKTSV4RRFFQ69G5FAW");
+        body.ShouldNotContain("sender@example.test");
+        body.ShouldNotContain("Sender Raw");
+        directory.Lookups.ShouldBeEmpty();
         eventStore.Submitted.ShouldBeEmpty();
-        auditWriter.AuthorizationFailures.ShouldBeEmpty();
-        auditWriter.Envelopes.Select(static envelope => envelope.Phase).ShouldBe([AuditCommitPhase.PreCommit, AuditCommitPhase.PreCommit]);
-        int failureCount = malformed ? 0 : 2;
-        directory.Lookups.Count.ShouldBe(failureCount);
-        replay.Intents.Count.ShouldBe(failureCount);
-        replay.Intents.ShouldAllBe(intent =>
-            intent.Kind == AuditReplayIntentKind.PreCommitOperationReplay && intent.ReasonCode == "dispatch_unavailable");
-        alerts.Alerts.Count.ShouldBe(failureCount);
-        alerts.Alerts.ShouldAllBe(alert =>
-            alert.Kind == OperatorAlertKind.AuditUnavailable && alert.ReasonCode == "dispatch_unavailable");
+        idempotencyStore.Records.ShouldBeEmpty();
+        auditWriter.AuthorizationFailures.ShouldHaveSingleItem();
+        auditWriter.Envelopes.ShouldBeEmpty();
+        (await statuses.TryGetAsync("tenant-alpha", "01ARZ3NDEKTSV4RRFFQ69G5FAY", token)).ShouldBeNull();
     }
 
     [Fact]
