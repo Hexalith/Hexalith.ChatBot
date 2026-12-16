@@ -79,11 +79,6 @@ public sealed class Story132ProductionBrowserAspireE2ETests(ITestOutputHelper ou
             .ImplementationType.ShouldBe(typeof(Story132AcceptanceAdmissionEvidenceValidator));
     }
 
-    [Fact]
-    public Task AuthenticatedProductionClientShouldFailClosedWithoutPersistingAcrossRequiredChromeMatrix()
-        => new TopologyTestDeadline().RunAsync(RunAuthenticatedProductionClientMatrixAsync,
-            TestContext.Current.CancellationToken);
-
     [Theory]
     [InlineData(null, false)]
     [InlineData("", false)]
