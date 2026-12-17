@@ -64,7 +64,8 @@ public sealed record AssociationCandidateView(
     string? SafeNextAction = null,
     MailboxExternalSenderPosture? ExternalSender = null,
     MailboxAuthenticityStrictnessPolicySnapshot? StrictnessPolicy = null,
-    string? RoutingReason = null)
+    string? RoutingReason = null,
+    IReadOnlyList<AssociationReasonCode>? ReasonCodes = null)
 {
     public const string CurrentSchemaVersion = "chatbot.association-candidate-view.v1";
     public const string MailboxSourceProvenance = "m365-mailbox-intake";

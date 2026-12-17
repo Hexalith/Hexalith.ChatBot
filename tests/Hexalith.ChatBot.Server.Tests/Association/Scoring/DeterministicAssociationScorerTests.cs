@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Server.Association.Scoring;
@@ -107,7 +109,8 @@ public sealed class DeterministicAssociationScorerTests
             ]));
 
         string serialized = System.Text.Json.JsonSerializer.Serialize(result);
-        serialized.ShouldNotContain("Secret Project", Case.Sensitive);
+        result.Exclusions.ShouldBeEmpty();
+        serialized.ShouldNotContain("project-secret", Case.Sensitive);
         serialized.ShouldNotContain("sender@example.test", Case.Insensitive);
     }
 
@@ -136,7 +139,7 @@ public sealed class DeterministicAssociationScorerTests
         // The non-deterministic signal leaks neither an "unknown" wire token nor its evidence fingerprint.
         string serialized = System.Text.Json.JsonSerializer.Serialize(result);
         serialized.ShouldNotContain("unknown", Case.Insensitive);
-        serialized.ShouldNotContain("hash-project-001-correction", Case.Insensitive);
+        serialized.ShouldNotContain("hash-project-001-Correction", Case.Insensitive);
     }
 
     [Theory]
@@ -214,6 +217,169 @@ public sealed class DeterministicAssociationScorerTests
         }
     }
 
+    // v2 regression cases replace v1's duplicate-sensitive sums and incomplete required-evidence check.
+    [Theory]
+    [InlineData("explicit-at-high", AssociationSignalClass.ExplicitProjectIdentifier, 0.90, true, 0.90, AssociationThresholdBand.Auto, AssociationScoringOutcome.AutoAssociated, AssociationReasonCode.RequiredEvidencePresent)]
+    [InlineData("mailbox-at-low", AssociationSignalClass.MailboxRoutingRule, 0.60, false, 0.60, AssociationThresholdBand.Ambiguous, AssociationScoringOutcome.CandidatesGenerated, AssociationReasonCode.MissingRequiredEvidence)]
+    [InlineData("thread-below-low", AssociationSignalClass.ConversationThreadIdentifier, 0.59, false, 0.59, AssociationThresholdBand.FailClosed, AssociationScoringOutcome.CandidatesGenerated, AssociationReasonCode.MissingRequiredEvidence)]
+    [InlineData("thread-high-without-required", AssociationSignalClass.ConversationThreadIdentifier, 0.95, false, 0.95, AssociationThresholdBand.Auto, AssociationScoringOutcome.CandidatesGenerated, AssociationReasonCode.MissingRequiredEvidence)]
+    [InlineData("human-selection", AssociationSignalClass.HumanSelection, 1.00, true, 0.00, AssociationThresholdBand.FailClosed, AssociationScoringOutcome.FailedClosed, AssociationReasonCode.NoAuthorizedCandidate)]
+    [InlineData("nonfinite", AssociationSignalClass.ExplicitProjectIdentifier, double.PositiveInfinity, true, 0.00, AssociationThresholdBand.FailClosed, AssociationScoringOutcome.FailedClosed, AssociationReasonCode.ScorerError)]
+    [InlineData("above-range", AssociationSignalClass.MailboxRoutingRule, 1.01, true, 0.00, AssociationThresholdBand.FailClosed, AssociationScoringOutcome.FailedClosed, AssociationReasonCode.ScorerError)]
+    public void SyntheticM0RegressionCasesBindInputsAndExpectedOutcomes(
+        string caseId,
+        AssociationSignalClass signalClass,
+        double weight,
+        bool required,
+        double score,
+        AssociationThresholdBand band,
+        AssociationScoringOutcome outcome,
+        AssociationReasonCode reason)
+    {
+        AssociationScoringInput input = Input(
+            [Signal(signalClass, "project-001", weight, required, caseId)],
+            strictnessPolicy: new(MailboxAuthenticityStrictness.Strict, "policy-fixture-v1", "configured")) with
+        {
+            DetectedAt = DetectedAt.ToOffset(TimeSpan.FromHours(2)),
+        };
+        input.ThresholdPolicy.THigh.ShouldBe(0.90);
+        input.ThresholdPolicy.TLow.ShouldBe(0.60);
+        AssociationScoringComputation result = DeterministicAssociationScorer.Score(input);
+        result.Result.KernelVersion.ShouldBe("association-deterministic.kernel.m0.v2");
+        result.Result.DetectedAt.Offset.ShouldBe(TimeSpan.Zero);
+        result.Result.DetectedAt.ShouldBe(DetectedAt);
+        result.Result.ConfidenceScore.ShouldBe(score);
+        result.Result.ThresholdBand.ShouldBe(band);
+        result.Result.Outcome.ShouldBe(outcome);
+        result.Result.ReasonCodes.ShouldContain(reason);
+        result.Result.IntakeId.ShouldBe(input.IntakeId);
+
+        if (score > 0.0)
+        {
+            AssociationCandidate candidate = result.Candidates.ShouldHaveSingleItem();
+            candidate.Rank.ShouldBe(1);
+            candidate.ConfidenceInputs.ShouldHaveSingleItem().Weight.ShouldBe(weight);
+            candidate.EvidenceRefs.ShouldHaveSingleItem().EvidenceFingerprint.ShouldBe(input.Signals[0].EvidenceFingerprint);
+        }
+        else
+        {
+            result.Candidates.ShouldBeEmpty();
+            result.Signals.ShouldBeEmpty();
+        }
+    }
+
+    [Fact]
+    public void PermutedEligibleEvidenceAndDuplicateRowsProduceTheSameNormalizedPayload()
+    {
+        AssociationDeterministicSignal explicitClaim = Signal(AssociationSignalClass.ExplicitProjectIdentifier, "project-001", 0.61, true);
+        AssociationDeterministicSignal mailbox = Signal(AssociationSignalClass.MailboxRoutingRule, "project-001", 0.18, false);
+        AssociationDeterministicSignal thread = Signal(AssociationSignalClass.ConversationThreadIdentifier, "project-001", 0.11, false);
+        AssociationScoringInput input = Input([explicitClaim, mailbox, thread]);
+        AssociationScoringInput permuted = input with
+        {
+            Signals = [thread, mailbox, explicitClaim, mailbox],
+            AuthorizedCandidates =
+            [
+                new("project-001", null, [thread, explicitClaim]),
+                new("project-001", null, [mailbox, thread, mailbox]),
+            ],
+        };
+
+        AssociationScoringComputation baseline = DeterministicAssociationScorer.Score(input);
+        AssociationScoringComputation duplicate = DeterministicAssociationScorer.Score(permuted);
+        baseline.Result.ConfidenceScore.ShouldBe(0.9);
+        duplicate.Candidates.ShouldHaveSingleItem().ConfidenceInputs.Count.ShouldBe(3);
+        JsonSerializer.Serialize(duplicate).ShouldBe(JsonSerializer.Serialize(baseline));
+    }
+
+    [Fact]
+    public void MissingRequiredEvidenceForAnAdmittedClaimCannotAutoAssociate()
+    {
+        AssociationDeterministicSignal high = Signal(AssociationSignalClass.ExplicitProjectIdentifier, "project-001", 0.95, true);
+        AssociationDeterministicSignal missing = Signal(AssociationSignalClass.ConversationThreadIdentifier, "project-002", 0.1, true);
+        AssociationScoringInput input = Input([high, missing]) with
+        {
+            AuthorizedCandidates = [new("project-001", null, [high, missing, high with { Weight = 1.0 }])],
+        };
+
+        AssociationScoringComputation result = DeterministicAssociationScorer.Score(input);
+        result.Result.Outcome.ShouldBe(AssociationScoringOutcome.CandidatesGenerated);
+        result.Result.ReasonCodes.ShouldContain(AssociationReasonCode.MissingRequiredEvidence);
+        result.Candidates.ShouldHaveSingleItem().RequiredEvidenceComplete.ShouldBeFalse();
+        result.Signals.ShouldHaveSingleItem().ShouldBe(high);
+        JsonSerializer.Serialize(result).ShouldNotContain("project-002");
+    }
+
+    [Fact]
+    public void ExactOwnerConflictBlocksAnotherSignalForTheSameProject()
+    {
+        AssociationDeterministicSignal direct = Signal(AssociationSignalClass.ExplicitProjectIdentifier, "project-001", 0.95, true);
+        AssociationDeterministicSignal thread = Signal(AssociationSignalClass.ConversationThreadIdentifier, "project-001", 0.1, false);
+        AssociationScoringInput input = Input(
+            [direct, thread],
+            exclusions: [new(thread.ProjectId, AssociationExclusionState.Conflict, AssociationReasonCode.ConflictingDeterministicEvidence,
+                thread.EvidenceReference, thread.EvidenceFingerprint)]) with
+        {
+            AuthorizedCandidates = [new("project-001", null, [direct])],
+        };
+
+        AssociationScoringComputation result = DeterministicAssociationScorer.Score(input);
+        result.Result.Outcome.ShouldBe(AssociationScoringOutcome.FailedClosed);
+        result.Result.ReasonCodes.ShouldBe([AssociationReasonCode.ConflictingDeterministicEvidence]);
+        result.Candidates.ShouldBeEmpty();
+        result.Signals.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void ReusingOneProjectEvidenceReferenceAcrossClassesAndFingerprintsFailsClosed()
+    {
+        AssociationDeterministicSignal explicitClaim = Signal(AssociationSignalClass.ExplicitProjectIdentifier, "project-001", 0.6, true);
+        AssociationDeterministicSignal reused = Signal(AssociationSignalClass.MailboxRoutingRule, "project-001", 0.4, false)
+            with { EvidenceReference = explicitClaim.EvidenceReference };
+
+        AssociationScoringComputation result = DeterministicAssociationScorer.Score(Input([explicitClaim, reused]));
+
+        result.Result.Outcome.ShouldBe(AssociationScoringOutcome.FailedClosed);
+        result.Result.ReasonCodes.ShouldBe([AssociationReasonCode.ConflictingDeterministicEvidence]);
+        result.Candidates.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(AssociationExclusionState.Stale, "project-001")]
+    [InlineData(AssociationExclusionState.Stale, "project-002")]
+    [InlineData(AssociationExclusionState.Unavailable, "project-002")]
+    public void VerifiedDegradedOptionalEvidenceBlocksAutomaticAssociation(AssociationExclusionState state, string projectId)
+    {
+        AssociationDeterministicSignal direct = Signal(AssociationSignalClass.ExplicitProjectIdentifier, "project-001", 0.95, true);
+        AssociationDeterministicSignal optional = Signal(AssociationSignalClass.ConversationThreadIdentifier, projectId, 0.1, false);
+        AssociationScoringInput input = Input(
+            [direct, optional],
+            exclusions: [new(projectId, state, AssociationReasonCode.AuthorizationEvidenceUnavailable,
+                optional.EvidenceReference, optional.EvidenceFingerprint)]) with
+        {
+            AuthorizedCandidates = [new("project-001", null, [direct])],
+        };
+
+        AssociationScoringComputation result = DeterministicAssociationScorer.Score(input);
+        result.Result.Outcome.ShouldBe(AssociationScoringOutcome.FailedClosed);
+        result.Result.ReasonCodes.ShouldBe([AssociationReasonCode.AuthorizationEvidenceUnavailable]);
+        result.Candidates.ShouldBeEmpty();
+        result.Exclusions.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void ConflictingUseOfTheSameEvidenceAndMalformedEvidenceFailClosed()
+    {
+        AssociationDeterministicSignal signal = Signal(AssociationSignalClass.ExplicitProjectIdentifier, "project-001", 0.9, true);
+        AssociationScoringComputation conflicting = DeterministicAssociationScorer.Score(Input([signal, signal with { Weight = 0.7 }]));
+        conflicting.Result.ReasonCodes.ShouldBe([AssociationReasonCode.ConflictingDeterministicEvidence]);
+        conflicting.Signals.ShouldBeEmpty();
+
+        AssociationScoringComputation malformed = DeterministicAssociationScorer.Score(Input([signal with { EvidenceReference = " " }]));
+        malformed.Result.ReasonCodes.ShouldBe([AssociationReasonCode.ScorerError]);
+        malformed.Signals.ShouldBeEmpty();
+    }
+
     private static AssociationScoringInput Input(
         IReadOnlyList<AssociationDeterministicSignal> signals,
         IReadOnlyList<AssociationExclusion>? exclusions = null,
@@ -239,7 +405,6 @@ public sealed class DeterministicAssociationScorerTests
                 .ToArray(),
             exclusions ?? [],
             AssociationThresholdPolicySnapshot.DefaultM0,
-            DeterministicAssociationScorer.CurrentKernelVersion,
             DetectedAt,
             "01ARZ3NDEKTSV4RRFFQ69G5FAW",
             externalSender,
@@ -253,7 +418,7 @@ public sealed class DeterministicAssociationScorerTests
         double weight,
         bool required,
         string suffix = "1")
-        => new(signalClass, projectId, $"mailbox:evidence:{suffix}", $"hash-{projectId}-{suffix}", weight, required);
+        => new(signalClass, projectId, $"mailbox:evidence:{signalClass}:{suffix}", $"hash-{projectId}-{signalClass}-{suffix}", weight, required);
 
     private static MailboxExternalSenderPosture ExternalSender()
         => new(

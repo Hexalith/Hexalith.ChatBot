@@ -240,6 +240,36 @@ public static class AssociationAggregateTests
     }
 
     [Fact]
+    public static void SourceLinkedEmptyScoringEvidenceReplaysAsNeedsReview()
+    {
+        ScoreMailboxMessageAssociation command = Command(AssociationScoringOutcome.FailedClosed) with
+        {
+            DeterministicSignals = [],
+            Candidates = [],
+        };
+        MailboxAssociationScoringFailedClosed source = GovernedOperationAggregate.Handle(command, null, Envelope())
+            .Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxAssociationScoringFailedClosed>();
+        GovernedOperationState replay = new();
+        replay.Apply(source);
+        replay.AssociationLifecycleState.ShouldBe(LifecycleState.NeedsReview);
+        replay.AssociationDecisionSource.ShouldNotBeNull().IntakeId.ShouldBe(IntakeId);
+        replay.AssociationDecisionSource.AssociationId.ShouldBe(AssociationId);
+        replay.CurrentAssociationProjectId.ShouldBeNull();
+        GovernedOperationAggregate.Handle(command, replay, Envelope())
+            .Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxAssociationInvalidRejection>()
+            .ReasonCode.ShouldBe("association_scoring_already_recorded");
+    }
+
+    [Fact]
+    public static void EmptyScoringSignalsCannotCreateAnAutomaticDecision()
+    {
+        ScoreMailboxMessageAssociation command = Command(AssociationScoringOutcome.AutoAssociated) with { DeterministicSignals = [] };
+        GovernedOperationAggregate.Handle(command, null, Envelope())
+            .Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxAssociationInvalidRejection>()
+            .ReasonCode.ShouldBe("invalid_association_scoring_payload");
+    }
+
+    [Fact]
     public static void HandleAssociationScoringShouldRejectAutoAssociationBelowPolicyThreshold()
     {
         ScoreMailboxMessageAssociation command = Command(AssociationScoringOutcome.AutoAssociated) with

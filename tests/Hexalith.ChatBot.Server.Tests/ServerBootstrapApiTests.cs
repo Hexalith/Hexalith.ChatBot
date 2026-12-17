@@ -3407,7 +3407,7 @@ public sealed class ServerBootstrapApiTests
         routed.ThresholdBand.ShouldBe(ContractAssociationThresholdBand.FailClosed);
         routed.ConfidenceScore.ShouldBe(0.0);
         routed.ReasonCodes.ShouldBe([ContractAssociationReasonCode.AuthorizationEvidenceUnavailable]);
-        routed.Exclusions.ShouldHaveSingleItem().State.ShouldBe(ContractAssociationExclusionState.Unavailable);
+        routed.Exclusions.ShouldBeEmpty();
     }
 
     [Fact]

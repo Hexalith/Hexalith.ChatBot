@@ -117,7 +117,8 @@ internal static class AssociationProjectionTranslator
             published.SafeNextAction,
             published.ExternalSender,
             published.StrictnessPolicy,
-            published.RoutingReason);
+            published.RoutingReason,
+            published.ReasonCodes);
     }
 
     private static AssociationScoringOutcome? OutcomeFor(PublishedAssociationEvent published)

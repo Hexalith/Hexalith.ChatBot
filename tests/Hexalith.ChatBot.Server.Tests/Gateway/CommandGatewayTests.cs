@@ -4964,7 +4964,7 @@ public sealed partial class CommandGatewayTests
             new FixedClock().UtcNow);
         CoarseIdempotencyRecord explicitKernel = CoarseIdempotencyComposer.ComposeCommandExecutionRecord(
             new ChatBotGatewayContext(
-                Submission(Principal(BoundTenant), AssociationScoringCommand(DeterministicAssociationScorer.CurrentKernelVersion), origin: ChatBotSurfaceOrigin.Mailbox),
+                Submission(Principal(BoundTenant), AssociationScoringCommand(DeterministicAssociationScorer.LegacyKernelVersion), origin: ChatBotSurfaceOrigin.Mailbox),
                 actor,
                 binding),
             new FixedClock().UtcNow);

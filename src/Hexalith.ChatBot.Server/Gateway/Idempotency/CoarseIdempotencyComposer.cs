@@ -281,7 +281,7 @@ internal static class CoarseIdempotencyComposer
         string signalFingerprint = string.Join(
             ',',
             (command.DeterministicSignals ?? Array.Empty<AssociationDeterministicSignal>())
-                .Select(static signal => (signal.EvidenceFingerprint ?? string.Empty).Normalize(NormalizationForm.FormC))
+                .Select(static signal => (signal?.EvidenceFingerprint ?? string.Empty).Normalize(NormalizationForm.FormC))
                 .Order(StringComparer.Ordinal));
         string coarseKeyHash = HashParts(
             context.TenantBinding.TenantId,
@@ -926,7 +926,7 @@ internal static class CoarseIdempotencyComposer
 
     private static string AssociationKernelVersionOrDefault(string? kernelVersion)
         => string.IsNullOrWhiteSpace(kernelVersion)
-            ? DeterministicAssociationScorer.CurrentKernelVersion
+            ? DeterministicAssociationScorer.LegacyKernelVersion
             : kernelVersion;
 
     private static string HashParts(params string[] parts)

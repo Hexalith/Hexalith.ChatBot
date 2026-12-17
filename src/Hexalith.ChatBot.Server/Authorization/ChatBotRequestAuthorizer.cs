@@ -350,9 +350,11 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
             requests.Add(Request(context, "Parties", context.SubjectId, operation, "identity", !isQuery || projectBoundary));
         }
 
-        CollectReferences(json, ["ProjectId", "ProjectRef", "TargetProjectId", "PriorProjectId", "ProjectScopeRef", "ProjectIds", "ProjectRefs", "ProjectScopeRefs"], projects);
+        // Scoring replaces the caller's result. It cannot confer resource authority.
+        string? ignoredOwnerReferenceProperty = operation == nameof(ScoreMailboxMessageAssociation) ? "Result" : null;
+        CollectReferences(json, ["ProjectId", "ProjectRef", "TargetProjectId", "PriorProjectId", "ProjectScopeRef", "ProjectIds", "ProjectRefs", "ProjectScopeRefs"], projects, ignoredRootProperty: ignoredOwnerReferenceProperty);
         List<string> affectedResources = [];
-        CollectReferences(json, ["AffectedResourceReferences"], affectedResources);
+        CollectReferences(json, ["AffectedResourceReferences"], affectedResources, ignoredRootProperty: ignoredOwnerReferenceProperty);
         projects.AddRange(affectedResources.Where(static reference => reference.StartsWith("project:", StringComparison.Ordinal))
             .Select(static reference => reference["project:".Length..]));
         if (row.RequiresProject && projects.Count == 0)
@@ -421,7 +423,8 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
                 json,
                 ["PartyId", "RequesterPartyId", "TargetActorId", "RequesterId", "SourceActorId", "RecipientRefs", "RecipientPartyIds", "RecipientPartyRefs", "RequesterRef", "ApproverRef", "ResolvedPartyRef", "RecipientReferences", "AssigneeRef", "ReviewerRef", "PreviousAssigneeRef"],
                 parties,
-                allowNullApproverRef: operation == nameof(SubmitMailboxConfigurationChange));
+                allowNullApproverRef: operation == nameof(SubmitMailboxConfigurationChange),
+                ignoredRootProperty: ignoredOwnerReferenceProperty);
             string[] exactPartyReferences = parties.Distinct(StringComparer.Ordinal).Take(MaxDistinctOwnerReferences + 1).ToArray();
             if (exactPartyReferences.Length > MaxDistinctOwnerReferences)
             {
@@ -968,7 +971,8 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
         return matches.Length == 1 && matches[0].Value.ValueKind == JsonValueKind.String ? matches[0].Value.GetString() : null;
     }
 
-    private static void CollectReferences(JsonElement element, string[] names, List<string> values, bool allowNullApproverRef = false)
+    private static void CollectReferences(JsonElement element, string[] names, List<string> values, bool allowNullApproverRef = false,
+        string? ignoredRootProperty = null)
     {
         if (element.ValueKind == JsonValueKind.Array)
         {
@@ -981,6 +985,11 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
         {
             foreach (JsonProperty property in element.EnumerateObject())
             {
+                if (string.Equals(property.Name, ignoredRootProperty, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
                 if (names.Contains(property.Name, StringComparer.OrdinalIgnoreCase))
                 {
                     if (property.Value.ValueKind == JsonValueKind.Null &&

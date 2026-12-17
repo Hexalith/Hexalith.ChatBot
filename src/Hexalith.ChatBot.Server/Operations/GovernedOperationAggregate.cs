@@ -3074,7 +3074,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             command.Exclusions is null ||
             command.Result is null ||
             command.ThresholdPolicy is null ||
-            command.DeterministicSignals.Count == 0 ||
+            (command.DeterministicSignals.Count == 0 && command.Result.Outcome != AssociationScoringOutcome.FailedClosed) ||
             string.IsNullOrWhiteSpace(command.SourceMailboxId) ||
             string.IsNullOrWhiteSpace(command.SourceConversationId) ||
             string.IsNullOrWhiteSpace(command.ScoringKernelVersion) ||
@@ -3088,8 +3088,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
 
         if (command.Candidates.Any(static candidate =>
             string.IsNullOrWhiteSpace(candidate.ProjectId) ||
-            candidate.ConfidenceScore < 0.0 ||
-            candidate.ConfidenceScore > 1.0 ||
+            !IsValidScore(candidate.ConfidenceScore) ||
             candidate.Rank <= 0 ||
             candidate.ReasonCodes is null ||
             candidate.EvidenceRefs is null ||

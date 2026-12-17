@@ -480,15 +480,10 @@ internal static class ChatBotReadQueryResultMapper
 
     private static IReadOnlyList<AssociationReasonCode> BuildAssociationReasonCodes(AssociationCandidateView view)
     {
-        AssociationReasonCode[] fromCandidates = view.Candidates
-            .SelectMany(static candidate => candidate.ReasonCodes)
-            .ToArray();
-        AssociationReasonCode[] fromExclusions = view.Exclusions
-            .Select(static exclusion => exclusion.ReasonCode)
-            .ToArray();
-
-        return fromCandidates
-            .Concat(fromExclusions)
+        return (view.ReasonCodes ?? [])
+            .Concat(view.Candidates.SelectMany(static candidate => candidate.ReasonCodes))
+            .Concat(view.Exclusions.Select(static exclusion => exclusion.ReasonCode))
+            .Where(static reason => Enum.IsDefined(reason))
             .DefaultIfEmpty(AssociationReasonCode.NoAuthorizedCandidate)
             .Distinct()
             .ToArray();

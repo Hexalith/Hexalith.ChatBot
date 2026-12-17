@@ -5,48 +5,64 @@ namespace Hexalith.ChatBot.Server.Association.Scoring;
 
 internal sealed class DeterministicAssociationScorer
 {
-    public const string CurrentKernelVersion = "association-deterministic.kernel.m0.v1";
+    // The v1 default remains part of the stored coarse idempotency key.
+    public const string LegacyKernelVersion = "association-deterministic.kernel.m0.v1";
+    public const string CurrentKernelVersion = "association-deterministic.kernel.m0.v2";
     public const string ResultSchemaVersion = "chatbot.association-scoring-result.v1";
     public const string MetadataOnlyRedactionState = "metadata_only";
     public const string CollaborationRetentionClass = "collaboration_input";
-
-    private static readonly AssociationSignalClass[] SignalPrecedence =
-    [
-        AssociationSignalClass.ExplicitProjectIdentifier,
-        AssociationSignalClass.MailboxRoutingRule,
-        AssociationSignalClass.ConversationThreadIdentifier,
-    ];
 
     public static AssociationScoringComputation Score(AssociationScoringInput input)
     {
         ArgumentNullException.ThrowIfNull(input);
 
         AssociationThresholdPolicySnapshot policy = input.ThresholdPolicy;
-        if (!AssociationThresholdPolicyValidator.IsValid(policy))
+        if (!AssociationThresholdPolicyValidator.IsValid(policy) || input.MalformedClaims)
         {
-            return FailedClosed(input, 0.0, [AssociationReasonCode.ScorerError]);
+            return FailedClosed(input, AssociationReasonCode.ScorerError);
         }
 
-        // M0 scores only the deterministic signal classes (explicit project id, mailbox routing rule,
-        // conversation/thread id). Learned/correction signals such as HumanSelection or Correction must never
-        // contribute to the deterministic confidence score, evidence, or reason output. [AC2: M0 must not use
-        // learned/AI signals for the decision]
-        AssociationDeterministicSignal[] deterministicSignals = input.Signals
-            .Where(static signal => IsDeterministicM0Signal(signal.SignalClass))
-            .ToArray();
-
-        if (deterministicSignals.Any(static signal => !double.IsFinite(signal.Weight) || signal.Weight < 0.0))
+        if (!input.DirectoryAvailable)
         {
-            return FailedClosed(input, 0.0, [AssociationReasonCode.ScorerError]);
+            return FailedClosed(input, AssociationReasonCode.AuthorizationEvidenceUnavailable, "authorization-evidence-unavailable");
         }
 
-        if (HasConflictingRequiredEvidence(deterministicSignals))
+        HashSet<AssociationDeterministicSignal> claims = (input.Signals ?? [])
+            .OfType<AssociationDeterministicSignal>()
+            .Where(AssociationScoringInput.IsM0Signal)
+            .ToHashSet();
+
+        ProjectAssociationCandidateEvidence[] eligible = [.. (input.AuthorizedCandidates ?? [])
+            .OfType<ProjectAssociationCandidateEvidence>()
+            .Select(candidate => candidate with
+            {
+                Signals = [.. (candidate.Signals ?? []).OfType<AssociationDeterministicSignal>()
+                    .Where(signal => signal.ProjectId == candidate.ProjectId && claims.Contains(signal))],
+            })
+            .Where(static candidate => candidate.Signals.Count > 0)
+            .GroupBy(static candidate => candidate.ProjectId, StringComparer.Ordinal)
+            .Select(static group => new ProjectAssociationCandidateEvidence(
+                group.Key,
+                group.Select(static candidate => candidate.DisplayName).Distinct(StringComparer.Ordinal).Take(2).ToArray() is [var displayName]
+                    ? displayName
+                    : null,
+                [.. AssociationScoringInput.OrderSignals(group.SelectMany(static candidate => candidate.Signals)
+                    .Select(static signal => signal.Weight == 0.0 ? signal with { Weight = 0.0 } : signal).Distinct())]))];
+
+        AssociationDeterministicSignal[] signals = [.. AssociationScoringInput.OrderSignals(eligible.SelectMany(static candidate => candidate.Signals))];
+        if (signals.Any(static signal => !AssociationScoringInput.IsWellFormed(signal)))
         {
-            return FailedClosed(input, 0.0, [AssociationReasonCode.ConflictingDeterministicEvidence]);
+            return FailedClosed(input, AssociationReasonCode.ScorerError);
         }
 
-        AssociationCandidate[] candidates = input.AuthorizedCandidates
-            .Select(candidate => ScoreCandidate(candidate, input))
+        if (HasConflictingEvidence(signals))
+        {
+            return FailedClosed(input, AssociationReasonCode.ConflictingDeterministicEvidence);
+        }
+
+        AssociationDeterministicSignal[] required = [.. claims.Where(static signal => signal.RequiredForAutoAssociation)];
+        AssociationCandidate[] candidates = eligible
+            .Select(candidate => ScoreCandidate(candidate, required))
             .Where(static candidate => candidate.ConfidenceScore > 0.0)
             .OrderByDescending(static candidate => candidate.ConfidenceScore)
             .ThenByDescending(static candidate => candidate.RequiredEvidenceComplete)
@@ -54,6 +70,31 @@ internal sealed class DeterministicAssociationScorer
             .ThenBy(static candidate => candidate.ProjectId, StringComparer.Ordinal)
             .Select(static (candidate, index) => candidate with { Rank = index + 1 })
             .ToArray();
+
+        AssociationExclusion[] exclusions = [.. (input.Exclusions ?? [])
+            .OfType<AssociationExclusion>()
+            .Where(static exclusion => IsDisclosableExclusion(exclusion))
+            .Where(exclusion => claims.Any(signal => signal.ProjectId == exclusion.ProjectId &&
+                signal.EvidenceReference == exclusion.EvidenceReference && signal.EvidenceFingerprint == exclusion.EvidenceFingerprint &&
+                AssociationScoringInput.IsWellFormed(signal)))
+            .Where(exclusion => exclusion.State is AssociationExclusionState.Conflict or AssociationExclusionState.Stale or AssociationExclusionState.Unavailable ||
+                !eligible.Any(candidate => candidate.ProjectId == exclusion.ProjectId))
+            .Distinct()
+            .OrderBy(static exclusion => exclusion.ProjectId, StringComparer.Ordinal)
+            .ThenBy(static exclusion => exclusion.State)
+            .ThenBy(static exclusion => exclusion.ReasonCode)
+            .ThenBy(static exclusion => exclusion.EvidenceReference, StringComparer.Ordinal)
+            .ThenBy(static exclusion => exclusion.EvidenceFingerprint, StringComparer.Ordinal)];
+
+        if (exclusions.Any(static exclusion => exclusion.State == AssociationExclusionState.Conflict))
+        {
+            return FailedClosed(input, AssociationReasonCode.ConflictingDeterministicEvidence);
+        }
+
+        if (exclusions.Any(static exclusion => exclusion.State is AssociationExclusionState.Stale or AssociationExclusionState.Unavailable))
+        {
+            return FailedClosed(input, AssociationReasonCode.AuthorizationEvidenceUnavailable, "authorization-evidence-unavailable");
+        }
 
         if (candidates.Length == 0)
         {
@@ -63,7 +104,7 @@ internal sealed class DeterministicAssociationScorer
                 AssociationThresholdBand.FailClosed,
                 AssociationScoringOutcome.FailedClosed,
                 [AssociationReasonCode.NoAuthorizedCandidate]);
-            return ApplyStrictness(new AssociationScoringComputation(noCandidates, [], input.Exclusions), input);
+            return ApplyStrictness(new AssociationScoringComputation(noCandidates, [], exclusions, []), input);
         }
 
         double topScore = candidates[0].ConfidenceScore;
@@ -72,45 +113,37 @@ internal sealed class DeterministicAssociationScorer
         AssociationScoringOutcome outcome = band == AssociationThresholdBand.Auto && singleRequiredCandidate
             ? AssociationScoringOutcome.AutoAssociated
             : AssociationScoringOutcome.CandidatesGenerated;
-        AssociationReasonCode[] reasonCodes = outcome == AssociationScoringOutcome.AutoAssociated
-            ? [.. candidates[0].ReasonCodes, AssociationReasonCode.RequiredEvidencePresent]
-            : candidates.Length > 1
-                ? [.. candidates[0].ReasonCodes, AssociationReasonCode.MultipleAuthorizedCandidates]
-                : [.. candidates[0].ReasonCodes, AssociationReasonCode.MissingRequiredEvidence];
+        AssociationReasonCode disposition = candidates.Length > 1
+            ? AssociationReasonCode.MultipleAuthorizedCandidates
+            : singleRequiredCandidate
+                ? AssociationReasonCode.RequiredEvidencePresent
+                : AssociationReasonCode.MissingRequiredEvidence;
 
+        HashSet<string> rankedProjects = candidates.Select(static candidate => candidate.ProjectId).ToHashSet(StringComparer.Ordinal);
         return ApplyStrictness(new AssociationScoringComputation(
-            Result(input, topScore, band, outcome, DistinctReasons(reasonCodes)),
+            Result(input, topScore, band, outcome, DistinctReasons([.. candidates[0].ReasonCodes, disposition])),
             candidates,
-            input.Exclusions), input);
+            exclusions,
+            [.. signals.Where(signal => rankedProjects.Contains(signal.ProjectId))]), input);
     }
 
-    private static AssociationCandidate ScoreCandidate(ProjectAssociationCandidateEvidence candidate, AssociationScoringInput input)
+    private static AssociationCandidate ScoreCandidate(
+        ProjectAssociationCandidateEvidence candidate,
+        IReadOnlyList<AssociationDeterministicSignal> required)
     {
-        AssociationDeterministicSignal[] candidateSignals = candidate.Signals
-            .Where(signal => string.Equals(signal.ProjectId, candidate.ProjectId, StringComparison.Ordinal))
-            .Where(static signal => IsDeterministicM0Signal(signal.SignalClass))
-            .ToArray();
-        AssociationReasonCode[] reasons = DistinctReasons(candidateSignals.Select(ReasonForSignal));
-        AssociationEvidenceReference[] evidence = candidateSignals
-            .OrderBy(static signal => Array.IndexOf(SignalPrecedence, signal.SignalClass))
-            .Select(static signal => new AssociationEvidenceReference(
-                signal.EvidenceReference,
-                signal.EvidenceFingerprint,
-                SignalClassWireToken(signal.SignalClass)))
-            .ToArray();
-        AssociationConfidenceInput[] confidenceInputs = candidateSignals
-            .OrderBy(static signal => Array.IndexOf(SignalPrecedence, signal.SignalClass))
-            .Select(static signal => new AssociationConfidenceInput(
-                signal.SignalClass,
-                ReasonForSignal(signal),
-                NormalizeSignalWeight(signal.Weight),
-                signal.EvidenceReference,
-                signal.EvidenceFingerprint))
-            .ToArray();
+        IReadOnlyList<AssociationDeterministicSignal> signals = candidate.Signals;
+        AssociationReasonCode[] reasons = DistinctReasons(signals.Select(ReasonForSignal));
+        AssociationEvidenceReference[] evidence = [.. signals.Select(static signal => new AssociationEvidenceReference(
+            signal.EvidenceReference,
+            signal.EvidenceFingerprint,
+            SignalClassWireToken(signal.SignalClass)))];
+        AssociationConfidenceInput[] confidenceInputs = [.. signals.Select(static signal => new AssociationConfidenceInput(
+            signal.SignalClass,
+            ReasonForSignal(signal),
+            signal.Weight,
+            signal.EvidenceReference,
+            signal.EvidenceFingerprint))];
         double score = Math.Min(1.0, confidenceInputs.Sum(static confidence => confidence.Weight));
-        bool requiredComplete = input.Signals.Any(static signal =>
-                signal.RequiredForAutoAssociation && IsDeterministicM0Signal(signal.SignalClass)) &&
-            candidateSignals.Any(static signal => signal.RequiredForAutoAssociation);
 
         return new AssociationCandidate(
             candidate.ProjectId,
@@ -120,22 +153,26 @@ internal sealed class DeterministicAssociationScorer
             reasons,
             evidence,
             confidenceInputs,
-            requiredComplete);
+            required.Count > 0 && required.All(signals.Contains));
     }
 
     private static AssociationScoringComputation FailedClosed(
         AssociationScoringInput input,
-        double score,
-        IReadOnlyList<AssociationReasonCode> reasons)
+        AssociationReasonCode reason,
+        string? routingReason = null)
         => new(
-            Result(
-                input,
-                score,
-                AssociationThresholdBand.FailClosed,
-                AssociationScoringOutcome.FailedClosed,
-                DistinctReasons(reasons)),
+            Result(input, 0.0, AssociationThresholdBand.FailClosed, AssociationScoringOutcome.FailedClosed, [reason])
+                with { RoutingReason = routingReason },
             [],
-            input.Exclusions);
+            [],
+            []);
+
+    private static bool IsDisclosableExclusion(AssociationExclusion exclusion)
+        => (exclusion.State, exclusion.ReasonCode) is
+            (AssociationExclusionState.Archived, AssociationReasonCode.NoAuthorizedCandidate) or
+            (AssociationExclusionState.Stale or AssociationExclusionState.Unavailable, AssociationReasonCode.AuthorizationEvidenceUnavailable) or
+            (AssociationExclusionState.Ambiguous, AssociationReasonCode.MultipleAuthorizedCandidates) or
+            (AssociationExclusionState.Conflict, AssociationReasonCode.ConflictingDeterministicEvidence);
 
     private static AssociationScoringResult Result(
         AssociationScoringInput input,
@@ -148,7 +185,7 @@ internal sealed class DeterministicAssociationScorer
             band,
             outcome,
             reasons,
-            input.KernelVersion,
+            CurrentKernelVersion,
             input.DetectedAt.ToUniversalTime(),
             input.SourceMailboxId,
             input.IntakeId,
@@ -215,7 +252,8 @@ internal sealed class DeterministicAssociationScorer
                         "strictness-paranoid-fail-closed"),
                 },
                 [],
-                computation.Exclusions),
+                computation.Exclusions,
+                []),
             _ when computation.Result.Outcome == AssociationScoringOutcome.AutoAssociated => computation with
             {
                 Result = computation.Result with
@@ -348,14 +386,11 @@ internal sealed class DeterministicAssociationScorer
                 ? AssociationThresholdBand.Ambiguous
                 : AssociationThresholdBand.FailClosed;
 
-    private static bool HasConflictingRequiredEvidence(IReadOnlyList<AssociationDeterministicSignal> signals)
-        => signals
-            .Where(static signal => signal.RequiredForAutoAssociation)
-            .GroupBy(static signal => signal.SignalClass)
-            .Any(static group => group.Select(static signal => signal.ProjectId).Distinct(StringComparer.Ordinal).Count() > 1);
-
-    private static bool IsDeterministicM0Signal(AssociationSignalClass signalClass)
-        => Array.IndexOf(SignalPrecedence, signalClass) >= 0;
+    private static bool HasConflictingEvidence(IReadOnlyList<AssociationDeterministicSignal> signals)
+        => signals.Where(static signal => signal.RequiredForAutoAssociation)
+                .Select(static signal => signal.ProjectId).Distinct(StringComparer.Ordinal).Skip(1).Any() ||
+            signals.GroupBy(static signal => (signal.ProjectId, signal.EvidenceFingerprint)).Any(static group => group.Skip(1).Any()) ||
+            signals.GroupBy(static signal => (signal.ProjectId, signal.EvidenceReference)).Any(static group => group.Skip(1).Any());
 
     private static AssociationReasonCode ReasonForSignal(AssociationDeterministicSignal signal)
         => signal.SignalClass switch
@@ -386,9 +421,6 @@ internal sealed class DeterministicAssociationScorer
             })
             .DefaultIfEmpty(100)
             .Min();
-
-    private static double NormalizeSignalWeight(double weight)
-        => Math.Clamp(weight, 0.0, 1.0);
 
     private static AssociationReasonCode[] DistinctReasons(IEnumerable<AssociationReasonCode> reasons)
         => reasons

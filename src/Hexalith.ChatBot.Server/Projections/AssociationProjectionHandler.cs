@@ -84,6 +84,7 @@ internal sealed class AssociationProjectionHandler
             ProjectDisplayName = existing.ProjectDisplayName,
             Candidates = existing.Candidates,
             Exclusions = existing.Exclusions,
+            ReasonCodes = existing.ReasonCodes,
             ConfidenceScore = existing.ConfidenceScore,
             ThresholdBand = existing.ThresholdBand,
             Outcome = existing.Outcome,
@@ -205,7 +206,8 @@ internal sealed class AssociationProjectionHandler
             notification.SafeNextAction ?? priorPropagation?.SafeNextAction,
             notification.ExternalSender ?? existing?.ExternalSender,
             notification.StrictnessPolicy ?? existing?.StrictnessPolicy,
-            notification.RoutingReason ?? existing?.RoutingReason);
+            notification.RoutingReason ?? existing?.RoutingReason,
+            notification.ReasonCodes ?? existing?.ReasonCodes);
 
         await _store.SaveAsync(view, cancellationToken).ConfigureAwait(false);
         if (_conversationStore is not null)

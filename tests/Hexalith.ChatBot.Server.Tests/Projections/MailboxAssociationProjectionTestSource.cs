@@ -17,6 +17,9 @@ internal sealed class MailboxAssociationProjectionTestSource(ProjectionEventDto[
 {
     public bool Unverified { get; set; }
 
+    internal void SetAssociationEvent(string associationId, ProjectionEventDto created)
+        => association = (associationId, created);
+
     public Task<AuthoritativeStreamReadResult> ReadAsync(AggregateIdentity identity, CancellationToken cancellationToken = default)
     {
         observeRead?.Invoke();

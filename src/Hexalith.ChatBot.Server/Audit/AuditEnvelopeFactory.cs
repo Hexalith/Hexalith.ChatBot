@@ -1312,13 +1312,6 @@ internal static class AuditEnvelopeFactory
                 yield return $"authenticity-strictness-reason:{AuditMetadata.SafeOptionalToken(reason)}";
             }
         }
-
-        if (element.TryGetProperty("result", out JsonElement result) &&
-            result.ValueKind == JsonValueKind.Object &&
-            TryReadString(result, "routingReason", out string? routing))
-        {
-            yield return $"routing:{AuditMetadata.SafeOptionalToken(routing)}";
-        }
     }
 
     private static IEnumerable<string> AiActionClassificationEvidenceRefs(ChatBotGatewayContext context)

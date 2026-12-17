@@ -31,7 +31,7 @@ public sealed class ProjectsProjectDirectoryTests
     }
 
     [Fact]
-    public async Task ExcludesUnknownExplicitProjectWithoutCandidate()
+    public async Task DiscardsUnknownExplicitProjectWithoutAnExclusion()
     {
         var directory = new ProjectsProjectDirectory(new FakeProjectsClient(
             getProject: _ => throw ApiException(404)));
@@ -41,10 +41,7 @@ public sealed class ProjectsProjectDirectoryTests
 
         result.IsAvailable.ShouldBeTrue();
         result.Candidates.ShouldBeEmpty();
-        AssociationExclusion exclusion = result.Exclusions.ShouldHaveSingleItem();
-        exclusion.ProjectId.ShouldBe("project-gone");
-        exclusion.State.ShouldBe(AssociationExclusionState.NotFound);
-        exclusion.ReasonCode.ShouldBe(AssociationReasonCode.NoAuthorizedCandidate);
+        result.Exclusions.ShouldBeEmpty();
     }
 
     [Fact]
@@ -94,18 +91,13 @@ public sealed class ProjectsProjectDirectoryTests
             getProject: _ => throw ApiException(403)));
 
         ProjectDirectoryAssociationResult result = await directory.FindAuthorizedCandidatesAsync(
-            Request([Signal(AssociationSignalClass.ExplicitProjectIdentifier, "project-secret")]), TestContext.Current.CancellationToken);
+            Request([Signal(AssociationSignalClass.ExplicitProjectIdentifier, "project-unauthorized")]), TestContext.Current.CancellationToken);
 
         result.Candidates.ShouldBeEmpty();
-        AssociationExclusion exclusion = result.Exclusions.ShouldHaveSingleItem();
-        exclusion.ProjectId.ShouldBe("suppressed");
-        exclusion.State.ShouldBe(AssociationExclusionState.Unauthorized);
-        exclusion.ReasonCode.ShouldBe(AssociationReasonCode.UnauthorizedCandidateSuppressed);
-        exclusion.EvidenceReference.ShouldBe("suppressed");
-        exclusion.EvidenceFingerprint.ShouldBe("suppressed");
+        result.Exclusions.ShouldBeEmpty();
 
         string serialized = System.Text.Json.JsonSerializer.Serialize(result);
-        serialized.ShouldNotContain("project-secret", Case.Sensitive);
+        serialized.ShouldNotContain("project-unauthorized", Case.Sensitive);
     }
 
     [Fact]
@@ -119,10 +111,7 @@ public sealed class ProjectsProjectDirectoryTests
 
         result.IsAvailable.ShouldBeTrue();
         result.Candidates.ShouldBeEmpty();
-        AssociationExclusion exclusion = result.Exclusions.ShouldHaveSingleItem();
-        exclusion.ProjectId.ShouldBe("suppressed");
-        exclusion.State.ShouldBe(AssociationExclusionState.TenantMismatch);
-        exclusion.EvidenceReference.ShouldBe("suppressed");
+        result.Exclusions.ShouldBeEmpty();
     }
 
     [Fact]
@@ -180,7 +169,7 @@ public sealed class ProjectsProjectDirectoryTests
 
         result.IsAvailable.ShouldBeFalse();
         result.Candidates.ShouldBeEmpty();
-        result.Exclusions.ShouldHaveSingleItem().ReasonCode.ShouldBe(AssociationReasonCode.AuthorizationEvidenceUnavailable);
+        result.Exclusions.ShouldBeEmpty();
     }
 
     [Fact]
@@ -192,6 +181,144 @@ public sealed class ProjectsProjectDirectoryTests
             new ProjectDirectoryAssociationRequest(Tenant, string.Empty, null, [], "corr-1"), TestContext.Current.CancellationToken);
 
         result.IsAvailable.ShouldBeTrue();
+        result.Candidates.ShouldBeEmpty();
+        result.Exclusions.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task DropsMismatchedDirectResponsesAndUnrequestedConversationRows()
+    {
+        var client = new FakeProjectsClient(
+            getProject: _ => ActiveProject("project-other", "Other Project"),
+            resolve: _ => new Generated.ProjectResolution
+            {
+                Candidates = [Candidate("project-other", "Other Project"), Candidate("tenant-b:project-2", "Foreign Project")],
+                Excluded = [Exclusion("project-other", Generated.ResolutionExclusionReferenceState.Unauthorized)],
+            });
+        var directory = new ProjectsProjectDirectory(client);
+
+        ProjectDirectoryAssociationResult result = await directory.FindAuthorizedCandidatesAsync(Request(
+            [
+                Signal(AssociationSignalClass.ExplicitProjectIdentifier, "project-1"),
+                Signal(AssociationSignalClass.ConversationThreadIdentifier, "project-2"),
+            ]), TestContext.Current.CancellationToken);
+
+        result.IsAvailable.ShouldBeTrue();
+        result.Candidates.ShouldBeEmpty();
+        result.Exclusions.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task DoesNotTreatDirectAuthorizationAsConversationEvidence()
+    {
+        var client = new FakeProjectsClient(
+            getProject: _ => ActiveProject("project-1", "Roadmap"),
+            resolve: _ => new Generated.ProjectResolution
+            {
+                Candidates = [Candidate("project-other", "Other Project")],
+            });
+        var directory = new ProjectsProjectDirectory(client);
+
+        ProjectDirectoryAssociationResult result = await directory.FindAuthorizedCandidatesAsync(Request(
+            [
+                Signal(AssociationSignalClass.ExplicitProjectIdentifier, "project-1"),
+                Signal(AssociationSignalClass.ConversationThreadIdentifier, "project-1"),
+            ]), TestContext.Current.CancellationToken);
+
+        result.Candidates.ShouldHaveSingleItem().Signals.ShouldHaveSingleItem()
+            .SignalClass.ShouldBe(AssociationSignalClass.ExplicitProjectIdentifier);
+    }
+
+    [Fact]
+    public async Task MetadataOnlyConversationMatchDoesNotAuthorizeThreadEvidence()
+    {
+        Generated.ResolutionCandidate metadataMatch = Candidate("project-1", "Roadmap");
+        metadataMatch.ReasonCodes = [Generated.ReasonCodes.MetadataMatched];
+        var directory = new ProjectsProjectDirectory(new FakeProjectsClient(
+            resolve: _ => new Generated.ProjectResolution { Result = Generated.ResolutionResult.SingleCandidate, Candidates = [metadataMatch] }));
+
+        ProjectDirectoryAssociationResult result = await directory.FindAuthorizedCandidatesAsync(Request(
+            [Signal(AssociationSignalClass.ConversationThreadIdentifier, "project-1")]),
+            TestContext.Current.CancellationToken);
+
+        result.IsAvailable.ShouldBeTrue();
+        result.Candidates.ShouldBeEmpty();
+        result.Exclusions.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NoMatchTreatsOnlyAnExactConversationLinkedRowAsAConflict(bool exactMatch)
+    {
+        var directory = new ProjectsProjectDirectory(new FakeProjectsClient(
+            resolve: _ => new Generated.ProjectResolution
+            {
+                Result = Generated.ResolutionResult.NoMatch,
+                Candidates = exactMatch
+                    ? [Candidate("project-1", "Roadmap"), Candidate("tenant-b:project-2", "Foreign")]
+                    : [Candidate("project-other", "Unrequested"), Candidate("tenant-b:project-2", "Foreign")],
+            }));
+
+        ProjectDirectoryAssociationResult result = await directory.FindAuthorizedCandidatesAsync(Request(
+            [Signal(AssociationSignalClass.ConversationThreadIdentifier, "project-1")]),
+            TestContext.Current.CancellationToken);
+
+        result.Candidates.ShouldBeEmpty();
+        if (exactMatch)
+        {
+            AssociationExclusion conflict = result.Exclusions.ShouldHaveSingleItem();
+            conflict.State.ShouldBe(AssociationExclusionState.Conflict);
+            conflict.ProjectId.ShouldBe("project-1");
+        }
+        else
+        {
+            result.Exclusions.ShouldBeEmpty();
+        }
+    }
+
+    [Fact]
+    public async Task ExactActiveProjectWithUnavailableFreshnessReturnsOnlyGenericUnavailability()
+    {
+        Generated.Project unavailable = ActiveProject("project-2", "Unavailable Project");
+        unavailable.Freshness.TrustState = Generated.ProjectionTrustState.Unavailable;
+        var directory = new ProjectsProjectDirectory(new FakeProjectsClient(
+            getProject: key => key == unavailable.ProjectId ? unavailable : ActiveProject(key, "Roadmap")));
+
+        ProjectDirectoryAssociationResult result = await directory.FindAuthorizedCandidatesAsync(Request(
+            [
+                Signal(AssociationSignalClass.ExplicitProjectIdentifier, "project-1"),
+                Signal(AssociationSignalClass.MailboxRoutingRule, unavailable.ProjectId) with { RequiredForAutoAssociation = false },
+            ]), TestContext.Current.CancellationToken);
+
+        result.IsAvailable.ShouldBeFalse();
+        result.Candidates.ShouldBeEmpty();
+        result.Exclusions.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task CallerCancellationDuringProjectsLookupPropagates()
+    {
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var directory = new ProjectsProjectDirectory(new FakeProjectsClient(
+            getProject: _ =>
+            {
+                caller.Cancel();
+                throw new OperationCanceledException(caller.Token);
+            }));
+
+        await Should.ThrowAsync<OperationCanceledException>(() => directory.FindAuthorizedCandidatesAsync(
+            Request([Signal(AssociationSignalClass.ExplicitProjectIdentifier, "project-1")]), caller.Token).AsTask());
+    }
+
+    [Fact]
+    public async Task UnavailableDirectoryDiscardsUnverifiedReferences()
+    {
+        var directory = new UnavailableProjectDirectory();
+        ProjectDirectoryAssociationResult result = await directory.FindAuthorizedCandidatesAsync(
+            Request([Signal(AssociationSignalClass.ExplicitProjectIdentifier, "project-1")]), TestContext.Current.CancellationToken);
+
+        result.IsAvailable.ShouldBeFalse();
         result.Candidates.ShouldBeEmpty();
         result.Exclusions.ShouldBeEmpty();
     }

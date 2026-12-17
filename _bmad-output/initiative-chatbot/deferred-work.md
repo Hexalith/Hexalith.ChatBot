@@ -21,3 +21,11 @@
 - source_plan: `_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/story-resolve-participants-and-contain-unresolved-actors-plan.md`
   summary: Require EventStore-owned, no-write typed participant transition conflicts before enabling canonical execution.
   evidence: The pinned EventStore actor completes a NoOp as accepted and appends rejection events on its rejection path. The EventStore and ChatBot owners must provide an A13-accepted typed conflict with a separately correlated attempt, zero domain events, and no new terminal business outcome for stale or competing transitions. Demonstrate unchanged aggregate state and exact receipt semantics in owner tests. The production refusal remains active.
+
+- source_plan: `_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/story-generate-deterministic-authorized-association-candidates-plan.md`
+  summary: Qualify source-bound explicit Project identifiers and mailbox routing rules before live association activation.
+  evidence: The inherited request carries these evidence claims and the capture projection verifies intake provenance and locators. The Projects owner proves exact Project access and current response identity. ChatBot mailbox and tenant policy owners must prove direct claim extraction or rule matching against canonical capture and current policy, including forged and stale claims, as part of story 2.6 policy work and A13 activation.
+
+- source_plan: `_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/story-generate-deterministic-authorized-association-candidates-plan.md`
+  summary: Reconcile duplicate-equivalent candidate requests with historical association idempotency receipts.
+  evidence: The inherited coarse key includes every submitted fingerprint and the supplied scorer version. The v2 scorer deduplicates candidate evidence while prior receipt identities stay readable. The ChatBot workflow owner should prove canonical equivalent-request keys and old receipt continuity for concurrent retries with new command and association IDs in story 2.7 or 2.13 before live activation.

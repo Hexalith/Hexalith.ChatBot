@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
@@ -12,6 +13,7 @@ using Hexalith.ChatBot.Server.Adapters.AiProvider;
 using Hexalith.ChatBot.Server.Adapters.Conversations;
 using Hexalith.ChatBot.Server.Adapters.Parties;
 using Hexalith.ChatBot.Server.Adapters.Projects;
+using Hexalith.ChatBot.Server.Association;
 using Hexalith.ChatBot.Server.Association.Scoring;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Authentication;
@@ -26,12 +28,17 @@ using Hexalith.ChatBot.Server.Governance.AiMediation;
 using Hexalith.ChatBot.Server.Governance.Outbound;
 using Hexalith.ChatBot.Server.Lifecycle.StateModel;
 using Hexalith.ChatBot.Server.Lifecycle.Workflows;
+using Hexalith.ChatBot.Server.Operations;
+using Hexalith.ChatBot.Server.Projections;
+using Hexalith.ChatBot.Server.Queries;
 using Hexalith.ChatBot.Server.Tests.Authentication;
 using Hexalith.ChatBot.Server.Tests.Audit;
+using Hexalith.ChatBot.Server.Tests.Projections;
 using Hexalith.ChatBot.Tests.TrustedAuthority;
 using Hexalith.EventStore.Client.Gateway;
 using Hexalith.EventStore.Client.Streams;
 using Hexalith.EventStore.Contracts.Commands;
+using Hexalith.EventStore.Contracts.Projections;
 using Hexalith.EventStore.Contracts.Queries;
 using Hexalith.EventStore.Contracts.Streams;
 
@@ -791,25 +798,41 @@ public sealed class CommandGatewayAdmissionApiE2ETests
     {
         RecordingEventStoreGatewayClient eventStore = new();
         RecordingAuditWriter auditWriter = new();
+        RecordingAiAssistanceProvider ai = new();
+        SyntheticOwnerAuthorityProvider owner = new(new SystemClock())
+        {
+            Transform = evidence => evidence with { EvidenceId = evidence.Request.ResourceId },
+        };
         AssociationDeterministicSignal signal = AssociationSignal("project-001", 0.9);
+        AssociationDeterministicSignal foreign = signal with { ProjectId = "tenant-beta:other-project", Weight = double.NaN };
+        AssociationDeterministicSignal unrequested = signal with { ProjectId = "project-002", EvidenceFingerprint = "unrequested-fingerprint" };
         RecordingProjectDirectory directory = new(new ProjectDirectoryAssociationResult(
             true,
-            [new ProjectAssociationCandidateEvidence("project-001", "Roadmap", [signal])],
-            []));
+            [
+                new("project-001", "Roadmap", [signal, unrequested, foreign, signal]),
+                new(foreign.ProjectId, "Foreign Project", [foreign]),
+                new(unrequested.ProjectId, "Unrequested Project", [unrequested]),
+            ], [
+                new(unrequested.ProjectId, AssociationExclusionState.Stale, AssociationReasonCode.AuthorizationEvidenceUnavailable,
+                    unrequested.EvidenceReference, unrequested.EvidenceFingerprint),
+            ]));
         InMemoryCoarseIdempotencyStore idempotencyStore = new(new SystemClock());
         using WebApplicationFactory<Program> factory = AssociationScoringGatewayFactory(
             "tenant-alpha",
             eventStore,
             auditWriter,
             directory,
-            idempotencyStore);
+            idempotencyStore,
+            ai: ai,
+            owner: owner);
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response = await client
-            .SendAsync(AssociationScoringSubmissionRequest(signal), TestContext.Current.CancellationToken)
+            .SendAsync(AssociationScoringSubmissionRequest(signal, forgeResult: true), TestContext.Current.CancellationToken)
             .ConfigureAwait(true);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+        response.StatusCode.ShouldBe(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        ai.ExecuteCount.ShouldBe(0);
         directory.Request.ShouldNotBeNull();
         directory.Request.TenantId.ShouldBe("tenant-alpha");
         directory.Request.CorrelationId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAW");
@@ -830,6 +853,12 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         result.GetProperty("ThresholdBand").GetString().ShouldBe("auto");
         result.GetProperty("ConfidenceScore").GetDouble().ShouldBe(0.9);
         result.GetProperty("CorrelationId").GetString().ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAW");
+        payload.GetProperty("DeterministicSignals").EnumerateArray().ShouldHaveSingleItem().GetProperty("ProjectId").GetString().ShouldBe("project-001");
+        payload.GetProperty("Exclusions").EnumerateArray().ShouldBeEmpty();
+        payload.GetRawText().ShouldNotContain("unrequested-fingerprint");
+        payload.GetRawText().ShouldNotContain("tenant-beta");
+        payload.GetRawText().ShouldNotContain("forged-routing");
+        result.GetProperty("KernelVersion").GetString().ShouldBe("association-deterministic.kernel.m0.v2");
         result.GetProperty("RedactionState").GetString().ShouldBe("metadata_only");
         payload.GetProperty("ThresholdPolicy").GetProperty("PolicyVersion").GetString().ShouldBe("association-thresholds.m0.default.v1");
 
@@ -845,6 +874,11 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         auditWriter.Envelopes.Select(static envelope => envelope.Phase).ShouldBe(
             [AuditCommitPhase.PreCommit, AuditCommitPhase.PostCommit]);
         auditWriter.Envelopes.ShouldAllBe(static envelope => envelope.CommandName == nameof(ScoreMailboxMessageAssociation));
+        auditWriter.Envelopes.SelectMany(static envelope => envelope.SourceEvidenceRefs)
+            .ShouldNotContain(static evidence => evidence.Contains("forged-", StringComparison.Ordinal));
+        owner.Requests.Where(static request => request.Owner == "Projects")
+            .ShouldHaveSingleItem().ResourceId.ShouldBe(signal.ProjectId);
+        owner.Requests.ShouldNotContain(static request => request.ResourceId.StartsWith("forged-", StringComparison.Ordinal));
         idempotencyStore.Records.ShouldHaveSingleItem().OperationClass.ShouldBe(
             CoarseIdempotencyOperationClass.AssociationScoring.Code);
 
@@ -856,11 +890,15 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         body.ShouldNotContain("project-001", Case.Insensitive);
     }
 
-    [Fact]
-    public async Task CommandGatewayApi_ShouldFailClosedWhenAssociationAuthorizationEvidenceIsUnavailable()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CommandGatewayApi_ShouldPersistSourceLinkedReviewWhenAssociationAuthorizationEvidenceIsUnavailable(bool delay)
     {
-        RecordingEventStoreGatewayClient eventStore = new();
+        RecordingEventStoreGatewayClient eventStore = new(persistAssociation: true);
+        RecordingAiAssistanceProvider ai = new();
         RecordingAuditWriter auditWriter = new();
+        InMemoryAssociationProjectionStore projections = new();
         AssociationDeterministicSignal signal = AssociationSignal("project-001", 0.9);
         RecordingProjectDirectory directory = new(ProjectDirectoryAssociationResult.Unavailable(
             [
@@ -870,26 +908,29 @@ public sealed class CommandGatewayAdmissionApiE2ETests
                     AssociationReasonCode.AuthorizationEvidenceUnavailable,
                     "suppressed",
                     "suppressed"),
-            ]));
+            ]), delay);
         using WebApplicationFactory<Program> factory = AssociationScoringGatewayFactory(
             "tenant-alpha",
             eventStore,
             auditWriter,
             directory,
-            new InMemoryCoarseIdempotencyStore(new SystemClock()));
+            new InMemoryCoarseIdempotencyStore(new SystemClock()),
+            ai: ai,
+            projections: projections);
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response = await client
             .SendAsync(AssociationScoringSubmissionRequest(signal), TestContext.Current.CancellationToken)
             .ConfigureAwait(true);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+        response.StatusCode.ShouldBe(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         SubmitCommandRequest submitted = eventStore.Submitted.ShouldHaveSingleItem();
         JsonElement payload = submitted.Payload;
         payload.GetProperty("Candidates").EnumerateArray().ShouldBeEmpty();
-        JsonElement exclusion = payload.GetProperty("Exclusions").EnumerateArray().ShouldHaveSingleItem();
-        exclusion.GetProperty("ProjectId").GetString().ShouldBe("suppressed");
-        exclusion.GetProperty("ReasonCode").GetString().ShouldBe("authorization-evidence-unavailable");
+        payload.GetProperty("Exclusions").EnumerateArray().ShouldBeEmpty();
+        payload.GetProperty("DeterministicSignals").EnumerateArray().ShouldBeEmpty();
+        ai.ExecuteCount.ShouldBe(0);
+        directory.LookupToken.IsCancellationRequested.ShouldBe(delay);
 
         JsonElement result = payload.GetProperty("Result");
         result.GetProperty("Outcome").GetString().ShouldBe("failed-closed");
@@ -897,6 +938,43 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         result.GetProperty("ConfidenceScore").GetDouble().ShouldBe(0.0);
         result.GetProperty("ReasonCodes").EnumerateArray().ShouldHaveSingleItem().GetString()
             .ShouldBe("authorization-evidence-unavailable");
+
+        MailboxAssociationScoringFailedClosed persisted = eventStore.AssociationEvents.ShouldHaveSingleItem();
+        GovernedOperationState replay = new();
+        replay.Apply(persisted);
+        replay.AssociationLifecycleState.ShouldBe(LifecycleState.NeedsReview);
+        replay.AssociationDecisionSource.ShouldNotBeNull().IntakeId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAY");
+        replay.CurrentAssociationProjectId.ShouldBeNull();
+
+        ProjectionEventDto record = new(AssociationProjectionTranslator.FailedClosedEventType,
+            JsonSerializer.SerializeToUtf8Bytes(persisted, JsonSerializerOptions.Web), "json", persisted.SourceVersion,
+            persisted.DetectedAt, persisted.CorrelationId, submitted.MessageId);
+        ProjectionRequest projectionRequest = new(submitted.Tenant, submitted.Domain, submitted.AggregateId, [record]);
+        PublishedAssociationEvent published = ChatBotProjectionPayload
+            .TryCreatePublishedEvent<PublishedAssociationEvent>(projectionRequest, record).ShouldNotBeNull();
+        AssociationNotification notification = AssociationProjectionTranslator.TryCreateNotification(published).ShouldNotBeNull();
+        CancellationToken token = TestContext.Current.CancellationToken;
+        using IServiceScope scope = factory.Services.CreateScope();
+        var source = scope.ServiceProvider.GetRequiredKeyedService<IAuthoritativeEventStreamReader>(MailboxAssociationSourceReader.ReaderKey)
+            .ShouldBeOfType<MailboxAssociationProjectionTestSource>();
+        source.SetAssociationEvent(submitted.AggregateId, record);
+        var projection = new AssociationProjectionHandler(projections, new SystemClock());
+        await projection.HandleAsync(notification, token);
+        AssociationCandidateView view = (await projections.GetAsync(submitted.Tenant, submitted.AggregateId, token)).ShouldNotBeNull();
+        view.ReasonCodes.ShouldBe([AssociationReasonCode.AuthorizationEvidenceUnavailable]);
+        ChatBotReadQueryResultMapper.BuildAssociationRoutingStatus(view with { ReasonCodes = null }, persisted.CorrelationId)
+            .ReasonCodes.ShouldBe([AssociationReasonCode.NoAuthorizedCandidate]);
+
+        using HttpResponseMessage routing = await client.GetAsync($"/api/v1/associations/{submitted.AggregateId}/routing-status", token);
+        string routingBody = await routing.Content.ReadAsStringAsync(token);
+        routing.StatusCode.ShouldBe(HttpStatusCode.OK, routingBody);
+        AssociationRoutingStatus status = JsonSerializer.Deserialize<AssociationRoutingStatus>(routingBody, JsonSerializerOptions.Web).ShouldNotBeNull();
+        status.ReasonCodes.ShouldBe([AssociationReasonCode.AuthorizationEvidenceUnavailable]);
+        status.AssociationId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAB");
+        status.IntakeId.ShouldBe(persisted.IntakeId);
+        status.LifecycleState.ShouldBe(LifecycleState.NeedsReview);
+        status.NextActionReasonCodes.ShouldBe([ChatBotMessageCodes.AssociationContextUnavailable]);
+        ChatBotMessageCatalog.Resolve(status.NextActionReasonCodes[0]).NextAction.ShouldBe(ChatBotMessageNextActions.RetryLater);
 
         auditWriter.Envelopes.Select(static envelope => envelope.Phase).ShouldBe(
             [AuditCommitPhase.PreCommit, AuditCommitPhase.PostCommit]);
@@ -907,6 +985,50 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         acceptedBody.ShouldNotContain("tenant-alpha", Case.Insensitive);
         acceptedBody.ShouldNotContain("project-001", Case.Insensitive);
         acceptedBody.ShouldNotContain("Secret Project", Case.Insensitive);
+    }
+
+    [Fact]
+    public async Task CommandGatewayApi_DeniesUnauthorizedSubmittedProjectBeforeDirectoryLookup()
+    {
+        RecordingEventStoreGatewayClient eventStore = new();
+        RecordingAuditWriter audit = new();
+        RecordingProjectDirectory directory = new(ProjectDirectoryAssociationResult.Unavailable());
+        using WebApplicationFactory<Program> factory = AssociationScoringGatewayFactory(
+            "tenant-alpha", eventStore, audit, directory, new InMemoryCoarseIdempotencyStore(new SystemClock()));
+        using HttpClient client = factory.CreateClient();
+        using HttpRequestMessage request = AssociationScoringSubmissionRequest(AssociationSignal("project-ungranted", 0.9));
+        using HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).ShouldNotContain("project-ungranted");
+        directory.Request.ShouldBeNull();
+        eventStore.Submitted.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task AssociationScoringUsesUnavailableProductionDirectoryAndRefusesCanonicalWrite()
+    {
+        RecordingEventStoreGatewayClient eventStore = new();
+        RecordingAuditWriter audit = new();
+        using WebApplicationFactory<Program> factory = new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                RegressionAuthorityFixture.AddOwners(services);
+                services.AddFixturePrincipalAuthentication().AddSingleton<IStartupFilter>(new TestPrincipalStartupFilter("tenant-alpha"));
+                services.AddSingleton<IEventStoreGatewayClient>(eventStore);
+                services.AddSingleton<IAuditWriter>(audit);
+            }));
+        using HttpClient client = factory.CreateClient();
+        using IServiceScope scope = factory.Services.CreateScope();
+        scope.ServiceProvider.GetRequiredService<IProjectDirectory>().ShouldBeOfType<UnavailableProjectDirectory>();
+        using HttpRequestMessage request = AssociationScoringSubmissionRequest(AssociationSignal("project-001", 0.9));
+        using HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+        using JsonDocument problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        problem.RootElement.GetProperty("code").GetString().ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+        eventStore.Submitted.ShouldBeEmpty();
+        audit.Envelopes.ShouldBeEmpty();
     }
 
     [Fact]
@@ -3717,7 +3839,10 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         RecordingEventStoreGatewayClient eventStore,
         RecordingAuditWriter auditWriter,
         RecordingProjectDirectory directory,
-        IIdempotencyStore idempotencyStore)
+        IIdempotencyStore idempotencyStore,
+        IAiAssistanceProvider? ai = null,
+        IAssociationProjectionStore? projections = null,
+        IChatBotOwnerAuthorityProvider? owner = null)
         => new WebApplicationFactory<Program>()
             .WithWebHostBuilder(
                 builder => builder.ConfigureServices(
@@ -3729,6 +3854,22 @@ public sealed class CommandGatewayAdmissionApiE2ETests
                         services.AddSingleton<IEventStoreGatewayClient>(eventStore);
                         services.AddSingleton<IAuditWriter>(auditWriter);
                         services.AddSingleton<IProjectDirectory>(directory);
+                        MailboxAssociationProjectionTestSource.RegisterCurrent(services);
+                        if (projections is not null)
+                        {
+                            services.AddSingleton(projections);
+                        }
+
+                        if (owner is not null)
+                        {
+                            services.AddSingleton(owner);
+                        }
+
+                        if (ai is not null)
+                        {
+                            services.AddSingleton(ai);
+                        }
+
                         services.AddSingleton<IIdempotencyStore>(idempotencyStore);
                         services.AddSingleton<ISpineCommandAllowlist>(new ChatBotSpineCommandAllowlist());
                     }));
@@ -4654,7 +4795,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         return request;
     }
 
-    private static HttpRequestMessage AssociationScoringSubmissionRequest(AssociationDeterministicSignal signal)
+    private static HttpRequestMessage AssociationScoringSubmissionRequest(AssociationDeterministicSignal signal, bool forgeResult = false)
     {
         ScoreMailboxMessageAssociation command = new(
             "01ARZ3NDEKTSV4RRFFQ69G5FAB",
@@ -4667,21 +4808,45 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             [],
             [],
             null,
-            string.Empty,
+            DeterministicAssociationScorer.LegacyKernelVersion,
             ExternalSender: null,
             StrictnessPolicy: new MailboxAuthenticityStrictnessPolicySnapshot(
                 MailboxAuthenticityStrictness.Permissive,
                 "mailbox-authenticity-strictness.m0.v1",
                 "tenant-policy"),
             Authenticity: null);
-        object payload = new
+        if (forgeResult)
+        {
+            command = command with
+            {
+                Result = new AssociationScoringResult(
+                    1.0, AssociationThresholdBand.Auto, AssociationScoringOutcome.AutoAssociated, [AssociationReasonCode.RequiredEvidencePresent],
+                    "caller-kernel", new DateTimeOffset(2026, 5, 31, 8, 0, 0, TimeSpan.Zero),
+                    command.SourceMailboxId, command.IntakeId, command.SourceConversationId, command.SourceThreadId,
+                    "01ARZ3NDEKTSV4RRFFQ69G5FAW", "metadata_only", "collaboration_input", "chatbot.association-scoring-result.v1",
+                    RoutingReason: "forged-routing"),
+            };
+        }
+
+        var payload = new
         {
             commandId = "01ARZ3NDEKTSV4RRFFQ69G5FAY",
             commandType = nameof(ScoreMailboxMessageAssociation),
             origin = "mailbox",
-            command,
+            command = JsonSerializer.SerializeToNode(command, JsonSerializerOptions.Web)!.AsObject(),
             requestSchemaVersion = "v1",
         };
+
+        if (forgeResult)
+        {
+            var result = payload.command["result"]!.AsObject();
+            result["unsupportedOwnerReferences"] = new JsonObject
+            {
+                ["projectId"] = "forged-project",
+                ["affectedResourceReferences"] = new JsonArray("project:forged-affected"),
+                ["partyId"] = "forged-party",
+            };
+        }
 
         HttpRequestMessage request = new(HttpMethod.Post, "/api/v1/commands");
         request.Headers.Add("X-Correlation-Id", "01ARZ3NDEKTSV4RRFFQ69G5FAW");
@@ -4894,17 +5059,25 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         }
     }
 
-    private sealed class RecordingProjectDirectory(ProjectDirectoryAssociationResult result) : IProjectDirectory
+    private sealed class RecordingProjectDirectory(ProjectDirectoryAssociationResult result, bool delay = false) : IProjectDirectory
     {
         public ProjectDirectoryAssociationRequest? Request { get; private set; }
 
-        public ValueTask<ProjectDirectoryAssociationResult> FindAuthorizedCandidatesAsync(
+        public CancellationToken LookupToken { get; private set; }
+
+        public async ValueTask<ProjectDirectoryAssociationResult> FindAuthorizedCandidatesAsync(
             ProjectDirectoryAssociationRequest request,
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Request = request;
-            return ValueTask.FromResult(result);
+            LookupToken = cancellationToken;
+            if (delay)
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+            }
+
+            return result;
         }
     }
 
@@ -4992,11 +5165,13 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         }
     }
 
-    private sealed class RecordingEventStoreGatewayClient : IEventStoreGatewayClient
+    private sealed class RecordingEventStoreGatewayClient(bool persistAssociation = false) : IEventStoreGatewayClient
     {
         private readonly List<SubmitCommandRequest> _submitted = [];
 
         public IReadOnlyList<SubmitCommandRequest> Submitted => _submitted;
+
+        public List<MailboxAssociationScoringFailedClosed> AssociationEvents { get; } = [];
 
         public Task<SubmitCommandResponse> SubmitCommandAsync(
             SubmitCommandRequest request,
@@ -5004,6 +5179,17 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         {
             ArgumentNullException.ThrowIfNull(request);
             _submitted.Add(request);
+            if (persistAssociation && request.CommandType == nameof(ScoreMailboxMessageAssociation))
+            {
+                var command = request.Payload.Deserialize<ScoreMailboxMessageAssociation>().ShouldNotBeNull();
+                var envelope = new CommandEnvelope(request.MessageId, request.Tenant, request.Domain, request.AggregateId,
+                    request.CommandType, [], request.CorrelationId!, null, "actor-alpha", request.Extensions);
+                MailboxAssociationScoringFailedClosed result = GovernedOperationAggregate.Handle(command, null, envelope)
+                    .Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxAssociationScoringFailedClosed>();
+                // Persist the synthetic event through serialization before reading it back for replay.
+                AssociationEvents.Add(JsonSerializer.Deserialize<MailboxAssociationScoringFailedClosed>(JsonSerializer.SerializeToUtf8Bytes(result)).ShouldNotBeNull());
+            }
+
             return Task.FromResult(new SubmitCommandResponse(request.CorrelationId ?? request.MessageId));
         }
 
