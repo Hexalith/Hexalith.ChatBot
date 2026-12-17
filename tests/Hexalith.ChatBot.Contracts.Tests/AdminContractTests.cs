@@ -234,6 +234,7 @@ public static class AdminContractTests
                 TenantPolicyKnobIds.AllowlistVersionPin,
                 TenantPolicyKnobIds.ApprovalPriorityWeights,
                 TenantPolicyKnobIds.ApprovalRouting,
+                TenantPolicyKnobIds.AssociationRequiredEvidence,
                 TenantPolicyKnobIds.AssociationTHigh,
                 TenantPolicyKnobIds.AssociationTLow,
                 TenantPolicyKnobIds.AttachmentsUnsafeHandling,
@@ -309,11 +310,12 @@ public static class AdminContractTests
             TenantPolicyKnobIds.AllowlistVersionPin,
             TenantPolicyKnobIds.ClassifierExplanationLayerEnabled,
             TenantPolicyKnobIds.InboundAuthenticityStrictness,
+            TenantPolicyKnobIds.AssociationRequiredEvidence,
+            TenantPolicyKnobIds.MailboxRoutingRules,
         ];
         string[] standardKnobs =
         [
             TenantPolicyKnobIds.AttachmentsUnsafeHandling,
-            TenantPolicyKnobIds.MailboxRoutingRules,
             TenantPolicyKnobIds.ApprovalPriorityWeights,
             TenantPolicyKnobIds.NotificationThrottleCeilings,
             TenantPolicyKnobIds.ReviewerBacklogThreshold,

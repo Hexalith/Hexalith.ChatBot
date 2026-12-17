@@ -4948,7 +4948,7 @@ components:
           maxLength: 512
         deterministicSignals:
           type: array
-          minItems: 1
+          description: Project evidence nominations. The server verifies all evidence and can apply approved routing rules when the list is empty.
           items:
             $ref: "#/components/schemas/AssociationDeterministicSignal"
         thresholdPolicy:
@@ -5159,6 +5159,7 @@ components:
           minLength: 1
           maxLength: 120
     SetAssociationConfidenceThresholds:
+      description: Legacy compatibility command. Direct threshold activation is refused.
       type: object
       additionalProperties: false
       required:
@@ -5174,12 +5175,13 @@ components:
         tHigh:
           type: number
           format: double
-          minimum: 0
+          minimum: 0.80
           maximum: 1
         tLow:
+          description: Must be strictly lower than tHigh.
           type: number
           format: double
-          minimum: 0
+          minimum: 0.50
           maximum: 1
         policyVersion:
           type: string
@@ -5241,6 +5243,7 @@ components:
               - allowlist.version-pin
               - classifier.explanation-layer-enabled
               - inbound-authenticity.strictness
+              - association.required-evidence
         changeSet:
           $ref: "#/components/schemas/TenantPolicyChangeSet"
         reasonCode:
@@ -5266,6 +5269,20 @@ components:
           type: string
           minLength: 1
           maxLength: 160
+        rollbackPolicySnapshotId:
+          description: Historical association snapshot to restore prospectively, if this proposal is a rollback.
+          type: string
+          minLength: 1
+          maxLength: 160
+        evaluationRunReference:
+          description: Owner-resolved evaluation run required for lower thresholds or material evidence and rule changes.
+          type: string
+          minLength: 1
+          maxLength: 160
+        expiresAtUtc:
+          description: Association proposal expiry. If omitted, the server applies five minutes. The maximum is ten minutes.
+          type: string
+          format: date-time
     ApproveTenantPolicyChange:
       type: object
       additionalProperties: false
@@ -5313,6 +5330,7 @@ components:
               - allowlist.version-pin
               - classifier.explanation-layer-enabled
               - inbound-authenticity.strictness
+              - association.required-evidence
         reasonCode:
           type: string
           minLength: 1
@@ -5332,6 +5350,30 @@ components:
             - tenant-policy-schema.m1-preview.v1
         correlationId:
           $ref: "#/components/schemas/CorrelationId"
+        policyFingerprint:
+          description: Exact canonical fingerprint of the proposed effective association values.
+          type: string
+          minLength: 1
+          maxLength: 160
+        expiresAtUtc:
+          description: Exact UTC expiry frozen on the association proposal.
+          type: string
+          format: date-time
+        rollbackPolicySnapshotId:
+          description: Exact historical source frozen on the proposal, when present.
+          type: string
+          minLength: 1
+          maxLength: 160
+        evaluationRunReference:
+          description: Exact owner evaluation reference frozen on the proposal, when present.
+          type: string
+          minLength: 1
+          maxLength: 160
+        justification:
+          description: Required approval rationale for association policy activation.
+          type: string
+          minLength: 1
+          maxLength: 1024
     TenantPolicyChangeSet:
       type: object
       additionalProperties: false
@@ -5362,6 +5404,7 @@ components:
             - allowlist.version-pin
             - classifier.explanation-layer-enabled
             - inbound-authenticity.strictness
+            - association.required-evidence
         numberValue:
           type: number
           format: double
@@ -5406,6 +5449,42 @@ components:
               - mailbox
               - compliance
               - audit-obligation
+        associationRulesValue:
+          description: Closed mailbox selectors and Project targets for mailbox.routing-rules.
+          type: array
+          maxItems: 64
+          items:
+            $ref: "#/components/schemas/MailboxRoutingRule"
+        requiredAssociationEvidenceValue:
+          description: All listed evidence classes must corroborate the candidate. An empty list requires at least one verified deterministic signal.
+          type: array
+          maxItems: 3
+          uniqueItems: true
+          items:
+            type: string
+            enum:
+              - explicit-project-identifier
+              - mailbox-routing-rule
+              - conversation-thread-identifier
+      allOf:
+        - if:
+            properties:
+              knobId:
+                enum: [association.t-high]
+          then:
+            required: [numberValue]
+            properties:
+              numberValue:
+                minimum: 0.80
+        - if:
+            properties:
+              knobId:
+                enum: [association.t-low]
+          then:
+            required: [numberValue]
+            properties:
+              numberValue:
+                minimum: 0.50
     SubmitMailboxSourceDisable:
       type: object
       additionalProperties: false
@@ -8025,12 +8104,13 @@ components:
         tHigh:
           type: number
           format: double
-          minimum: 0
+          minimum: 0.80
           maximum: 1
         tLow:
+          description: Must be strictly lower than tHigh.
           type: number
           format: double
-          minimum: 0
+          minimum: 0.50
           maximum: 1
         policyVersion:
           type: string

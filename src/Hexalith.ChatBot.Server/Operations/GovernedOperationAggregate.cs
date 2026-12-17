@@ -421,6 +421,12 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(envelope);
 
+        if (IsAssociationPolicyChange(command, envelope.AggregateId))
+        {
+            return RejectTenantPolicyChange(command.PolicyChangeId, ChatBotRefusalReasonCodes.PolicySnapshotUnavailable,
+                command.SourceVersion, command.CorrelationId);
+        }
+
         if (!IsValidTenantPolicyChange(command) ||
             (envelope.AggregateId == ReviewQueueDisclosurePolicy.StreamId || command.PolicyChangeId == ReviewQueueDisclosurePolicy.StreamId ||
                 command.ChangedKnobIds.Contains(TenantPolicyKnobIds.ReviewQueueMinimum, StringComparer.Ordinal)) &&
@@ -489,6 +495,12 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
     {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(envelope);
+
+        if (IsAssociationPolicyApproval(command, state, envelope.AggregateId))
+        {
+            return RejectTenantPolicyChange(command.PolicyChangeId, ChatBotRefusalReasonCodes.PolicySnapshotUnavailable,
+                command.SourceVersion, command.CorrelationId);
+        }
 
         if (!IsValidTenantPolicyApproval(command))
         {
@@ -3214,42 +3226,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(envelope);
 
-        if (string.IsNullOrWhiteSpace(command.PolicyId) ||
-            string.IsNullOrWhiteSpace(command.PolicyVersion))
-        {
-            return InvalidThreshold(command.PolicyId, "invalid_threshold_policy");
-        }
-
-        if (state?.ThresholdPolicyVersions.Contains(command.PolicyVersion) == true)
-        {
-            return InvalidThreshold(command.PolicyId, "threshold_policy_already_recorded");
-        }
-
-        if (!AssociationThresholdPolicyValidator.IsValid(command.THigh, command.TLow, command.EvaluationRunReference))
-        {
-            return InvalidThreshold(command.PolicyId, "invalid_threshold_policy");
-        }
-
-        return DomainResult.Success(new IEventPayload[]
-        {
-            new AssociationConfidenceThresholdsChanged(
-                command.PolicyId,
-                envelope.TenantId,
-                state?.AssociationTHigh ?? AssociationThresholdPolicySnapshot.DefaultM0High,
-                state?.AssociationTLow ?? AssociationThresholdPolicySnapshot.DefaultM0Low,
-                state?.AssociationThresholdPolicyVersion ?? AssociationThresholdPolicySnapshot.DefaultM0.PolicyVersion,
-                command.THigh,
-                command.TLow,
-                command.PolicyVersion,
-                command.EvaluationRunReference,
-                envelope.UserId,
-                envelope.CorrelationId,
-                (command.ChangedAt ?? DateTimeOffset.UnixEpoch).ToUniversalTime(),
-                "metadata_only",
-                "collaboration_input",
-                1,
-                "chatbot.association-threshold-policy-event.v1"),
-        });
+        return InvalidThreshold(command.PolicyId, ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
     }
 
     public static DomainResult Handle(AssociateEmailToProject command, GovernedOperationState? state, CommandEnvelope envelope)
@@ -4568,6 +4545,22 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             IsSafeMetadataToken(sourceMessageId) &&
             IsSafeMetadataToken(transitionId) &&
             IsSafeMetadataToken(correlationId);
+
+    private static bool IsAssociationPolicyChange(SubmitTenantPolicyChange command, string aggregateId)
+        => aggregateId == TenantPolicySnapshotHistory.AssociationStreamId ||
+            command.PolicyChangeId == TenantPolicySnapshotHistory.AssociationStreamId ||
+            command.ChangedKnobIds?.Any(TenantPolicySchema.IsAssociationKnob) == true ||
+            command.ChangeSet?.Values?.Any(value => TenantPolicySchema.IsAssociationKnob(value?.KnobId)) == true ||
+            command.RollbackPolicySnapshotId is not null || command.EvaluationRunReference is not null || command.ExpiresAtUtc is not null;
+
+    private static bool IsAssociationPolicyApproval(ApproveTenantPolicyChange command, GovernedOperationState? state, string aggregateId)
+        => aggregateId == TenantPolicySnapshotHistory.AssociationStreamId ||
+            command.PolicyChangeId == TenantPolicySnapshotHistory.AssociationStreamId ||
+            command.ChangedKnobIds?.Any(TenantPolicySchema.IsAssociationKnob) == true ||
+            command.PolicyChangeId is not null && state?.TenantPolicyPendingApprovals.TryGetValue(command.PolicyChangeId, out var prior) == true &&
+                prior.ChangedKnobIds.Any(TenantPolicySchema.IsAssociationKnob) ||
+            command.PolicyFingerprint is not null || command.ExpiresAtUtc is not null || command.RollbackPolicySnapshotId is not null ||
+            command.EvaluationRunReference is not null || command.Justification is not null;
 
     private static bool IsValidTenantPolicyChange(SubmitTenantPolicyChange command)
         => IsSafeMetadataToken(command.PolicyChangeId) &&

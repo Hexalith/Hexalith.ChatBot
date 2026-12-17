@@ -1,5 +1,6 @@
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
+using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Server.Association;
 using Hexalith.ChatBot.Server.Association.Scoring;
 using Hexalith.ChatBot.Server.Operations;
@@ -311,31 +312,19 @@ public static class AssociationAggregateTests
         result.Events[0].ShouldBeAssignableTo<IRejectionEvent>();
     }
 
-    [Fact]
-    public static void HandleThresholdPolicyShouldRejectUnsafeM0FloorsWithoutEvaluationRun()
+    [Theory]
+    [InlineData(0.79, 0.55, null)]
+    [InlineData(0.79, 0.55, "caller-run")]
+    [InlineData(0.91, 0.61, null)]
+    public static void LegacyThresholdPolicyMustRefuseDirectActivation(double high, double low, string? evaluationRun)
     {
-        SetAssociationConfidenceThresholds command = new("association", 0.79, 0.55, "policy-v1", null, new DateTimeOffset(2026, 5, 31, 9, 0, 0, TimeSpan.Zero));
+        SetAssociationConfidenceThresholds command = new("association", high, low, "policy-v1", evaluationRun, null);
 
         DomainResult result = GovernedOperationAggregate.Handle(command, null, Envelope());
 
         result.IsRejection.ShouldBeTrue();
-        result.Events[0].ShouldBeOfType<AssociationThresholdPolicyInvalidRejection>().ReasonCode.ShouldBe("invalid_threshold_policy");
-    }
-
-    [Fact]
-    public static void HandleThresholdPolicyShouldAuditPreviousAndNewThresholdValues()
-    {
-        SetAssociationConfidenceThresholds command = new("association", 0.91, 0.61, "policy-v1", null, new DateTimeOffset(2026, 5, 31, 9, 0, 0, TimeSpan.Zero));
-
-        DomainResult result = GovernedOperationAggregate.Handle(command, null, Envelope());
-
-        result.IsSuccess.ShouldBeTrue();
-        AssociationConfidenceThresholdsChanged changed = result.Events.ShouldHaveSingleItem().ShouldBeOfType<AssociationConfidenceThresholdsChanged>();
-        changed.PreviousTHigh.ShouldBe(AssociationThresholdPolicySnapshot.DefaultM0High);
-        changed.PreviousTLow.ShouldBe(AssociationThresholdPolicySnapshot.DefaultM0Low);
-        changed.PreviousPolicyVersion.ShouldBe(AssociationThresholdPolicySnapshot.DefaultM0.PolicyVersion);
-        changed.THigh.ShouldBe(0.91);
-        changed.TLow.ShouldBe(0.61);
+        result.Events.ShouldHaveSingleItem().ShouldBeOfType<AssociationThresholdPolicyInvalidRejection>()
+            .ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
     }
 
     private static ScoreMailboxMessageAssociation Command(

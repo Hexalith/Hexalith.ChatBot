@@ -136,6 +136,38 @@ public sealed class ProjectsProjectDirectoryTests
         candidate.Signals.ShouldHaveSingleItem();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PreservesOwnerAmbiguityAfterKeepingOnlyExactAuthorizedRows(bool nominatedThread)
+    {
+        var directory = new ProjectsProjectDirectory(new FakeProjectsClient(
+            getProject: _ => ActiveProject("project-1", "Roadmap"),
+            resolve: _ => new Generated.ProjectResolution
+            {
+                Result = Generated.ResolutionResult.MultipleCandidates,
+                Candidates = [Candidate("project-1", "Roadmap"), Candidate("unrequested-project", "Hidden Name")],
+                Excluded = [Exclusion("tenant-b:foreign-project", Generated.ResolutionExclusionReferenceState.Unauthorized)],
+            }));
+        AssociationSignalClass signalClass = nominatedThread
+            ? AssociationSignalClass.ConversationThreadIdentifier : AssociationSignalClass.MailboxRoutingRule;
+        ProjectDirectoryAssociationRequest request = Request([Signal(signalClass, "project-1")]) with
+        {
+            CheckConversationAmbiguity = true,
+        };
+
+        ProjectDirectoryAssociationResult result = await directory.FindAuthorizedCandidatesAsync(request, TestContext.Current.CancellationToken);
+
+        result.IsAvailable.ShouldBeTrue();
+        result.ConversationAmbiguous.ShouldBeTrue();
+        result.Candidates.ShouldHaveSingleItem().ProjectId.ShouldBe("project-1");
+        result.Exclusions.ShouldBeEmpty();
+        string serialized = System.Text.Json.JsonSerializer.Serialize(result);
+        serialized.ShouldNotContain("unrequested-project", Case.Sensitive);
+        serialized.ShouldNotContain("Hidden Name", Case.Sensitive);
+        serialized.ShouldNotContain("foreign-project", Case.Sensitive);
+    }
+
     [Fact]
     public async Task SurfacesAmbiguousConversationExclusion()
     {

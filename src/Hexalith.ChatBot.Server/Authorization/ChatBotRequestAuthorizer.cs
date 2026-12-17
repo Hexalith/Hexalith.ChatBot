@@ -32,7 +32,7 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
             !HasValidReceiptScopeRequests(scope, row, context, operation) ||
             operation is not (nameof(GrantChatBotAuthority) or nameof(RevokeChatBotAuthority)) &&
                 !scope.Any(request => request.PrincipalId == context.SubjectId && request is { Owner: "ChatBot" } && request.Authority != "service-grant") ||
-            row.RequiresProject && !scope.Any(request => request.PrincipalId == context.SubjectId && request.Owner == "Projects") ||
+            RequiresCallerProjectScope(row, operation) && !scope.Any(request => request.PrincipalId == context.SubjectId && request.Owner == "Projects") ||
             (!context.IsMachine || row.RequiresParties) && !scope.Any(request => request.PrincipalId == context.SubjectId && request.Owner == "Parties" && request.ResourceId == context.SubjectId) ||
             row.AdminScope is not null && (context.IsMachine ||
                 !scope.Any(request => request.PrincipalId == context.SubjectId && request.Owner == "ChatBot" && request.Authority == $"admin:{row.AdminScope}") ||
@@ -151,12 +151,23 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
         };
 
     /// <summary>Collects current project evidence and jointly validates its complete set before disclosure.</summary>
-    public async ValueTask<bool> HasProjectAuthoritiesAsync(ChatBotRequestContext context, IEnumerable<string> projects, string operation, CancellationToken cancellationToken, ChatBotAuthorityPrincipal? principal = null)
+    public ValueTask<bool> HasProjectAuthoritiesAsync(ChatBotRequestContext context, IEnumerable<string> projects, string operation,
+        CancellationToken cancellationToken, ChatBotAuthorityPrincipal? principal = null)
+        => HasProjectAuthoritiesCoreAsync(context, projects, operation, isQuery: true, cancellationToken, principal);
+
+    /// <summary>Retains current Projects owner authority for exact targets derived from a verified association policy.</summary>
+    internal ValueTask<bool> HasAssociationRuleProjectAuthoritiesAsync(
+        ChatBotAuthorityPrincipal principal, IEnumerable<string> projects, CancellationToken cancellationToken)
+        => HasProjectAuthoritiesCoreAsync(principal.Context, projects, nameof(ScoreMailboxMessageAssociation),
+            isQuery: false, cancellationToken, principal);
+
+    private async ValueTask<bool> HasProjectAuthoritiesCoreAsync(ChatBotRequestContext context, IEnumerable<string> projects,
+        string operation, bool isQuery, CancellationToken cancellationToken, ChatBotAuthorityPrincipal? principal)
     {
         string[] exactProjects = projects.Distinct(StringComparer.Ordinal).Take(MaxDistinctOwnerReferences + 1).ToArray();
         if (context.TenantId is null || exactProjects.Length is 0 or > MaxDistinctOwnerReferences ||
             exactProjects.Any(static project => !AuditMetadata.IsSafeStableIdentifier(project) || project == "*") ||
-            catalog.Find(operation, true) is null)
+            catalog.Find(operation, isQuery) is null)
         {
             return false;
         }
@@ -165,12 +176,14 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
         List<ChatBotOwnerAuthorityEvidence> evidence = [];
         foreach (string project in exactProjects)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (principal is not null && !IsCurrent(principal)) { return false; }
             ChatBotOwnerAuthorityEvidence? current = await GetEvidenceAsync(Request(context, "Projects", project, operation, "project", true), started, cancellationToken).ConfigureAwait(false);
             if (current is null) { return false; }
             evidence.Add(current);
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         DateTimeOffset decidedAt = clock.UtcNow;
         bool allowed = (principal is null || IsCurrent(principal)) && evidence.All(item => ValidateEvidence(item, item.Request, started, decidedAt));
         if (allowed) { principal?.RetainValidatedEvidence(evidence.Select(item => (item, started))); }
@@ -357,7 +370,7 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
         CollectReferences(json, ["AffectedResourceReferences"], affectedResources, ignoredRootProperty: ignoredOwnerReferenceProperty);
         projects.AddRange(affectedResources.Where(static reference => reference.StartsWith("project:", StringComparison.Ordinal))
             .Select(static reference => reference["project:".Length..]));
-        if (row.RequiresProject && projects.Count == 0)
+        if (RequiresCallerProjectScope(row, operation) && projects.Count == 0)
         {
             return Denied(operation);
         }
@@ -880,6 +893,9 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
 
     private static ChatBotOwnerAuthorityRequest Request(ChatBotRequestContext context, string owner, string resource, string operation, string authority, bool current)
         => new(owner, context.SubjectId, context.TenantId!, resource, operation, authority, context.ActorClass, context.Origin, current);
+
+    private static bool RequiresCallerProjectScope(ChatBotAuthorityRequirement row, string operation)
+        => row.RequiresProject && operation != nameof(ScoreMailboxMessageAssociation);
 
     private static ChatBotOwnerAuthorityRequest RequestForPrincipal(ChatBotRequestContext context, string principalId, string owner, string resource, string operation, string authority, bool current)
         => new(owner, principalId, context.TenantId!, resource, operation, authority, context.ActorClass, context.Origin, current);

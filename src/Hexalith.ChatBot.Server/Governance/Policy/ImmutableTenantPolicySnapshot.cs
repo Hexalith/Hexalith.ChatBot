@@ -13,7 +13,8 @@ internal sealed class ImmutableTenantPolicySnapshot
         DateTimeOffset effectiveAtUtc, string actorId, string provenanceReference,
         string redactionReference, string retentionReference, string holdReference,
         string exportDeleteReference, string backupReference, string encryptionReference,
-        TenantPolicyChangeSet values, string? supersedesSnapshotId = null, string? rollbackSnapshotId = null)
+        TenantPolicyChangeSet values, string? supersedesSnapshotId = null, string? rollbackSnapshotId = null,
+        AssociationPolicyActivationAudit? associationAudit = null)
     {
         string[] tokens = [tenantId, snapshotId, schemaVersion, actorId, provenanceReference, redactionReference,
             retentionReference, holdReference, exportDeleteReference, backupReference, encryptionReference];
@@ -32,6 +33,11 @@ internal sealed class ImmutableTenantPolicySnapshot
             throw new ArgumentException("Synthetic policy values are invalid.", nameof(values));
         }
 
+        if (!(associationAudit is null ? TenantPolicySchema.ValidateHistoricalSnapshot(values) : TenantPolicySchema.Validate(values)).IsValid)
+        {
+            throw new ArgumentException("Synthetic policy values are invalid.", nameof(values));
+        }
+
         TenantPolicyValue[] copied = values.Values.OrderBy(static value => value.KnobId, StringComparer.Ordinal)
             .Select(static value => value with
             {
@@ -40,12 +46,16 @@ internal sealed class ImmutableTenantPolicySnapshot
                         .OrderBy(static pair => pair.Key).ToDictionary(static pair => pair.Key, static pair => pair.Value)),
                 StringListValue = value.StringListValue is null ? null : Array.AsReadOnly(value.StringListValue.ToArray()),
                 AdminScopesValue = value.AdminScopesValue is null ? null : Array.AsReadOnly(value.AdminScopesValue.Order().ToArray()),
+                AssociationRulesValue = value.AssociationRulesValue is null ? null :
+                    Array.AsReadOnly(value.AssociationRulesValue.OrderBy(static rule => rule.RoutingRuleId, StringComparer.Ordinal).ToArray()),
+                RequiredAssociationEvidenceValue = value.RequiredAssociationEvidenceValue is null ? null :
+                    Array.AsReadOnly(value.RequiredAssociationEvidenceValue.Order().ToArray()),
             }).ToArray();
         Values = new TenantPolicyChangeSet(Array.AsReadOnly(copied));
-        // Sorting ensures the schema's cross-knob low/high check sees high before low.
-        if (!TenantPolicySchema.Validate(Values).IsValid ||
-            TenantPolicySchema.Definitions.Where(definition => definition.SchemaVersion == TenantPolicySchemaVersions.M0 ||
-                definition.SchemaVersion == schemaVersion).Any(definition => definition.KnobId != TenantPolicyKnobIds.ReviewQueueMinimum && !copied.Any(value => value.KnobId == definition.KnobId)) ||
+        if (TenantPolicySchema.Definitions.Where(definition => definition.SchemaVersion == TenantPolicySchemaVersions.M0 ||
+                definition.SchemaVersion == schemaVersion).Any(definition => definition.KnobId != TenantPolicyKnobIds.ReviewQueueMinimum &&
+                (associationAudit is not null || definition.KnobId != TenantPolicyKnobIds.AssociationRequiredEvidence) &&
+                !copied.Any(value => value.KnobId == definition.KnobId)) ||
             copied.Any(value => TenantPolicySchema.TryGetDefinition(value.KnobId, out TenantPolicyKnobDefinition definition) &&
                 schemaVersion == TenantPolicySchemaVersions.M0 && definition.SchemaVersion != schemaVersion))
         {
@@ -67,6 +77,10 @@ internal sealed class ImmutableTenantPolicySnapshot
         EncryptionReference = encryptionReference;
         SupersedesSnapshotId = supersedesSnapshotId;
         RollbackSnapshotId = rollbackSnapshotId;
+        AssociationAudit = associationAudit is null ? null : associationAudit with
+        {
+            Envelope = associationAudit.Envelope with { SourceEvidenceRefs = Array.AsReadOnly(associationAudit.Envelope.SourceEvidenceRefs.ToArray()) },
+        };
     }
 
     /// <summary>Gets the fixture classification; this cannot become accepted A6 evidence.</summary>
@@ -101,6 +115,9 @@ internal sealed class ImmutableTenantPolicySnapshot
     public string? SupersedesSnapshotId { get; }
     /// <summary>Gets the historical source of a prospective rollback.</summary>
     public string? RollbackSnapshotId { get; }
+    /// <summary>Gets the immutable association activation audit committed with the version.</summary>
+    internal AssociationPolicyActivationAudit? AssociationAudit { get; }
+
     /// <summary>Gets defensively copied values and nested collections.</summary>
     public TenantPolicyChangeSet Values { get; }
 
@@ -108,19 +125,23 @@ internal sealed class ImmutableTenantPolicySnapshot
     public bool HasSameContents(ImmutableTenantPolicySnapshot other)
         => (TenantId, SnapshotId, PolicyVersion, SchemaVersion, EffectiveAtUtc, ActorId, ProvenanceReference,
             RedactionReference, RetentionReference, HoldReference, ExportDeleteReference, BackupReference,
-            EncryptionReference, SupersedesSnapshotId, RollbackSnapshotId) ==
+            EncryptionReference, SupersedesSnapshotId, RollbackSnapshotId, AssociationAudit?.RecordHash) ==
             (other.TenantId, other.SnapshotId, other.PolicyVersion, other.SchemaVersion, other.EffectiveAtUtc, other.ActorId, other.ProvenanceReference,
             other.RedactionReference, other.RetentionReference, other.HoldReference, other.ExportDeleteReference, other.BackupReference,
-            other.EncryptionReference, other.SupersedesSnapshotId, other.RollbackSnapshotId) && HasSameValues(other);
+            other.EncryptionReference, other.SupersedesSnapshotId, other.RollbackSnapshotId, other.AssociationAudit?.RecordHash) && HasSameValues(other);
 
     /// <summary>Compares values structurally without serializing protected material into diagnostics.</summary>
     public bool HasSameValues(ImmutableTenantPolicySnapshot other)
         => Values.Values.Count == other.Values.Values.Count && Values.Values.Zip(other.Values.Values).All(static pair =>
-            pair.First with { AiActionLowRiskAllowed = null, StringListValue = null, AdminScopesValue = null } ==
-                pair.Second with { AiActionLowRiskAllowed = null, StringListValue = null, AdminScopesValue = null } &&
+            pair.First with { AiActionLowRiskAllowed = null, StringListValue = null, AdminScopesValue = null,
+                AssociationRulesValue = null, RequiredAssociationEvidenceValue = null } ==
+                pair.Second with { AiActionLowRiskAllowed = null, StringListValue = null, AdminScopesValue = null,
+                AssociationRulesValue = null, RequiredAssociationEvidenceValue = null } &&
             SameSequence(pair.First.AiActionLowRiskAllowed, pair.Second.AiActionLowRiskAllowed) &&
             SameSequence(pair.First.StringListValue, pair.Second.StringListValue) &&
-            SameSequence(pair.First.AdminScopesValue, pair.Second.AdminScopesValue));
+            SameSequence(pair.First.AdminScopesValue, pair.Second.AdminScopesValue) &&
+            SameSequence(pair.First.AssociationRulesValue, pair.Second.AssociationRulesValue) &&
+            SameSequence(pair.First.RequiredAssociationEvidenceValue, pair.Second.RequiredAssociationEvidenceValue));
 
     private static bool SameSequence<T>(IEnumerable<T>? left, IEnumerable<T>? right)
         => left is null ? right is null : right is not null && left.SequenceEqual(right);

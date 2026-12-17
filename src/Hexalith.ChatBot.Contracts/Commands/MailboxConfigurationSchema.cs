@@ -125,7 +125,7 @@ public static class MailboxConfigurationSchema
         }
     }
 
-    private static void ValidateRoutingRules(IReadOnlyList<MailboxRoutingRule>? rules, List<string> errors)
+    internal static void ValidateRoutingRules(IReadOnlyList<MailboxRoutingRule>? rules, List<string> errors)
     {
         if (rules is null || rules.Count > MaxRoutingRules)
         {

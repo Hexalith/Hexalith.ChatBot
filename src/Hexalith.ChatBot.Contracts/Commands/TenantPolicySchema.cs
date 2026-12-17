@@ -1,9 +1,21 @@
+using System.Collections.ObjectModel;
+
 using Hexalith.ChatBot.Contracts.Enums;
 
 namespace Hexalith.ChatBot.Contracts.Commands;
 
 public static class TenantPolicySchema
 {
+    /// <summary>Identifies the knobs controlled by the association approval workflow.</summary>
+    public static bool IsAssociationKnob(string? knobId)
+        => knobId is TenantPolicyKnobIds.AssociationTHigh or TenantPolicyKnobIds.AssociationTLow
+            or TenantPolicyKnobIds.MailboxRoutingRules or TenantPolicyKnobIds.AssociationRequiredEvidence;
+
+    /// <summary>Identifies the evidence classes eligible for deterministic association.</summary>
+    public static bool IsAssociationEvidence(AssociationSignalClass signalClass)
+        => signalClass is AssociationSignalClass.ExplicitProjectIdentifier or AssociationSignalClass.MailboxRoutingRule
+            or AssociationSignalClass.ConversationThreadIdentifier;
+
     private static readonly IReadOnlyDictionary<string, TenantPolicyKnobDefinition> DefinitionMap = BuildDefinitions()
         .ToDictionary(static definition => definition.KnobId, StringComparer.Ordinal);
 
@@ -21,14 +33,16 @@ public static class TenantPolicySchema
         .OrderBy(static definition => definition.KnobId, StringComparer.Ordinal)
         .ToArray();
 
-    public static IReadOnlyList<TenantPolicyValue> DefaultM0Values { get; } =
+    public static IReadOnlyList<TenantPolicyValue> DefaultM0Values { get; } = Array.AsReadOnly<TenantPolicyValue>(
     [
-        new(TenantPolicyKnobIds.AssociationTHigh, NumberValue: 0.90),
-        new(TenantPolicyKnobIds.AssociationTLow, NumberValue: 0.60),
+        new(TenantPolicyKnobIds.AssociationTHigh, NumberValue: AssociationThresholdPolicySnapshot.DefaultM0High),
+        new(TenantPolicyKnobIds.AssociationTLow, NumberValue: AssociationThresholdPolicySnapshot.DefaultM0Low),
         new(TenantPolicyKnobIds.AttachmentsUnsafeHandling, StringValue: TenantPolicyUnsafeAttachmentHandling.Quarantine),
-        new(TenantPolicyKnobIds.AiActionLowRiskAllowed, AiActionLowRiskAllowed: RequiredAiActionClasses.ToDictionary(static value => value, static _ => false)),
-        new(TenantPolicyKnobIds.MailboxRoutingRules, StringListValue: []),
-    ];
+        new(TenantPolicyKnobIds.AiActionLowRiskAllowed, AiActionLowRiskAllowed: new ReadOnlyDictionary<AiActionRiskActionClass, bool>(
+            RequiredAiActionClasses.ToDictionary(static value => value, static _ => false))),
+        new(TenantPolicyKnobIds.MailboxRoutingRules, AssociationRulesValue: []),
+        new(TenantPolicyKnobIds.AssociationRequiredEvidence, RequiredAssociationEvidenceValue: []),
+    ]);
 
     public static bool TryGetDefinition(string? knobId, out TenantPolicyKnobDefinition definition)
         => DefinitionMap.TryGetValue(knobId ?? string.Empty, out definition!);
@@ -38,6 +52,13 @@ public static class TenantPolicySchema
             definition.Sensitivity is TenantPolicyKnobSensitivity.SecuritySensitive;
 
     public static TenantPolicyValidationResult Validate(TenantPolicyChangeSet? changeSet)
+        => Validate(changeSet, historical: false);
+
+    /// <summary>Validates previously recorded policy values without making opaque routing references actionable.</summary>
+    public static TenantPolicyValidationResult ValidateHistoricalSnapshot(TenantPolicyChangeSet? changeSet)
+        => Validate(changeSet, historical: true);
+
+    private static TenantPolicyValidationResult Validate(TenantPolicyChangeSet? changeSet, bool historical)
     {
         if (changeSet?.Values is null || changeSet.Values.Count == 0)
         {
@@ -50,7 +71,7 @@ public static class TenantPolicySchema
         double? highThreshold = null;
         foreach (TenantPolicyValue value in changeSet.Values)
         {
-            if (!IsSafePolicyToken(value.KnobId) || !seen.Add(value.KnobId))
+            if (value is null || !IsSafePolicyToken(value.KnobId) || !seen.Add(value.KnobId))
             {
                 errors.Add("policy_knob_id_invalid");
                 continue;
@@ -63,7 +84,7 @@ public static class TenantPolicySchema
             }
 
             int priorErrorCount = errors.Count;
-            errors.AddRange(ValidateValue(definition, value));
+            errors.AddRange(ValidateValue(definition, value, historical));
             if (errors.Count == priorErrorCount)
             {
                 if (value.KnobId == TenantPolicyKnobIds.AssociationTLow)
@@ -87,6 +108,21 @@ public static class TenantPolicySchema
             : new TenantPolicyValidationResult(false, errors);
     }
 
+    /// <summary>Validates partial values against the complete effective policy.</summary>
+    public static TenantPolicyValidationResult ValidateMerged(TenantPolicyChangeSet? changes, TenantPolicyChangeSet effective)
+    {
+        ArgumentNullException.ThrowIfNull(effective);
+        TenantPolicyValidationResult result = Validate(changes);
+        if (changes is null || !result.IsValid)
+        {
+            return result;
+        }
+
+        HashSet<string> changed = changes.Values.Select(static value => value.KnobId).ToHashSet(StringComparer.Ordinal);
+        return Validate(new TenantPolicyChangeSet(
+            [.. effective.Values.Where(value => !changed.Contains(value.KnobId)), .. changes.Values]));
+    }
+
     public static bool IsSafePolicyToken(string? value)
         => !string.IsNullOrWhiteSpace(value) &&
             value.Length <= 160 &&
@@ -95,11 +131,12 @@ public static class TenantPolicySchema
     private static IEnumerable<TenantPolicyKnobDefinition> BuildDefinitions()
     {
         yield return new(TenantPolicyKnobIds.ReviewQueueMinimum, TenantPolicyKnobType.Double, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M0, 2, int.MaxValue);
-        yield return new(TenantPolicyKnobIds.AssociationTHigh, TenantPolicyKnobType.Double, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M0, 0.80, 1.00);
-        yield return new(TenantPolicyKnobIds.AssociationTLow, TenantPolicyKnobType.Double, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M0, 0.50, 1.00);
+        yield return new(TenantPolicyKnobIds.AssociationTHigh, TenantPolicyKnobType.Double, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M0, AssociationThresholdPolicySnapshot.MinimumM0High, 1.00);
+        yield return new(TenantPolicyKnobIds.AssociationTLow, TenantPolicyKnobType.Double, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M0, AssociationThresholdPolicySnapshot.MinimumM0Low, 1.00);
         yield return new(TenantPolicyKnobIds.AttachmentsUnsafeHandling, TenantPolicyKnobType.Enum, TenantPolicyKnobSensitivity.Standard, TenantPolicySchemaVersions.M0, EnumValues: TenantPolicyUnsafeAttachmentHandling.All);
         yield return new(TenantPolicyKnobIds.AiActionLowRiskAllowed, TenantPolicyKnobType.AiActionLowRiskMap, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M0);
-        yield return new(TenantPolicyKnobIds.MailboxRoutingRules, TenantPolicyKnobType.StringList, TenantPolicyKnobSensitivity.Standard, TenantPolicySchemaVersions.M0);
+        yield return new(TenantPolicyKnobIds.MailboxRoutingRules, TenantPolicyKnobType.AssociationRules, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M0);
+        yield return new(TenantPolicyKnobIds.AssociationRequiredEvidence, TenantPolicyKnobType.AssociationEvidence, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M0);
         yield return new(TenantPolicyKnobIds.ApprovalRouting, TenantPolicyKnobType.String, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M1Preview);
         yield return new(TenantPolicyKnobIds.AdminPermissionScopes, TenantPolicyKnobType.AdminScopeList, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M1Preview);
         yield return new(TenantPolicyKnobIds.AllowlistVersionPin, TenantPolicyKnobType.String, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M1Preview);
@@ -126,8 +163,20 @@ public static class TenantPolicySchema
 
     private static IEnumerable<string> ValidateValue(
         TenantPolicyKnobDefinition definition,
-        TenantPolicyValue value)
-        => definition.Type switch
+        TenantPolicyValue value, bool historical)
+    {
+        int populatedFields = (value.NumberValue.HasValue ? 1 : 0) + (value.StringValue is null ? 0 : 1) +
+            (value.BoolValue.HasValue ? 1 : 0) + (value.AiActionLowRiskAllowed is null ? 0 : 1) +
+            (value.StringListValue is null ? 0 : 1) + (value.AdminScopesValue is null ? 0 : 1) +
+            (value.ApprovalPriorityWeightsValue is null ? 0 : 1) + (value.NotificationThrottleCeilingsValue is null ? 0 : 1) +
+            (value.ReviewerBacklogThresholdValue is null ? 0 : 1) + (value.AssociationRulesValue is null ? 0 : 1) +
+            (value.RequiredAssociationEvidenceValue is null ? 0 : 1);
+        if (populatedFields != 1)
+        {
+            return [$"wrong_value_type:{definition.KnobId}"];
+        }
+
+        return definition.Type switch
         {
             TenantPolicyKnobType.Double => ValidateDouble(definition, value),
             TenantPolicyKnobType.Enum => ValidateEnum(definition, value),
@@ -139,8 +188,40 @@ public static class TenantPolicySchema
             TenantPolicyKnobType.ApprovalPriorityWeights => ValidateApprovalPriorityWeights(definition, value),
             TenantPolicyKnobType.NotificationThrottleCeilings => ValidateNotificationThrottleCeilings(definition, value),
             TenantPolicyKnobType.ReviewerBacklogThreshold => ValidateReviewerBacklogThreshold(definition, value),
+            TenantPolicyKnobType.AssociationRules => ValidateAssociationRules(value, historical),
+            TenantPolicyKnobType.AssociationEvidence => ValidateAssociationEvidence(value),
             _ => ["policy_knob_type_invalid"],
         };
+    }
+
+    private static IEnumerable<string> ValidateAssociationRules(TenantPolicyValue value, bool historical)
+    {
+        if (value.AssociationRulesValue is not { } rules)
+        {
+            if (historical)
+            {
+                return ValidateStringList(value);
+            }
+
+            // The previous schema serialized the empty default as a string list.
+            return value.StringListValue is { Count: 0 } ? [] : [$"wrong_value_type:{value.KnobId}"];
+        }
+
+        List<string> errors = [];
+        MailboxConfigurationSchema.ValidateRoutingRules(rules, errors);
+        if (errors.Count == 0 && rules.GroupBy(static rule => (rule.Kind, rule.SourceContext)).Any(static group => group.Skip(1).Any()))
+        {
+            errors.Add("association_rule_selector_duplicate");
+        }
+
+        return errors;
+    }
+
+    private static IEnumerable<string> ValidateAssociationEvidence(TenantPolicyValue value)
+        => value.RequiredAssociationEvidenceValue is { Count: <= 3 } evidence &&
+            evidence.All(IsAssociationEvidence) && evidence.Distinct().Count() == evidence.Count
+                ? []
+                : [$"wrong_value_type:{value.KnobId}"];
 
     private static IEnumerable<string> ValidateNotificationThrottleCeilings(
         TenantPolicyKnobDefinition definition,

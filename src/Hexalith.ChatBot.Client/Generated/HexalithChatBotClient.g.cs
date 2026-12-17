@@ -6801,6 +6801,9 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("sourceThreadId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string? SourceThreadId { get; set; } = default!;
 
+        /// <summary>
+        /// Project evidence nominations. The server verifies all evidence and can apply approved routing rules when the list is empty.
+        /// </summary>
         [Newtonsoft.Json.JsonProperty("deterministicSignals", Required = Newtonsoft.Json.Required.Always)]
         public System.Collections.Generic.ICollection<AssociationDeterministicSignal> DeterministicSignals { get; set; } = new System.Collections.Generic.List<AssociationDeterministicSignal>();
 
@@ -6988,6 +6991,9 @@ namespace Hexalith.ChatBot.Client.Generated
 
     }
 
+    /// <summary>
+    /// Legacy compatibility command. Direct threshold activation is refused.
+    /// </summary>
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
     public partial class SetAssociationConfidenceThresholds
     {
@@ -6998,6 +7004,9 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("tHigh", Required = Newtonsoft.Json.Required.Always)]
         public double THigh { get; set; } = default!;
 
+        /// <summary>
+        /// Must be strictly lower than tHigh.
+        /// </summary>
         [Newtonsoft.Json.JsonProperty("tLow", Required = Newtonsoft.Json.Required.Always)]
         public double TLow { get; set; } = default!;
 
@@ -7053,6 +7062,24 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("newValueFingerprint", Required = Newtonsoft.Json.Required.Always)]
         public string NewValueFingerprint { get; set; } = default!;
 
+        /// <summary>
+        /// Historical association snapshot to restore prospectively, if this proposal is a rollback.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("rollbackPolicySnapshotId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? RollbackPolicySnapshotId { get; set; } = default!;
+
+        /// <summary>
+        /// Owner-resolved evaluation run required for lower thresholds or material evidence and rule changes.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("evaluationRunReference", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? EvaluationRunReference { get; set; } = default!;
+
+        /// <summary>
+        /// Association proposal expiry. If omitted, the server applies five minutes. The maximum is ten minutes.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("expiresAtUtc", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTimeOffset? ExpiresAtUtc { get; set; } = default!;
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -7090,6 +7117,36 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("correlationId", Required = Newtonsoft.Json.Required.Always)]
         public string CorrelationId { get; set; } = default!;
 
+        /// <summary>
+        /// Exact canonical fingerprint of the proposed effective association values.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("policyFingerprint", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? PolicyFingerprint { get; set; } = default!;
+
+        /// <summary>
+        /// Exact UTC expiry frozen on the association proposal.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("expiresAtUtc", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTimeOffset? ExpiresAtUtc { get; set; } = default!;
+
+        /// <summary>
+        /// Exact historical source frozen on the proposal, when present.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("rollbackPolicySnapshotId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? RollbackPolicySnapshotId { get; set; } = default!;
+
+        /// <summary>
+        /// Exact owner evaluation reference frozen on the proposal, when present.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("evaluationRunReference", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? EvaluationRunReference { get; set; } = default!;
+
+        /// <summary>
+        /// Required approval rationale for association policy activation.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("justification", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? Justification { get; set; } = default!;
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -7102,7 +7159,7 @@ namespace Hexalith.ChatBot.Client.Generated
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
-    public partial class TenantPolicyValue
+    public partial class TenantPolicyValue : object
     {
 
         [Newtonsoft.Json.JsonProperty("knobId", Required = Newtonsoft.Json.Required.Always)]
@@ -7126,6 +7183,18 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [Newtonsoft.Json.JsonProperty("adminScopesValue", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore, ItemConverterType = typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
         public System.Collections.Generic.ICollection<AdminScopesValue>? AdminScopesValue { get; set; } = default!;
+
+        /// <summary>
+        /// Closed mailbox selectors and Project targets for mailbox.routing-rules.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("associationRulesValue", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.ICollection<MailboxRoutingRule>? AssociationRulesValue { get; set; } = default!;
+
+        /// <summary>
+        /// All listed evidence classes must corroborate the candidate. An empty list requires at least one verified deterministic signal.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("requiredAssociationEvidenceValue", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore, ItemConverterType = typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public System.Collections.Generic.ICollection<RequiredAssociationEvidenceValue>? RequiredAssociationEvidenceValue { get; set; } = default!;
 
     }
 
@@ -9291,6 +9360,9 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("tHigh", Required = Newtonsoft.Json.Required.Always)]
         public double THigh { get; set; } = default!;
 
+        /// <summary>
+        /// Must be strictly lower than tHigh.
+        /// </summary>
         [Newtonsoft.Json.JsonProperty("tLow", Required = Newtonsoft.Json.Required.Always)]
         public double TLow { get; set; } = default!;
 
@@ -11653,6 +11725,9 @@ namespace Hexalith.ChatBot.Client.Generated
         [System.Runtime.Serialization.EnumMember(Value = @"inbound-authenticity.strictness")]
         InboundAuthenticity_strictness = 9,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"association.required-evidence")]
+        Association_requiredEvidence = 10,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -11700,6 +11775,9 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [System.Runtime.Serialization.EnumMember(Value = @"inbound-authenticity.strictness")]
         InboundAuthenticity_strictness = 9,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"association.required-evidence")]
+        Association_requiredEvidence = 10,
 
     }
 
@@ -11749,6 +11827,9 @@ namespace Hexalith.ChatBot.Client.Generated
         [System.Runtime.Serialization.EnumMember(Value = @"inbound-authenticity.strictness")]
         InboundAuthenticity_strictness = 9,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"association.required-evidence")]
+        Association_requiredEvidence = 10,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -11796,6 +11877,21 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [System.Runtime.Serialization.EnumMember(Value = @"audit-obligation")]
         AuditObligation = 5,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum RequiredAssociationEvidenceValue
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"explicit-project-identifier")]
+        ExplicitProjectIdentifier = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"mailbox-routing-rule")]
+        MailboxRoutingRule = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"conversation-thread-identifier")]
+        ConversationThreadIdentifier = 2,
 
     }
 

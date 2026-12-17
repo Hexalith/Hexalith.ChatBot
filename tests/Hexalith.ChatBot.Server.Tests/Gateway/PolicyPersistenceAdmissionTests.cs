@@ -25,6 +25,7 @@ using Hexalith.ChatBot.Server.Tests.TrustedAuthority;
 using Hexalith.ChatBot.Tests.TrustedAuthority;
 using Hexalith.EventStore.Contracts.Commands;
 using Hexalith.EventStore.Contracts.Results;
+using Hexalith.EventStore.DomainService;
 
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
@@ -218,6 +219,66 @@ public sealed partial class CommandGatewayTests
         reservations.RecordCount.ShouldBe(0);
         dispatcher.DispatchCount.ShouldBe(0);
         await AssertNoSyntheticPolicyStatusAsync(factory, envelope.MessageId);
+    }
+
+    [Theory]
+    [InlineData("submit")]
+    [InlineData("approval")]
+    [InlineData("thresholds")]
+    public async Task AssociationPolicySignedEnvelopeMustStopAtSdkAdmissionBeforeAnyWrite(string commandKind)
+    {
+        const string messageId = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        const string actor = "synthetic-actor";
+        FixedClock clock = new();
+        RecordingAuditWriter audit = new();
+        RecordingDispatcher dispatcher = new();
+        SyntheticPolicyReservationRecorder reservations = new(clock);
+        ClaimsPrincipal principal = SyntheticEventStoreWorkloadPrincipal();
+        DataProtectionChatBotAdmissionMarker marker = new(new EphemeralDataProtectionProvider());
+        object command = SyntheticPolicyCommand(commandKind);
+        string commandType = command.GetType().Name;
+        string aggregateId = SyntheticPolicyAggregateId(command);
+        JsonElement payload = JsonSerializer.SerializeToElement(command);
+        string signature = marker.Create(messageId, BoundTenant, aggregateId, commandType, payload,
+            CorrelationId, actor, "api", TaskId);
+        CommandEnvelope envelope = new(messageId, BoundTenant, "chatbot", aggregateId, commandType,
+            JsonSerializer.SerializeToUtf8Bytes(payload), CorrelationId, null, actor, new()
+            {
+                ["actorId"] = actor,
+                ["actorType"] = "human",
+                ["surfaceOrigin"] = "api",
+                ["taskId"] = TaskId,
+                [EventStoreGatewayVerifiedOrigin.ExtensionKey] = "chatbot",
+                [EventStoreGatewayVerifiedOrigin.ActorExtensionKey] = actor,
+                [DataProtectionChatBotAdmissionMarker.ExtensionKey] = signature,
+            });
+        marker.IsValid(envelope).ShouldBeTrue();
+
+        using WebApplicationFactory<Program> factory = SyntheticPolicyHost(principal, clock, audit, reservations, dispatcher, marker);
+        await using AsyncServiceScope scope = factory.Services.CreateAsyncScope();
+        IHttpContextAccessor accessor = scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>();
+        HttpContext? previous = accessor.HttpContext;
+        accessor.HttpContext = new DefaultHttpContext { User = principal, RequestServices = scope.ServiceProvider };
+        try
+        {
+            var stage = scope.ServiceProvider.GetRequiredService<ChatBotDomainServiceAdmissionStage>();
+            DomainServiceAdmissionResult result = await stage.EvaluateAsync(new DomainServiceAdmissionContext(new DomainServiceRequest(envelope, null)),
+                TestContext.Current.CancellationToken);
+
+            result.IsRejected.ShouldBeTrue();
+            result.RejectionEvents.ShouldHaveSingleItem().ShouldBeOfType<ChatBotDomainServiceAdmissionRejected>()
+                .ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
+            AssertSyntheticPolicyAudit(audit, command, ChatBotRefusalReasonCodes.PolicySnapshotUnavailable, BoundTenant, actor, TaskId, "api", signature);
+            audit.Envelopes.ShouldBeEmpty();
+            reservations.MutationCalls.ShouldBe(0);
+            reservations.RecordCount.ShouldBe(0);
+            dispatcher.DispatchCount.ShouldBe(0);
+            await AssertNoSyntheticPolicyStatusAsync(factory, messageId);
+        }
+        finally
+        {
+            accessor.HttpContext = previous;
+        }
     }
 
     /// <summary>Pins the SDK policy gate before payload parsing with synthetic malformed input.</summary>

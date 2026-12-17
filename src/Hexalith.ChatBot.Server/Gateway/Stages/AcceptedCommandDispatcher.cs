@@ -273,11 +273,10 @@ internal sealed class AcceptedCommandDispatcher(
             }
 
             if (commandPayload.DeterministicSignals is null ||
-                commandPayload.DeterministicSignals.Count == 0 ||
                 string.IsNullOrWhiteSpace(commandPayload.SourceMailboxId) ||
                 string.IsNullOrWhiteSpace(commandPayload.SourceConversationId))
             {
-                throw new CommandDispatchValidationException("The association-scoring command is missing its deterministic evidence.");
+                throw new CommandDispatchValidationException("The association-scoring command is missing its source locators or evidence nominations.");
             }
 
             RequireCurrentAuthority(context);

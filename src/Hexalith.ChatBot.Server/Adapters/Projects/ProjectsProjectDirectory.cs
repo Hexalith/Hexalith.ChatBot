@@ -27,7 +27,7 @@ internal sealed class ProjectsProjectDirectory(Generated.IClient projects) : IPr
         try
         {
             Generated.ProjectResolution? conversation = null;
-            if (claimed.SelectMany(static group => group).Any(IsConversationSignal) &&
+            if ((request.CheckConversationAmbiguity || claimed.SelectMany(static group => group).Any(IsConversationSignal)) &&
                 !string.IsNullOrWhiteSpace(request.SourceConversationId))
             {
                 conversation = await projects.ResolveProjectFromConversationAsync(
@@ -117,7 +117,9 @@ internal sealed class ProjectsProjectDirectory(Generated.IClient projects) : IPr
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            return new ProjectDirectoryAssociationResult(true, candidates, exclusions);
+            // The owner disposition remains authoritative even when only one of its rows is in the caller's scope.
+            return new ProjectDirectoryAssociationResult(true, candidates, exclusions,
+                conversation?.Result == Generated.ResolutionResult.MultipleCandidates);
         }
         catch (Exception ex) when (ex is Generated.HexalithProjectsApiException or HttpRequestException or
             OperationCanceledException or InvalidOperationException)

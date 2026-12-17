@@ -30,6 +30,11 @@ internal static class MailboxAssociationContextFold
 
     /// <summary>Normalizes a capture only when it binds exactly to the source stream.</summary>
     public static MailboxAssociationContextView Normalize(string tenantId, string intakeId, ProjectionEventDto item)
+        => Normalize(tenantId, intakeId, item, out _);
+
+    /// <summary>Returns the verified capture event alongside its normalized view for internal source validation.</summary>
+    public static MailboxAssociationContextView Normalize(
+        string tenantId, string intakeId, ProjectionEventDto item, out MailboxMessageIntakeCaptured capture)
     {
         if (!MailboxAssociationProjectionBinding.IsIntakeId(intakeId) || !IsCapture(item.EventTypeName) ||
             item is not { SequenceNumber: > 0, SerializationFormat: "json", Payload.Length: > 0 and <= 1_048_576 } ||
@@ -50,6 +55,7 @@ internal static class MailboxAssociationContextFold
 
         bool usable = captured.IntakeOutcomeState == MailboxIntakeOutcomeState.Captured &&
             captured.RedactionState is not ("redacted" or "tombstoned");
+        capture = captured;
         return new(tenantId, intakeId, item.SequenceNumber, item.MessageId!, captured.SourceProvenance, captured.DerivationKernelVersion,
             captured.SchemaVersion, MailboxAssociationContextView.CurrentSchema, MailboxAssociationContextView.CurrentDerivation,
             captured.RedactionState, captured.RetentionClass, SafeCorrelation(item.CorrelationId), usable ? "current" : "unavailable",

@@ -16,13 +16,18 @@ internal sealed class MailboxAssociationSourceReader(
     /// <summary>The registered native-proof stream reader.</summary>
     public const string ReaderKey = "mailbox-association-native";
 
-    /// <summary>Returns the normalized first capture of the verified stream, never the head sequence.</summary>
-    public async Task<MailboxAssociationContextView?> ReadCaptureAsync(
+    /// <summary>Returns narrow scoring proof from the verified first capture, with no change to the read model.</summary>
+    public async Task<MailboxAssociationScoringCapture?> ReadScoringCaptureAsync(
         string tenantId, string intakeId, CancellationToken cancellationToken)
     {
         if (!MailboxAssociationProjectionBinding.IsIntakeId(intakeId)) { return null; }
         AuthoritativeEventStream? stream = await ReadExactAsync(tenantId, intakeId, cancellationToken).ConfigureAwait(false);
-        return FirstCapture(stream, tenantId, intakeId);
+        StreamReadEvent? first = stream?.Events.FirstOrDefault(static item => MailboxAssociationContextFold.IsCapture(item.EventTypeName));
+        if (first is null) { return null; }
+
+        MailboxAssociationContextView view = MailboxAssociationContextFold.Normalize(
+            tenantId, intakeId, ToProjectionEvent(first), out var capture);
+        return new(view, capture.SourceContext, capture.ExternalSender, capture.Authenticity);
     }
 
     /// <summary>Reads the immutable source record from the very same native proof used by association context.</summary>

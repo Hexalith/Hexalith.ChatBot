@@ -8,7 +8,9 @@ using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Authorization;
 using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Stages;
+using Hexalith.ChatBot.Server.Governance.Policy;
 using Hexalith.ChatBot.Server.Observability;
+using Hexalith.ChatBot.Server.Tests.Governance.Policy;
 using Hexalith.ChatBot.Server.Tests.Observability;
 using Hexalith.ChatBot.Server.Tests.Projections;
 using Hexalith.ChatBot.Tests.TrustedAuthority;
@@ -31,14 +33,11 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
     [Fact]
     public async Task ScoreAsyncShouldUseGatewayTenantDefaultPolicyClockAndAuthorizedCandidates()
     {
-        RecordingProjectDirectory directory = new(new ProjectDirectoryAssociationResult(
-            true,
-            [new ProjectAssociationCandidateEvidence("project-001", "Roadmap", [Signal()])],
-            []));
+        RecordingProjectDirectory directory = new(EchoVerified);
         AssociationScoringOrchestrator orchestrator = Create(directory);
 
         ScoreMailboxMessageAssociation scored = await orchestrator.ScoreAsync(
-            Command(thresholdPolicy: null),
+            Command(new AssociationThresholdPolicySnapshot(0.80, 0.50, "caller-policy", "caller-evaluation")),
             await AdmittedContextAsync(),
             TestContext.Current.CancellationToken);
 
@@ -47,7 +46,12 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
         directory.Request.CorrelationId.ShouldBe(CorrelationId);
         directory.Request.SourceConversationId.ShouldBe("conversation-001");
         directory.Request.SourceThreadId.ShouldBe("thread-001");
-        directory.Request.Signals.ShouldHaveSingleItem().ProjectId.ShouldBe("project-001");
+        AssociationDeterministicSignal signal = directory.Request.Signals.ShouldHaveSingleItem();
+        signal.ProjectId.ShouldBe("project-001");
+        signal.EvidenceFingerprint.ShouldNotBe(Signal().EvidenceFingerprint);
+        signal.EvidenceReference.ShouldStartWith("association-source:");
+        signal.Weight.ShouldBe(0.90);
+        signal.RequiredForAutoAssociation.ShouldBeFalse();
 
         scored.ThresholdPolicy.ShouldBe(AssociationThresholdPolicySnapshot.DefaultM0);
         scored.Candidates.ShouldNotBeNull().ShouldHaveSingleItem().ProjectId.ShouldBe("project-001");
@@ -57,6 +61,230 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
         scored.Result.DetectedAt.ShouldBe(DetectedAt);
         scored.Result.CorrelationId.ShouldBe(CorrelationId);
         scored.ScoringKernelVersion.ShouldBe(DeterministicAssociationScorer.CurrentKernelVersion);
+    }
+
+    [Fact]
+    public async Task ScoreAsyncDoesNotUseDefaultsWhenCurrentPolicyCannotBeVerified()
+    {
+        var directory = new RecordingProjectDirectory(EchoVerified);
+        ScoreMailboxMessageAssociation scored = await Create(directory, policy: new AssociationPolicyResolution(false, null))
+            .ScoreAsync(Command(AssociationThresholdPolicySnapshot.DefaultM0), await AdmittedContextAsync(), TestContext.Current.CancellationToken);
+
+        directory.Request.ShouldBeNull();
+        scored.ThresholdPolicy!.PolicyVersion.ShouldBe("association-policy-unavailable");
+        scored.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.FailedClosed);
+        scored.Result.RoutingReason.ShouldBe("association-policy-unavailable");
+        scored.ScoringKernelVersion.ShouldBe(DeterministicAssociationScorer.CurrentKernelVersion);
+        scored.DeterministicSignals.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(MailboxRoutingRuleKind.SourceContext, "intake", true)]
+    [InlineData(MailboxRoutingRuleKind.MailboxSource, "controlled-mailbox-001", true)]
+    [InlineData(MailboxRoutingRuleKind.SourceContext, "some-other-context", false)]
+    [InlineData(MailboxRoutingRuleKind.MailboxSource, "some-other-mailbox", false)]
+    public async Task MailboxRuleRequiresExactSourceMatchAndCurrentApprovedPolicy(
+        MailboxRoutingRuleKind kind, string selector, bool matches)
+    {
+        var directory = new RecordingProjectDirectory(EchoVerified);
+        AssociationPolicyResolution policy = Policy(new TenantPolicyValue(TenantPolicyKnobIds.MailboxRoutingRules, AssociationRulesValue:
+            [Rule(kind, selector), Rule(MailboxRoutingRuleKind.SourceContext, "another-context", "project-without-grant")]));
+        ScoreMailboxMessageAssociation command = Command(null) with
+        {
+            DeterministicSignals = [Signal() with { SignalClass = AssociationSignalClass.MailboxRoutingRule }],
+        };
+        ScoreMailboxMessageAssociation scored = await Create(directory, policy: policy).ScoreAsync(
+            command, await AdmittedContextAsync(command: command), TestContext.Current.CancellationToken);
+
+        scored.ThresholdPolicy.ShouldNotBeNull().PolicyVersion.ShouldBe("approved-policy-v2");
+        if (matches)
+        {
+            AssociationDeterministicSignal signal = directory.Request.ShouldNotBeNull().Signals.ShouldHaveSingleItem();
+            signal.SignalClass.ShouldBe(AssociationSignalClass.MailboxRoutingRule);
+            signal.ProjectId.ShouldBe("project-001");
+            signal.EvidenceFingerprint.ShouldNotBe(command.DeterministicSignals[0].EvidenceFingerprint);
+            scored.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.AutoAssociated);
+        }
+        else
+        {
+            directory.Request.ShouldBeNull();
+            scored.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.FailedClosed);
+            scored.DeterministicSignals.ShouldBeEmpty();
+        }
+    }
+
+    [Fact]
+    public async Task ExplicitProjectHintCannotContributeWithoutOwnerExtractionProof()
+    {
+        RecordingProjectDirectory directory = new(EchoVerified);
+        ScoreMailboxMessageAssociation command = Command(null) with
+        {
+            DeterministicSignals = [Signal() with { SignalClass = AssociationSignalClass.ExplicitProjectIdentifier }],
+        };
+        ScoreMailboxMessageAssociation scored = await Create(directory).ScoreAsync(
+            command, await AdmittedContextAsync(command: command), TestContext.Current.CancellationToken);
+
+        directory.Request.ShouldBeNull();
+        scored.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.FailedClosed);
+        scored.DeterministicSignals.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ConfiguredRequiredEvidenceCannotBeSuppliedByCallerFlags()
+    {
+        var directory = new RecordingProjectDirectory(EchoVerified);
+        AssociationPolicyResolution policy = Policy(new TenantPolicyValue(TenantPolicyKnobIds.AssociationRequiredEvidence,
+            RequiredAssociationEvidenceValue: [AssociationSignalClass.MailboxRoutingRule, AssociationSignalClass.ConversationThreadIdentifier]));
+        ScoreMailboxMessageAssociation scored = await Create(directory, policy: policy).ScoreAsync(
+            Command(null), await AdmittedContextAsync(), TestContext.Current.CancellationToken);
+
+        scored.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.CandidatesGenerated);
+        scored.Candidates.ShouldNotBeNull().ShouldHaveSingleItem().RequiredEvidenceComplete.ShouldBeFalse();
+        scored.Result.ReasonCodes.ShouldContain(AssociationReasonCode.MissingRequiredEvidence);
+    }
+
+    [Theory]
+    [InlineData(0.60, AssociationThresholdBand.Ambiguous)]
+    [InlineData(0.91, AssociationThresholdBand.FailClosed)]
+    public async Task LowThresholdOnlyChangesPresentationForAnIdenticalNonAutomaticScore(double low, AssociationThresholdBand band)
+    {
+        var directory = new RecordingProjectDirectory(EchoVerified);
+        AssociationPolicyResolution policy = Policy(new TenantPolicyValue(TenantPolicyKnobIds.AssociationTHigh, NumberValue: 0.95),
+            new TenantPolicyValue(TenantPolicyKnobIds.AssociationTLow, NumberValue: low));
+        ScoreMailboxMessageAssociation scored = await Create(directory, policy: policy).ScoreAsync(
+            Command(new AssociationThresholdPolicySnapshot(0.80, 0.50, "forged-policy", "forged-run")),
+            await AdmittedContextAsync(), TestContext.Current.CancellationToken);
+
+        scored.Result.ShouldNotBeNull().ConfidenceScore.ShouldBe(0.90);
+        scored.Result.Outcome.ShouldBe(AssociationScoringOutcome.CandidatesGenerated);
+        scored.Result.ThresholdBand.ShouldBe(band);
+    }
+
+    [Fact]
+    public async Task RuleTargetWithoutCurrentProjectOwnerGrantCannotReachDirectory()
+    {
+        var directory = new RecordingProjectDirectory(EchoVerified);
+        AssociationPolicyResolution policy = Policy(new TenantPolicyValue(TenantPolicyKnobIds.MailboxRoutingRules, AssociationRulesValue:
+            [Rule(MailboxRoutingRuleKind.SourceContext, "intake", "project-without-grant")]));
+        ScoreMailboxMessageAssociation scored = await Create(directory, policy: policy,
+            allows: request => request is not { Owner: "Projects", ResourceId: "project-without-grant" }).ScoreAsync(
+            Command(null), await AdmittedContextAsync(), TestContext.Current.CancellationToken);
+
+        directory.Request.ShouldBeNull();
+        scored.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.FailedClosed);
+        scored.Result.ReasonCodes.ShouldBe([AssociationReasonCode.AuthorizationEvidenceUnavailable]);
+        scored.Candidates.ShouldNotBeNull().ShouldBeEmpty();
+        JsonSerializer.Serialize(scored).ShouldNotContain("project-without-grant");
+    }
+
+    [Fact]
+    public async Task RuleCanAssociateWithoutCallerNominationAndRetainsExactProjectGrant()
+    {
+        var clock = new FixedClock();
+        var owner = new SyntheticOwnerAuthorityProvider(clock)
+        {
+            Transform = evidence => evidence.Request.Owner == "Projects"
+                ? evidence with { ExpiresAt = DetectedAt.AddSeconds(1) } : evidence,
+        };
+        ChatBotRequestAuthorizer authorizer = TrustedAuthorityFixture.Authorizer(clock, owner);
+        var directory = new RecordingProjectDirectory(EchoVerified);
+        AssociationPolicyResolution policy = Policy(new TenantPolicyValue(TenantPolicyKnobIds.MailboxRoutingRules, AssociationRulesValue:
+            [Rule(MailboxRoutingRuleKind.SourceContext, "intake")]));
+        var orchestrator = new AssociationScoringOrchestrator(directory, clock,
+            mailboxContext: MailboxAssociationProjectionTests.CurrentReader(), authorizer: authorizer,
+            policyResolver: new(new ObservedPolicySource(policy), clock));
+        ScoreMailboxMessageAssociation command = Command(null) with { DeterministicSignals = [] };
+        CancellationToken token = TestContext.Current.CancellationToken;
+        ChatBotAuthorityDecision admitted = await authorizer.AuthorizeAsync(TrustedAuthorityFixture.Context(Tenant),
+            nameof(ScoreMailboxMessageAssociation), false, command, token);
+        ChatBotAuthorityPrincipal principal = admitted.Principal.ShouldNotBeNull();
+        owner.Requests.ShouldNotContain(static request => request.Owner == "Projects");
+
+        ScoreMailboxMessageAssociation scored = await orchestrator.ScoreAsync(command, Context(principal), token);
+
+        ChatBotOwnerAuthorityRequest project = owner.Requests.Where(static request => request.Owner == "Projects").ShouldHaveSingleItem();
+        project.ResourceId.ShouldBe("project-001");
+        project.RequireCurrent.ShouldBeTrue();
+        directory.Request.ShouldNotBeNull().CheckConversationAmbiguity.ShouldBeTrue();
+        scored.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.AutoAssociated);
+        scored.DeterministicSignals.ShouldHaveSingleItem().SignalClass.ShouldBe(AssociationSignalClass.MailboxRoutingRule);
+        principal.IsCurrent(DetectedAt.AddSeconds(2)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task SameSourceContextInAnotherMailboxCannotBorrowAnApprovedRule()
+    {
+        var directory = new RecordingProjectDirectory(EchoVerified);
+        MailboxRoutingRule rule = Rule(MailboxRoutingRuleKind.SourceContext, "intake");
+        AssociationPolicyResolution policy = PolicyWithBindings([new(rule.RoutingRuleId, "another-mailbox", "intake")],
+            new TenantPolicyValue(TenantPolicyKnobIds.MailboxRoutingRules, AssociationRulesValue: [rule]));
+        ScoreMailboxMessageAssociation command = Command(null) with { DeterministicSignals = [] };
+
+        ScoreMailboxMessageAssociation scored = await Create(directory, policy: policy).ScoreAsync(
+            command, await AdmittedContextAsync(command: command), TestContext.Current.CancellationToken);
+
+        directory.Request.ShouldBeNull();
+        scored.ThresholdPolicy.ShouldNotBeNull().PolicyVersion.ShouldBe("approved-policy-v2");
+        scored.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.FailedClosed);
+        scored.DeterministicSignals.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task OwnerAmbiguityForcesReviewWithoutExposingUnrequestedProjects()
+    {
+        var directory = new RecordingProjectDirectory(request => EchoVerified(request) with { ConversationAmbiguous = true });
+        ScoreMailboxMessageAssociation scored = await Create(directory).ScoreAsync(
+            Command(null), await AdmittedContextAsync(), TestContext.Current.CancellationToken);
+
+        scored.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.CandidatesGenerated);
+        scored.Result.ReasonCodes.ShouldContain(AssociationReasonCode.ConflictingDeterministicEvidence);
+        scored.Result.ReasonCodes.ShouldNotContain(AssociationReasonCode.MultipleAuthorizedCandidates);
+        scored.Candidates.ShouldNotBeNull().ShouldHaveSingleItem().ProjectId.ShouldBe("project-001");
+        scored.Exclusions.ShouldNotBeNull().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ConflictingMatchesFromSourceAndMailboxSelectorsCannotAutoAssociate()
+    {
+        var directory = new RecordingProjectDirectory(EchoVerified);
+        AssociationPolicyResolution policy = Policy(new TenantPolicyValue(TenantPolicyKnobIds.MailboxRoutingRules, AssociationRulesValue:
+        [
+            Rule(MailboxRoutingRuleKind.SourceContext, "intake"),
+            Rule(MailboxRoutingRuleKind.MailboxSource, "controlled-mailbox-001", "project-002"),
+        ]));
+        ScoreMailboxMessageAssociation command = Command(null) with
+        {
+            DeterministicSignals = [Signal(), Signal() with { ProjectId = "project-002" }],
+        };
+        ScoreMailboxMessageAssociation scored = await Create(directory, policy: policy).ScoreAsync(
+            command, await AdmittedContextAsync(command: command), TestContext.Current.CancellationToken);
+
+        directory.Request.ShouldBeNull();
+        scored.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.FailedClosed);
+        scored.Result.ReasonCodes.ShouldBe([AssociationReasonCode.ConflictingDeterministicEvidence]);
+        scored.Candidates.ShouldNotBeNull().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task RuleWithoutCurrentProjectsResponseCannotBeBypassedByAnotherThreadMatch()
+    {
+        var directory = new RecordingProjectDirectory(request => EchoVerified(request with
+        {
+            Signals = [.. request.Signals.Where(static signal => signal.ProjectId == "project-002")],
+        }));
+        AssociationPolicyResolution policy = Policy(new TenantPolicyValue(TenantPolicyKnobIds.MailboxRoutingRules, AssociationRulesValue:
+            [Rule(MailboxRoutingRuleKind.SourceContext, "intake")]));
+        ScoreMailboxMessageAssociation command = Command(null) with
+        {
+            DeterministicSignals = [Signal(), Signal() with { ProjectId = "project-002" }],
+        };
+        ScoreMailboxMessageAssociation scored = await Create(directory, policy: policy).ScoreAsync(
+            command, await AdmittedContextAsync(command: command), TestContext.Current.CancellationToken);
+
+        directory.Request.ShouldNotBeNull().Signals.ShouldContain(static signal => signal.SignalClass == AssociationSignalClass.MailboxRoutingRule);
+        scored.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.FailedClosed);
+        scored.Result.ReasonCodes.ShouldBe([AssociationReasonCode.AuthorizationEvidenceUnavailable]);
+        scored.Candidates.ShouldNotBeNull().ShouldBeEmpty();
     }
 
     [Fact]
@@ -124,8 +352,7 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
     public async Task AssociationGrantAloneDoesNotReadIntakeAndAnExactIntakeGrantCanScore(bool exactIntakeGrant)
     {
         int sourceReads = 0;
-        RecordingProjectDirectory directory = new(new ProjectDirectoryAssociationResult(true,
-            [new ProjectAssociationCandidateEvidence("project-001", "Roadmap", [Signal()])], []));
+        RecordingProjectDirectory directory = new(EchoVerified);
         var clock = new FixedClock();
         var owner = new SyntheticOwnerAuthorityProvider(clock)
         {
@@ -143,7 +370,8 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
         owner.Requests.Where(static request => request.Owner == "ChatBot").ShouldHaveSingleItem().ResourceId.ShouldBe(AssociationId);
 
         AssociationScoringOrchestrator orchestrator = new(directory, clock,
-            mailboxContext: MailboxAssociationProjectionTests.CurrentReader(observeRead: () => sourceReads++), authorizer: authorizer);
+            mailboxContext: MailboxAssociationProjectionTests.CurrentReader(observeRead: () => sourceReads++), authorizer: authorizer,
+            policyResolver: new(new ObservedPolicySource(AssociationPolicyResolution.Missing), clock));
         if (exactIntakeGrant)
         {
             (await orchestrator.ScoreAsync(command, Context(principal), token)).Result!.Outcome.ShouldBe(AssociationScoringOutcome.AutoAssociated);
@@ -199,12 +427,10 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
         AssociationDeterministicSignal unrequested = allowed with { ProjectId = "project-003" };
         AssociationDeterministicSignal learned = allowed with { SignalClass = AssociationSignalClass.Correction, Weight = double.NaN };
         AssociationDeterministicSignal mismatched = allowed with { EvidenceFingerprint = "different-fingerprint", Weight = 1.0 };
-        ProjectAssociationCandidateEvidence permittedRow = new(allowed.ProjectId, "Roadmap", [allowed]);
-
-        RecordingProjectDirectory clean = new(new ProjectDirectoryAssociationResult(true, [permittedRow], []));
-        RecordingProjectDirectory mixed = new(new ProjectDirectoryAssociationResult(true,
+        RecordingProjectDirectory clean = new(EchoVerified);
+        RecordingProjectDirectory mixed = new(request => new ProjectDirectoryAssociationResult(true,
             [
-                permittedRow with { Signals = [mismatched, unrequested, foreign, learned, allowed, allowed] },
+                new(allowed.ProjectId, "Roadmap", [mismatched, unrequested, foreign, learned, ..request.Signals, ..request.Signals]),
                 new(foreign.ProjectId, "Foreign", [foreign]),
                 new(unauthorized.ProjectId, "Unauthorized", [unauthorized]),
                 new(unrequested.ProjectId, "Unrequested", [unrequested]),
@@ -225,9 +451,9 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
             ScoringKernelVersion = DeterministicAssociationScorer.LegacyKernelVersion,
         }, await AdmittedContextAsync(), token);
 
-        mixed.Request.ShouldNotBeNull().Signals.ShouldHaveSingleItem().ShouldBe(allowed);
+        mixed.Request.ShouldNotBeNull().Signals.ShouldHaveSingleItem().ShouldBe(clean.Request!.Signals[0]);
         JsonSerializer.Serialize(score).ShouldBe(JsonSerializer.Serialize(baseline));
-        score.ScoringKernelVersion.ShouldBe("association-deterministic.kernel.m0.v2");
+        score.ScoringKernelVersion.ShouldBe("association-deterministic.kernel.m0.v3");
     }
 
     [Fact]
@@ -244,10 +470,10 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
         CancellationToken token = TestContext.Current.CancellationToken;
         ChatBotAuthorityDecision admitted = await authorizer.AuthorizeAsync(TrustedAuthorityFixture.Context(Tenant),
             nameof(ScoreMailboxMessageAssociation), false, command, token);
-        var directory = new RecordingProjectDirectory(new ProjectDirectoryAssociationResult(true,
-            [new("project-001", null, [Signal()])], []), () => clock.UtcNow = DetectedAt.AddSeconds(2));
+        var directory = new RecordingProjectDirectory(EchoVerified, () => clock.UtcNow = DetectedAt.AddSeconds(2));
         var orchestrator = new AssociationScoringOrchestrator(directory, clock,
-            mailboxContext: MailboxAssociationProjectionTests.CurrentReader(), authorizer: authorizer);
+            mailboxContext: MailboxAssociationProjectionTests.CurrentReader(), authorizer: authorizer,
+            policyResolver: new(new ObservedPolicySource(AssociationPolicyResolution.Missing), clock));
 
         await Should.ThrowAsync<ChatBotAuthorityLapsedException>(() => orchestrator.ScoreAsync(
             command, Context(admitted.Principal.ShouldNotBeNull()), token).AsTask());
@@ -257,18 +483,14 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
     [Fact]
     public async Task ScoringLatencyP95MeetsTenSecondBudgetForWarmSyntheticAmbiguousWorkload()
     {
-        AssociationDeterministicSignal mailbox = Signal() with
+        AssociationDeterministicSignal first = Signal();
+        AssociationDeterministicSignal second = first with
         {
-            SignalClass = AssociationSignalClass.MailboxRoutingRule, Weight = 0.75, RequiredForAutoAssociation = false,
-        };
-        AssociationDeterministicSignal thread = mailbox with
-        {
-            ProjectId = "project-002", SignalClass = AssociationSignalClass.ConversationThreadIdentifier,
+            ProjectId = "project-002",
             EvidenceReference = "mailbox:thread", EvidenceFingerprint = "hash-thread",
         };
-        ScoreMailboxMessageAssociation command = Command(null) with { DeterministicSignals = [mailbox, thread] };
-        RecordingProjectDirectory directory = new(new ProjectDirectoryAssociationResult(true,
-            [new(mailbox.ProjectId, null, [mailbox]), new(thread.ProjectId, null, [thread])], []));
+        ScoreMailboxMessageAssociation command = Command(null) with { DeterministicSignals = [first, second] };
+        RecordingProjectDirectory directory = new(EchoVerified);
         RecordingChatBotMetrics metrics = new();
         AssociationScoringOrchestrator orchestrator = Create(directory, metrics);
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -277,12 +499,12 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
         {
             ScoreMailboxMessageAssociation scored = await orchestrator.ScoreAsync(command, await AdmittedContextAsync(command: command), token);
             scored.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.CandidatesGenerated);
-            scored.Result.ThresholdBand.ShouldBe(AssociationThresholdBand.Ambiguous);
+            scored.Result.ThresholdBand.ShouldBe(AssociationThresholdBand.Auto);
             scored.Candidates.ShouldNotBeNull().Count.ShouldBe(2);
         }
 
         double p95 = metrics.Latencies.Skip(1).Select(static sample => sample.Milliseconds).Order().ElementAt(94);
-        output.WriteLine($"Association candidate generation p95 = {p95:F3} ms against 10000 ms, 100 warm sequential synthetic runs, two authorized Projects with equally scored mailbox and thread claims, in-memory intake and directory.");
+        output.WriteLine($"Association candidate generation p95 = {p95:F3} ms against 10000 ms, 100 warm sequential synthetic runs, two authorized Projects with equally scored owner thread evidence, in-memory intake and directory.");
         p95.ShouldBeLessThan(10_000);
     }
 
@@ -302,12 +524,35 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
 
     private static AssociationDeterministicSignal Signal()
         => new(
-            AssociationSignalClass.ExplicitProjectIdentifier,
+            AssociationSignalClass.ConversationThreadIdentifier,
             "project-001",
-            "mailbox:project-id",
-            "hash-project",
-            0.9,
+            "caller:source",
+            "caller-fingerprint",
+            1.0,
             RequiredForAutoAssociation: true);
+
+    private static MailboxRoutingRule Rule(MailboxRoutingRuleKind kind, string selector, string project = "project-001")
+        => new($"rule:{project}", kind, selector, project, 10, "association-routing");
+
+    private static AssociationPolicyResolution Policy(params TenantPolicyValue[] overrides)
+        => PolicyWithBindings(null, overrides);
+
+    private static AssociationPolicyResolution PolicyWithBindings(IReadOnlyList<AssociationPolicyApprovedRuleBinding>? bindings,
+        params TenantPolicyValue[] overrides)
+    {
+        TenantPolicyChangeSet values = new([.. TenantPolicySchema.DefaultM0Values.Where(value =>
+            !overrides.Any(replacement => replacement.KnobId == value.KnobId)), .. overrides]);
+        IReadOnlyList<MailboxRoutingRule> rules = overrides.SingleOrDefault(static value => value.KnobId == TenantPolicyKnobIds.MailboxRoutingRules)
+            ?.AssociationRulesValue ?? [];
+        bindings ??= [.. rules.Select(static rule => new AssociationPolicyApprovedRuleBinding(rule.RoutingRuleId,
+            rule.Kind == MailboxRoutingRuleKind.MailboxSource ? rule.SourceContext : "controlled-mailbox-001",
+            rule.Kind == MailboxRoutingRuleKind.SourceContext ? rule.SourceContext : "intake"))];
+        return AssociationPolicyFixture.Create(Tenant, "approved-policy-v2", DetectedAt, values, bindings);
+    }
+
+    private static ProjectDirectoryAssociationResult EchoVerified(ProjectDirectoryAssociationRequest request)
+        => new(true, [.. request.Signals.GroupBy(static signal => signal.ProjectId, StringComparer.Ordinal)
+            .Select(static group => new ProjectAssociationCandidateEvidence(group.Key, "Roadmap", [.. group]))], []);
 
     private static async Task<ChatBotGatewayContext> AdmittedContextAsync(string actorClass = "human", ScoreMailboxMessageAssociation? command = null)
     {
@@ -340,13 +585,15 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
     }
 
     private static AssociationScoringOrchestrator Create(RecordingProjectDirectory directory, IChatBotMetrics? metrics = null,
-        bool present = true, bool stale = false, Func<ChatBotOwnerAuthorityRequest, bool>? allows = null, Action? observeRead = null)
+        bool present = true, bool stale = false, Func<ChatBotOwnerAuthorityRequest, bool>? allows = null, Action? observeRead = null,
+        AssociationPolicyResolution? policy = null)
     {
         var clock = new FixedClock();
         var owner = new SyntheticOwnerAuthorityProvider(clock);
         if (allows is not null) { owner.Allows = allows; }
         return new(directory, clock, metrics, MailboxAssociationProjectionTests.CurrentReader(present, stale, observeRead),
-            TrustedAuthorityFixture.Authorizer(clock, owner));
+            TrustedAuthorityFixture.Authorizer(clock, owner),
+            policyResolver: new(new ObservedPolicySource(policy ?? AssociationPolicyResolution.Missing), clock));
     }
 
     private sealed class FixedClock : ISystemClock
@@ -354,8 +601,20 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
         public DateTimeOffset UtcNow { get; set; } = DetectedAt;
     }
 
-    private sealed class RecordingProjectDirectory(ProjectDirectoryAssociationResult result, Action? onLookup = null) : IProjectDirectory
+    private sealed class ObservedPolicySource(AssociationPolicyResolution resolution) : IAssociationPolicySource
     {
+        public ValueTask<AssociationPolicyResolution> ReadAsync(string tenantId, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            tenantId.ShouldBe(Tenant);
+            return ValueTask.FromResult(resolution);
+        }
+    }
+
+    private sealed class RecordingProjectDirectory(Func<ProjectDirectoryAssociationRequest, ProjectDirectoryAssociationResult> resolve, Action? onLookup = null) : IProjectDirectory
+    {
+        internal RecordingProjectDirectory(ProjectDirectoryAssociationResult result) : this(_ => result) { }
+
         public ProjectDirectoryAssociationRequest? Request { get; private set; }
 
         public ValueTask<ProjectDirectoryAssociationResult> FindAuthorizedCandidatesAsync(
@@ -365,7 +624,7 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
             cancellationToken.ThrowIfCancellationRequested();
             Request = request;
             onLookup?.Invoke();
-            return ValueTask.FromResult(result);
+            return ValueTask.FromResult(resolve(request));
         }
     }
 }

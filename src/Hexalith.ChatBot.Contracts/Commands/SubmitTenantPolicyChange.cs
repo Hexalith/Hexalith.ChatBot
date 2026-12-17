@@ -15,4 +15,7 @@ public sealed record SubmitTenantPolicyChange(
     string SchemaVersion,
     string CorrelationId,
     string OldValueFingerprint,
-    string NewValueFingerprint) : IChatBotCommand;
+    string NewValueFingerprint,
+    string? RollbackPolicySnapshotId = null,
+    string? EvaluationRunReference = null,
+    DateTimeOffset? ExpiresAtUtc = null) : IChatBotCommand;

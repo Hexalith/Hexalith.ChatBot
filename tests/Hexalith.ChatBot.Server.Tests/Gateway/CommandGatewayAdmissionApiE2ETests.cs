@@ -26,6 +26,7 @@ using Hexalith.ChatBot.Server.Gateway.Status;
 using Hexalith.ChatBot.Server.Gateway.Stages;
 using Hexalith.ChatBot.Server.Governance.AiMediation;
 using Hexalith.ChatBot.Server.Governance.Outbound;
+using Hexalith.ChatBot.Server.Governance.Policy;
 using Hexalith.ChatBot.Server.Lifecycle.StateModel;
 using Hexalith.ChatBot.Server.Lifecycle.Workflows;
 using Hexalith.ChatBot.Server.Operations;
@@ -33,6 +34,7 @@ using Hexalith.ChatBot.Server.Projections;
 using Hexalith.ChatBot.Server.Queries;
 using Hexalith.ChatBot.Server.Tests.Authentication;
 using Hexalith.ChatBot.Server.Tests.Audit;
+using Hexalith.ChatBot.Server.Tests.Governance.Policy;
 using Hexalith.ChatBot.Server.Tests.Projections;
 using Hexalith.ChatBot.Tests.TrustedAuthority;
 using Hexalith.EventStore.Client.Gateway;
@@ -806,10 +808,10 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         AssociationDeterministicSignal signal = AssociationSignal("project-001", 0.9);
         AssociationDeterministicSignal foreign = signal with { ProjectId = "tenant-beta:other-project", Weight = double.NaN };
         AssociationDeterministicSignal unrequested = signal with { ProjectId = "project-002", EvidenceFingerprint = "unrequested-fingerprint" };
-        RecordingProjectDirectory directory = new(new ProjectDirectoryAssociationResult(
+        RecordingProjectDirectory directory = new(request => new ProjectDirectoryAssociationResult(
             true,
             [
-                new("project-001", "Roadmap", [signal, unrequested, foreign, signal]),
+                new("project-001", "Roadmap", [signal, unrequested, foreign, ..request.Signals, ..request.Signals]),
                 new(foreign.ProjectId, "Foreign Project", [foreign]),
                 new(unrequested.ProjectId, "Unrequested Project", [unrequested]),
             ], [
@@ -858,7 +860,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         payload.GetRawText().ShouldNotContain("unrequested-fingerprint");
         payload.GetRawText().ShouldNotContain("tenant-beta");
         payload.GetRawText().ShouldNotContain("forged-routing");
-        result.GetProperty("KernelVersion").GetString().ShouldBe("association-deterministic.kernel.m0.v2");
+        result.GetProperty("KernelVersion").GetString().ShouldBe("association-deterministic.kernel.m0.v3");
         result.GetProperty("RedactionState").GetString().ShouldBe("metadata_only");
         payload.GetProperty("ThresholdPolicy").GetProperty("PolicyVersion").GetString().ShouldBe("association-thresholds.m0.default.v1");
 
@@ -866,8 +868,10 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         candidate.GetProperty("ProjectId").GetString().ShouldBe("project-001");
         candidate.GetProperty("Rank").GetInt32().ShouldBe(1);
         candidate.GetProperty("RequiredEvidenceComplete").GetBoolean().ShouldBeTrue();
+        string trustedFingerprint = directory.Request.Signals.ShouldHaveSingleItem().EvidenceFingerprint;
+        trustedFingerprint.ShouldNotBe(signal.EvidenceFingerprint);
         candidate.GetProperty("EvidenceRefs").EnumerateArray().ShouldHaveSingleItem()
-            .GetProperty("EvidenceFingerprint").GetString().ShouldBe("hash-project");
+            .GetProperty("EvidenceFingerprint").GetString().ShouldBe(trustedFingerprint);
         payload.TryGetProperty("result", out _).ShouldBeFalse();
 
         auditWriter.AuthorizationFailures.ShouldBeEmpty();
@@ -888,6 +892,32 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         body.ShouldNotContain("tenant-alpha", Case.Insensitive);
         body.ShouldNotContain("Roadmap", Case.Insensitive);
         body.ShouldNotContain("project-001", Case.Insensitive);
+    }
+
+    [Fact]
+    public async Task CommandGatewayApi_ShouldSubmitSourceBoundRuleEvidenceWithNoCallerNominations()
+    {
+        const string tenant = "tenant-alpha";
+        var eventStore = new RecordingEventStoreGatewayClient();
+        var directory = new RecordingProjectDirectory(request => new(true,
+            [new ProjectAssociationCandidateEvidence("project-001", "Roadmap", request.Signals)], []));
+        var rule = new MailboxRoutingRule("rule-1", MailboxRoutingRuleKind.SourceContext, "intake", "project-001", 10, "route");
+        TenantPolicyChangeSet values = new([.. TenantPolicySchema.DefaultM0Values.Select(value =>
+            value.KnobId == TenantPolicyKnobIds.MailboxRoutingRules ? value with { AssociationRulesValue = [rule] } : value)]);
+        AssociationPolicyResolution policy = AssociationPolicyFixture.Create(tenant, "rule-policy", DateTimeOffset.UtcNow.AddMinutes(-1),
+            values, [new(rule.RoutingRuleId, "controlled-mailbox-001", "intake")]);
+        using WebApplicationFactory<Program> factory = AssociationScoringGatewayFactory(tenant, eventStore,
+            new RecordingAuditWriter(), directory, new InMemoryCoarseIdempotencyStore(new SystemClock()), associationPolicy: policy);
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.SendAsync(
+            AssociationScoringSubmissionRequest(null), TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        directory.Request.ShouldNotBeNull().Signals.ShouldHaveSingleItem().SignalClass.ShouldBe(AssociationSignalClass.MailboxRoutingRule);
+        JsonElement payload = eventStore.Submitted.ShouldHaveSingleItem().Payload;
+        payload.GetProperty("Result").GetProperty("Outcome").GetString().ShouldBe("auto-associated");
+        payload.GetProperty("ThresholdPolicy").GetProperty("PolicyVersion").GetString().ShouldBe("rule-policy");
     }
 
     [Theory]
@@ -3842,7 +3872,8 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         IIdempotencyStore idempotencyStore,
         IAiAssistanceProvider? ai = null,
         IAssociationProjectionStore? projections = null,
-        IChatBotOwnerAuthorityProvider? owner = null)
+        IChatBotOwnerAuthorityProvider? owner = null,
+        AssociationPolicyResolution? associationPolicy = null)
         => new WebApplicationFactory<Program>()
             .WithWebHostBuilder(
                 builder => builder.ConfigureServices(
@@ -3854,6 +3885,8 @@ public sealed class CommandGatewayAdmissionApiE2ETests
                         services.AddSingleton<IEventStoreGatewayClient>(eventStore);
                         services.AddSingleton<IAuditWriter>(auditWriter);
                         services.AddSingleton<IProjectDirectory>(directory);
+                        services.AddSingleton<IAssociationPolicySource>(new TestAssociationPolicySource(
+                            associationPolicy ?? AssociationPolicyResolution.Missing));
                         MailboxAssociationProjectionTestSource.RegisterCurrent(services);
                         if (projections is not null)
                         {
@@ -4795,7 +4828,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         return request;
     }
 
-    private static HttpRequestMessage AssociationScoringSubmissionRequest(AssociationDeterministicSignal signal, bool forgeResult = false)
+    private static HttpRequestMessage AssociationScoringSubmissionRequest(AssociationDeterministicSignal? signal, bool forgeResult = false)
     {
         ScoreMailboxMessageAssociation command = new(
             "01ARZ3NDEKTSV4RRFFQ69G5FAB",
@@ -4803,7 +4836,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             "controlled-mailbox-001",
             "conversation-001",
             "thread-001",
-            [signal],
+            signal is null ? [] : [signal],
             null,
             [],
             [],
@@ -4933,7 +4966,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
 
     private static AssociationDeterministicSignal AssociationSignal(string projectId, double weight)
         => new(
-            AssociationSignalClass.ExplicitProjectIdentifier,
+            AssociationSignalClass.ConversationThreadIdentifier,
             projectId,
             "mailbox:project-id",
             "hash-project",
@@ -5059,8 +5092,10 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         }
     }
 
-    private sealed class RecordingProjectDirectory(ProjectDirectoryAssociationResult result, bool delay = false) : IProjectDirectory
+    private sealed class RecordingProjectDirectory(Func<ProjectDirectoryAssociationRequest, ProjectDirectoryAssociationResult> resolve, bool delay = false) : IProjectDirectory
     {
+        internal RecordingProjectDirectory(ProjectDirectoryAssociationResult result, bool delay = false) : this(_ => result, delay) { }
+
         public ProjectDirectoryAssociationRequest? Request { get; private set; }
 
         public CancellationToken LookupToken { get; private set; }
@@ -5077,7 +5112,16 @@ public sealed class CommandGatewayAdmissionApiE2ETests
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
             }
 
-            return result;
+            return resolve(request);
+        }
+    }
+
+    private sealed class TestAssociationPolicySource(AssociationPolicyResolution resolution) : IAssociationPolicySource
+    {
+        public ValueTask<AssociationPolicyResolution> ReadAsync(string tenantId, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(resolution);
         }
     }
 

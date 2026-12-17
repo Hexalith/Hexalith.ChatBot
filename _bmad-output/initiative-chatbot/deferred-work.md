@@ -29,3 +29,11 @@
 - source_plan: `_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/story-generate-deterministic-authorized-association-candidates-plan.md`
   summary: Reconcile duplicate-equivalent candidate requests with historical association idempotency receipts.
   evidence: The inherited coarse key includes every submitted fingerprint and the supplied scorer version. The v2 scorer deduplicates candidate evidence while prior receipt identities stay readable. The ChatBot workflow owner should prove canonical equivalent-request keys and old receipt continuity for concurrent retries with new command and association IDs in story 2.7 or 2.13 before live activation.
+
+- source_plan: `_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/story-govern-association-rules-and-confidence-thresholds-plan.md`
+  summary: Qualify native EventStore proof of an absent association policy for a newly scoped tenant.
+  evidence: The pinned owner workload route returns 503 when a never-created stream lacks native proof. The non-native route reports missing on erased streams as well. EventStore and ChatBot policy owners must prove fresh absence independently of erasure and outages under A6 and A13, then rerun the supported scoring path and demonstrate M0 default resolution. Until then an unverifiable production read routes to review.
+
+- source_plan: `_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/story-govern-association-rules-and-confidence-thresholds-plan.md`
+  summary: Qualify release association calibration and canonical activation against the exact deployed candidate.
+  evidence: Story 2.6 exercises owner evidence, source scope, and audited versioning with controlled fixtures. The Test Architect and relevant owners must supply independently verified A9a calibration with prevalence, adjudication, abstention and confusion-matrix reports, plus accepted A6 protection and A13 owner execution and atomic audit evidence. The owner-backed explicit Project extraction and policy activation dependencies remain open.

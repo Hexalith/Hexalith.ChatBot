@@ -1154,7 +1154,6 @@ internal static class AuditEnvelopeFactory
         ];
 
         refs.AddRange(AssociationDecisionEvidenceRefs(context));
-        refs.AddRange(AssociationScoringEvidenceRefs(context));
         refs.AddRange(AssociationCorrectionEvidenceRefs(context));
         refs.AddRange(AiActionClassificationEvidenceRefs(context));
         refs.AddRange(LowRiskAiAssistanceEvidenceRefs(context));
@@ -1269,47 +1268,6 @@ internal static class AuditEnvelopeFactory
             if (TryReadString(element, "associationId", out string? correctionAssociationId))
             {
                 yield return $"correction-id:{AuditMetadata.SafeOptionalToken($"{correctionAssociationId}:correction:{propagationSourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture)}")}";
-            }
-        }
-    }
-
-    private static IEnumerable<string> AssociationScoringEvidenceRefs(ChatBotGatewayContext context)
-    {
-        string commandType = context.Submission.Request.CommandType ?? string.Empty;
-        if (!string.Equals(commandType, nameof(ScoreMailboxMessageAssociation), StringComparison.Ordinal))
-        {
-            yield break;
-        }
-
-        JsonElement element = context.Submission.Request.Command is JsonElement json
-            ? json
-            : JsonSerializer.SerializeToElement(context.Submission.Request.Command, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-
-        if (element.TryGetProperty("externalSender", out JsonElement externalSender) &&
-            externalSender.ValueKind == JsonValueKind.Object)
-        {
-            if (TryReadBool(externalSender, "externalSender", out bool isExternal))
-            {
-                yield return $"external-sender:{isExternal.ToString().ToLowerInvariant()}";
-            }
-
-            if (TryReadString(externalSender, "partyResolutionState", out string? state))
-            {
-                yield return $"party-resolution:{AuditMetadata.SafeOptionalToken(state)}";
-            }
-        }
-
-        if (element.TryGetProperty("strictnessPolicy", out JsonElement strictnessPolicy) &&
-            strictnessPolicy.ValueKind == JsonValueKind.Object)
-        {
-            if (TryReadString(strictnessPolicy, "strictness", out string? strictness))
-            {
-                yield return $"authenticity-strictness:{AuditMetadata.SafeOptionalToken(strictness)}";
-            }
-
-            if (TryReadString(strictnessPolicy, "reasonCode", out string? reason))
-            {
-                yield return $"authenticity-strictness-reason:{AuditMetadata.SafeOptionalToken(reason)}";
             }
         }
     }

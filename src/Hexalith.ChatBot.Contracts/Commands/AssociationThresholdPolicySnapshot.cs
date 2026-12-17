@@ -9,6 +9,8 @@ public sealed record AssociationThresholdPolicySnapshot(
     string PolicyVersion,
     string? EvaluationRunReference)
 {
+    public const double MinimumM0High = 0.80;
+    public const double MinimumM0Low = 0.50;
     public const double DefaultM0High = 0.90;
     public const double DefaultM0Low = 0.60;
 

@@ -7,7 +7,8 @@ internal sealed class DeterministicAssociationScorer
 {
     // The v1 default remains part of the stored coarse idempotency key.
     public const string LegacyKernelVersion = "association-deterministic.kernel.m0.v1";
-    public const string CurrentKernelVersion = "association-deterministic.kernel.m0.v2";
+    public const string PreviousKernelVersion = "association-deterministic.kernel.m0.v2";
+    public const string CurrentKernelVersion = "association-deterministic.kernel.m0.v3";
     public const string ResultSchemaVersion = "chatbot.association-scoring-result.v1";
     public const string MetadataOnlyRedactionState = "metadata_only";
     public const string CollaborationRetentionClass = "collaboration_input";
@@ -20,6 +21,12 @@ internal sealed class DeterministicAssociationScorer
         if (!AssociationThresholdPolicyValidator.IsValid(policy) || input.MalformedClaims)
         {
             return FailedClosed(input, AssociationReasonCode.ScorerError);
+        }
+
+        if (input.PreparationFailure is { } preparationFailure)
+        {
+            return FailedClosed(input, preparationFailure,
+                preparationFailure == AssociationReasonCode.AuthorizationEvidenceUnavailable ? "authorization-evidence-unavailable" : null);
         }
 
         if (!input.DirectoryAvailable)
@@ -62,7 +69,7 @@ internal sealed class DeterministicAssociationScorer
 
         AssociationDeterministicSignal[] required = [.. claims.Where(static signal => signal.RequiredForAutoAssociation)];
         AssociationCandidate[] candidates = eligible
-            .Select(candidate => ScoreCandidate(candidate, required))
+            .Select(candidate => ScoreCandidate(candidate, required, input.RequiredEvidence))
             .Where(static candidate => candidate.ConfidenceScore > 0.0)
             .OrderByDescending(static candidate => candidate.ConfidenceScore)
             .ThenByDescending(static candidate => candidate.RequiredEvidenceComplete)
@@ -110,7 +117,7 @@ internal sealed class DeterministicAssociationScorer
         double topScore = candidates[0].ConfidenceScore;
         AssociationThresholdBand band = BandFor(topScore, policy);
         bool singleRequiredCandidate = candidates.Length == 1 && candidates[0].RequiredEvidenceComplete;
-        AssociationScoringOutcome outcome = band == AssociationThresholdBand.Auto && singleRequiredCandidate
+        AssociationScoringOutcome outcome = band == AssociationThresholdBand.Auto && singleRequiredCandidate && !input.OwnerConversationAmbiguous
             ? AssociationScoringOutcome.AutoAssociated
             : AssociationScoringOutcome.CandidatesGenerated;
         AssociationReasonCode disposition = candidates.Length > 1
@@ -118,10 +125,13 @@ internal sealed class DeterministicAssociationScorer
             : singleRequiredCandidate
                 ? AssociationReasonCode.RequiredEvidencePresent
                 : AssociationReasonCode.MissingRequiredEvidence;
+        AssociationReasonCode[] reasons = input.OwnerConversationAmbiguous
+            ? [.. candidates[0].ReasonCodes, disposition, AssociationReasonCode.ConflictingDeterministicEvidence]
+            : [.. candidates[0].ReasonCodes, disposition];
 
         HashSet<string> rankedProjects = candidates.Select(static candidate => candidate.ProjectId).ToHashSet(StringComparer.Ordinal);
         return ApplyStrictness(new AssociationScoringComputation(
-            Result(input, topScore, band, outcome, DistinctReasons([.. candidates[0].ReasonCodes, disposition])),
+            Result(input, topScore, band, outcome, DistinctReasons(reasons)),
             candidates,
             exclusions,
             [.. signals.Where(signal => rankedProjects.Contains(signal.ProjectId))]), input);
@@ -129,7 +139,8 @@ internal sealed class DeterministicAssociationScorer
 
     private static AssociationCandidate ScoreCandidate(
         ProjectAssociationCandidateEvidence candidate,
-        IReadOnlyList<AssociationDeterministicSignal> required)
+        IReadOnlyList<AssociationDeterministicSignal> required,
+        IReadOnlyList<AssociationSignalClass>? requiredClasses)
     {
         IReadOnlyList<AssociationDeterministicSignal> signals = candidate.Signals;
         AssociationReasonCode[] reasons = DistinctReasons(signals.Select(ReasonForSignal));
@@ -144,6 +155,9 @@ internal sealed class DeterministicAssociationScorer
             signal.EvidenceReference,
             signal.EvidenceFingerprint))];
         double score = Math.Min(1.0, confidenceInputs.Sum(static confidence => confidence.Weight));
+        bool requiredEvidenceComplete = requiredClasses is null
+            ? required.Count > 0 && required.All(signals.Contains)
+            : signals.Count > 0 && requiredClasses.All(signalClass => signals.Any(signal => signal.SignalClass == signalClass));
 
         return new AssociationCandidate(
             candidate.ProjectId,
@@ -153,7 +167,7 @@ internal sealed class DeterministicAssociationScorer
             reasons,
             evidence,
             confidenceInputs,
-            required.Count > 0 && required.All(signals.Contains));
+            requiredEvidenceComplete);
     }
 
     private static AssociationScoringComputation FailedClosed(
@@ -185,7 +199,7 @@ internal sealed class DeterministicAssociationScorer
             band,
             outcome,
             reasons,
-            CurrentKernelVersion,
+            input.RequiredEvidence is null ? PreviousKernelVersion : CurrentKernelVersion,
             input.DetectedAt.ToUniversalTime(),
             input.SourceMailboxId,
             input.IntakeId,

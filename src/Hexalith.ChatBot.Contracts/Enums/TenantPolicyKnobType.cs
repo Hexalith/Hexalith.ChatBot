@@ -37,4 +37,10 @@ public enum TenantPolicyKnobType
 
     [EnumMember(Value = "reviewer-backlog-threshold")]
     ReviewerBacklogThreshold,
+
+    [EnumMember(Value = "association-rules")]
+    AssociationRules,
+
+    [EnumMember(Value = "association-evidence")]
+    AssociationEvidence,
 }

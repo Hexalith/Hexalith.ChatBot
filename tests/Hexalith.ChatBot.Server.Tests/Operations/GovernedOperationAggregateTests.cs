@@ -73,7 +73,8 @@ public static class GovernedOperationAggregateTests
     [Fact]
     public static void HandleTenantPolicySensitiveChangeShouldCreatePendingApproval()
     {
-        SubmitTenantPolicyChange command = TenantPolicyChange(TenantPolicyKnobIds.AssociationTHigh);
+        SubmitTenantPolicyChange command = TenantPolicyChange(TenantPolicyKnobIds.AiActionLowRiskAllowed, new([PolicyValueFor(
+            TenantPolicySchema.Definitions.Single(static definition => definition.KnobId == TenantPolicyKnobIds.AiActionLowRiskAllowed))]));
 
         DomainResult result = GovernedOperationAggregate.Handle(command, null, Envelope(command));
 
@@ -105,8 +106,8 @@ public static class GovernedOperationAggregateTests
     public static void HandleTenantPolicyStandardChangeShouldActivateSnapshotDirectly()
     {
         SubmitTenantPolicyChange command = TenantPolicyChange(
-            TenantPolicyKnobIds.MailboxRoutingRules,
-            new TenantPolicyChangeSet([new(TenantPolicyKnobIds.MailboxRoutingRules, StringListValue: ["routing-rule-001"])]));
+            TenantPolicyKnobIds.AttachmentsUnsafeHandling,
+            new TenantPolicyChangeSet([new(TenantPolicyKnobIds.AttachmentsUnsafeHandling, StringValue: TenantPolicyUnsafeAttachmentHandling.Block)]));
 
         DomainResult result = GovernedOperationAggregate.Handle(command, null, Envelope(command));
 
@@ -132,6 +133,14 @@ public static class GovernedOperationAggregateTests
             { command = command with { PolicyChangeId = ReviewQueueDisclosurePolicy.StreamId }; }
             DomainResult result = GovernedOperationAggregate.Handle(command, null, Envelope(command) with { AggregateId = command.PolicyChangeId });
 
+            if (TenantPolicySchema.IsAssociationKnob(definition.KnobId))
+            {
+                result.IsRejection.ShouldBeTrue(definition.KnobId);
+                result.Events.ShouldHaveSingleItem().ShouldBeOfType<TenantPolicyChangeRejected>()
+                    .ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
+                continue;
+            }
+
             result.IsSuccess.ShouldBeTrue(definition.KnobId);
             if (definition.Sensitivity is TenantPolicyKnobSensitivity.SecuritySensitive)
             {
@@ -150,7 +159,8 @@ public static class GovernedOperationAggregateTests
     [Fact]
     public static void HandleTenantPolicyChangeShouldRejectUnknownSchemaVersion()
     {
-        SubmitTenantPolicyChange command = TenantPolicyChange(TenantPolicyKnobIds.AssociationTHigh) with
+        SubmitTenantPolicyChange command = TenantPolicyChange(TenantPolicyKnobIds.AiActionLowRiskAllowed, new([PolicyValueFor(
+            TenantPolicySchema.Definitions.Single(static definition => definition.KnobId == TenantPolicyKnobIds.AiActionLowRiskAllowed))])) with
         {
             SchemaVersion = "tenant-policy-schema.custom.v1",
         };
@@ -165,7 +175,8 @@ public static class GovernedOperationAggregateTests
     [Fact]
     public static void HandleTenantPolicyApprovalShouldRequirePendingChangeAndSecondActor()
     {
-        SubmitTenantPolicyChange change = TenantPolicyChange(TenantPolicyKnobIds.AssociationTHigh);
+        SubmitTenantPolicyChange change = TenantPolicyChange(TenantPolicyKnobIds.AiActionLowRiskAllowed, new([PolicyValueFor(
+            TenantPolicySchema.Definitions.Single(static definition => definition.KnobId == TenantPolicyKnobIds.AiActionLowRiskAllowed))]));
         TenantPolicyChangePendingApproval pending = GovernedOperationAggregate
             .Handle(change, null, Envelope(change))
             .Events
@@ -3587,7 +3598,9 @@ public static class GovernedOperationAggregateTests
             TenantPolicyKnobIds.AssociationTLow => new(definition.KnobId, NumberValue: 0.61),
             TenantPolicyKnobIds.AttachmentsUnsafeHandling => new(definition.KnobId, StringValue: TenantPolicyUnsafeAttachmentHandling.Block),
             TenantPolicyKnobIds.AiActionLowRiskAllowed => new(definition.KnobId, AiActionLowRiskAllowed: TenantPolicySchema.RequiredAiActionClasses.ToDictionary(static value => value, static _ => false)),
-            TenantPolicyKnobIds.MailboxRoutingRules => new(definition.KnobId, StringListValue: ["routing-rule-001"]),
+            TenantPolicyKnobIds.MailboxRoutingRules => new(definition.KnobId, AssociationRulesValue:
+                [new("routing-rule-001", MailboxRoutingRuleKind.MailboxSource, "mailbox-001", "project-001", 0, "configured")]),
+            TenantPolicyKnobIds.AssociationRequiredEvidence => new(definition.KnobId, RequiredAssociationEvidenceValue: [AssociationSignalClass.MailboxRoutingRule]),
             TenantPolicyKnobIds.AdminPermissionScopes => new(definition.KnobId, AdminScopesValue: [AdminScope.Policy]),
             TenantPolicyKnobIds.ClassifierExplanationLayerEnabled => new(definition.KnobId, BoolValue: true),
             TenantPolicyKnobIds.InboundAuthenticityStrictness => new(definition.KnobId, StringValue: "strict"),

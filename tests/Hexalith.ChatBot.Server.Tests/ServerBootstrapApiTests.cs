@@ -30,6 +30,7 @@ using Hexalith.ChatBot.Server.Gateway.Status;
 using Hexalith.ChatBot.Server.Gateway.Stages;
 using Hexalith.ChatBot.Server.Governance.AiMediation;
 using Hexalith.ChatBot.Server.Governance.Conversations;
+using Hexalith.ChatBot.Server.Governance.Policy;
 using Hexalith.ChatBot.Server.Lifecycle.AiExecution;
 using Hexalith.ChatBot.Server.Lifecycle.StateModel;
 using Hexalith.ChatBot.Server.Lifecycle.Workflows;
@@ -38,6 +39,7 @@ using Hexalith.ChatBot.Server.Operations.PeriodicEnforcement;
 using Hexalith.ChatBot.Server.Projections;
 using Hexalith.ChatBot.Server.Queries;
 using Hexalith.ChatBot.Server.Tests.Authentication;
+using Hexalith.ChatBot.Server.Tests.Governance.Policy;
 using Hexalith.ChatBot.Server.Tests.Projections;
 using Hexalith.ChatBot.Server.Tests.TrustedAuthority;
 using Hexalith.ChatBot.Tests.TrustedAuthority;
@@ -84,6 +86,9 @@ using ContractScoreMailboxMessageAssociation = Hexalith.ChatBot.Contracts.Comman
 using ContractTaskIntentRecord = Hexalith.ChatBot.Contracts.Queries.TaskIntentRecord;
 using ContractTaskIntentSourceEvidenceOffset = Hexalith.ChatBot.Contracts.Queries.TaskIntentSourceEvidenceOffset;
 using ContractTaskIntentState = Hexalith.ChatBot.Contracts.Enums.TaskIntentState;
+using ContractTenantPolicyChangeSet = Hexalith.ChatBot.Contracts.Commands.TenantPolicyChangeSet;
+using ContractTenantPolicyKnobIds = Hexalith.ChatBot.Contracts.Commands.TenantPolicyKnobIds;
+using ContractTenantPolicySchema = Hexalith.ChatBot.Contracts.Commands.TenantPolicySchema;
 
 namespace Hexalith.ChatBot.Server.Tests;
 
@@ -3327,17 +3332,22 @@ public sealed class ServerBootstrapApiTests
     public async Task CommandEndpointShouldRouteAmbiguousAssociationToNeedsReviewThroughCommandSpine()
     {
         RoutingEventStoreGatewayClient eventStore = new();
-        RecordingProjectDirectory projectDirectory = new(
+        RecordingProjectDirectory projectDirectory = new(request =>
             new ProjectDirectoryAssociationResult(
                 true,
-                [new ProjectAssociationCandidateEvidence("project-001", "Project One", [AssociationSignal(0.75)])],
+                [new ProjectAssociationCandidateEvidence("project-001", "Project One", request.Signals)],
                 []));
+        ContractTenantPolicyChangeSet values = new([.. ContractTenantPolicySchema.DefaultM0Values.Select(static value =>
+            value.KnobId == ContractTenantPolicyKnobIds.AssociationTHigh ? value with { NumberValue = 0.95 } : value)]);
+        AssociationPolicyResolution policy = AssociationPolicyFixture.Create(
+            "tenant-alpha", "review-threshold-policy", DateTimeOffset.UtcNow.AddMinutes(-1), values);
         using WebApplicationFactory<Program> factory = AuthenticatedFactory(
             "tenant-alpha",
             services =>
             {
                 services.AddSingleton<ISpineCommandAllowlist, ChatBotSpineCommandAllowlist>();
                 services.AddSingleton<IProjectDirectory>(projectDirectory);
+                services.AddSingleton<IAssociationPolicySource>(new FixedAssociationPolicySource(policy));
                 MailboxAssociationProjectionTestSource.RegisterCurrent(services);
                 services.AddSingleton<IEventStoreGatewayClient>(eventStore);
             });
@@ -3366,6 +3376,9 @@ public sealed class ServerBootstrapApiTests
         routed.LifecycleState.ShouldBe(ContractLifecycleState.NeedsReview);
         routed.Outcome.ShouldBe(ContractAssociationScoringOutcome.CandidatesGenerated);
         routed.ThresholdBand.ShouldBe(ContractAssociationThresholdBand.Ambiguous);
+        routed.ConfidenceScore.ShouldBe(0.90);
+        routed.ThresholdPolicyVersion.ShouldBe("review-threshold-policy");
+        routed.DerivationKernelVersion.ShouldBe(DeterministicAssociationScorer.CurrentKernelVersion);
         routed.Candidates.ShouldHaveSingleItem().ProjectId.ShouldBe("project-001");
         routed.CorrelationId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAW");
     }
@@ -3389,6 +3402,7 @@ public sealed class ServerBootstrapApiTests
             {
                 services.AddSingleton<ISpineCommandAllowlist, ChatBotSpineCommandAllowlist>();
                 services.AddSingleton<IProjectDirectory>(projectDirectory);
+                services.AddSingleton<IAssociationPolicySource>(new FixedAssociationPolicySource(AssociationPolicyResolution.Missing));
                 MailboxAssociationProjectionTestSource.RegisterCurrent(services);
                 services.AddSingleton<IEventStoreGatewayClient>(eventStore);
             });
@@ -3401,6 +3415,7 @@ public sealed class ServerBootstrapApiTests
         response.StatusCode.ShouldBe(HttpStatusCode.Accepted);
         string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
         body.ShouldNotContain("project-001", Case.Insensitive);
+        projectDirectory.Request.ShouldNotBeNull();
 
         MailboxAssociationScoringFailedClosed routed = eventStore.Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxAssociationScoringFailedClosed>();
         routed.LifecycleState.ShouldBe(ContractLifecycleState.NeedsReview);
@@ -4111,7 +4126,7 @@ public sealed class ServerBootstrapApiTests
                 "sourceThreadId": "thread-001",
                 "deterministicSignals": [
                   {
-                    "signalClass": "ExplicitProjectIdentifier",
+                    "signalClass": "conversation-thread-identifier",
                     "projectId": "project-001",
                     "evidenceReference": "mailbox:project-id",
                     "evidenceFingerprint": "hash-project",
@@ -4137,15 +4152,6 @@ public sealed class ServerBootstrapApiTests
 
         return request;
     }
-
-    private static Hexalith.ChatBot.Contracts.Commands.AssociationDeterministicSignal AssociationSignal(double weight)
-        => new(
-            ContractAssociationSignalClass.ExplicitProjectIdentifier,
-            "project-001",
-            "mailbox:project-id",
-            "hash-project",
-            weight,
-            RequiredForAutoAssociation: true);
 
     private static HttpRequestMessage ProjectConversationRequest(string projectId)
     {
@@ -4258,8 +4264,19 @@ public sealed class ServerBootstrapApiTests
         public bool IsAllowed(string? commandType) => false;
     }
 
-    private sealed class RecordingProjectDirectory(ProjectDirectoryAssociationResult result) : IProjectDirectory
+    private sealed class FixedAssociationPolicySource(AssociationPolicyResolution policy) : IAssociationPolicySource
     {
+        public ValueTask<AssociationPolicyResolution> ReadAsync(string tenantId, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(policy);
+        }
+    }
+
+    private sealed class RecordingProjectDirectory(Func<ProjectDirectoryAssociationRequest, ProjectDirectoryAssociationResult> resolve) : IProjectDirectory
+    {
+        internal RecordingProjectDirectory(ProjectDirectoryAssociationResult result) : this(_ => result) { }
+
         public ProjectDirectoryAssociationRequest? Request { get; private set; }
 
         public ValueTask<ProjectDirectoryAssociationResult> FindAuthorizedCandidatesAsync(
@@ -4268,7 +4285,7 @@ public sealed class ServerBootstrapApiTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             Request = request;
-            return ValueTask.FromResult(result);
+            return ValueTask.FromResult(resolve(request));
         }
     }
 

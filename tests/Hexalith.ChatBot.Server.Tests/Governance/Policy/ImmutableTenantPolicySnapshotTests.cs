@@ -19,14 +19,14 @@ public sealed class ImmutableTenantPolicySnapshotTests
     public void SyntheticSnapshotMustDefensivelyCopyEveryMutableCollection()
     {
         Dictionary<AiActionRiskActionClass, bool> map = TenantPolicySchema.RequiredAiActionClasses.ToDictionary(static key => key, static _ => false);
-        List<string> routes = ["synthetic-route"];
+        List<MailboxRoutingRule> routes = [Rule("synthetic-route")];
         List<TenantPolicyValue> values = [.. TenantPolicySchema.DefaultM0Values.Where(static value =>
             value.KnobId is not (TenantPolicyKnobIds.AiActionLowRiskAllowed or TenantPolicyKnobIds.MailboxRoutingRules)),
             new(TenantPolicyKnobIds.AiActionLowRiskAllowed, AiActionLowRiskAllowed: map),
-            new(TenantPolicyKnobIds.MailboxRoutingRules, StringListValue: routes)];
+            new(TenantPolicyKnobIds.MailboxRoutingRules, AssociationRulesValue: routes)];
         ImmutableTenantPolicySnapshot snapshot = Snapshot(values: new(values));
         map[AiActionRiskActionClass.ModifiesState] = true;
-        routes[0] = "changed";
+        routes[0] = Rule("changed");
         values.Clear();
 
         snapshot.Values.Values.Count.ShouldBe(TenantPolicySchema.DefaultM0Values.Count);
@@ -34,9 +34,9 @@ public sealed class ImmutableTenantPolicySnapshotTests
             value.KnobId == TenantPolicyKnobIds.AiActionLowRiskAllowed).AiActionLowRiskAllowed!;
         copiedMap[AiActionRiskActionClass.ModifiesState].ShouldBeFalse();
         Should.Throw<NotSupportedException>(() => ((IDictionary<AiActionRiskActionClass, bool>)copiedMap)[AiActionRiskActionClass.ModifiesState] = true);
-        IReadOnlyList<string> copiedRoutes = snapshot.Values.Values.Single(static value => value.KnobId == TenantPolicyKnobIds.MailboxRoutingRules).StringListValue!;
-        copiedRoutes.ShouldBe(["synthetic-route"]);
-        Should.Throw<NotSupportedException>(() => ((IList<string>)copiedRoutes)[0] = "changed");
+        IReadOnlyList<MailboxRoutingRule> copiedRoutes = snapshot.Values.Values.Single(static value => value.KnobId == TenantPolicyKnobIds.MailboxRoutingRules).AssociationRulesValue!;
+        copiedRoutes.ShouldBe([Rule("synthetic-route")]);
+        Should.Throw<NotSupportedException>(() => ((IList<MailboxRoutingRule>)copiedRoutes)[0] = Rule("changed"));
         Should.Throw<NotSupportedException>(() => ((IList<TenantPolicyValue>)snapshot.Values.Values).Clear());
         snapshot.EvidenceKind.ShouldBe("synthetic-unaccepted");
     }
@@ -139,7 +139,7 @@ public sealed class ImmutableTenantPolicySnapshotTests
     public void SyntheticNestedValueConflictsMustRejectIdentityReuseAndRollback(string changedKnob, bool rollback)
     {
         TenantPolicyChangeSet originalValues = new(M1Values().Values.Select(static value => value.KnobId == TenantPolicyKnobIds.MailboxRoutingRules
-            ? value with { StringListValue = ["synthetic-original-route"] } : value).ToArray());
+            ? value with { AssociationRulesValue = [Rule("synthetic-original-route")] } : value).ToArray());
         ImmutableTenantPolicySnapshot original = Snapshot(schema: TenantPolicySchemaVersions.M1Preview, values: originalValues);
         TenantPolicySnapshotHistory history = new();
         history.TryAppend(original, out history, out _).ShouldBeTrue();
@@ -150,7 +150,7 @@ public sealed class ImmutableTenantPolicySnapshotTests
                 AiActionLowRiskAllowed = value.AiActionLowRiskAllowed!.ToDictionary(static pair => pair.Key,
                     static pair => pair.Key == AiActionRiskActionClass.ModifiesState || pair.Value),
             },
-            TenantPolicyKnobIds.MailboxRoutingRules => value with { StringListValue = ["synthetic-different-route"] },
+            TenantPolicyKnobIds.MailboxRoutingRules => value with { AssociationRulesValue = [Rule("synthetic-different-route")] },
             TenantPolicyKnobIds.AdminPermissionScopes => value with { AdminScopesValue = [AdminScope.SeeOnly] },
             _ => throw new ArgumentOutOfRangeException(nameof(changedKnob)),
         }).ToArray());
@@ -172,7 +172,7 @@ public sealed class ImmutableTenantPolicySnapshotTests
         original.Values.Values.Single(static value => value.KnobId == TenantPolicyKnobIds.AiActionLowRiskAllowed)
             .AiActionLowRiskAllowed!.Values.ShouldAllBe(static allowed => !allowed);
         original.Values.Values.Single(static value => value.KnobId == TenantPolicyKnobIds.MailboxRoutingRules)
-            .StringListValue.ShouldBe(["synthetic-original-route"]);
+            .AssociationRulesValue.ShouldBe([Rule("synthetic-original-route")]);
         original.Values.Values.Single(static value => value.KnobId == TenantPolicyKnobIds.AdminPermissionScopes)
             .AdminScopesValue.ShouldBe([AdminScope.Policy]);
     }
@@ -267,15 +267,15 @@ public sealed class ImmutableTenantPolicySnapshotTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void SyntheticHistoryMustRejectMailboxRoutingOrderChangesOnReplayOrRollback(bool rollback)
+    public void SyntheticHistoryMustRejectMailboxRoutingPriorityChangesOnReplayOrRollback(bool rollback)
     {
         TenantPolicyChangeSet originalValues = new([.. TenantPolicySchema.DefaultM0Values.Select(static value =>
             value.KnobId == TenantPolicyKnobIds.MailboxRoutingRules
-                ? value with { StringListValue = ["synthetic-route-a", "synthetic-route-b"] }
+                ? value with { AssociationRulesValue = [Rule("synthetic-route-a"), Rule("synthetic-route-b")] }
                 : value)]);
         TenantPolicyChangeSet reorderedValues = new([.. originalValues.Values.Select(static value =>
             value.KnobId == TenantPolicyKnobIds.MailboxRoutingRules
-                ? value with { StringListValue = ["synthetic-route-b", "synthetic-route-a"] }
+                ? value with { AssociationRulesValue = [Rule("synthetic-route-b"), Rule("synthetic-route-a") with { Priority = 1 }] }
                 : value)]);
         ImmutableTenantPolicySnapshot original = Snapshot(values: originalValues);
         TenantPolicySnapshotHistory history = new();
@@ -511,6 +511,9 @@ public sealed class ImmutableTenantPolicySnapshotTests
             new(TenantPolicyKnobIds.ApprovalPriorityWeights, ApprovalPriorityWeightsValue: new(1, 1, 1)),
             new(TenantPolicyKnobIds.NotificationThrottleCeilings, NotificationThrottleCeilingsValue: new(1, 1)),
             new(TenantPolicyKnobIds.ReviewerBacklogThreshold, ReviewerBacklogThresholdValue: new(1))]);
+
+    private static MailboxRoutingRule Rule(string id)
+        => new(id, MailboxRoutingRuleKind.MailboxSource, id, "synthetic-project", 0, "test-rule");
 
     private static ImmutableTenantPolicySnapshot Snapshot(string tenant = "synthetic-alpha", string id = "synthetic-first", long version = 1,
         string? supersedes = null, string? rollback = null, TenantPolicyChangeSet? values = null, DateTimeOffset? effective = null, string schema = TenantPolicySchemaVersions.M0)

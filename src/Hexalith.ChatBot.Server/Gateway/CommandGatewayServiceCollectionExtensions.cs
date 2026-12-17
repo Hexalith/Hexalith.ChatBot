@@ -183,6 +183,13 @@ internal static class CommandGatewayServiceCollectionExtensions
         services.AddKeyedScoped<Hexalith.EventStore.Client.Streams.IAuthoritativeEventStreamReader>("review-queue-native", (provider, _) =>
             new Hexalith.EventStore.Client.Streams.AuthoritativeEventStreamReader(provider.GetRequiredService<ChatBotBoundOwnerStreamGateway>(),
                 TimeProvider.System, TimeSpan.FromSeconds(5), requireNativeProof: true));
+        services.AddKeyedScoped<Hexalith.EventStore.Client.Streams.IAuthoritativeEventStreamReader>(
+            Governance.Policy.NativeAssociationPolicySource.ReaderKey, (provider, _) =>
+                new Hexalith.EventStore.Client.Streams.AuthoritativeEventStreamReader(
+                    provider.GetRequiredService<ChatBotBoundOwnerStreamGateway>(), TimeProvider.System,
+                    TimeSpan.FromSeconds(5), requireNativeProof: true));
+        services.TryAddScoped<Governance.Policy.IAssociationPolicySource, Governance.Policy.NativeAssociationPolicySource>();
+        services.TryAddScoped<Governance.Policy.AssociationPolicyResolver>();
         services.TryAddScoped<Governance.Policy.ReviewQueueDisclosurePolicy>();
         services.TryAddScoped<ReviewQueueAggregateReader>();
         services.TryAddSingleton<IConversationWriter, MetadataOnlyConversationWriter>();

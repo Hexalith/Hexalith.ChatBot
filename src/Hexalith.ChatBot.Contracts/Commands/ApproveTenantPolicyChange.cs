@@ -13,4 +13,9 @@ public sealed record ApproveTenantPolicyChange(
     string RequesterRef,
     string ApproverRef,
     string SchemaVersion,
-    string CorrelationId) : IChatBotCommand;
+    string CorrelationId,
+    string? PolicyFingerprint = null,
+    DateTimeOffset? ExpiresAtUtc = null,
+    string? RollbackPolicySnapshotId = null,
+    string? EvaluationRunReference = null,
+    string? Justification = null) : IChatBotCommand;

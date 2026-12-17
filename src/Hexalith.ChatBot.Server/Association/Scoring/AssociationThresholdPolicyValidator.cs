@@ -4,25 +4,16 @@ namespace Hexalith.ChatBot.Server.Association.Scoring;
 
 internal static class AssociationThresholdPolicyValidator
 {
-    public const double MinimumM0High = 0.80;
-    public const double MinimumM0Low = 0.50;
-
+    /// <summary>Checks finite hard bounds and the recorded policy identity.</summary>
     public static bool IsValid(AssociationThresholdPolicySnapshot? policy)
         => policy is not null &&
-            IsValid(policy.THigh, policy.TLow, policy.EvaluationRunReference);
+            TenantPolicySchema.IsSafePolicyToken(policy.PolicyVersion) &&
+            (policy.EvaluationRunReference is null || TenantPolicySchema.IsSafePolicyToken(policy.EvaluationRunReference)) &&
+            IsValid(policy.THigh, policy.TLow);
 
-    public static bool IsValid(double high, double low, string? evaluationRunReference)
-    {
-        if (!double.IsFinite(high) ||
-            !double.IsFinite(low) ||
-            low < 0.0 ||
-            high > 1.0 ||
-            low >= high)
-        {
-            return false;
-        }
-
-        return !string.IsNullOrWhiteSpace(evaluationRunReference) ||
-            (high >= MinimumM0High && low >= MinimumM0Low);
-    }
+    /// <summary>Checks hard bounds independently of any evaluation reference.</summary>
+    public static bool IsValid(double high, double low)
+        => double.IsFinite(high) && double.IsFinite(low) &&
+            high is >= AssociationThresholdPolicySnapshot.MinimumM0High and <= 1.0 &&
+            low >= AssociationThresholdPolicySnapshot.MinimumM0Low && low < high;
 }
