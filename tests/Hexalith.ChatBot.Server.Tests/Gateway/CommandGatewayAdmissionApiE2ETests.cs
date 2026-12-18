@@ -16,6 +16,7 @@ using Hexalith.ChatBot.Server.Adapters.Conversations;
 using Hexalith.ChatBot.Server.Adapters.Parties;
 using Hexalith.ChatBot.Server.Adapters.Projects;
 using Hexalith.ChatBot.Server.Association;
+using Hexalith.ChatBot.Server.Association.Intake;
 using Hexalith.ChatBot.Server.Association.Scoring;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Authentication;
@@ -1382,6 +1383,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
     [InlineData("changed")]
     [InlineData("atomic-refusal")]
     [InlineData("profile-refusal")]
+    [InlineData("inline-note")]
     [InlineData("legacy")]
     [InlineData("legacy-changed-policy")]
     [InlineData("post-acceptance-expiry")]
@@ -1475,7 +1477,8 @@ public sealed class CommandGatewayAdmissionApiE2ETests
 
         string slot = Hexalith.ChatBot.Contracts.Identities.AssociationDecisionSlot.ForRound(scored.AssociationId, 1);
         var command = new AssociateEmailToProject(scored.AssociationId, scored.IntakeId, project, AssociationDecisionKind.Associate,
-            scenario == "invalid-note" ? "Bearer secret" : null, scenario is "stale" or "sink-outage" ? "old-hash" : scored.Candidates[1].EvidenceRefs.Single().EvidenceFingerprint,
+            scenario switch { "invalid-note" => "Bearer secret", "inline-note" => "Verified destination", _ => null },
+            scenario is "stale" or "sink-outage" ? "old-hash" : scored.Candidates[1].EvidenceRefs.Single().EvidenceFingerprint,
             1, "chatbot.association-decision-command.v1") { ExpectedRevision = 1, DecisionSlotId = scenario == "wrong-slot" ? delivery : slot };
         if (scenario is "reject-drift" or "defer-resume")
         {
@@ -1489,7 +1492,15 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             decision.StatusCode.ShouldBe(HttpStatusCode.Accepted, await decision.Content.ReadAsStringAsync(token));
             if (scenario == "reject-drift")
             {
-                store.AssociationEvents.Last().ShouldBeOfType<MailboxEmailAssociationRejected>().Candidates!.Count.ShouldBe(2);
+                var rejected = store.AssociationEvents.Last().ShouldBeOfType<MailboxEmailAssociationRejected>();
+                rejected.Candidates!.Count.ShouldBe(2);
+                rejected.EvidenceRefs.ShouldBe(rejected.Candidates.SelectMany(candidate => candidate.EvidenceRefs));
+                rejected.EvidenceRefs.Count.ShouldBe(2);
+                rejected.EvidenceRefs.ShouldAllBe(reference => reference.FreshnessState == "unavailable");
+                rejected.EvidenceRefs.Select(reference => reference.EvidenceFingerprint)
+                    .ShouldBe(scored.Candidates.SelectMany(candidate => candidate.EvidenceRefs).Select(reference => reference.EvidenceFingerprint));
+                rejected.Candidates.Select(candidate => candidate.ConfidenceScore)
+                    .ShouldBe(scored.Candidates.Select(candidate => candidate.ConfidenceScore));
                 return;
             }
 
@@ -1535,13 +1546,20 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             return;
         }
 
-        if (scenario is "revoked" or "directory-outage" or "sink-outage")
+        if (scenario is "revoked" or "directory-outage" or "sink-outage" or "profile-refusal")
         {
             response.StatusCode.ShouldBe(scenario == "revoked" ? HttpStatusCode.Forbidden : HttpStatusCode.ServiceUnavailable, body);
             store.Submitted.Count.ShouldBe(1);
             reservations.RecordCount.ShouldBe(1);
             if (scenario == "sink-outage") { body.ShouldContain(ChatBotMessageCodes.AuditUnavailable); }
             if (scenario == "directory-outage") { attempts.Records.ShouldBeEmpty(); }
+            if (scenario == "profile-refusal")
+            {
+                body.ShouldContain(ChatBotMessageCodes.DependencyDegraded);
+                body.ShouldNotContain(ChatBotMessageCodes.AssociationStaleEvidence);
+                attempts.Records.ShouldBeEmpty();
+                ingestion.Requests.ShouldBeEmpty();
+            }
             return;
         }
         if (scenario is "stale-revision" or "stale-authorized-slot")
@@ -1556,7 +1574,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             }
             else { refusal.DecisionSlotReference.ShouldBe("unavailable"); }
         }
-        if (scenario is not ("current" or "legacy" or "post-acceptance-expiry" or "rule-thread-conflict" or "corrected-annotation"))
+        if (scenario is not ("current" or "legacy" or "post-acceptance-expiry" or "rule-thread-conflict" or "corrected-annotation" or "inline-note"))
         {
             response.StatusCode.ShouldBe(HttpStatusCode.Conflict, body);
             body.ShouldContain(ChatBotMessageCodes.AssociationStaleEvidence);
@@ -1566,12 +1584,6 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             reservations.RecordCount.ShouldBe(1);
             store.Submitted.Count.ShouldBe(1);
             attempts.Records.ShouldContain(item => item.ReasonCode == ChatBotMessageCodes.AssociationStaleEvidence);
-            if (scenario == "profile-refusal")
-            {
-                var invalidProof = attempts.Records.Single();
-                invalidProof.DecisionSlotReference.ShouldBe("unavailable");
-                invalidProof.EvidenceReferences.ShouldContain("revision:unavailable");
-            }
             return;
         }
 
@@ -1626,6 +1638,9 @@ public sealed class CommandGatewayAdmissionApiE2ETests
 
         var membership = new InMemoryProjectConversationProjectionStore();
         var handler = new AssociationProjectionHandler(views, new SystemClock(), membership);
+        var capture = MailboxAssociationProjectionTests.Events()[1];
+        await handler.HandleAsync(JsonSerializer.Deserialize<MailboxMessageIntakeCaptured>(capture.Payload, JsonSerializerOptions.Web)!,
+            tenant, capture.SequenceNumber, capture.CorrelationId, token);
         var decided = new ProjectionEventDto(typeof(MailboxEmailAssociationConfirmed).FullName!,
             JsonSerializer.SerializeToUtf8Bytes(confirmed), "json", 2, confirmed.DecidedAt, confirmed.CorrelationId, delivery);
         var replay = new ProjectionRequest(tenant, submitted.Domain, submitted.AggregateId, [routed, decided]);
@@ -1636,6 +1651,18 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         }
 
         var view = (await views.GetAsync(tenant, confirmed.AssociationId, token)).ShouldNotBeNull();
+        var projected = (await membership.GetIngestionSourceAsync(tenant, project, confirmed.AssociationId, scored.IntakeId, token))
+            .ShouldNotBeNull();
+        projected.SourceVersion.ShouldBe(confirmed.SourceVersion);
+        var binding = ingestion.Requests.Single();
+        binding.SourceVersion.ShouldBe(projected.SourceVersion);
+        binding.WorkflowInstanceId.ShouldBe(DaprIngestionBindingCoordinator.WorkflowInstanceIdFor(
+            tenant, confirmed.AssociationId, scored.IntakeId, projected.SourceVersion));
+        if (scenario == "inline-note")
+        {
+            store.AssociationEvents[2].ShouldBeOfType<MailboxAssociationAnnotated>().SourceVersion.ShouldBe(binding.SourceVersion + 1);
+            return;
+        }
         view.Candidates.Single().ProjectId.ShouldBe(project);
         view.DecisionEnvelopeId.ShouldBe(delivery);
         view.ProjectId.ShouldBe(project);

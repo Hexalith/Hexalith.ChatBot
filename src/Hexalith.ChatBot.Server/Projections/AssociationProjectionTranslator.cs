@@ -114,12 +114,22 @@ internal static class AssociationProjectionTranslator
         if (decision is not null && (confirmed && (candidates.Count != 1 || candidates[0].EvidenceRefs.Count == 0) ||
             candidates.SelectMany(candidate => candidate.EvidenceRefs).Any(reference =>
             reference.RetentionClass != published.RetentionClass || reference.RedactionState != published.RedactionState ||
-            reference.VisibilityState != "available" || reference.FreshnessState != "fresh" ||
+            reference.VisibilityState != "available" ||
+            reference.FreshnessState != "fresh" && !(expectedKind == AssociationDecisionKind.Reject && reference.FreshnessState == "unavailable") ||
             !AuditMetadata.IsSafeStableIdentifier(reference.MatchedValueDisplayToken) ||
             reference.MatchedValueDisplayToken!.Contains('@'))))
         {
             return null;
         }
+        // Older rejections also retained the original signals but labeled them fresh.
+        if (expectedKind == AssociationDecisionKind.Reject)
+        {
+            candidates = [.. candidates.Select(candidate => candidate with
+            {
+                EvidenceRefs = [.. candidate.EvidenceRefs.Select(reference => reference with { FreshnessState = "unavailable" })],
+            })];
+        }
+
         string? currentProjectId = review ? null : IsCorrectionEvent(published.EventTypeName)
             ? published.CorrectedProjectId ?? published.ProjectId
             : published.ProjectId;

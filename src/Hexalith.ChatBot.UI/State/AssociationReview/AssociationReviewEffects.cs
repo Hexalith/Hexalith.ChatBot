@@ -125,7 +125,12 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
         catch (HexalithChatBotApiException<ProblemDetails> problem)
         {
             string code = SafeFailureCode(ChatBotUiFailureCatalog.Resolve(problem));
-            dispatcher.Dispatch(new AssociationDecisionSubmitFailedAction(code) { OriginatingLoad = current.CurrentLoad });
+            // Dispatch outages can reuse the audit error code even when a write may have committed.
+            if (code == ChatBotMessageCodes.AuditUnavailable && problem.Result?.Type != "https://hexalith.dev/errors/chatbot/audit-unavailable")
+            {
+                code = ChatBotMessageCodes.DependencyDegraded;
+            }
+            DispatchDecisionFailure(code);
             if (problem is { StatusCode: 409, Result.Category: ProblemDetailsCategory.Conflict } &&
                 code == ChatBotMessageCodes.IdempotencyConflictAssociationDecision &&
                 ReferenceEquals(current.CurrentLoad, _state.Value.CurrentLoad))
@@ -139,7 +144,19 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
         }
         catch (Exception exception)
         {
-            dispatcher.Dispatch(new AssociationDecisionSubmitFailedAction(ChatBotUiFailureCatalog.Resolve(exception)) { OriginatingLoad = current.CurrentLoad });
+            DispatchDecisionFailure(ChatBotUiFailureCatalog.Resolve(exception));
+        }
+
+        void DispatchDecisionFailure(string code)
+        {
+            var failure = new AssociationDecisionSubmitFailedAction(code) { OriginatingLoad = current.CurrentLoad };
+            bool returned = failure.IsDefinitiveRefusal && current.CurrentLoad is not null &&
+                ReferenceEquals(current.CurrentLoad, _state.Value.CurrentRound?.OriginatingLoad);
+            dispatcher.Dispatch(failure);
+            if (returned)
+            {
+                dispatcher.Dispatch(new LoadAssociationReviewAction(current.Review.AssociationId));
+            }
         }
     }
 
@@ -213,5 +230,6 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
             or "target-unauthorized"
             or "policy-blocked"
             or "already-decided"
+            or "association-review-note-invalid"
             or "association-review-note-too-long";
 }

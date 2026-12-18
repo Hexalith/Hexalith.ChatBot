@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 namespace Hexalith.ChatBot.UI.State.AssociationReview;
 
 public sealed record AssociationReviewState(
@@ -13,8 +15,18 @@ public sealed record AssociationReviewState(
     string? PendingDecisionCode = null,
     AssociationOperationIdentity? LastAcceptedOperation = null)
 {
-    /// <summary>Identifies a refused round without retaining its actionable review or any competing receipt.</summary>
-    internal (string AssociationId, string IntakeId, long Revision, string Code, bool WasConfirmation)? RefusedDecision { get; init; }
+    /// <summary>Guards on other routes in this circuit. Never retain review data, drafts or operation identities here.</summary>
+    internal ImmutableDictionary<string, AssociationReviewRound> OtherRounds { get; init; } =
+        ImmutableDictionary<string, AssociationReviewRound>.Empty;
+
+    /// <summary>Submitted round on the active route, if still awaiting an authorized successor.</summary>
+    internal AssociationReviewRound? CurrentRound { get; init; }
+
+    /// <summary>Identifies a refused round without retaining any competing receipt.</summary>
+    internal AssociationReviewRound? RefusedDecision => CurrentRound is { Code: not null } ? CurrentRound : null;
+
+    /// <summary>Identifies the consumed round until its successor is visible on the current route.</summary>
+    internal AssociationReviewRound? AwaitingProjection => CurrentRound is { Code: null } ? CurrentRound : null;
 
     /// <summary>Indicates that a newer authorized read replaced a conflicting decision round.</summary>
     internal bool RefreshedAfterConflict { get; init; }

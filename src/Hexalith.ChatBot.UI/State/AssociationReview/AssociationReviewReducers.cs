@@ -15,15 +15,30 @@ public static class AssociationReviewReducers
         // Clear everything that belonged to the association we are leaving. Keeping Review/SelectedCandidateId
         // would render the previous association's candidates, evidence, and lifecycle under the new id until
         // the fetch lands; keeping DecisionNote would submit a note authored for the previous association.
-        bool sameAssociation = string.Equals(
-            state.Review?.AssociationId ?? state.RefusedDecision?.AssociationId, action.AssociationId, StringComparison.Ordinal);
+        string route = action.AssociationId ?? string.Empty;
+        bool sameAssociation = (state.Review?.AssociationId ?? state.CurrentRound?.AssociationId) == route;
+        var rounds = state.OtherRounds;
+        if (state.IsSubmitting && state.PendingDecisionCode is { } pending && state.Review is { } submitted)
+        {
+            // The response belongs to the old load. Block the submitted round even if the
+            // reviewer returns before that response, without carrying its form or receipt.
+            rounds = rounds.SetItem(submitted.AssociationId, new(submitted.AssociationId, submitted.IntakeId,
+                submitted.ExpectedRevision, CanDismissAfterRefresh: pending is "choose-candidate" or "defer",
+                OriginatingLoad: state.CurrentLoad));
+            sameAssociation = false;
+        }
+        else if (!sameAssociation && state.CurrentRound is { } leaving)
+        {
+            rounds = rounds.SetItem(leaving.AssociationId, leaving);
+        }
 
         return state with
         {
             IsLoading = true,
             IsSubmitting = false,
             CurrentLoad = action,
-            RefusedDecision = sameAssociation ? state.RefusedDecision : null,
+            CurrentRound = sameAssociation ? state.CurrentRound : rounds.GetValueOrDefault(route),
+            OtherRounds = rounds.Remove(route),
             RefreshedAfterConflict = false,
             Review = sameAssociation && state.RefusedDecision is null ? state.Review : null,
             SelectedCandidateId = sameAssociation ? state.SelectedCandidateId : null,
@@ -48,16 +63,18 @@ public static class AssociationReviewReducers
             return state;
         }
 
+        if (state.AwaitingProjection is { } consumed && !HasAdvanced(action.Review, consumed))
+        {
+            return state with { IsLoading = false };
+        }
+
         // A conflict can refer to an uncommitted reservation. Only a newer, authorized
         // read of this intake can replace a refused round, even after a manual refresh.
-        if (state.RefusedDecision is { } refused &&
-            (action.Review.AssociationId != refused.AssociationId || action.Review.IntakeId != refused.IntakeId ||
-             action.Review.ExpectedRevision <= refused.Revision || action.Review.IsMailboxContextBlocked ||
-             action.Review.ScoringPending))
+        if (state.RefusedDecision is { } refused && !HasAdvanced(action.Review, refused))
         {
             // Rejecting all candidates does not rely on the stale selection. Keep the refusal
             // until a newer round arrives, including across repeated refreshes.
-            bool canReject = state.IsLoading && refused.WasConfirmation && refused.Code == ChatBotMessageCodes.AssociationStaleEvidence &&
+            bool canReject = state.IsLoading && refused.CanDismissAfterRefresh && refused.Code == ChatBotMessageCodes.AssociationStaleEvidence &&
                 action.Review.AssociationId == refused.AssociationId && action.Review.IntakeId == refused.IntakeId &&
                 action.Review.ExpectedRevision == refused.Revision &&
                 action.Review.MailboxAssociationContext?.State == Client.Generated.MailboxAssociationContextState.Current &&
@@ -78,8 +95,8 @@ public static class AssociationReviewReducers
         {
             IsLoading = false,
             Review = action.Review,
+            CurrentRound = null,
             RefreshedAfterConflict = state.RefusedDecision?.Code == ChatBotMessageCodes.IdempotencyConflictAssociationDecision,
-            RefusedDecision = null,
             DecisionNote = action.Review.DecisionSlotId == state.Review?.DecisionSlotId ? state.DecisionNote : string.Empty,
             PendingDecisionCode = null,
             SelectedCandidateId = ReconcileSelection(action.Review, state.SelectedCandidateId),
@@ -113,7 +130,8 @@ public static class AssociationReviewReducers
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(action);
-        return state with { SelectedCandidateId = action.CandidateId, PendingDecisionCode = null, ValidationErrorCode = null };
+        return state.IsSubmitting ? state
+            : state with { SelectedCandidateId = action.CandidateId, PendingDecisionCode = null, ValidationErrorCode = null };
     }
 
     [ReducerMethod]
@@ -142,7 +160,7 @@ public static class AssociationReviewReducers
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(action);
 
-        if (state.IsLoading || state.IsSubmitting || state.RefusedDecision is not null &&
+        if (state.IsLoading || state.IsSubmitting || state.Review is null || state.RefusedDecision is not null &&
             (state.Review?.RejectOnly != true || action.DecisionCode != "reject-all"))
         {
             return state;
@@ -164,7 +182,7 @@ public static class AssociationReviewReducers
     public static AssociationReviewState ReduceDecisionCancelled(AssociationReviewState state)
     {
         ArgumentNullException.ThrowIfNull(state);
-        return state with { PendingDecisionCode = null, ValidationErrorCode = null };
+        return state.IsSubmitting ? state : state with { PendingDecisionCode = null, ValidationErrorCode = null };
     }
 
     [ReducerMethod]
@@ -177,14 +195,14 @@ public static class AssociationReviewReducers
             return state;
         }
 
+        bool invalidField = action.ValidationErrorCode is "decision-input-required" or
+            "association-review-note-invalid" or "association-review-note-too-long";
         return state with
         {
             IsSubmitting = false,
-            PendingDecisionCode = action.ValidationErrorCode is "decision-input-required" or "association-review-note-too-long"
-                ? state.PendingDecisionCode : null,
+            PendingDecisionCode = invalidField ? state.PendingDecisionCode : null,
             ValidationErrorCode = action.ValidationErrorCode,
-            FailureActivation = action.ValidationErrorCode == "decision-input-required"
-                ? state.FailureActivation + 1 : state.FailureActivation,
+            FailureActivation = invalidField ? state.FailureActivation + 1 : state.FailureActivation,
         };
     }
 
@@ -192,7 +210,7 @@ public static class AssociationReviewReducers
     public static AssociationReviewState ReduceSubmitStarted(AssociationReviewState state)
     {
         ArgumentNullException.ThrowIfNull(state);
-        if (state.RefusedDecision is not null && (state.Review?.RejectOnly != true || state.PendingDecisionCode != "reject-all"))
+        if (state.Review is null || state.RefusedDecision is not null && (state.Review.RejectOnly != true || state.PendingDecisionCode != "reject-all"))
         {
             return state;
         }
@@ -229,12 +247,18 @@ public static class AssociationReviewReducers
             return state;
         }
 
-        bool awaitingProjection = state.RefusedDecision is { } refused && action.Result.Review.ExpectedRevision <= refused.Revision;
+        if (state.Review is not { } submitted)
+        {
+            return state;
+        }
+
+        var consumed = new AssociationReviewRound(submitted.AssociationId, submitted.IntakeId, submitted.ExpectedRevision);
+        bool awaitingProjection = !HasAdvanced(action.Result.Review, consumed);
         return state with
         {
             IsSubmitting = false,
             PendingDecisionCode = null,
-            RefusedDecision = awaitingProjection ? state.RefusedDecision : null,
+            CurrentRound = awaitingProjection ? consumed : null,
             Review = awaitingProjection ? null : action.Result.Review,
             SelectedCandidateId = awaitingProjection ? null : ReconcileSelection(action.Result.Review, state.SelectedCandidateId),
 
@@ -257,18 +281,35 @@ public static class AssociationReviewReducers
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(action);
+        bool refused = action.ErrorCode is ChatBotMessageCodes.AssociationStaleEvidence or ChatBotMessageCodes.IdempotencyConflictAssociationDecision;
         if (action.OriginatingLoad is { } load && !ReferenceEquals(state.CurrentLoad, load))
         {
+            // A late refusal can refine only its own pending guard. Never move a receipt,
+            // error banner or actionable candidates to the new route.
+            if (!refused && !action.IsDefinitiveRefusal) { return state; }
+            if (state.CurrentRound is { } active && ReferenceEquals(active.OriginatingLoad, load))
+            {
+                return state with { CurrentRound = refused ? active with { Code = action.ErrorCode, OriginatingLoad = null } : null };
+            }
+            if (!string.IsNullOrWhiteSpace(load.AssociationId) &&
+                state.OtherRounds.TryGetValue(load.AssociationId, out var other) && ReferenceEquals(other.OriginatingLoad, load))
+            {
+                return state with
+                {
+                    OtherRounds = refused
+                        ? state.OtherRounds.SetItem(load.AssociationId, other with { Code = action.ErrorCode, OriginatingLoad = null })
+                        : state.OtherRounds.Remove(load.AssociationId),
+                };
+            }
             return state;
         }
 
-        if (state.Review is { } review &&
-            action.ErrorCode is ChatBotMessageCodes.AssociationStaleEvidence or ChatBotMessageCodes.IdempotencyConflictAssociationDecision)
+        if (state.Review is { } review && refused)
         {
             state = state with
             {
-                RefusedDecision = (review.AssociationId, review.IntakeId, review.ExpectedRevision, action.ErrorCode,
-                    state.PendingDecisionCode == "choose-candidate"),
+                CurrentRound = new(review.AssociationId, review.IntakeId, review.ExpectedRevision, action.ErrorCode,
+                    state.PendingDecisionCode is "choose-candidate" or "defer"),
                 Review = null,
                 LastAcceptedOperation = null,
                 RefreshedAfterConflict = false,
@@ -343,6 +384,11 @@ public static class AssociationReviewReducers
             FailureActivation = state.FailureActivation + 1,
         };
     }
+
+    private static bool HasAdvanced(AssociationReviewModel review, AssociationReviewRound consumed)
+        => review.AssociationId == consumed.AssociationId && review.IntakeId == consumed.IntakeId &&
+            review.ExpectedRevision > consumed.Revision && !review.IsMailboxContextBlocked && !review.ScoringPending &&
+            !review.DisabledActionReasonCodes.Contains("not-authorized");
 
     /// <summary>
     /// Keeps the reviewer's selection across a refresh when it is still offered, and drops it when it is not,

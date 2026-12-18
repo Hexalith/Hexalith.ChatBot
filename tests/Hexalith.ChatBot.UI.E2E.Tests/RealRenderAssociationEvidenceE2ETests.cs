@@ -56,8 +56,9 @@ public sealed class RealRenderAssociationEvidenceE2ETests
     [Fact]
     public async Task RevokedEvidenceClosesThePanelAfterRefresh()
     {
+        long revision = 1;
         await using RealRenderFixture fixture = CreateFixture(
-            AssociationEvidenceReferenceVisibilityState.Available, revokeOnSubmission: true);
+            AssociationEvidenceReferenceVisibilityState.Available, revokeOnSubmission: true, revision: () => Volatile.Read(ref revision));
         await fixture.InitializeAsync();
         Assert.SkipWhen(!fixture.BrowserAvailable, RealRenderFixture.NoBrowserSkipReason);
 
@@ -69,6 +70,14 @@ public sealed class RealRenderAssociationEvidenceE2ETests
 
         await page.Locator("fluent-button[aria-label='Choose candidate']").ClickAsync();
         await page.Locator("[data-chatbot-stable-id='association-review-confirm-submit'] fluent-button").ClickAsync();
+        await Assertions.Expect(page.Locator("#association-review-accepted")).ToBeVisibleAsync();
+        await Assertions.Expect(page.Locator("[data-chatbot-association-candidate]")).ToHaveCountAsync(0);
+        await Assertions.Expect(page.Locator("fluent-button[aria-label='Choose candidate']")).ToHaveCountAsync(0);
+        await Assertions.Expect(panel).ToHaveCountAsync(0);
+        (await page.ContentAsync()).ShouldNotContain(Fingerprint);
+
+        Volatile.Write(ref revision, 2);
+        await page.Locator("#association-refresh").ClickAsync();
         await Assertions.Expect(page.Locator("[data-chatbot-evidence-state='Redacted']")).ToHaveCountAsync(2);
         await Assertions.Expect(panel).ToHaveCountAsync(0);
         (await page.ContentAsync()).ShouldNotContain(Fingerprint);
@@ -103,7 +112,7 @@ public sealed class RealRenderAssociationEvidenceE2ETests
     }
 
     private static RealRenderFixture CreateFixture(
-        AssociationEvidenceReferenceVisibilityState visibility, bool revokeOnSubmission = false)
+        AssociationEvidenceReferenceVisibilityState visibility, bool revokeOnSubmission = false, Func<long>? revision = null)
     {
         AssociationEvidenceReference evidence = new()
         {
@@ -117,6 +126,7 @@ public sealed class RealRenderAssociationEvidenceE2ETests
         return new(() => new FakeChatBotClient
         {
             AssociationEvidenceOverride = evidence,
+            ConfigureAssociationRead = status => status.SourceVersion = revision?.Invoke() ?? 1,
             SubmissionObserved = revokeOnSubmission
                 ? (_, _, _) => evidence.VisibilityState = AssociationEvidenceReferenceVisibilityState.Redacted
                 : null,

@@ -77,6 +77,9 @@ public sealed record AssociationCandidateView(
     public const string CurrentSchemaVersion = "chatbot.association-candidate-view.v1";
     public const string MailboxSourceProvenance = "m365-mailbox-intake";
 
+    /// <summary>Revision that produced the current Project items. Annotations only advance SourceVersion.</summary>
+    public long? ProjectSourceVersion { get; init; }
+
     /// <summary>Only a committed attachment or its correction can feed Project read models.</summary>
     internal bool CanProject => !ScoringPending && !string.IsNullOrWhiteSpace(ProjectId) &&
         RedactionState == "metadata_only" && RetentionClass == "collaboration_input" &&

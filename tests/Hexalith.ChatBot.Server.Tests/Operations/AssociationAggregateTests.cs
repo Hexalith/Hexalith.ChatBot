@@ -707,6 +707,40 @@ public static class AssociationAggregateTests
     }
 
     [Fact]
+    public static void NoteAdvancesHumanCorrectionCursorWithoutChangingScheduledPropagationGeneration()
+    {
+        var state = StateWithAssociatedDecision();
+        var envelope = DecisionEnvelope(nameof(CorrectEmailProjectAssociation));
+        var correction = GovernedOperationAggregate.Handle(CorrectionCommand(), state, envelope)
+            .Events.Single().ShouldBeOfType<MailboxEmailAssociationCorrected>();
+        state.Apply(correction);
+        var annotation = new AddWorkflowResolutionAnnotation(AssociationId, IntakeId, Slot, "note-123", Third, 3, Schema);
+        var note = GovernedOperationAggregate.Handle(annotation, state, Admitted(annotation, state))
+            .Events.Single().ShouldBeOfType<MailboxAssociationAnnotated>();
+        state.Apply(JsonSerializer.Deserialize<MailboxAssociationAnnotated>(JsonSerializer.Serialize(note))!);
+        state.LastAssociationDecisionSourceVersion.ShouldBe(3);
+        state.LastAppliedSourceVersion.ShouldBe(4);
+        var next = CorrectionCommand(3, evidenceFingerprint: "hash-project") with
+        {
+            PriorProjectId = "project-002", TargetProjectId = "project-001",
+        };
+        GovernedOperationAggregate.Handle(next, state, envelope).IsRejection.ShouldBeTrue();
+        GovernedOperationAggregate.Handle(next with { SourceVersion = 4 }, state, envelope).IsSuccess.ShouldBeTrue();
+
+        var start = new StartMailboxAssociationCorrectionPropagation(AssociationId, IntakeId, "correction-3", "workflow-3",
+            correction.PriorProjectId, correction.CorrectedProjectId, CorrectionPropagationStoreKeys.RequiredM0,
+            correction.SourceVersion, _now, _now.AddMinutes(10), "operations", "monitor", Schema);
+        var worker = DecisionEnvelope(nameof(StartMailboxAssociationCorrectionPropagation));
+        GovernedOperationAggregate.Handle(start with { SourceVersion = 2 }, state, worker).IsRejection.ShouldBeTrue();
+        GovernedOperationAggregate.Handle(start with { SourceVersion = 4 }, state, worker).IsRejection.ShouldBeTrue();
+        GovernedOperationAggregate.Handle(start with { CorrectedProjectId = "project-003" }, state, worker).IsRejection.ShouldBeTrue();
+        state.Apply(GovernedOperationAggregate.Handle(start, state, worker)
+            .Events.Single().ShouldBeOfType<MailboxAssociationCorrectionPropagationStarted>());
+        state.CorrectionPropagationSourceVersion.ShouldBe(3);
+        state.AssociationLifecycleState.ShouldBe(LifecycleState.Correcting);
+    }
+
+    [Fact]
     public static void ExpiredOrUnboundEvidenceCannotOccupyAReviewRound()
     {
         var state = StateWithNeedsReviewCandidates();

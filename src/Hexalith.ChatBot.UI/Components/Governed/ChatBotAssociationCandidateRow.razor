@@ -4,8 +4,10 @@
 
 <FluentButton Class="chatbot-association-candidate"
               Type="ButtonType.Button"
+              Disabled="@Disabled"
               Appearance="@(IsSelected ? ButtonAppearance.Primary : ButtonAppearance.Outline)"
               role="radio"
+              aria-disabled="@(Disabled ? "true" : null)"
               aria-checked="@IsSelectedText"
               aria-label="@AccessibleLabel"
               data-chatbot-association-candidate="@Candidate.ProjectId"
@@ -54,6 +56,10 @@
 
     [Parameter]
     public bool IsSelected { get; set; }
+
+    /// <summary>Prevents changing the selected Project while the current decision is being submitted.</summary>
+    [Parameter]
+    public bool Disabled { get; set; }
 
     /// <summary>Gets or sets the review's threshold band wire token, used to label the candidate's confidence.</summary>
     [Parameter]

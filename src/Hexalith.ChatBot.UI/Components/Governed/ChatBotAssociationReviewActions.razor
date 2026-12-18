@@ -196,7 +196,9 @@
             "correction-invalid-lifecycle" => UiText[ChatBotUiTextKey.AssociationReviewCorrectionValidationInvalidLifecycle],
             "correction-target-required" => UiText[ChatBotUiTextKey.AssociationReviewCorrectionValidationTargetRequired],
             "stale-evidence" => UiText[CanCorrect ? ChatBotUiTextKey.AssociationReviewCorrectionValidationStaleEvidence : ChatBotUiTextKey.AssociationReviewDisabledReasonEvidenceExpired],
-            "association-review-note-too-long" => UiText[ChatBotUiTextKey.AssociationReviewCorrectionValidationRationaleTooLong],
+            "association-review-note-invalid" => UiText[ChatBotUiTextKey.AssociationReviewInvalidNote],
+            "association-review-note-too-long" => UiText[CanCorrect ? ChatBotUiTextKey.AssociationReviewCorrectionValidationRationaleTooLong
+                : ChatBotUiTextKey.AssociationReviewNoteTooLong],
             "correction-source-required" => UiText[ChatBotUiTextKey.AssociationReviewValidationCorrectionSourceRequired],
             "correction-target-unchanged" => UiText[ChatBotUiTextKey.AssociationReviewValidationCorrectionTargetUnchanged],
             "unsupported-wire-value" => UiText[ChatBotUiTextKey.AssociationReviewValidationUnsupportedWireValue],
@@ -336,7 +338,7 @@
         => ValidationErrorCode is "correction-invalid-lifecycle"
             or "correction-target-required"
             or "stale-evidence"
-            or "association-review-note-too-long";
+            || CanCorrect && ValidationErrorCode is "association-review-note-invalid" or "association-review-note-too-long";
 
     // ARIA state attributes require an explicit "true"/"false" string. A .NET bool would make Blazor drop the
     // attribute entirely when false instead of rendering aria-invalid="false", matching the aria-checked convention.
