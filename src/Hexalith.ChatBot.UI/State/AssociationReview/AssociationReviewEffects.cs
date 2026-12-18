@@ -1,6 +1,7 @@
 using Fluxor;
 
 using Hexalith.ChatBot.Client.Generated;
+using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.UI.Services;
 
 namespace Hexalith.ChatBot.UI.State.AssociationReview;
@@ -123,7 +124,14 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
         }
         catch (HexalithChatBotApiException<ProblemDetails> problem)
         {
-            dispatcher.Dispatch(new AssociationDecisionSubmitFailedAction(SafeFailureCode(ChatBotUiFailureCatalog.Resolve(problem))) { OriginatingLoad = current.CurrentLoad });
+            string code = SafeFailureCode(ChatBotUiFailureCatalog.Resolve(problem));
+            dispatcher.Dispatch(new AssociationDecisionSubmitFailedAction(code) { OriginatingLoad = current.CurrentLoad });
+            if (problem is { StatusCode: 409, Result.Category: ProblemDetailsCategory.Conflict } &&
+                code == ChatBotMessageCodes.IdempotencyConflictAssociationDecision &&
+                ReferenceEquals(current.CurrentLoad, _state.Value.CurrentLoad))
+            {
+                dispatcher.Dispatch(new LoadAssociationReviewAction(current.Review.AssociationId));
+            }
         }
         catch (InvalidOperationException invalid) when (IsSafeValidationCode(invalid.Message))
         {

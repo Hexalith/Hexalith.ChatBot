@@ -8,6 +8,118 @@ namespace Hexalith.ChatBot.UI.Tests;
 /// <summary>Executes the association reducers and model gates directly.</summary>
 public sealed class AssociationReviewStateTests
 {
+    /// <summary>A pending conflict or stale round cannot be resubmitted from the same or older projection.</summary>
+    [Theory]
+    [InlineData("association_stale_evidence", false)]
+    [InlineData("idempotency_conflict_association_decision", true)]
+    public void RefusedRoundRequiresANewerAuthorizedStatus(string reason, bool conflict)
+    {
+        AssociationReviewState original = Loaded() with
+        {
+            PendingDecisionCode = "choose-candidate",
+            SelectedCandidateId = "project-a",
+            Review = Review("NeedsReview", Candidate("project-a")) with { SourceVersion = 2 },
+        };
+        AssociationReviewState failed = AssociationReviewReducers.ReduceSubmitFailed(
+            original, new AssociationDecisionSubmitFailedAction(reason));
+        failed.Review.ShouldBeNull();
+        failed.PendingDecisionCode.ShouldBeNull();
+        failed.SelectedCandidate.ShouldBeNull();
+        failed.LastAcceptedOperation.ShouldBeNull();
+        AssociationReviewReducers.ReduceDecisionRequested(failed, new("choose-candidate")).ShouldBeSameAs(failed);
+        AssociationReviewReducers.ReduceSubmitStarted(failed).ShouldBeSameAs(failed);
+        AssociationReviewState refreshing = AssociationReviewReducers.ReduceLoad(failed, new("association-A"));
+        foreach (AssociationReviewModel invalid in new[]
+        {
+            Review("Rejected") with { SourceVersion = 2 },
+            Review("NeedsReview"),
+            Review("Associated") with { IntakeId = "foreign", SourceVersion = 3 },
+            Review("Associated") with { AssociationId = "foreign", SourceVersion = 3 },
+            Review("NeedsReview") with { ScoringPending = true, SourceVersion = 3 },
+        })
+        {
+            AssociationReviewState blocked = AssociationReviewReducers.ReduceLoaded(refreshing, new(invalid));
+            blocked.Review.ShouldBeNull();
+            blocked.RefreshedAfterConflict.ShouldBeFalse();
+            blocked.ErrorCode.ShouldBe(reason);
+            refreshing = AssociationReviewReducers.ReduceLoad(blocked, new("association-A"));
+        }
+
+        var current = Review("NeedsReview", Candidate("project-a")) with
+        {
+            SourceVersion = 2,
+            MailboxAssociationContext = new() { State = Client.Generated.MailboxAssociationContextState.Current },
+        };
+        foreach (var unavailable in new[]
+        {
+            current with { MailboxAssociationContext = null },
+            current with { IntakeId = "foreign" },
+            current with { ScoringPending = true },
+            current with { DisabledActionReasonCodes = ["not-authorized"] },
+        })
+        {
+            AssociationReviewReducers.ReduceLoaded(refreshing, new(unavailable)).Review.ShouldBeNull();
+        }
+
+        AssociationReviewState reread = AssociationReviewReducers.ReduceLoaded(refreshing, new(current));
+        AssociationReviewReducers.ReduceDecisionRequested(reread, new("choose-candidate")).ShouldBeSameAs(reread);
+        if (conflict)
+        {
+            reread.Review.ShouldBeNull();
+            AssociationReviewReducers.ReduceDecisionRequested(reread, new("reject-all")).ShouldBeSameAs(reread);
+        }
+        else
+        {
+            var review = reread.Review.ShouldNotBeNull();
+            review.AllowsDecision("choose-candidate").ShouldBeFalse();
+            review.AllowsDecision("defer").ShouldBeFalse();
+            review.AllowsDecision("reject-all").ShouldBeTrue();
+            AssociationReviewReducers.ReduceDecisionRequested(reread, new("defer")).ShouldBeSameAs(reread);
+            var rejecting = AssociationReviewReducers.ReduceDecisionRequested(reread, new("reject-all"));
+            rejecting.PendingDecisionCode.ShouldBe("reject-all");
+            AssociationReviewReducers.ReduceSubmitStarted(rejecting).IsSubmitting.ShouldBeTrue();
+        }
+
+        refreshing = AssociationReviewReducers.ReduceLoad(reread, new("association-A"));
+        AssociationReviewState resolved = AssociationReviewReducers.ReduceLoaded(
+            refreshing, new(Review("Rejected") with { SourceVersion = 3 }));
+        resolved.Review!.LifecycleState.ShouldBe("Rejected");
+        resolved.RefreshedAfterConflict.ShouldBe(conflict);
+        resolved.LastAcceptedOperation.ShouldBeNull();
+        resolved.ErrorCode.ShouldBeNull();
+
+        AssociationReviewState other = AssociationReviewReducers.ReduceLoad(failed, new("association-B"));
+        other.RefusedDecision.ShouldBeNull();
+    }
+
+    /// <summary>Invalid input retains the active form and targets only fields used by that decision.</summary>
+    [Fact]
+    public void InvalidFormPreservesDraftAndIdentifiesEachAffectedField()
+    {
+        AssociationReviewState original = Loaded() with { PendingDecisionCode = "defer", DecisionNote = "draft" };
+        AssociationReviewState invalid = AssociationReviewReducers.ReduceDecisionRejected(
+            AssociationReviewReducers.ReduceSubmitStarted(original), new("decision-input-required"));
+        invalid.PendingDecisionCode.ShouldBe("defer");
+        invalid.DecisionNote.ShouldBe("draft");
+        invalid.IsSubmitting.ShouldBeFalse();
+        AssociationDecisionInputs fields = new(new string('a', 200), "assigned", "2020-01-01 11:00");
+        fields.InvalidFields("defer").ShouldBe(["revisit"]);
+        fields.InvalidFields("reject-all").ShouldBeEmpty();
+        (fields with { Reason = new string('b', 201) }).InvalidFields("reject-all").ShouldBe(["reason"]);
+        (fields with { OwnerId = "unsafe id" }).InvalidFields("defer").ShouldBe(["owner", "revisit"]);
+        foreach (var marker in new[] { "policy-exception", "SECRET", "passWord", "note.TXT", "private.json", "data.Xml" })
+        {
+            var blocked = fields with { Reason = marker, RevisitUtc = "2099-01-01 11:00" };
+            blocked.InvalidFields("defer").ShouldBe(["reason"]);
+            blocked.IsComplete("reject-all").ShouldBeFalse();
+            (blocked with { Reason = "waiting", OwnerId = marker }).InvalidFields("defer").ShouldBe(["owner"]);
+            (blocked with { Reference = marker }).InvalidFields("annotate").ShouldBe(["reference"]);
+        }
+        fields.InvalidFields("skip").ShouldBe(["reason", "reference"]);
+        fields.InvalidFields("annotate").ShouldBe(["reference"]);
+        (fields with { RevisitUtc = "2099-01-01 11:00" }).IsComplete("defer").ShouldBeTrue();
+    }
+
     [Fact]
     public void SuccessfulTerminalOutcomesAreNotFailures()
     {

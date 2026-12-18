@@ -156,6 +156,16 @@ public static class ChatBotUiTextKey
     public const string AssociationReviewRevisit = "AssociationReview_Revisit";
     public const string AssociationReviewSkipReference = "AssociationReview_SkipReference";
     public const string AssociationReviewNoteReference = "AssociationReview_NoteReference";
+    /// <summary>Localized association review text for InvalidIdentifier.</summary>
+    public const string AssociationReviewInvalidIdentifier = "AssociationReview_InvalidIdentifier";
+    /// <summary>Localized association review text for InvalidRevisit.</summary>
+    public const string AssociationReviewInvalidRevisit = "AssociationReview_InvalidRevisit";
+    /// <summary>Localized association review text for InvalidSkipReason.</summary>
+    public const string AssociationReviewInvalidSkipReason = "AssociationReview_InvalidSkipReason";
+    /// <summary>Localized association review text for ConflictPending.</summary>
+    public const string AssociationReviewConflictPending = "AssociationReview_ConflictPending";
+    /// <summary>Localized association review text for ConflictRefreshed.</summary>
+    public const string AssociationReviewConflictRefreshed = "AssociationReview_ConflictRefreshed";
     public const string AssociationReviewRequiredInputs = "AssociationReview_RequiredInputs";
     public const string AssociationReviewRefresh = "AssociationReview_Refresh";
     public const string AssociationReviewActionRejectAll = "AssociationReview_Action_RejectAll";
@@ -1157,6 +1167,11 @@ public static class ChatBotUiTextKey
         AssociationReviewRevisit,
         AssociationReviewSkipReference,
         AssociationReviewNoteReference,
+        AssociationReviewInvalidIdentifier,
+        AssociationReviewInvalidRevisit,
+        AssociationReviewInvalidSkipReason,
+        AssociationReviewConflictPending,
+        AssociationReviewConflictRefreshed,
         AssociationReviewRequiredInputs,
         AssociationReviewRefresh,
         AssociationReviewActionRejectAll,

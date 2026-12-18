@@ -218,6 +218,8 @@ internal static class ChatBotReadQueryResultMapper
         {
             OperationId = view.OperationId,
             ScoringPending = view.ScoringPending,
+            DecisionEnvelopeId = view.DecisionEnvelopeId,
+            DecisionEvidenceFingerprint = view.DecisionEvidenceFingerprint,
         };
     }
 

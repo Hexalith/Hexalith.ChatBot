@@ -50,7 +50,8 @@ internal static class AuditEnvelopeFactory
             stateTransition: transition.ToString(),
             outcome: "proposed",
             resourceId: dispatchResult.ResourceId);
-        if (context.ScoringPreparation is not null && context.AdmissionEnvelope is { } scoring)
+        if (context.AdmissionEnvelope is { } scoring && (context.ScoringPreparation is not null ||
+            Association.AssociationDecisionInput.Supports(context.Submission.Request.CommandType)))
         {
             envelope = envelope with
             {
@@ -1213,7 +1214,19 @@ internal static class AuditEnvelopeFactory
             ? json
             : JsonSerializer.SerializeToElement(context.Submission.Request.Command, new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
-        if (TryReadString(element, "decisionKind", out string? decisionKind))
+        if (commandType is nameof(ResumeEmailAssociationReview) or nameof(SkipEmailAssociation))
+        {
+            yield return commandType == nameof(SkipEmailAssociation) ? "decision-kind:Skip" : "decision-kind:Resume";
+        }
+        else if (commandType == nameof(AddWorkflowResolutionAnnotation))
+        {
+            if (TryReadString(element, "envelopeId", out string? target) && TryReadString(element, "noteReference", out string? note))
+            {
+                yield return $"annotation-target:{AuditMetadata.SafeOptionalToken(target)}";
+                yield return $"note-reference:{AuditMetadata.SafeOptionalToken(note)}";
+            }
+        }
+        else if (TryReadString(element, "decisionKind", out string? decisionKind))
         {
             yield return $"decision-kind:{AuditMetadata.SafeOptionalToken(decisionKind)}";
         }

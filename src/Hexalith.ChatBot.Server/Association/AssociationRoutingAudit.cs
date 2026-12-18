@@ -31,10 +31,13 @@ namespace Hexalith.ChatBot.Server.Association;
 /// <param name="ScoreDigest">Binding to the server's normalized scoring result.</param>
 /// <param name="Reason">Bounded routing reason.</param>
 /// <param name="Pending">Whether candidate generation still requires completion.</param>
+/// <param name="OwnerConversationAmbiguous">Ambiguity reported by the conversation owner before candidate comparison.</param>
 public sealed record AssociationRoutingAudit(
     string OperationId, string DeliveryId, string TenantId, string ActorId, string ActorType, string Origin,
     string CorrelationId, long ExpectedRevision, long CaptureVersion, string? CaptureDigest, string? PolicyDigest,
-    IReadOnlyList<AssociationSignalClass> RequiredEvidence, string ScoreDigest, string Reason, bool Pending)
+    IReadOnlyList<AssociationSignalClass> RequiredEvidence, string ScoreDigest, string Reason, bool Pending,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    bool? OwnerConversationAmbiguous = null)
 {
     /// <summary>Lifecycle transition recorded by the owner when this disposition is committed.</summary>
     public string? StateTransition { get; init; }
@@ -42,14 +45,24 @@ public sealed record AssociationRoutingAudit(
     /// <summary>Digest of the complete refreshed scope, for checking verified terminal receipts.</summary>
     public string? ScoringScopeDigest { get; init; }
 
+    private static bool CurrentProof(ChatBotGatewayContext context, ChatBotProfileAdmissionEvidence? proof, DateTimeOffset now)
+        => proof is { CurrentRevision: >= 0 } && proof.Profile == context.AdmissionProfile &&
+            proof.TenantId == context.TenantBinding.TenantId && proof.ActorId == context.Actor.ActorId &&
+            proof.CommandType == context.Submission.Request.CommandType && proof.OperationId == context.Submission.Request.CommandId &&
+            proof.ObservedAt <= now && now < proof.ExpiresAt;
+
+    /// <summary>Only the current owner's exact, independently bound round may enter an attempt record.</summary>
+    internal static string? VerifiedDecisionSlot(ChatBotGatewayContext context, AssociationDecisionInput input,
+        ChatBotProfileAdmissionEvidence? proof, DateTimeOffset now)
+        => CurrentProof(context, proof, now) && proof!.AuthorizedDecisionSlotId == input.Slot &&
+            input.Revision is >= 0 && input.Slot == AssociationDecisionSlot.ForRound(input.AssociationId, input.Revision.Value)
+            ? input.Slot : null;
+
     /// <summary>Separates the submitted revision from current, operation-bound owner evidence.</summary>
     internal static string[] AttemptEvidence(ChatBotGatewayContext context, long expected, ChatBotProfileAdmissionEvidence? proof,
         DateTimeOffset now, bool pendingVerified = false)
     {
-        bool verified = proof is { CurrentRevision: >= 0 } && proof.Profile == context.AdmissionProfile &&
-            proof.TenantId == context.TenantBinding.TenantId && proof.ActorId == context.Actor.ActorId &&
-            proof.CommandType == context.Submission.Request.CommandType && proof.OperationId == context.Submission.Request.CommandId &&
-            proof.ObservedAt <= now && now < proof.ExpiresAt;
+        bool verified = CurrentProof(context, proof, now);
         string state = !verified ? "unavailable" : proof!.CurrentRevision == 0 ? "Received" :
             pendingVerified ? "NeedsReview" : proof.StageReferences.GetValueOrDefault("association-state") switch
             {

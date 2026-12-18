@@ -160,6 +160,7 @@ public sealed class ProjectsProjectDirectoryTests
 
         result.IsAvailable.ShouldBeTrue();
         result.ConversationAmbiguous.ShouldBeTrue();
+        result.OwnerConversationAmbiguous.ShouldBe(true);
         result.Candidates.ShouldHaveSingleItem().ProjectId.ShouldBe("project-1");
         result.Exclusions.ShouldBeEmpty();
         string serialized = System.Text.Json.JsonSerializer.Serialize(result);
@@ -189,6 +190,7 @@ public sealed class ProjectsProjectDirectoryTests
         linked = "project-2";
         var second = await directory.FindAuthorizedCandidatesAsync(request, TestContext.Current.CancellationToken);
         second.ConversationAmbiguous.ShouldBeTrue();
+        second.OwnerConversationAmbiguous.ShouldBe(false);
         second.Candidates.ShouldHaveSingleItem().ProjectId.ShouldBe("project-1");
         string serialized = System.Text.Json.JsonSerializer.Serialize(second);
         serialized.ShouldNotContain(linked);

@@ -52,6 +52,11 @@
   <data name="AssociationReview_Revisit" xml:space="preserve"><value>Revisit after (required, future UTC time in YYYY-MM-DD HH:mm)</value></data>
   <data name="AssociationReview_SkipReference" xml:space="preserve"><value>Proof reference (required)</value></data>
   <data name="AssociationReview_NoteReference" xml:space="preserve"><value>Protected note reference (required)</value></data>
+  <data name="AssociationReview_InvalidIdentifier" xml:space="preserve"><value>Use 1 to 200 characters. Enter letters A–Z or a–z, digits, or the symbols . - _ : |.</value></data>
+  <data name="AssociationReview_InvalidRevisit" xml:space="preserve"><value>Enter a future UTC date and time in YYYY-MM-DD HH:mm format.</value></data>
+  <data name="AssociationReview_InvalidSkipReason" xml:space="preserve"><value>Enter duplicate or declared-exclusion.</value></data>
+  <data name="AssociationReview_ConflictPending" xml:space="preserve"><value>Another request conflicts with this decision. Refresh the review to check for a recorded outcome.</value></data>
+  <data name="AssociationReview_ConflictRefreshed" xml:space="preserve"><value>The review changed before your decision was accepted. The current status is shown below.</value></data>
   <data name="AssociationReview_RequiredInputs" xml:space="preserve"><value>Complete the required fields. Use codes and identifiers without spaces and a future UTC date for deferral.</value></data>
   <data name="AssociationReview_Refresh" xml:space="preserve"><value>Refresh review</value></data>
   <data name="AssociationReview_Action_RejectAll" xml:space="preserve"><value>Reject all</value></data>

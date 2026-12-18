@@ -107,7 +107,9 @@ public sealed record AssociationDecisionAudit(
             if (source is null || input.RequiresKind && !root.TryGetProperty("DecisionKind", out _) ||
                 !root.TryGetProperty("DecisionAudit", out var proof) ||
                 proof.Deserialize<AssociationDecisionAudit>() is not { } audit ||
-                !ChatBotOperationId.TryParse(envelope.MessageId, out _) || !ChatBotCorrelationId.TryParse(envelope.CorrelationId, out _) ||
+                !ChatBotOperationId.TryParse(envelope.MessageId, out var message) || message.Value != envelope.MessageId ||
+                !ChatBotCorrelationId.TryParse(envelope.CorrelationId, out var correlation) || correlation.Value != envelope.CorrelationId ||
+                !AuditMetadata.IsSafeStableIdentifier(envelope.TenantId) ||
                 !AuditMetadata.IsSafeStableIdentifier(envelope.UserId) || envelope.CommandType != input.Command.GetType().Name ||
                 envelope.Domain != ChatBotEventStore.DomainName || envelope.AggregateId != input.AssociationId ||
                 !AssociationDecisionInput.Permitted(envelope.CommandType, envelope.Extensions?.GetValueOrDefault("actorType") ?? "",
@@ -134,5 +136,6 @@ public sealed record AssociationDecisionAudit(
         }
     }
 
-    private static bool Digest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
+    /// <summary>Checks the shape of an immutable evidence digest.</summary>
+    internal static bool Digest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
 }

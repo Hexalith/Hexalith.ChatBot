@@ -52,6 +52,11 @@
   <data name="AssociationReview_Revisit" xml:space="preserve"><value>Reprendre après (obligatoire, heure UTC future au format AAAA-MM-JJ HH:mm)</value></data>
   <data name="AssociationReview_SkipReference" xml:space="preserve"><value>Référence de preuve (obligatoire)</value></data>
   <data name="AssociationReview_NoteReference" xml:space="preserve"><value>Référence de la note protégée (obligatoire)</value></data>
+  <data name="AssociationReview_InvalidIdentifier" xml:space="preserve"><value>Saisissez entre 1 et 200 caractères. Utilisez les lettres A–Z ou a–z, les chiffres ou les symboles . - _ : |.</value></data>
+  <data name="AssociationReview_InvalidRevisit" xml:space="preserve"><value>Saisissez une date et une heure futures en UTC au format AAAA-MM-JJ HH:mm.</value></data>
+  <data name="AssociationReview_InvalidSkipReason" xml:space="preserve"><value>Saisissez duplicate ou declared-exclusion.</value></data>
+  <data name="AssociationReview_ConflictPending" xml:space="preserve"><value>Une autre demande est en conflit avec cette décision. Actualisez la revue pour vérifier si une décision a été enregistrée.</value></data>
+  <data name="AssociationReview_ConflictRefreshed" xml:space="preserve"><value>La revue a changé avant l’acceptation de votre décision. L’état actuel figure ci-dessous.</value></data>
   <data name="AssociationReview_RequiredInputs" xml:space="preserve"><value>Remplissez les champs obligatoires. Utilisez des codes et identifiants sans espaces et une date UTC future pour le report.</value></data>
   <data name="AssociationReview_Refresh" xml:space="preserve"><value>Actualiser la revue</value></data>
   <data name="AssociationReview_Action_RejectAll" xml:space="preserve"><value>Rejeter tout</value></data>

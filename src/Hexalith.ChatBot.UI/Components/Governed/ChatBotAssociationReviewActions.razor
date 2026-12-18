@@ -214,7 +214,15 @@
             if (Review.AllowsDecision("choose-candidate"))
             {
                 yield return Build("choose-candidate", ChatBotUiTextKey.AssociationReviewActionChooseCandidate, ChatBotUiTextKey.AssociationReviewActionChooseCandidateConsequence);
+            }
+
+            if (Review.AllowsDecision("reject-all"))
+            {
                 yield return Build("reject-all", ChatBotUiTextKey.AssociationReviewActionRejectAll, ChatBotUiTextKey.AssociationReviewActionRejectAllConsequence);
+            }
+
+            if (Review.AllowsDecision("defer"))
+            {
                 yield return Build("defer", ChatBotUiTextKey.AssociationReviewActionDefer, ChatBotUiTextKey.AssociationReviewActionDeferConsequence);
             }
 

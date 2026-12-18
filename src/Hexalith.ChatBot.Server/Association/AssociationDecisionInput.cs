@@ -53,7 +53,7 @@ internal sealed record AssociationDecisionInput(
 
     /// <summary>Confines human decisions to the confidential UI and worker dispositions to workers.</summary>
     internal static bool Permitted(string operation, string actor, string origin)
-        => actor == "human" && origin == "ui" && operation != nameof(MarkEmailAssociationNeedsReview) ||
+        => Supports(operation) && actor == "human" && origin == "ui" && operation != nameof(MarkEmailAssociationNeedsReview) ||
             actor is "service" or "system" && origin == "worker" &&
                 operation is nameof(MarkEmailAssociationNeedsReview) or nameof(SkipEmailAssociation);
 
@@ -62,6 +62,11 @@ internal sealed record AssociationDecisionInput(
     {
         JsonElement element = payload is JsonElement json ? json : JsonSerializer.SerializeToElement(payload);
         Type type = typeof(IChatBotCommand).Assembly.GetType($"Hexalith.ChatBot.Contracts.Commands.{operation}", true)!;
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            throw new JsonException("An association decision object is required.");
+        }
+
         var input = From((IChatBotCommand)element.Deserialize(type, JsonSerializerOptions.Web)!);
         if (input.RequiresKind && !element.EnumerateObject().Any(p => p.Name.Equals("decisionKind", StringComparison.OrdinalIgnoreCase)))
         {
@@ -78,6 +83,7 @@ internal sealed record AssociationDecisionInput(
     /// <summary>Extracts the round, subject, and original evidence nomination.</summary>
     internal static AssociationDecisionInput From(IChatBotCommand command) => command switch
     {
+        null => throw new ArgumentNullException(nameof(command)),
         AssociateEmailToProject c => new(c, c.AssociationId, c.IntakeId, c.DecisionSlotId, c.ExpectedRevision,
             c.SourceVersion, c.SchemaVersion, c.CandidateEvidenceFingerprint, c.DecisionKind, c.DecisionNote),
         RejectEmailProjectAssociation c => new(c, c.AssociationId, c.IntakeId, c.DecisionSlotId, c.ExpectedRevision,
@@ -100,6 +106,7 @@ internal sealed record AssociationDecisionInput(
         => AssociationWorkflowId.TryParse(AssociationId, out var association) && association.Value == AssociationId &&
             MailboxMessageIntakeId.TryParse(IntakeId, out var intake) && intake.Value == IntakeId && IntakeId != AssociationId &&
             ChatBotOperationId.TryParse(Slot, out var slot) && slot.Value == Slot && Revision is >= 0 and < long.MaxValue &&
+            (Revision < long.MaxValue - 1 || string.IsNullOrWhiteSpace(Note)) &&
             Version > 0 && (Initial ? Revision == 0 : Revision == Version) &&
             Schema == "chatbot.association-decision-command.v1" && Safe(Reason) &&
             (Command is AddWorkflowResolutionAnnotation || Safe(Fingerprint)) && Command switch
@@ -111,7 +118,7 @@ internal sealed record AssociationDecisionInput(
                 MarkEmailAssociationNeedsReview => Kind == AssociationDecisionKind.NeedsReview && Note is null,
                 ResumeEmailAssociationReview => true,
                 SkipEmailAssociation c => c.Reason is "duplicate" or "declared-exclusion" && Safe(c.EvidenceReference),
-                AddWorkflowResolutionAnnotation c => ChatBotOperationId.TryParse(c.EnvelopeId, out _) && Safe(c.NoteReference),
+                AddWorkflowResolutionAnnotation c => ChatBotOperationId.TryParse(c.EnvelopeId, out var envelope) && envelope.Value == c.EnvelopeId && Safe(c.NoteReference),
                 _ => false,
             };
 

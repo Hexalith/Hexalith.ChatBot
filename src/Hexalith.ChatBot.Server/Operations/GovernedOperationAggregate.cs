@@ -3300,8 +3300,13 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         }
 
         AssociationDecisionAudit? audit = AssociationDecisionAudit.Read(input, state, envelope, out var source);
-        if (audit is null || source is null || !MatchesDecision(input, state, source, envelope.TenantId, envelope.UserId, audit.CheckedAt) ||
-            state?.DecisionHistory.ContainsKey(audit.EnvelopeId) == true)
+        if (audit is not null && state is not null && (state.AssociationDecisionIds.Contains(audit.DecisionSlotId) ||
+            state.DecisionHistory.ContainsKey(audit.EnvelopeId) || state.Annotations.Any(note => note.DecisionAudit.EnvelopeId == audit.EnvelopeId)))
+        {
+            return InvalidAssociationDecision(input.AssociationId, "association_already_decided");
+        }
+
+        if (audit is null || source is null || !MatchesDecision(input, state, source, envelope.TenantId, envelope.UserId, audit.CheckedAt))
         {
             return InvalidAssociationDecision(input.AssociationId, "stale_evidence");
         }
@@ -3452,7 +3457,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             candidate.EvidenceRefs.Select(item => item?.EvidenceFingerprint).Distinct(StringComparer.Ordinal).Count() == candidate.EvidenceRefs.Count &&
             candidate.EvidenceRefs.All(reference => reference is not null &&
                 AuditMetadata.IsSafeStableIdentifier(reference.EvidenceReference) &&
-                AuditMetadata.IsSafeStableIdentifier(reference.EvidenceFingerprint) &&
+                AuditMetadata.IsSafeStableIdentifier(reference.EvidenceFingerprint) && !reference.EvidenceFingerprint.Contains('@') &&
                 reference.VisibilityState is null or "available" &&
                 reference.RetentionClass is null or DeterministicAssociationScorer.CollaborationRetentionClass &&
                 (reference.MatchedValueDisplayToken is null || AuditMetadata.IsSafeStableIdentifier(reference.MatchedValueDisplayToken) &&
@@ -4183,7 +4188,8 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         string fingerprint)
         => evidenceRefs.Any(evidence => string.Equals(evidence.EvidenceFingerprint, fingerprint, StringComparison.Ordinal));
 
-    private static bool TrySanitizeDecisionNote(string? note, out string? sanitized)
+    /// <summary>Validates protected rationale before admission and event creation.</summary>
+    internal static bool TrySanitizeDecisionNote(string? note, out string? sanitized)
     {
         sanitized = null;
         if (string.IsNullOrWhiteSpace(note))

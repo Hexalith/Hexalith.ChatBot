@@ -446,6 +446,10 @@ public sealed partial class AcceptedCommandDispatcherTests
         await Should.ThrowAsync<AssociationCommitRefusedException>(() =>
             dispatcher.DispatchAsync(context, TestContext.Current.CancellationToken).AsTask());
         context.PreparedAggregateId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAV");
+        var malformed = Context(JsonSerializer.SerializeToElement(new { decisionKind = "unknown" }),
+            commandType: nameof(Hexalith.ChatBot.Contracts.Commands.AssociateEmailToProject));
+        await Should.ThrowAsync<CommandDispatchValidationException>(() =>
+            dispatcher.DispatchAsync(malformed, TestContext.Current.CancellationToken).AsTask());
         gateway.Submitted.ShouldBeEmpty();
     }
 
@@ -2382,20 +2386,37 @@ public sealed partial class AcceptedCommandDispatcherTests
             }
             """).RootElement.Clone();
 
-    private static JsonElement WireAssociationDecisionCommand()
-        => JsonDocument.Parse(
-            """
+    private static JsonElement WireAssociationDecisionCommand(string operation = "AssociateEmailToProject")
+    {
+        const string association = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        const string intake = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        bool initial = operation is "MarkEmailAssociationNeedsReview" or "SkipEmailAssociation";
+        long revision = initial ? 0 : 1;
+        return JsonSerializer.SerializeToElement(new
+        {
+            associationId = association,
+            intakeId = intake,
+            projectId = "project-001",
+            decisionKind = operation switch
             {
-              "associationId": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
-              "intakeId": "01ARZ3NDEKTSV4RRFFQ69G5FAY",
-              "projectId": "project-001",
-              "decisionKind": "associate",
-              "decisionNote": "Reviewed safe metadata.",
-              "candidateEvidenceFingerprint": "hash-project",
-              "sourceVersion": 1,
-              "schemaVersion": "chatbot.association-decision-command.v1"
-            }
-            """).RootElement.Clone();
+                "RejectEmailProjectAssociation" => "reject",
+                "DeferEmailProjectAssociation" => "defer",
+                "MarkEmailAssociationNeedsReview" => "needs-review",
+                _ => "associate",
+            },
+            candidateEvidenceFingerprint = "hash-project",
+            sourceVersion = 1,
+            expectedRevision = revision,
+            decisionSlotId = Contracts.Identities.AssociationDecisionSlot.ForRound(association, revision),
+            schemaVersion = "chatbot.association-decision-command.v1",
+            reason = "duplicate",
+            evidenceReference = "duplicate-proof",
+            ownerId = "actor-alpha",
+            revisitAt = FixedClock.FixedUtcNow.AddDays(1),
+            envelopeId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+            noteReference = "note-123",
+        });
+    }
 
     private static JsonElement WireAssociationCorrectionCommand()
         => JsonDocument.Parse(

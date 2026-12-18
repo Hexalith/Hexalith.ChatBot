@@ -1,7 +1,8 @@
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Identities;
-using Hexalith.ChatBot.Server.Audit;
+using Hexalith.ChatBot.Server.Association;
 using Hexalith.ChatBot.Server.Association.Intake;
+using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Lifecycle.Attachments;
 using Hexalith.ChatBot.Server.Operations;
 
@@ -47,6 +48,7 @@ internal sealed class AssociationProjectionHandler
             note.AggregateId is not { } association || association != note.PayloadAssociationId ||
             note.SequenceNumber < 2 || note.PayloadSourceVersion != note.SequenceNumber ||
             note.DecisionAudit is not { ActorType: "human", Origin: "ui" } proof ||
+            !AssociationDecisionAudit.Digest(proof.CaptureDigest) ||
             !ChatBotOperationId.TryParse(proof.EnvelopeId, out _) ||
             note.EnvelopeId is not { } target || !AuditMetadata.IsSafeStableIdentifier(note.NoteReference) ||
             proof.NoteReference != note.NoteReference || proof.ActorId != note.ActorId ||
@@ -69,7 +71,7 @@ internal sealed class AssociationProjectionHandler
         {
             prior = await fallback._store.GetAsync(tenant, association, cancellationToken).ConfigureAwait(false);
         }
-        if (prior is null || note.SequenceNumber > prior.SourceVersion + 1)
+        if (prior is null || note.SequenceNumber - 1 > prior.SourceVersion)
         {
             throw new InvalidOperationException("Association decision projection is pending.");
         }
@@ -204,10 +206,34 @@ internal sealed class AssociationProjectionHandler
 
         if (existing is not null && existing.SourceVersion > notification.SourceVersion)
         {
-            // A human decision can be delivered before the scoring event. Fill only its missing identity.
-            if (existing.OperationId is null && notification.OperationId is not null && existing.IntakeId == notification.IntakeId)
+            // Backfill only missing identities. Earlier rounds remain valid annotation targets,
+            // but never replace the latest decision, membership, or correction progress.
+            if (existing.IntakeId == notification.IntakeId)
             {
-                await _store.SaveAsync(existing with { OperationId = notification.OperationId }, cancellationToken).ConfigureAwait(false);
+                AssociationCandidateView updated = existing;
+                if (existing.OperationId is null && notification.OperationId is not null)
+                {
+                    updated = updated with { OperationId = notification.OperationId };
+                }
+
+                if (notification.DecisionEnvelopeId is { } earlier &&
+                    AssociationDecisionAudit.Digest(notification.DecisionEvidenceFingerprint) &&
+                    (existing.DecisionEvidenceFingerprint is null || existing.DecisionEvidenceFingerprint == notification.DecisionEvidenceFingerprint) &&
+                    existing.DecisionEnvelopeIds?.Contains(earlier) != true)
+                {
+                    bool confirmed = notification.DecisionKind == AssociationDecisionKind.Associate;
+                    updated = updated with
+                    {
+                        DecisionEnvelopeIds = [earlier, .. existing.DecisionEnvelopeIds ?? []],
+                        DecisionEnvelopeId = existing.DecisionEnvelopeId ?? (confirmed ? earlier : null),
+                        DecisionEvidenceFingerprint = existing.DecisionEvidenceFingerprint ?? notification.DecisionEvidenceFingerprint,
+                    };
+                }
+
+                if (updated != existing)
+                {
+                    await _store.SaveAsync(updated, cancellationToken).ConfigureAwait(false);
+                }
             }
 
             return ProjectionOutcome.Ignored;
@@ -226,6 +252,7 @@ internal sealed class AssociationProjectionHandler
         AssociationCandidateView? priorPropagation = startsNewCorrection ? null : existing;
         PropagationProjectionState propagation = PropagationProjectionState.Merge(priorPropagation, notification);
 
+        AssociationCandidateView? previous = existing?.IntakeId == notification.IntakeId ? existing : null;
         AssociationCandidateView view = new(
             notification.TenantId,
             notification.AssociationId,
@@ -287,16 +314,17 @@ internal sealed class AssociationProjectionHandler
             notification.SafeNextAction ?? (existing?.ScoringPending == true ? null : priorPropagation?.SafeNextAction),
             notification.ExternalSender ?? existing?.ExternalSender,
             notification.StrictnessPolicy ?? existing?.StrictnessPolicy,
-            notification.RoutingReason ?? (existing?.ScoringPending == true ? null : existing?.RoutingReason),
-            notification.ReasonCodes ?? existing?.ReasonCodes,
+            notification.RoutingReason ?? (previous?.ScoringPending == true || notification.DecisionKind == AssociationDecisionKind.Associate
+                ? null : previous?.RoutingReason),
+            notification.ReasonCodes ?? (notification.DecisionKind == AssociationDecisionKind.Associate ? [] : previous?.ReasonCodes),
             notification.OperationId ?? (existing?.IntakeId == notification.IntakeId ? existing.OperationId : null),
             notification.ScoringPending,
-            notification.DecisionEnvelopeId,
-            notification.DecisionEvidenceFingerprint,
+            notification.DecisionEnvelopeId ?? previous?.DecisionEnvelopeId,
+            notification.DecisionEvidenceFingerprint ?? previous?.DecisionEvidenceFingerprint,
             notification.ReviewOwnerId,
             notification.RevisitAt,
             notification.DecisionEnvelopeId is { } envelope
-                ? [.. existing?.DecisionEnvelopeIds ?? [], envelope] : existing?.DecisionEnvelopeIds);
+                ? [.. previous?.DecisionEnvelopeIds ?? [], envelope] : previous?.DecisionEnvelopeIds);
         if (!view.CanProject)
         {
             view = view with { ProjectId = null, ProjectDisplayName = null };

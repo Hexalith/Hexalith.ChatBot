@@ -212,11 +212,31 @@ public static class LifecycleStateModelTests
     public static void SkipRequiresKnownTrigger(string? reason, bool valid)
     {
         ChatBotGatewayContext context = Context("SkipEmailAssociation");
-        context.Submission.Request.Command = new { reason };
+        context.Submission.Request.Command = new { ReAsOn = reason };
+        context = context with { Actor = context.Actor with { ActorType = "human" } };
         LifecycleTransitionValidation result = new CommandSubmissionLifecycleTransitionGuard().ValidateCommandSubmission(context);
 
         result.IsValid.ShouldBe(valid);
         result.Transition.ToString().ShouldBe("Received->Skipped");
+    }
+
+    [Theory]
+    [InlineData("SkipEmailAssociation")]
+    [InlineData("MarkEmailAssociationNeedsReview")]
+    public static void AssociationWorkerTransitionUsesBoundActorClass(string command)
+    {
+        var context = Context(command);
+        context.Submission.Request.Command = new { reason = "duplicate" };
+        var worker = context with
+        {
+            Submission = context.Submission with { Origin = ChatBotSurfaceOrigin.Worker },
+            Actor = context.Actor with
+            {
+                ActorType = "service",
+                RequestContext = new("actor-alpha", "tenant-alpha", "human", null, ChatBotSurfaceOrigin.Worker, context.Actor.Principal),
+            },
+        };
+        new CommandSubmissionLifecycleTransitionGuard().ValidateCommandSubmission(worker).IsValid.ShouldBeFalse();
     }
 
     /// <summary>An annotation does not represent a new association transition.</summary>

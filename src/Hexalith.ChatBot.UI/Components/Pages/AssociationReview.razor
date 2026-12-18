@@ -3,6 +3,7 @@
 @inherits FluxorComponent
 @implements IAsyncDisposable
 @using Microsoft.JSInterop
+@using Hexalith.ChatBot.Contracts.Messages
 @inject IJSRuntime JSRuntime
 @inject IState<AssociationReviewState> State
 @inject IDispatcher Dispatcher
@@ -54,17 +55,27 @@
             {
                 @* The failure summary owns the page-level focus target. Validation feedback belongs to the form. *@
                 <div @ref="_errorSummary" tabindex="-1" class="chatbot-association-review__summary">
-                <ChatBotStatusBanner Kind="@FailureKind(error)"
-                                     MessageCatalogCode="@AssociationReviewFailureCatalog.CatalogCode(error)"
-                                     Message="@FailureMessage(error)"
-                                     AccessibleLabel="@FailureMessage(error)"
-                                     StableId="association-review-failed"
-                                     ShowCatalogAction="@(State.Value.ErrorScope is not AssociationReviewErrorScope.Load || !CanRetryFailure(error))"
-                                     StateFamily="@AssociationReviewFailureCatalog.StateFamily(error)"
-                                     AnnouncementKey="association-review-failed"
-                                     AnnouncementActivation="@State.Value.FailureActivation">
-                    @FailureBody(error)
-                </ChatBotStatusBanner>
+                @if (error == ChatBotMessageCodes.IdempotencyConflictAssociationDecision)
+                {
+                    <ChatBotStatusBanner Kind="@ChatBotFeedbackKind.Warning"
+                                         Message="@UiText[ChatBotUiTextKey.AssociationReviewConflictPending]"
+                                         StableId="association-review-conflict"
+                                         LiveRegionPoliteness="@ChatBotLiveRegionPoliteness.None" />
+                }
+                else
+                {
+                    <ChatBotStatusBanner Kind="@FailureKind(error)"
+                                         MessageCatalogCode="@AssociationReviewFailureCatalog.CatalogCode(error)"
+                                         Message="@FailureMessage(error)"
+                                         AccessibleLabel="@FailureMessage(error)"
+                                         StableId="association-review-failed"
+                                         ShowCatalogAction="@(State.Value.RefusedDecision is null && (State.Value.ErrorScope is not AssociationReviewErrorScope.Load || !CanRetryFailure(error)))"
+                                         StateFamily="@AssociationReviewFailureCatalog.StateFamily(error)"
+                                         AnnouncementKey="association-review-failed"
+                                         AnnouncementActivation="@State.Value.FailureActivation">
+                        @FailureBody(error)
+                    </ChatBotStatusBanner>
+                }
                 </div>
 
                 @if (State.Value.ErrorScope is AssociationReviewErrorScope.Load
@@ -92,7 +103,8 @@
                                      LiveRegionPoliteness="@ChatBotLiveRegionPoliteness.Polite" />
             }
 
-            @if (CurrentReview is { IsMailboxContextBlocked: false } current &&
+            @if (State.Value is { RefusedDecision: not null, IsLoading: false, ErrorScope: not AssociationReviewErrorScope.Load }
+                || CurrentReview is { IsMailboxContextBlocked: false } current &&
                 (current.IsStaleOrDegraded || current.IsDeferred || current.ScoringPending ||
                 State.Value.ErrorScope == AssociationReviewErrorScope.Submit ||
                 AssociationReviewActionPolicy.DisabledReason(current, "choose-candidate", false, State.Value.SelectedCandidate)
@@ -112,6 +124,16 @@
 
             @if (CurrentReview is { IsMailboxContextBlocked: false } review)
             {
+                @if (State.Value.RefreshedAfterConflict)
+                {
+                    <div @ref="_refreshedStatus" tabindex="-1" role="group" aria-describedby="association-review-status"
+                         aria-label="@UiText[ChatBotUiTextKey.AssociationReviewConflictRefreshed]">
+                        <ChatBotStatusBanner Kind="@ChatBotFeedbackKind.Info"
+                                             Message="@UiText[ChatBotUiTextKey.AssociationReviewConflictRefreshed]"
+                                             StableId="association-review-refreshed"
+                                             LiveRegionPoliteness="@ChatBotLiveRegionPoliteness.None" />
+                    </div>
+                }
                 <ChatBotStatusBanner Kind="@StatusKind"
                                      Message="@ReviewStateLabel"
                                      AccessibleLabel="@ReviewStateLabel"
@@ -119,7 +141,7 @@
                                      StateFamily="@FeedbackState"
                                      LiveRegionPoliteness="@ChatBotLiveRegionPoliteness.None" />
 
-                @if (!review.HasAuthorizedCandidates)
+                @if (!review.HasAuthorizedCandidates && !review.IsTerminal && !review.IsDeferred)
                 {
                     <ChatBotBlockedState Reason="@ChatBotBlockedReason.UnresolvedAssociation"
                                          UseLocalEmptyStateGuidance="true"
@@ -127,7 +149,7 @@
                                          SafeNextAction="@UiText[ChatBotUiTextKey.AssociationReviewSafeNextAction]"
                                          StableId="association-review-empty" />
                 }
-                else
+                else if (review.HasAuthorizedCandidates)
                 {
                     <section class="chatbot-section" aria-labelledby="association-candidates-title">
                         <h2 id="association-candidates-title" class="chatbot-section-title">
@@ -168,26 +190,41 @@
                             @AssociationReviewRendering.CodeRow(selected.DisplayLabel, selected.ProjectId)
                         }
                     </ChatBotStatusBanner>
-                    @if (pending is "defer" or "reject-all" or "skip")
+                    var fields = DecisionFields(pending).ToArray();
+                    string[] invalid = State.Value.ValidationErrorCode == "decision-input-required"
+                        ? _inputs.InvalidFields(pending).ToArray() : [];
+                    @if (invalid.Length > 0)
                     {
-                        <FluentTextInput Id="association-decision-reason" Immediate="true" Required="true"
-                                         Label="@UiText[pending == "skip" ? ChatBotUiTextKey.AssociationReviewSkipReason : ChatBotUiTextKey.AssociationReviewDecisionReason]"
-                                         Value="@_inputs.Reason" ValueChanged="@((string? value) => _inputs = _inputs with { Reason = value })" />
+                        <div @ref="_validationSummary" id="association-input-errors" tabindex="-1" role="group"
+                             aria-label="@UiText[ChatBotUiTextKey.AssociationReviewRequiredInputs]">
+                            <ChatBotStatusBanner StableId="association-invalid-fields" Kind="@ChatBotFeedbackKind.Warning"
+                                                 Message="@UiText[ChatBotUiTextKey.AssociationReviewRequiredInputs]"
+                                                 StateFamily="@ChatBotFeedbackStateFamily.ValidationError"
+                                                 LiveRegionPoliteness="@ChatBotLiveRegionPoliteness.None">
+                                <FluentText Id="association-input-help">@UiText[ChatBotUiTextKey.AssociationReviewRequiredInputs]</FluentText>
+                                @foreach (var field in fields.Where(field => invalid.Contains(field.Name)))
+                                {
+                                    <FluentButton Id="@($"association-fix-{field.Name}")" Type="ButtonType.Button"
+                                                  Appearance="ButtonAppearance.Subtle"
+                                                  OnClick="@(async () => await _controls[field.Name].FocusAsync(false))">
+                                        @UiText[field.Label]
+                                    </FluentButton>
+                                }
+                            </ChatBotStatusBanner>
+                        </div>
                     }
-                    @if (pending == "defer")
+                    @foreach (var field in fields)
                     {
-                        <FluentTextInput Id="association-decision-owner" Immediate="true" Required="true"
-                                         Label="@UiText[ChatBotUiTextKey.AssociationReviewOwner]"
-                                         Value="@_inputs.OwnerId" ValueChanged="@((string? value) => _inputs = _inputs with { OwnerId = value })" />
-                        <FluentTextInput Id="association-decision-revisit" Immediate="true" Required="true"
-                                         Label="@UiText[ChatBotUiTextKey.AssociationReviewRevisit]"
-                                         Value="@_inputs.RevisitUtc" ValueChanged="@((string? value) => _inputs = _inputs with { RevisitUtc = value })" />
-                    }
-                    @if (pending is "skip" or "annotate")
-                    {
-                        <FluentTextInput Id="association-decision-reference" Immediate="true" Required="true"
-                                         Label="@UiText[pending == "skip" ? ChatBotUiTextKey.AssociationReviewSkipReference : ChatBotUiTextKey.AssociationReviewNoteReference]"
-                                         Value="@_inputs.Reference" ValueChanged="@((string? value) => _inputs = _inputs with { Reference = value })" />
+                        string id = $"association-decision-{field.Name}";
+                        bool hasError = invalid.Contains(field.Name);
+                        <FluentTextInput @key="field.Name" @ref="_controls[field.Name]" Id="@id" Immediate="true" Required="true"
+                                         Label="@UiText[field.Label]" Value="@field.Value" ValueChanged="@field.Change"
+                                         aria-invalid="@(hasError ? "true" : null)"
+                                         aria-describedby="@(hasError ? $"{id}-error association-input-help" : null)" />
+                        @if (hasError)
+                        {
+                            <FluentText Id="@($"{id}-error")">@FieldError(pending, field.Name)</FluentText>
+                        }
                     }
                     <FluentStack Orientation="Orientation.Horizontal" HorizontalGap="0.75rem" Class="chatbot-association-confirm">
                         <ChatBotGovernedAction Label="@UiText[ChatBotUiTextKey.AssociationReviewConfirmSubmit]"
@@ -196,6 +233,7 @@
                                                State="@(State.Value.IsSubmitting || !_inputs.IsComplete(pending) ? ChatBotGovernedActionState.DisabledWithReason : ChatBotGovernedActionState.Enabled)"
                                                DisabledReason="@UiText[State.Value.IsSubmitting ? ChatBotUiTextKey.AssociationReviewDisabledReasonSubmitInFlight : ChatBotUiTextKey.AssociationReviewRequiredInputs]"
                                                Appearance="ButtonAppearance.Primary"
+                                               OnDisabledAttempt="@ShowInvalidFields"
                                                OnActivate="@ConfirmDecision" />
                         <ChatBotGovernedAction Label="@UiText[ChatBotUiTextKey.AssociationReviewConfirmCancel]"
                                                AccessibleLabel="@UiText[ChatBotUiTextKey.AssociationReviewConfirmCancel]"
@@ -223,7 +261,7 @@
                                                  IsCorrectedContextStale="@review.IsCorrectedContextStale"
                                                  ResponsibleOwnerRole="@review.ResponsibleOwnerRole"
                                                  SafeNextAction="@review.SafeNextAction"
-                                                 ValidationErrorCode="@State.Value.ValidationErrorCode"
+                                                 ValidationErrorCode="@(State.Value.ValidationErrorCode == "decision-input-required" ? null : State.Value.ValidationErrorCode)"
                                                  OnDecisionNoteChanged="@UpdateDecisionNote"
                                                  OnCorrectionRationaleChanged="@UpdateCorrectionRationale"
                                                  OnRequestDecision="@RequestDecision"
@@ -297,6 +335,10 @@
     private (AssociationReviewModel Review, string? SelectedCandidateId, AssociationCandidateModel Candidate, AssociationEvidenceModel Evidence, string ChipId)? _openEvidence;
     private bool _focusEvidenceClose;
     private AssociationDecisionInputs _inputs = new();
+    private readonly Dictionary<string, FluentTextInput> _controls = [];
+    private ElementReference? _validationSummary;
+    private ElementReference? _refreshedStatus;
+    private long _focusedConflict = -1;
 
     [Parameter]
     public string AssociationId { get; set; } = string.Empty;
@@ -356,6 +398,21 @@
         }
 
         AssociationReviewState state = State.Value;
+        if (state.RefreshedAfterConflict && _focusedConflict != state.FailureActivation && _refreshedStatus is { } refreshed)
+        {
+            _focusedConflict = state.FailureActivation;
+            await refreshed.FocusAsync().ConfigureAwait(true);
+        }
+
+        if (state.ValidationErrorCode == "decision-input-required")
+        {
+            await InvokeFocusScriptAsync("HexalithChatBot.syncAssociationErrors").ConfigureAwait(true);
+            if (_validationSummary is { } validation && FailureFocus.TryClaimFocus(state.FailureActivation))
+            {
+                await validation.FocusAsync().ConfigureAwait(true);
+            }
+        }
+
         if (state.ErrorCode is { Length: > 0 } && _errorSummary is { } summary &&
             FailureFocus.TryClaimFocus(state.FailureActivation))
         {
@@ -406,6 +463,8 @@
                 UiText.AssociationLifecycleStateLabel(review.LifecycleState),
                 UiText.AssociationOutcomeLabel(review.Outcome),
                 Formatter.FormatConfidence(review.ConfidenceScore)),
+            _ when State.Value.RefusedDecision is not null && !State.Value.IsLoading
+                => UiText[ChatBotUiTextKey.AssociationReviewRefresh],
             _ => UiText[ChatBotUiTextKey.AssociationReviewLoading],
         };
 
@@ -511,11 +570,14 @@
         }
     }
 
-    private async Task FocusEvidenceElementAsync(string id)
+    private Task FocusEvidenceElementAsync(string id)
+        => InvokeFocusScriptAsync("HexalithChatBot.focusElementById", id);
+
+    private async Task InvokeFocusScriptAsync(string function, params object[] arguments)
     {
         try
         {
-            await JSRuntime.InvokeVoidAsync("HexalithChatBot.focusElementById", id).ConfigureAwait(true);
+            await JSRuntime.InvokeVoidAsync(function, arguments).ConfigureAwait(true);
         }
         catch (JSDisconnectedException)
         {
@@ -523,7 +585,7 @@
         }
         catch (JSException)
         {
-            // The browser could not focus the evidence control.
+            // The browser could not update the focus target.
         }
         catch (TaskCanceledException)
         {
@@ -568,8 +630,50 @@
     // Opens the confirmation only. Nothing durable is written until ConfirmDecision.
     private void RequestDecision(string decisionCode)
     {
-        _inputs = new();
-        Dispatcher.Dispatch(new RequestAssociationDecisionAction(decisionCode));
+        if (State.Value.PendingDecisionCode != decisionCode)
+        {
+            _inputs = new();
+            Dispatcher.Dispatch(new RequestAssociationDecisionAction(decisionCode));
+        }
+    }
+
+    private IEnumerable<(string Name, string Label, string? Value, Action<string?> Change)> DecisionFields(string pending)
+    {
+        if (pending is "defer" or "reject-all" or "skip")
+        {
+            yield return ("reason", pending == "skip" ? ChatBotUiTextKey.AssociationReviewSkipReason : ChatBotUiTextKey.AssociationReviewDecisionReason,
+                _inputs.Reason, value => _inputs = _inputs with { Reason = value });
+        }
+
+        if (pending == "defer")
+        {
+            yield return ("owner", ChatBotUiTextKey.AssociationReviewOwner,
+                _inputs.OwnerId, value => _inputs = _inputs with { OwnerId = value });
+            yield return ("revisit", ChatBotUiTextKey.AssociationReviewRevisit,
+                _inputs.RevisitUtc, value => _inputs = _inputs with { RevisitUtc = value });
+        }
+
+        if (pending is "skip" or "annotate")
+        {
+            yield return ("reference", pending == "skip" ? ChatBotUiTextKey.AssociationReviewSkipReference : ChatBotUiTextKey.AssociationReviewNoteReference,
+                _inputs.Reference, value => _inputs = _inputs with { Reference = value });
+        }
+    }
+
+    private string FieldError(string pending, string field)
+        => UiText[(pending, field) switch
+        {
+            ("skip", "reason") => ChatBotUiTextKey.AssociationReviewInvalidSkipReason,
+            (_, "revisit") => ChatBotUiTextKey.AssociationReviewInvalidRevisit,
+            _ => ChatBotUiTextKey.AssociationReviewInvalidIdentifier,
+        }];
+
+    private void ShowInvalidFields()
+    {
+        if (!State.Value.IsSubmitting && State.Value.PendingDecisionCode is { } pending && !_inputs.IsComplete(pending))
+        {
+            Dispatcher.Dispatch(new AssociationDecisionValidationRejectedAction("decision-input-required"));
+        }
     }
 
     private void ConfirmDecision()

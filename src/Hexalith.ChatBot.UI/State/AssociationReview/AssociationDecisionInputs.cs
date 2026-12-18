@@ -15,17 +15,43 @@ public sealed record AssociationDecisionInputs(
         RevisitUtc, "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset value)
         ? value : null;
 
-    /// <summary>Checks only the fields belonging to the pending action. Authority and proof are checked at admission.</summary>
-    public bool IsComplete(string decisionCode) => decisionCode switch
+    /// <summary>Checks the active fields again at submission, including the time-sensitive revisit condition.</summary>
+    public bool IsComplete(string decisionCode) => decisionCode is
+        "reject-all" or "defer" or "skip" or "annotate" or "choose-candidate" or "resume"
+        && !InvalidFields(decisionCode).Any();
+
+    /// <summary>Returns the invalid control names in form order for the selected action.</summary>
+    internal IEnumerable<string> InvalidFields(string decisionCode)
     {
-        "reject-all" => IsIdentifier(Reason),
-        "defer" => IsIdentifier(Reason) && IsIdentifier(OwnerId) && RevisitAt > DateTimeOffset.UtcNow,
-        "skip" => Reason is "duplicate" or "declared-exclusion" && IsIdentifier(Reference),
-        "annotate" => IsIdentifier(Reference),
-        "choose-candidate" or "resume" => true,
-        _ => false,
-    };
+        if (decisionCode is "reject-all" or "defer" && !IsIdentifier(Reason)
+            || decisionCode == "skip" && Reason is not ("duplicate" or "declared-exclusion"))
+        {
+            yield return "reason";
+        }
+
+        if (decisionCode == "defer")
+        {
+            if (!IsIdentifier(OwnerId))
+            {
+                yield return "owner";
+            }
+
+            if (!(RevisitAt > DateTimeOffset.UtcNow))
+            {
+                yield return "revisit";
+            }
+        }
+
+        if (decisionCode is "skip" or "annotate" && !IsIdentifier(Reference))
+        {
+            yield return "reference";
+        }
+    }
+
+    // Keep decision identifiers aligned with the server's AuditMetadata stable token rules.
+    private static readonly string[] SensitiveMarkers = ["secret", "password", "exception", ".txt", ".json", ".xml"];
 
     private static bool IsIdentifier(string? value) => value is { Length: > 0 and <= 200 }
+        && !SensitiveMarkers.Any(marker => value.Contains(marker, StringComparison.OrdinalIgnoreCase))
         && value.All(static c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' or ':' or '|');
 }

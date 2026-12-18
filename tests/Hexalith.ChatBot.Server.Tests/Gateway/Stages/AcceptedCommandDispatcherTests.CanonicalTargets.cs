@@ -112,7 +112,9 @@ public sealed partial class AcceptedCommandDispatcherTests
             _ => nameof(ExecuteApprovedAIAction),
         };
         JsonElement payload = TargetPayload(operation);
-        ChatBotRequestContext bound = TrustedAuthorityFixture.Context(origin: ChatBotSurfaceOrigin.Ui);
+        var reviewer = TrustedAuthorityFixture.Principal();
+        ((System.Security.Claims.ClaimsIdentity)reviewer.Identity!).AddClaim(new("eventstore:surface", "ui"));
+        ChatBotRequestContext bound = new("actor-alpha", "tenant-alpha", "human", null, ChatBotSurfaceOrigin.Ui, reviewer);
         ChatBotAuthorityDecision decision = await TrustedAuthorityFixture.Authorizer(clock, owner).AuthorizeAsync(bound, operation, false, payload, TestContext.Current.CancellationToken);
         decision.IsAllowed.ShouldBeTrue();
         ChatBotGatewayContext context = Context(payload, commandType: operation) with { Actor = new(bound.SubjectId, decision.Principal!, bound.ActorClass, bound.ServiceClientId, bound) };
@@ -159,7 +161,7 @@ public sealed partial class AcceptedCommandDispatcherTests
             "participant-slot", "01ARZ3NDEKTSV4RRFFQ69G5FAZ", 2)),
         nameof(ScoreMailboxMessageAssociation) => WireAssociationScoringCommand(),
         nameof(AssociateEmailToProject) or nameof(RejectEmailProjectAssociation) or nameof(DeferEmailProjectAssociation) or nameof(MarkEmailAssociationNeedsReview)
-            or nameof(ResumeEmailAssociationReview) or nameof(SkipEmailAssociation) or nameof(AddWorkflowResolutionAnnotation) => WireAssociationDecisionCommand(),
+            or nameof(ResumeEmailAssociationReview) or nameof(SkipEmailAssociation) or nameof(AddWorkflowResolutionAnnotation) => WireAssociationDecisionCommand(operation),
         nameof(CorrectEmailProjectAssociation) => WireAssociationCorrectionCommand(),
         nameof(RequestFailedWorkflowRetry) => WireWorkflowRetryCommand(),
         nameof(ExecuteLowRiskAIAssistance) => WireLowRiskExecutionCommand(),

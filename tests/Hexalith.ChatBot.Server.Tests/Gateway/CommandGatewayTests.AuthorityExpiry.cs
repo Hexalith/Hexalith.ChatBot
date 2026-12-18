@@ -216,7 +216,7 @@ public sealed partial class CommandGatewayTests
         FakeCoarseIdempotencyStateClient state = new();
         RecordingReplayIntentQueue queue = new();
         RecordingDispatcher firstDispatcher = new(onDispatch: () => state.ThrowOutcomeWrites = 100);
-        ChatBotCommandSubmission submission = Submission(TrustedAuthorityFixture.Principal(), AssociationDecisionCommand());
+        ChatBotCommandSubmission submission = Submission(UiReviewer(), AssociationDecisionCommand());
         ChatBotGatewayResult first = await Gateway(firstDispatcher, clock: clock, idempotencyStore: new DaprCoarseIdempotencyStore(state, clock), replayQueue: queue,
             auditWriter: new RecordingAuditWriter { PostCommitResult = AuditWriteResult.Unavailable() }, requestAuthorizer: TrustedAuthorityFixture.Authorizer(clock, owner)).SubmitAsync(submission, TestContext.Current.CancellationToken);
         first.IsAccepted.ShouldBeFalse();

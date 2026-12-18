@@ -13,6 +13,12 @@ public sealed record AssociationReviewState(
     string? PendingDecisionCode = null,
     AssociationOperationIdentity? LastAcceptedOperation = null)
 {
+    /// <summary>Identifies a refused round without retaining its actionable review or any competing receipt.</summary>
+    internal (string AssociationId, string IntakeId, long Revision, string Code, bool WasConfirmation)? RefusedDecision { get; init; }
+
+    /// <summary>Indicates that a newer authorized read replaced a conflicting decision round.</summary>
+    internal bool RefreshedAfterConflict { get; init; }
+
     /// <summary>Gets the exact load action that established the current route.</summary>
     internal LoadAssociationReviewAction? CurrentLoad { get; init; }
 

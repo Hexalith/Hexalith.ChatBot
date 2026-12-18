@@ -264,10 +264,15 @@ internal sealed class AssociationScoringOrchestrator(
             preparationFailure,
             directory.ConversationAmbiguous);
         AssociationScoringComputation computation = DeterministicAssociationScorer.Score(input);
+        AssociationScoringPreparation prepared = new(source, effective, missingProjectScope ? [] : additionalRuleTargets, string.Empty)
+        {
+            OwnerConversationAmbiguous = directory.OwnerConversationAmbiguous,
+        };
+        report(prepared);
         if (computation.Result.Outcome == AssociationScoringOutcome.AutoAssociated)
         {
             string digest = AssociationRoutingAudit.Digest(computation);
-            report(new(source, effective, additionalRuleTargets, string.Empty)
+            report(prepared with
             {
                 VerifyOwnerAsync = async (refresh, token) =>
                 {

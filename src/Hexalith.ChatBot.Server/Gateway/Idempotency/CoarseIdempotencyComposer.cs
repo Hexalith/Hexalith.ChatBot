@@ -349,7 +349,7 @@ internal static class CoarseIdempotencyComposer
         // All reviewers and mutually exclusive dispositions contend for the same owner revision.
         string coarseKeyHash = HashParts(context.TenantBinding.TenantId, command.AssociationId,
             "decision",
-            (command.Revision ?? command.Version).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            (command.Revision ?? throw new JsonException("An expected decision revision is required.")).ToString(System.Globalization.CultureInfo.InvariantCulture));
         string equivalenceHash = HashParts(coarseKeyHash, commandName, context.Actor.ActorId,
             context.Submission.Origin.ToString(), Association.AssociationRoutingAudit.Digest((object)command.Command));
         DateTimeOffset expiresAt = operation.ReplayWindow is { } replayWindow
@@ -368,7 +368,10 @@ internal static class CoarseIdempotencyComposer
             context.Actor.ActorId,
             now,
             expiresAt,
-            PriorOutcome: null);
+            PriorOutcome: null,
+            IntakeId: command.IntakeId,
+            ResourceProjectId: (command.Command as AssociateEmailToProject)?.ProjectId,
+            IsHumanUi: context.Actor.RequestContext is { ActorClass: "human", Origin: Contracts.Enums.ChatBotSurfaceOrigin.Ui });
     }
 
     private static bool IsAssociationDecision(ChatBotGatewayContext context)

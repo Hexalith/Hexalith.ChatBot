@@ -14,6 +14,9 @@ internal sealed record AssociationScoringPreparation(
     IReadOnlyList<string> RuleTargets,
     string ScoreDigest)
 {
+    /// <summary>Conversation ambiguity reported directly by the owner at scoring time.</summary>
+    internal bool? OwnerConversationAmbiguous { get; init; }
+
     /// <summary>Repeats the owner lookup and refreshes commit proofs within the original scoring deadline.</summary>
     internal Func<Func<CancellationToken, Task>, CancellationToken, Task<bool?>>? VerifyOwnerAsync { get; init; }
 }

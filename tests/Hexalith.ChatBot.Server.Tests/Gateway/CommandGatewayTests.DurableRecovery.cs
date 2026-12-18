@@ -552,7 +552,7 @@ public sealed partial class CommandGatewayTests
             state.RemoveDomain(state.DomainRecords.Single().CoarseKeyHash);
             state.RejectIdentityOutcomeSaves = 100;
         });
-        ChatBotCommandSubmission original = Submission(Principal(BoundTenant), AssociationDecisionCommand());
+        ChatBotCommandSubmission original = Submission(UiReviewer(), AssociationDecisionCommand());
         ChatBotGatewayResult first = await Gateway(dispatcher, clock: clock,
             idempotencyStore: new DaprCoarseIdempotencyStore(state, clock),
             commandAllowlist: new ChatBotSpineCommandAllowlist()).SubmitAsync(original, TestContext.Current.CancellationToken);

@@ -50,7 +50,12 @@ public sealed class ChatBotCommandAdmissionSequenceTests
         {
             fixture.Submission.Request.Command = new AssociateEmailToProject(
                 "01ARZ3NDEKTSV4RRFFQ69G5FAB", "01ARZ3NDEKTSV4RRFFQ69G5FAC", "project-alpha", AssociationDecisionKind.Associate,
-                null, "synthetic-candidate-evidence", 7, "chatbot.association-decision-command.v1");
+                null, "synthetic-candidate-evidence", 7, "chatbot.association-decision-command.v1")
+            {
+                ExpectedRevision = 7,
+                DecisionSlotId = Contracts.Identities.AssociationDecisionSlot.ForRound("01ARZ3NDEKTSV4RRFFQ69G5FAB", 7),
+            };
+            ((System.Security.Claims.ClaimsIdentity)fixture.Submission.Principal.Identity!).AddClaim(new("eventstore:surface", "ui"));
         }
 
         var submission = association ? fixture.Submission with { Origin = ChatBotSurfaceOrigin.Ui } : fixture.Submission;

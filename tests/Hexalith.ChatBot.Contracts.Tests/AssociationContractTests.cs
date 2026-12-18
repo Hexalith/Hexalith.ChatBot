@@ -456,6 +456,15 @@ public static class AssociationContractTests
             .ShouldContain("authorization-evidence-unavailable");
 
         YamlMappingNode routingStatus = Mapping(schemas, nameof(AssociationRoutingStatus));
+        foreach (var (schema, field) in new[]
+        {
+            (routingStatus, "routingReason"),
+            (Mapping(schemas, nameof(RejectEmailProjectAssociation)), "reason"),
+            (Mapping(schemas, nameof(DeferEmailProjectAssociation)), "reason"),
+        })
+        {
+            Mapping(Mapping(schema, "properties"), field)["maxLength"].ToString().ShouldBe("200");
+        }
         Sequence(routingStatus, "required").Children.OfType<YamlScalarNode>()
             .Select(static node => node.Value.ShouldNotBeNull())
             .ShouldContain("lifecycleState");

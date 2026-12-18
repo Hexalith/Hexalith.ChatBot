@@ -117,16 +117,14 @@ internal sealed class MailboxAssociationSourceReader(
         foreach (StreamReadEvent item in stream.Events)
         {
             if (item.SerializationFormat != "json") { continue; }
-            if (MailboxAssociationContextFold.ExactType(item.EventTypeName, typeof(MailboxAssociationCandidatesGenerated).FullName!))
+            if (MailboxAssociationContextFold.ExactType(item.EventTypeName, AssociationProjectionTranslator.CandidatesGeneratedEventType) ||
+                MailboxAssociationContextFold.ExactType(item.EventTypeName, AssociationProjectionTranslator.AutoAssociatedEventType) ||
+                MailboxAssociationContextFold.ExactType(item.EventTypeName, AssociationProjectionTranslator.FailedClosedEventType) ||
+                MailboxAssociationContextFold.ExactType(item.EventTypeName, AssociationProjectionTranslator.DecisionNeedsReviewEventType) ||
+                MailboxAssociationContextFold.ExactType(item.EventTypeName, AssociationProjectionTranslator.DecisionSkippedEventType))
             {
-                MailboxAssociationCandidatesGenerated? link = JsonSerializer.Deserialize<MailboxAssociationCandidatesGenerated>(item.Payload, JsonSerializerOptions.Web);
-                return link is not null && link.TenantId == tenantId && link.AssociationId == associationId && link.IntakeId == intakeId;
-            }
-
-            if (MailboxAssociationContextFold.ExactType(item.EventTypeName, typeof(MailboxEmailAssociatedToProject).FullName!))
-            {
-                MailboxEmailAssociatedToProject? link = JsonSerializer.Deserialize<MailboxEmailAssociatedToProject>(item.Payload, JsonSerializerOptions.Web);
-                return link is not null && link.TenantId == tenantId && link.AssociationId == associationId && link.IntakeId == intakeId;
+                using JsonDocument document = JsonDocument.Parse(item.Payload);
+                return MatchesLink(document.RootElement, tenantId, associationId, intakeId);
             }
         }
 
@@ -145,7 +143,13 @@ internal sealed class MailboxAssociationSourceReader(
         {
             if (item.SerializationFormat != "json" || item.Payload.Length is 0 or > 1_048_576) { return null; }
             string type = item.EventTypeName.Split(',', 2)[0];
-            T Read<T>() => JsonSerializer.Deserialize<T>(item.Payload, JsonSerializerOptions.Web)!;
+            using JsonDocument document = JsonDocument.Parse(item.Payload);
+            if (state.AssociationDecisionSource is { } original && !MatchesLink(document.RootElement, tenant, association, original.IntakeId))
+            {
+                return null;
+            }
+
+            T Read<T>() => document.RootElement.Deserialize<T>(JsonSerializerOptions.Web)!;
             if (type == typeof(MailboxAssociationCandidatesGenerated).FullName) { state.Apply(Read<MailboxAssociationCandidatesGenerated>()); }
             else if (type == typeof(MailboxAssociationScoringFailedClosed).FullName) { state.Apply(Read<MailboxAssociationScoringFailedClosed>()); }
             else if (type == typeof(MailboxEmailAssociationConfirmed).FullName) { state.Apply(Read<MailboxEmailAssociationConfirmed>()); }
@@ -155,7 +159,12 @@ internal sealed class MailboxAssociationSourceReader(
             else if (type == typeof(MailboxEmailAssociationResumed).FullName) { state.Apply(Read<MailboxEmailAssociationResumed>()); }
             else if (type == typeof(MailboxEmailAssociationSkipped).FullName) { state.Apply(Read<MailboxEmailAssociationSkipped>()); }
             else if (type == typeof(MailboxAssociationAnnotated).FullName) { state.Apply(Read<MailboxAssociationAnnotated>()); }
-
+            else if (type == typeof(MailboxEmailAssociatedToProject).FullName) { state.Apply(Read<MailboxEmailAssociatedToProject>()); }
+            else if (type == typeof(MailboxEmailAssociationCorrected).FullName) { state.Apply(Read<MailboxEmailAssociationCorrected>()); }
+            else if (type == typeof(MailboxAssociationCorrectionPropagationStarted).FullName) { state.Apply(Read<MailboxAssociationCorrectionPropagationStarted>()); }
+            else if (type == typeof(MailboxAssociationCorrectionStoreInvalidated).FullName) { state.Apply(Read<MailboxAssociationCorrectionStoreInvalidated>()); }
+            else if (type == typeof(MailboxAssociationCorrectionPropagationDelayed).FullName) { state.Apply(Read<MailboxAssociationCorrectionPropagationDelayed>()); }
+            else if (type == typeof(MailboxAssociationCorrectionPropagationCompleted).FullName) { state.Apply(Read<MailboxAssociationCorrectionPropagationCompleted>()); }
             else { return null; }
             if (state.AssociationDecisionSource is not { } sourceSnapshot ||
                 sourceSnapshot.TenantId != tenant || sourceSnapshot.AssociationId != association)
@@ -267,19 +276,23 @@ internal sealed class MailboxAssociationSourceReader(
             _ = projects.Add(project);
             return projects.Count <= 32;
         }
+    }
 
-        static JsonElement? Property(JsonElement element, string property)
+    private static bool MatchesLink(JsonElement root, string tenant, string association, string intake)
+        => root.ValueKind == JsonValueKind.Object && Property(root, "TenantId")?.GetString() == tenant &&
+            Property(root, "AssociationId")?.GetString() == association && Property(root, "IntakeId")?.GetString() == intake;
+
+    private static JsonElement? Property(JsonElement element, string property)
+    {
+        JsonElement? value = null;
+        foreach (JsonProperty candidate in element.EnumerateObject())
         {
-            JsonElement? value = null;
-            foreach (JsonProperty candidate in element.EnumerateObject())
-            {
-                if (!candidate.Name.Equals(property, StringComparison.OrdinalIgnoreCase)) { continue; }
-                if (value is not null) { throw new InvalidDataException("conflicting-association-scope"); }
-                value = candidate.Value;
-            }
-
-            return value;
+            if (!candidate.Name.Equals(property, StringComparison.OrdinalIgnoreCase)) { continue; }
+            if (value is not null) { throw new InvalidDataException("conflicting-association-scope"); }
+            value = candidate.Value;
         }
+
+        return value;
     }
 
     private async Task<AuthoritativeEventStream?> ReadExactAsync(string tenantId, string aggregateId, CancellationToken cancellationToken)

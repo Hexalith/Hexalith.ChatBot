@@ -117,8 +117,6 @@ internal sealed class AssociationRoutingStatusQueryHandler(
             ? Payload(ChatBotReadQueryResultMapper.BuildAssociationRoutingStatus(view, query.CorrelationId) with
                 {
                     MailboxAssociationContext = status,
-                    DecisionEnvelopeId = view.DecisionEnvelopeId,
-                    DecisionEvidenceFingerprint = view.DecisionEvidenceFingerprint,
                     CanResume = view.LifecycleState == LifecycleState.Deferred && view.ReviewOwnerId == principal.Context.SubjectId &&
                         view.RevisitAt <= (clock?.UtcNow ?? DateTimeOffset.UtcNow),
                 }, ResponseSchemaVersion)

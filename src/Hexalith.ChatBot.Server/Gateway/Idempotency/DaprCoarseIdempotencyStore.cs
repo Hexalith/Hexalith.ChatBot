@@ -721,7 +721,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
     {
         if (!string.Equals(identity.CallerFingerprint, proposed.CallerFingerprint, StringComparison.Ordinal))
         {
-            return CoarseIdempotencyDecision.Conflict(metadata, identity.CommandId, identity.CallerFingerprint);
+            return CoarseIdempotencyDecision.Conflict(metadata, identity.DomainReservation, identityCollision: true);
         }
 
         if (identity.PriorOutcome is not null)
@@ -783,7 +783,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
     {
         if (!string.Equals(existing.CanonicalEquivalenceHash, proposed.CanonicalEquivalenceHash, StringComparison.Ordinal))
         {
-            return CoarseIdempotencyDecision.Conflict(metadata, existing.CommandId, existing.CanonicalEquivalenceHash);
+            return CoarseIdempotencyDecision.Conflict(metadata, existing);
         }
 
         if (existing.PriorOutcome is null && existing.IdentityKeyHash is { } recoveringIdentityKey &&
@@ -840,7 +840,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
     {
         CoarseCommandIdentityRecord identity = new(
             proposed.TenantId, proposed.CommandId, proposed.CallerFingerprint!, existing.CoarseKeyHash,
-            clock.UtcNow, Clone(existing.PriorOutcome!));
+            clock.UtcNow, Clone(existing.PriorOutcome!), existing.OperationClass == CoarseIdempotencyOperationClass.AssociationDecision.Code ? existing : null);
         (CoarseCommandIdentityRecord? claimOwner, string claimVersion) = await ReadIdentityWithEtagAsync(proposed.IdentityKeyHash!, cancellationToken).ConfigureAwait(false);
         bool claimed = claimOwner is null && await _state.TrySaveIdentityAsync(proposed.IdentityKeyHash!, identity, claimVersion, cancellationToken).ConfigureAwait(false);
         if (claimed)

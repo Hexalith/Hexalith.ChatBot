@@ -24,4 +24,7 @@ internal sealed record CoarseIdempotencyRecord(
     CommandSubmissionResponse? PreparedOutcome = null,
     bool Released = false,
     string? PreparedAggregateId = null,
-    bool SdkSubmissionAccepted = false);
+    bool SdkSubmissionAccepted = false,
+    string? ResourceProjectId = null,
+    bool? IsHumanUi = null,
+    string? IntakeId = null);

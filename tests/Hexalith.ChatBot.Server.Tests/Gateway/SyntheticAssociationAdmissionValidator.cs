@@ -12,6 +12,8 @@ internal sealed class SyntheticAssociationAdmissionValidator(Func<long> readRevi
     internal ChatBotGatewayContext? Admitted { get; private set; }
 
     internal IReadOnlyDictionary<string, string> DecisionProof { get; init; } = new Dictionary<string, string>();
+    /// <summary>Overrides the proof for stale-revision refusal tests.</summary>
+    internal string? AuthorizedSlot { get; init; }
     internal bool RefuseFinalAudit { get; init; }
     internal bool RefuseFinalProfile { get; init; }
     internal bool FinalAuditChecked { get; private set; }
@@ -36,7 +38,9 @@ internal sealed class SyntheticAssociationAdmissionValidator(Func<long> readRevi
             context.Submission.Request.CommandId, ChatBotAdmissionProfile.Workflow, revision, "synthetic-guard",
             DecisionProof, source.UtcNow, source.UtcNow.AddMinutes(1),
             AuthorizedDecisionSlotId: Hexalith.ChatBot.Server.Association.AssociationDecisionInput.Supports(context.Submission.Request.CommandType)
-                ? Hexalith.ChatBot.Contracts.Identities.AssociationDecisionSlot.ForRound(context.PreparedAggregateId!, revision) : null);
+                ? AuthorizedSlot ?? Hexalith.ChatBot.Contracts.Identities.AssociationDecisionSlot.ForRound(
+                    Hexalith.ChatBot.Server.Association.AssociationDecisionInput.Parse(context.Submission.Request.CommandType,
+                        context.Submission.Request.Command).AssociationId, revision) : null);
         return await new ChatBotAdmissionEvidenceValidator(source, source).ValidateOperationAsync(context, cancellationToken).ConfigureAwait(false);
     }
 

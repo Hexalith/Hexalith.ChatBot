@@ -133,8 +133,10 @@ public sealed class TrustedAuthorityReviewTests
             DecisionSlotId = Hexalith.ChatBot.Contracts.Identities.AssociationDecisionSlot.ForRound("01ARZ3NDEKTSV4RRFFQ69G5FAV", 1),
         };
         using IServiceScope scope = factory.Services.CreateScope();
+        ClaimsPrincipal reviewer = TrustedAuthorityFixture.Principal();
+        ((ClaimsIdentity)reviewer.Identity!).AddClaim(new("eventstore:surface", "ui"));
         ChatBotCommandAdmissionDecision decision = await scope.ServiceProvider.GetRequiredService<ChatBotCommandAdmissionPipeline>().AdmitAsync(
-            new ChatBotCommandSubmission(TrustedAuthorityFixture.Principal(), new Hexalith.ChatBot.Client.Generated.CommandSubmissionRequest
+            new ChatBotCommandSubmission(reviewer, new Hexalith.ChatBot.Client.Generated.CommandSubmissionRequest
             {
                 CommandId = Note, CommandType = nameof(AssociateEmailToProject), Command = command,
                 RequestSchemaVersion = Hexalith.ChatBot.Client.Generated.CommandSubmissionRequestRequestSchemaVersion.V1,

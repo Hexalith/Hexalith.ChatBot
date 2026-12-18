@@ -54,6 +54,10 @@
     [Parameter]
     public EventCallback OnActivate { get; set; }
 
+    /// <summary>Provides validation feedback without activating an unavailable action.</summary>
+    [Parameter]
+    public EventCallback OnDisabledAttempt { get; set; }
+
     private string AriaDisabled => State is ChatBotGovernedActionState.DisabledWithReason ? "true" : "false";
 
     private string CriticalActionValue => CriticalAction ? "true" : "false";
@@ -90,6 +94,7 @@
     {
         if (State is not ChatBotGovernedActionState.Enabled)
         {
+            await OnDisabledAttempt.InvokeAsync().ConfigureAwait(true);
             return;
         }
 

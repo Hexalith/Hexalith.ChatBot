@@ -13,6 +13,7 @@ using Microsoft.Playwright;
 
 using Shouldly;
 
+using Generated = Hexalith.ChatBot.Client.Generated;
 using Commands = Hexalith.ChatBot.Contracts.Commands;
 using LifecycleState = Hexalith.ChatBot.Client.Generated.LifecycleState;
 using GatewayContextAction = Hexalith.ChatBot.Client.Generated.MailboxAssociationContextNextAction;
@@ -68,7 +69,36 @@ public sealed class MailboxAssociationProjectionBrowserTests
         await page.Locator("#association-decision-reason input").FillAsync("needs-information").ConfigureAwait(true);
         await page.Locator("#association-decision-owner input").FillAsync("reviewer").ConfigureAwait(true);
         await Assertions.Expect(submit).ToHaveAttributeAsync("aria-disabled", "true").ConfigureAwait(true);
-        await page.Locator("#association-decision-revisit input").FillAsync("2099-12-24 13:15").ConfigureAwait(true);
+        ILocator revisit = page.Locator("#association-decision-revisit input");
+        await revisit.FillAsync("2019-12-24 13:15").ConfigureAwait(true);
+        await submit.PressAsync("Enter").ConfigureAwait(true);
+        await Assertions.Expect(page.Locator("#association-input-errors")).ToBeFocusedAsync().ConfigureAwait(true);
+        // Fluent v5 exposes validation attributes on the host. Check the shadow input's accessible description as well.
+        ILocator field = page.Locator("fluent-text-input[aria-describedby='association-decision-revisit-error association-input-help']");
+        await Assertions.Expect(field).ToHaveAttributeAsync("aria-invalid", "true").ConfigureAwait(true);
+        await Assertions.Expect(revisit).ToHaveAttributeAsync("aria-invalid", "true").ConfigureAwait(true);
+        await Assertions.Expect(revisit).ToHaveAccessibleDescriptionAsync(new System.Text.RegularExpressions.Regex("Enter a future UTC")).ConfigureAwait(true);
+        await Assertions.Expect(page.Locator("#association-decision-revisit-error")).ToContainTextAsync("future UTC").ConfigureAwait(true);
+        submissions.Reader.TryPeek(out _).ShouldBeFalse();
+        await page.Locator("#association-fix-revisit").ClickAsync().ConfigureAwait(true);
+        await Assertions.Expect(revisit).ToBeFocusedAsync().ConfigureAwait(true);
+        await Assertions.Expect(page.Locator("#association-decision-reason input")).ToHaveValueAsync("needs-information").ConfigureAwait(true);
+        await Assertions.Expect(page.Locator("#association-decision-owner input")).ToHaveValueAsync("reviewer").ConfigureAwait(true);
+        await revisit.FillAsync("2099-12-24 13:15").ConfigureAwait(true);
+        await Assertions.Expect(page.Locator("#association-input-errors")).ToHaveCountAsync(0).ConfigureAwait(true);
+        await Assertions.Expect(page.Locator("#association-decision-revisit-error")).ToHaveCountAsync(0).ConfigureAwait(true);
+        await Assertions.Expect(page.Locator("fluent-text-input[aria-invalid='true']")).ToHaveCountAsync(0).ConfigureAwait(true);
+        await Assertions.Expect(field).ToHaveCountAsync(0).ConfigureAwait(true);
+        await Assertions.Expect(revisit).Not.ToHaveAttributeAsync("aria-invalid", "true").ConfigureAwait(true);
+        await Assertions.Expect(revisit).ToHaveAccessibleDescriptionAsync(string.Empty).ConfigureAwait(true);
+        await page.Locator("#association-decision-reason input").FillAsync("policy-exception").ConfigureAwait(true);
+        await Assertions.Expect(submit).ToHaveAttributeAsync("aria-disabled", "true").ConfigureAwait(true);
+        await submit.PressAsync("Enter").ConfigureAwait(true);
+        await Assertions.Expect(page.Locator("#association-decision-reason-error")).ToBeVisibleAsync().ConfigureAwait(true);
+        await Assertions.Expect(page.Locator("#association-decision-owner input")).ToHaveValueAsync("reviewer").ConfigureAwait(true);
+        await Assertions.Expect(revisit).ToHaveValueAsync("2099-12-24 13:15").ConfigureAwait(true);
+        submissions.Reader.TryPeek(out _).ShouldBeFalse();
+        await page.Locator("#association-decision-reason input").FillAsync("needs-information").ConfigureAwait(true);
         await submit.ClickAsync().ConfigureAwait(true);
         await Assertions.Expect(Action("resume")).ToBeVisibleAsync().ConfigureAwait(true);
         await Assertions.Expect(Action("choose-candidate")).ToHaveCountAsync(0).ConfigureAwait(true);
@@ -90,6 +120,121 @@ public sealed class MailboxAssociationProjectionBrowserTests
         resumed.CandidateEvidenceFingerprint.ShouldBe("capture-2");
         resumed.DecisionSlotId.ShouldNotBe(deferred.DecisionSlotId);
         submissions.Reader.TryPeek(out _).ShouldBeFalse();
+    }
+
+    /// <summary>A refused round cannot be retried from an unchanged projection or reveal another actor's receipt.</summary>
+    [Theory]
+    [InlineData("association_stale_evidence", false, false)]
+    [InlineData("idempotency_conflict_association_decision", true, false)]
+    [InlineData("idempotency_conflict_association_decision", true, true)]
+    public async Task RefusedRoundShouldWaitForAuthorizedStatus(string reason, bool conflict, bool alreadyProjected)
+    {
+        const string associationId = "01ARZ3NDEKTSV4RRFFQ69G5FAX";
+        const string foreignReceipt = "private-receipt";
+        int revision = 1;
+        TaskCompletionSource reread = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int readsAfterSubmit = 0;
+        int submissions = 0;
+        RealRenderFixture fixture = new(() => new FakeChatBotClient
+        {
+            ConfigureAssociationRead = status =>
+            {
+                if (Volatile.Read(ref submissions) > 0)
+                {
+                    _ = Interlocked.Increment(ref readsAfterSubmit);
+                    _ = reread.TrySetResult();
+                }
+
+                status.SourceVersion = Volatile.Read(ref revision);
+                status.MailboxAssociationContext = new()
+                {
+                    State = GatewayContextState.Current,
+                    SourceVersion = status.SourceVersion,
+                    CorrelationId = status.CorrelationId,
+                    NextSafeAction = GatewayContextAction.None,
+                };
+                if (status.SourceVersion > 1)
+                {
+                    status.LifecycleState = LifecycleState.Associated;
+                    status.Candidates.Single().DisplayName = "Recorded project";
+                    status.DecisionEnvelopeId = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+                }
+            },
+            SubmissionObserved = (command, _, _) =>
+            {
+                _ = Interlocked.Increment(ref submissions);
+                if (alreadyProjected)
+                {
+                    Volatile.Write(ref revision, 2);
+                }
+
+                throw new Generated.HexalithChatBotApiException<Generated.ProblemDetails>(
+                    foreignReceipt, 409, foreignReceipt, new Dictionary<string, IEnumerable<string>>(),
+                    new Generated.ProblemDetails { Code = reason, Category = Generated.ProblemDetailsCategory.Conflict }, null);
+            },
+        });
+        await using var lifetime = fixture.ConfigureAwait(true);
+        await fixture.InitializeAsync().ConfigureAwait(true);
+        fixture.BrowserAvailable.ShouldBeTrue();
+        IBrowserContext context = await fixture.NewContextAsync().ConfigureAwait(true);
+        await using var contextLifetime = context.ConfigureAwait(true);
+        IPage page = await context.NewPageAsync().ConfigureAwait(true);
+        page.SetDefaultTimeout(10_000);
+        _ = await page.GotoAsync($"{fixture.BaseUri}/association-review/{associationId}").ConfigureAwait(true);
+        ILocator choose = page.Locator("[data-chatbot-stable-id$='association-action-choose-candidate'] fluent-button");
+        ILocator submit = page.Locator("[data-chatbot-stable-id='association-review-confirm-submit'] fluent-button");
+        await Assertions.Expect(choose).ToBeVisibleAsync().ConfigureAwait(true);
+        (await page.Locator(".fluent-layout").First.EvaluateAsync<string>("el => getComputedStyle(el).display").ConfigureAwait(true))
+            .ShouldBe("grid");
+        await choose.ClickAsync().ConfigureAwait(true);
+        await submit.ClickAsync().ConfigureAwait(true);
+        if (!alreadyProjected)
+        {
+            ILocator refresh = page.Locator("#association-refresh");
+            await Assertions.Expect(refresh).ToBeVisibleAsync().ConfigureAwait(true);
+            if (!conflict)
+            {
+                await refresh.ClickAsync().ConfigureAwait(true);
+            }
+
+            await reread.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken).ConfigureAwait(true);
+            await Assertions.Expect(page.Locator(conflict ? "#association-review-conflict" : "#association-review-failed"))
+                .ToBeVisibleAsync().ConfigureAwait(true);
+            Volatile.Read(ref readsAfterSubmit).ShouldBe(1);
+            await Assertions.Expect(choose).ToHaveCountAsync(0).ConfigureAwait(true);
+            await Assertions.Expect(submit).ToHaveCountAsync(0).ConfigureAwait(true);
+            await Assertions.Expect(page.Locator("#association-review-refreshed")).ToHaveCountAsync(0).ConfigureAwait(true);
+            await Assertions.Expect(page.Locator("body")).Not.ToContainTextAsync(foreignReceipt).ConfigureAwait(true);
+
+            ILocator reject = page.Locator("[data-chatbot-stable-id$='association-action-reject-all'] fluent-button");
+            await Assertions.Expect(reject).ToHaveCountAsync(conflict ? 0 : 1).ConfigureAwait(true);
+            await Assertions.Expect(page.Locator("[data-chatbot-stable-id$='association-action-defer']")).ToHaveCountAsync(0).ConfigureAwait(true);
+            if (!conflict)
+            {
+                await reject.ClickAsync().ConfigureAwait(true);
+                await Assertions.Expect(submit).ToHaveAttributeAsync("aria-disabled", "true").ConfigureAwait(true);
+                await page.Locator("#association-decision-reason input").FillAsync("no-match").ConfigureAwait(true);
+                await Assertions.Expect(submit).Not.ToHaveAttributeAsync("aria-disabled", "true").ConfigureAwait(true);
+                await page.Locator("[data-chatbot-stable-id='association-review-confirm-cancel'] fluent-button").ClickAsync().ConfigureAwait(true);
+                await Assertions.Expect(choose).ToHaveCountAsync(0).ConfigureAwait(true);
+            }
+
+            Volatile.Write(ref revision, 2);
+            await refresh.ClickAsync().ConfigureAwait(true);
+        }
+
+        await Assertions.Expect(page.Locator(".chatbot-association-candidate-list")).ToContainTextAsync("Recorded project").ConfigureAwait(true);
+        await Assertions.Expect(page.Locator("#association-review-refreshed")).ToHaveCountAsync(conflict ? 1 : 0).ConfigureAwait(true);
+        await Assertions.Expect(page.Locator("#association-review-status")).ToContainTextAsync("Associated").ConfigureAwait(true);
+        if (conflict)
+        {
+            await Assertions.Expect(page.Locator("[aria-describedby='association-review-status']")).ToBeFocusedAsync().ConfigureAwait(true);
+        }
+
+        await Assertions.Expect(page.Locator("#association-review-accepted")).ToHaveCountAsync(0).ConfigureAwait(true);
+        await Assertions.Expect(page.Locator("body")).Not.ToContainTextAsync(foreignReceipt).ConfigureAwait(true);
+        Volatile.Read(ref readsAfterSubmit).ShouldBe(alreadyProjected ? 1 : 2);
+        Volatile.Read(ref submissions).ShouldBe(1);
     }
 
     [Theory]

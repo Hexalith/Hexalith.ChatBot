@@ -109,6 +109,12 @@ internal sealed class ChatBotDomainServiceAdmissionStage(
             return await RejectTransportAsync(context.Command, requestContext, ChatBotAuthorizationReasonCodes.TenantMismatch, cancellationToken).ConfigureAwait(false);
         }
 
+        // Only the protected gateway path can bind source, policy and participating audit facts.
+        if (Association.AssociationDecisionInput.Supports(context.Command.CommandType))
+        {
+            return await RejectTransportAsync(context.Command, requestContext, ChatBotAuthorizationReasonCodes.AuthorizationDenied, cancellationToken).ConfigureAwait(false);
+        }
+
         if (!TryCreateSubmission(context.Command, requestContext, out ChatBotCommandSubmission? submission, out string reasonCode))
         {
             return Rejected(context.Command, reasonCode);

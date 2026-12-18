@@ -39,7 +39,13 @@ internal static class AssociationProjectionTranslator
             string.IsNullOrWhiteSpace(published.DerivationKernelVersion) ||
             string.IsNullOrWhiteSpace(published.RedactionState) ||
             string.IsNullOrWhiteSpace(published.RetentionClass) ||
-            published.SequenceNumber <= 0)
+            published.SequenceNumber <= 0 ||
+            published.Candidates?.Any(static candidate => candidate is null || candidate.ReasonCodes is null ||
+                candidate.EvidenceRefs is null || candidate.EvidenceRefs.Any(static item => item is null) ||
+                candidate.ConfidenceInputs is null || candidate.ConfidenceInputs.Any(static item => item is null)) == true ||
+            published.Exclusions?.Any(static item => item is null) == true ||
+            published.EvidenceRefs?.Any(static item => item is null) == true ||
+            published.ConfidenceInputs?.Any(static item => item is null) == true)
         {
             return null;
         }
@@ -68,7 +74,8 @@ internal static class AssociationProjectionTranslator
                 decision is null && published.DecisionKind is AssociationDecisionKind.Skip or AssociationDecisionKind.Resume ||
                 confirmed && string.IsNullOrWhiteSpace(published.ProjectId) ||
                 !confirmed && (published.ProjectId is not null || outcome == AssociationScoringOutcome.AutoAssociated) ||
-                decision is not null && (decision.ExpectedRevision != published.SequenceNumber - 1 ||
+                decision is not null && (!ValidDecision(expectedKind.Value, decision) ||
+                    decision.ExpectedRevision != published.SequenceNumber - 1 ||
                     decision.DecisionSlotId != AssociationDecisionSlot.ForRound(published.AggregateId, decision.ExpectedRevision) ||
                     !ChatBotOperationId.TryParse(decision.EnvelopeId, out _) ||
                     published.PayloadAssociationId is not null && published.PayloadAssociationId != published.AggregateId ||
@@ -86,6 +93,21 @@ internal static class AssociationProjectionTranslator
             outcome == AssociationScoringOutcome.AutoAssociated))
         {
             return null;
+        }
+
+        // Flattened decisions can carry the entire review set's score and reasons.
+        // Only a matching candidate can establish confidence for the destination.
+        if (confirmed || IsCorrectionEvent(published.EventTypeName) && published.CorrectedProjectId is not null)
+        {
+            string? destination = confirmed ? published.ProjectId : published.CorrectedProjectId;
+            AssociationCandidate? selected = published.Candidates?.FirstOrDefault(candidate => candidate.ProjectId == destination);
+            published = published with
+            {
+                ConfidenceScore = selected?.ConfidenceScore ?? 0,
+                ThresholdBand = selected is null ? AssociationThresholdBand.FailClosed : published.ThresholdBand,
+                ReasonCodes = selected?.ReasonCodes ?? [AssociationReasonCode.MissingRequiredEvidence],
+                RoutingReason = null,
+            };
         }
 
         IReadOnlyList<AssociationCandidate> candidates = published.EventTypeName == FailedClosedEventType ? [] : CandidatesFor(published);
@@ -177,6 +199,29 @@ internal static class AssociationProjectionTranslator
             decision?.CaptureDigest ?? audit?.CaptureDigest,
             decision?.OwnerId,
             decision?.RevisitAt);
+    }
+
+    private static bool ValidDecision(AssociationDecisionKind kind, AssociationDecisionAudit decision)
+    {
+        (string operation, string nextAction) = kind switch
+        {
+            AssociationDecisionKind.Associate => (nameof(AssociateEmailToProject), "view-project"),
+            AssociationDecisionKind.Reject => (nameof(RejectEmailProjectAssociation), "retain-source"),
+            AssociationDecisionKind.Defer => (nameof(DeferEmailProjectAssociation), "resume-review"),
+            AssociationDecisionKind.Resume => (nameof(ResumeEmailAssociationReview), "review"),
+            AssociationDecisionKind.NeedsReview => (nameof(MarkEmailAssociationNeedsReview), "review"),
+            AssociationDecisionKind.Skip => (nameof(SkipEmailAssociation), "linked-successor"),
+            _ => (string.Empty, string.Empty),
+        };
+        return AssociationDecisionInput.Permitted(operation, decision.ActorType, decision.Origin) &&
+            AssociationDecisionAudit.Digest(decision.CaptureDigest) && decision.NextAction == nextAction &&
+            AuditMetadata.IsSafeStableIdentifier(decision.Reason) && !decision.Reason.Contains('@') &&
+            kind switch
+            {
+                AssociationDecisionKind.Skip => decision.Reason is "declared-exclusion" or "duplicate",
+                AssociationDecisionKind.Defer or AssociationDecisionKind.Reject => true,
+                _ => decision.Reason == operation,
+            };
     }
 
     private static AssociationScoringOutcome? OutcomeFor(PublishedAssociationEvent published)
@@ -304,8 +349,9 @@ internal static class AssociationProjectionTranslator
             AssociationCandidate? selected = published.Candidates?.FirstOrDefault(c => c.ProjectId == project);
             if (selected is not null) { return [selected with { Rank = 1 }]; }
             if (published.EvidenceRefs is not { Count: > 0 } evidence) { return []; }
+            bool automatic = published.EventTypeName == AutoAssociatedEventType;
             return [new(project, published.ProjectDisplayName, published.ConfidenceScore, 1, published.ReasonCodes ?? [],
-                evidence, published.ConfidenceInputs ?? [], true)];
+                evidence, automatic ? published.ConfidenceInputs ?? [] : MatchingInputs(published, evidence), automatic)];
         }
 
         if (IsCorrectionEvent(published.EventTypeName) && published.CorrectedProjectId is { } corrected)
@@ -313,10 +359,8 @@ internal static class AssociationProjectionTranslator
             AssociationCandidate? target = published.Candidates?.FirstOrDefault(candidate => candidate.ProjectId == corrected);
             if (published.EvidenceRefs is not { Count: > 0 } evidence) { return target is null ? [] : [target with { Rank = 1 }]; }
             // Correction events can carry confidence inputs for the original review set.
-            var inputs = (published.ConfidenceInputs ?? []).Where(input => evidence.Any(reference =>
-                input.EvidenceReference == reference.EvidenceReference && input.EvidenceFingerprint == reference.EvidenceFingerprint));
             return [new(corrected, target?.DisplayName, published.ConfidenceScore, 1, published.ReasonCodes ?? [],
-                evidence, [.. inputs], false)];
+                evidence, MatchingInputs(published, evidence), false)];
         }
 
         // Historical flattened evidence has no reliable per-candidate provenance.
@@ -324,6 +368,10 @@ internal static class AssociationProjectionTranslator
             published.DecisionKind is AssociationDecisionKind.Skip or AssociationDecisionKind.NeedsReview)) { return []; }
         return published.Candidates ?? [];
     }
+
+    private static AssociationConfidenceInput[] MatchingInputs(PublishedAssociationEvent published, IReadOnlyList<AssociationEvidenceReference> evidence)
+        => [.. (published.ConfidenceInputs ?? []).Where(input => evidence.Any(reference =>
+            input.EvidenceReference == reference.EvidenceReference && input.EvidenceFingerprint == reference.EvidenceFingerprint))];
 
     private static PropagationSnapshot PropagationFor(PublishedAssociationEvent published)
     {

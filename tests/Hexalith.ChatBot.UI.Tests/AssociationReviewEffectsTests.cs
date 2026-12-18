@@ -244,6 +244,28 @@ public sealed class AssociationReviewEffectsTests
         dispatcher.Actions.OfType<AssociationDecisionValidationRejectedAction>().ShouldHaveSingleItem();
     }
 
+    /// <summary>Only a typed decision conflict triggers an automatic read. No foreign operation is consulted.</summary>
+    [Theory]
+    [InlineData("idempotency_conflict_association_decision", true)]
+    [InlineData("association_stale_evidence", false)]
+    [InlineData("authorization_denied", false)]
+    public async Task DecisionFailureReloadsOnlyTheCurrentConflictingReview(string reason, bool reload)
+    {
+        RecordingClient client = new()
+        {
+            SubmitException = new HexalithChatBotApiException<ProblemDetails>(
+                "foreign receipt", 409, null, new Dictionary<string, IEnumerable<string>>(),
+                new ProblemDetails { Code = reason, Category = ProblemDetailsCategory.Conflict }, null),
+        };
+        AssociationReviewState state = StateOf(client, "choose-candidate");
+        RecordingDispatcher dispatcher = new();
+        await EffectsFor(client, state).HandleConfirmedDecisionAsync(new(), dispatcher);
+        dispatcher.Actions.OfType<AssociationDecisionSubmitFailedAction>().Single().ErrorCode.ShouldBe(reason);
+        dispatcher.Actions.OfType<LoadAssociationReviewAction>().SingleOrDefault()?.AssociationId
+            .ShouldBe(reload ? state.Review!.AssociationId : null);
+        dispatcher.Actions.OfType<AssociationDecisionSubmittedAction>().ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task DecisionEffectShouldSubmitTheSelectedCandidateAndItsNoteInTheRightRoles()
     {

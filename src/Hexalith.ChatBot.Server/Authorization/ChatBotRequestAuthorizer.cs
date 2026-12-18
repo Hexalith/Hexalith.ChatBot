@@ -286,7 +286,9 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
 
         if ((row.RequiresHuman && context.ActorClass != "human") || (context.IsMachine && row.AdminScope is not null) ||
             Association.AssociationDecisionInput.Supports(operation) &&
-                !Association.AssociationDecisionInput.Permitted(operation, context.ActorClass, ChatBotSurfaceOrigins.ToWireValue(context.Origin)))
+                (!Association.AssociationDecisionInput.Permitted(operation, context.ActorClass, ChatBotSurfaceOrigins.ToWireValue(context.Origin)) ||
+                 context.ActorClass == "human" && context.Principal.Identities.Where(identity => identity.IsAuthenticated)
+                    .SelectMany(identity => identity.FindAll("eventstore:surface")).ToArray() is not [{ Type: "eventstore:surface", Value: "ui" }]))
         {
             return Denied(operation);
         }
@@ -404,7 +406,11 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
         if (Association.AssociationDecisionInput.Supports(operation))
         {
             string? sourceId = ReadString(json, "IntakeId");
-            if (!MailboxMessageIntakeId.TryParse(sourceId, out var intake) || intake.Value != sourceId)
+            if (json.EnumerateObject().Any(static property =>
+                    property.Name.Equals("DecisionAudit", StringComparison.OrdinalIgnoreCase) ||
+                    property.Name.Equals("ReceivedSource", StringComparison.OrdinalIgnoreCase) ||
+                    property.Name.Equals("RestoredPolicy", StringComparison.OrdinalIgnoreCase)) ||
+                !MailboxMessageIntakeId.TryParse(sourceId, out var intake) || intake.Value != sourceId)
             {
                 return Denied(operation);
             }

@@ -8541,7 +8541,7 @@ components:
         routingReason:
           type: string
           minLength: 1
-          maxLength: 160
+          maxLength: 200
         mailboxAssociationContext:
           $ref: "#/components/schemas/MailboxAssociationContextStatus"
         thresholdPolicyVersion:

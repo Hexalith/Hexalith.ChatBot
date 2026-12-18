@@ -915,7 +915,8 @@ public sealed class GovernedOperationState
             e.RetentionClass,
             e.SourceVersion,
             e.SchemaVersion,
-            e.CorrelationId, e.RoutingAudit?.CaptureDigest, e.RoutingAudit?.CaptureVersion ?? 0, e.RoutingAudit?.PolicyDigest, e.Thresholds, e.RoutingAudit?.RequiredEvidence);
+            e.CorrelationId, e.RoutingAudit?.CaptureDigest, e.RoutingAudit?.CaptureVersion ?? 0, e.RoutingAudit?.PolicyDigest, e.Thresholds, e.RoutingAudit?.RequiredEvidence,
+            e.RoutingAudit?.OwnerConversationAmbiguous);
         AssociationLifecycleState = e.LifecycleState;
     }
 

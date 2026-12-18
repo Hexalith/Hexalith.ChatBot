@@ -2699,7 +2699,12 @@ These are neighboring Story 8.1 (`ca2e7e7f`) and Story 1.7 (`38682429`) contract
 
 ## Story 2.8 association decisions
 
-Source plan for both follow-ups is `_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/story-record-association-decisions-evidence-and-human-rationale-plan.md`.
+The source plan for these follow-ups is `_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/story-record-association-decisions-evidence-and-human-rationale-plan.md`.
 
 - Story 2.9 owns review discovery before the first association event. Close when the confidential UI loads an authorized Received intake with immutable capture proof and submits a revision-zero skip through the typed client. Verify denial for unauthorized callers.
 - Story 2.13 owns successor execution after a terminal skip. Close when authorized reprocessing uses the reserved successor identity, links both workflow histories and leaves the original skipped decision unchanged. Verify replay produces no duplicate Project effects.
+
+- Story 2.13 also owns full rescoring after candidate drift (F5). Close when a changed, renamed or archived candidate triggers a fresh authorized score from the immutable source before another review round. Verify the original audit remains intact.
+- ChatBot association maintainers own annotation of automatically associated mail (F29). Close when a separate design establishes an authorized link to the routing audit and replay tests preserve the automatic outcome. Current annotations require a decision envelope.
+- ChatBot audit maintainers own worker attempt slot references (F59). Close with a privacy decision and tests establishing what worker slot information can safely be recorded. Current non-human attempts retain the unavailable marker.
+- ChatBot contract maintainers own standalone rationale input (F60). Close by confirming the reference-only contract or approving and verifying protected inline text through the contract, client, UI and audit. Inline decision notes remain supported.

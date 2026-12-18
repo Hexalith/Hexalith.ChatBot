@@ -17,7 +17,7 @@ internal sealed class CommandSubmissionLifecycleTransitionGuard : ILifecycleTran
         if (commandType == nameof(MarkEmailAssociationNeedsReview))
         {
             LifecycleTransitionDefinition mark = new(LifecycleStates.Received, LifecycleStates.NeedsReview);
-            return AssociationDecisionInput.Permitted(commandType, context.Actor.ActorType, ChatBotSurfaceOrigins.ToWireValue(context.Submission.Origin))
+            return AssociationDecisionInput.Permitted(commandType, context.Actor.RequestContext?.ActorClass ?? context.Actor.ActorType, ChatBotSurfaceOrigins.ToWireValue(context.Submission.Origin))
                 ? LifecycleTransitionValidator.Validate(mark)
                 : LifecycleTransitionValidation.Invalid(mark);
         }
@@ -25,9 +25,10 @@ internal sealed class CommandSubmissionLifecycleTransitionGuard : ILifecycleTran
         if (commandType == nameof(SkipEmailAssociation))
         {
             JsonElement payload = JsonSerializer.SerializeToElement(context.Submission.Request.Command);
-            string? reason = payload.ValueKind == JsonValueKind.Object &&
-                (payload.TryGetProperty("reason", out JsonElement value) || payload.TryGetProperty("Reason", out value)) &&
-                value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            string? reason = AssociationDecisionInput.Permitted(commandType, context.Actor.RequestContext?.ActorClass ?? context.Actor.ActorType,
+                ChatBotSurfaceOrigins.ToWireValue(context.Submission.Origin)) && payload.ValueKind == JsonValueKind.Object &&
+                payload.EnumerateObject().Where(property => property.Name.Equals("reason", StringComparison.OrdinalIgnoreCase))
+                    .Select(property => property.Value).ToArray() is [{ ValueKind: JsonValueKind.String } value] ? value.GetString() : null;
             return reason switch
             {
                 "duplicate" => ResolveSkipTransition(LifecycleSkipTrigger.DuplicateSuppression),

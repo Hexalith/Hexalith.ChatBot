@@ -200,7 +200,14 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
         ChatBotAuthorityPrincipal principal = admitted.Principal.ShouldNotBeNull();
         owner.Requests.ShouldNotContain(static request => request.Owner == "Projects");
 
-        ScoreMailboxMessageAssociation scored = await orchestrator.ScoreAsync(command, Context(principal), token);
+        var context = Context(principal);
+        ScoreMailboxMessageAssociation scored = await orchestrator.ScoreAsync(command, context, token);
+        var capture = (await MailboxAssociationProjectionTests.CurrentReader().ReadScoringAsync(Tenant, command.IntakeId, CorrelationId, token)).Current.ShouldNotBeNull();
+        var effective = context.ScoringPreparation!.Policy.ShouldNotBeNull();
+        var rule = scored.DeterministicSignals.Single();
+        AssociationScoringOrchestrator.MatchesCurrentSignals(capture, effective, [rule]).ShouldBeTrue();
+        AssociationScoringOrchestrator.MatchesCurrentSignals(capture, effective, [rule with { EvidenceFingerprint = "changed" }]).ShouldBeFalse();
+        AssociationScoringOrchestrator.MatchesCurrentSignals(capture, effective, [rule with { SignalClass = AssociationSignalClass.ExplicitProjectIdentifier }]).ShouldBeFalse();
 
         ChatBotOwnerAuthorityRequest project = owner.Requests.Where(static request => request.Owner == "Projects").ShouldHaveSingleItem();
         project.ResourceId.ShouldBe("project-001");

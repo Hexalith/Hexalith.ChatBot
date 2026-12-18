@@ -28,4 +28,6 @@ public sealed record AssociationDecisionSourceSnapshot(
     long CaptureVersion = 0,
     string? PolicyDigest = null,
     AssociationThresholdPolicySnapshot? Thresholds = null,
-    IReadOnlyList<AssociationSignalClass>? RequiredEvidence = null);
+    IReadOnlyList<AssociationSignalClass>? RequiredEvidence = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    bool? OwnerConversationAmbiguous = null);

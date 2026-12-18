@@ -769,4 +769,4 @@ after = []
 hitl = false
 risk = "low"
 v6_key = "2-13-recover-mailbox-and-association-work-without-duplicate-effec"
-notes = ["Use the terminal Skipped envelope, slot and capture for the audit-linked ReprocessEmailAssociation successor. Keep the original stream closed and verify both workflow identities."]
+notes = ["Use the terminal Skipped envelope, slot and capture for the audit-linked ReprocessEmailAssociation successor. Keep the original stream closed and verify both workflow identities.", "Story 2.8 F5: Re-score the immutable source against current candidates before offering a fresh review round after a rename, archival or other snapshot change. Preserve the prior decision and audit."]

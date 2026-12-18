@@ -52,7 +52,7 @@ internal sealed class InMemoryCoarseIdempotencyStore(ISystemClock clock) : IIdem
             {
                 if (!string.Equals(owner.CallerFingerprint, proposed.CallerFingerprint, StringComparison.Ordinal))
                 {
-                    return CoarseIdempotencyDecision.Conflict(metadata, owner.Domain.Record.CommandId, owner.Domain.Record.CanonicalEquivalenceHash);
+                    return CoarseIdempotencyDecision.Conflict(metadata, owner.Domain.Record, identityCollision: true);
                 }
 
                 replay = owner.Domain;
@@ -70,7 +70,7 @@ internal sealed class InMemoryCoarseIdempotencyStore(ISystemClock clock) : IIdem
                 {
                     if (!string.Equals(domain.Record.CanonicalEquivalenceHash, proposed.CanonicalEquivalenceHash, StringComparison.Ordinal))
                     {
-                        return CoarseIdempotencyDecision.Conflict(metadata, domain.Record.CommandId, domain.Record.CanonicalEquivalenceHash);
+                        return CoarseIdempotencyDecision.Conflict(metadata, domain.Record);
                     }
 
                     replay = domain;
@@ -102,7 +102,7 @@ internal sealed class InMemoryCoarseIdempotencyStore(ISystemClock clock) : IIdem
                 {
                     if (!string.Equals(owner.CallerFingerprint, proposed.CallerFingerprint, StringComparison.Ordinal))
                     {
-                        return CoarseIdempotencyDecision.Conflict(metadata, owner.Domain.Record.CommandId, owner.Domain.Record.CanonicalEquivalenceHash);
+                        return CoarseIdempotencyDecision.Conflict(metadata, owner.Domain.Record, identityCollision: true);
                     }
 
                     // A concurrent claim may bind this caller to a newer domain after expiry.
