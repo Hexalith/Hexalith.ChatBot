@@ -393,7 +393,8 @@ internal sealed class DeterministicAssociationScorer
         return new StrictnessEvaluation(input.StrictnessPolicy, null);
     }
 
-    private static AssociationThresholdBand BandFor(double score, AssociationThresholdPolicySnapshot policy)
+    /// <summary>Classifies a candidate using the captured policy thresholds.</summary>
+    internal static AssociationThresholdBand BandFor(double score, AssociationThresholdPolicySnapshot policy)
         => score >= policy.THigh
             ? AssociationThresholdBand.Auto
             : score >= policy.TLow
@@ -415,7 +416,8 @@ internal sealed class DeterministicAssociationScorer
             _ => AssociationReasonCode.ScorerError,
         };
 
-    private static string SignalClassWireToken(AssociationSignalClass signalClass)
+    /// <summary>Maps a signal class to its stable evidence token.</summary>
+    internal static string SignalClassWireToken(AssociationSignalClass signalClass)
         => signalClass switch
         {
             AssociationSignalClass.ExplicitProjectIdentifier => "explicit-project-identifier",

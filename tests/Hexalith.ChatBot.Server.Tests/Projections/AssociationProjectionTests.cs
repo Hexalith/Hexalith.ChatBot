@@ -1,9 +1,11 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
+using System.Text.Json;
 
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
+using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Contracts.Queries;
 using Hexalith.ChatBot.Server.Association;
@@ -13,7 +15,9 @@ using Hexalith.ChatBot.Server.Gateway.Stages;
 using Hexalith.ChatBot.Server.Projections;
 using Hexalith.ChatBot.Server.Queries;
 using Hexalith.ChatBot.Server.Tests.Audit;
+using Hexalith.ChatBot.Server.Tests.Gateway.Status;
 using Hexalith.ChatBot.Tests.TrustedAuthority;
+using Hexalith.EventStore.Contracts.Projections;
 
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -426,6 +430,130 @@ public sealed class AssociationProjectionTests
         status.SafeNextAction.ShouldBe("retry-status");
     }
 
+    [Theory]
+    [InlineData(AssociationDecisionKind.Defer, "resume-review")]
+    [InlineData(AssociationDecisionKind.Reject, "retain-source")]
+    [InlineData(AssociationDecisionKind.Skip, "linked-successor")]
+    [InlineData(AssociationDecisionKind.Resume, "review")]
+    public async Task DecisionStatusKeepsBoundActionsAndOnlyAuthorizedEvidence(AssociationDecisionKind kind, string nextAction)
+    {
+        var decision = Decision(kind, nextAction);
+        var notification = AssociationProjectionTranslator.TryCreateNotification(decision).ShouldNotBeNull();
+        AssociationProjectionTranslator.TryCreateNotification(decision with { DecisionKind = AssociationDecisionKind.Associate }).ShouldBeNull();
+        if (kind is AssociationDecisionKind.Resume or AssociationDecisionKind.Skip)
+        {
+            AssociationProjectionTranslator.TryCreateNotification(decision with { DecisionAudit = null }).ShouldBeNull();
+        }
+
+        var store = new InMemoryAssociationProjectionStore();
+        var token = TestContext.Current.CancellationToken;
+        await new AssociationProjectionHandler(store, new FixedClock()).HandleAsync(notification, token);
+        var view = (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
+        var status = ChatBotReadQueryResultMapper.BuildAssociationRoutingStatus(view, CorrelationId);
+        status.SafeNextAction.ShouldBe(nextAction);
+        view.ProjectId.ShouldBeNull();
+        if (kind != AssociationDecisionKind.Resume) { status.Candidates.ShouldBeEmpty(); }
+        if (kind == AssociationDecisionKind.Skip)
+        {
+            status.EvidenceRefs.ShouldBeEmpty();
+            status.NextActionReasonCodes.ShouldNotContain(ChatBotMessageCodes.AssociationScorerFailedClosed);
+            return;
+        }
+
+        var evidence = status.EvidenceRefs.Single();
+        evidence.VisibilityState.ShouldBe("available");
+        evidence.MatchedValueDisplayToken.ShouldBe("safe-value");
+        evidence.RetentionClass.ShouldBe(view.RetentionClass);
+        var candidate = decision.Candidates!.Single();
+        AssociationProjectionTranslator.TryCreateNotification(decision with
+        {
+            Candidates = [candidate with { EvidenceRefs = [evidence with { VisibilityState = "restricted" }] }],
+        }).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SeparateAnnotationAdvancesOnlyTheCursorAndEmptyCheckpointOnce(bool inline)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var bytes = new AtomicOperationStatusReadModelStore();
+        var store = new ReadModelAssociationProjectionStore(bytes);
+        var queues = new ReviewQueueStore(bytes);
+        var projects = new InMemoryProjectConversationProjectionStore();
+        var handler = new ChatBotDomainProjectionHandler(null!, null!, new(store, new FixedClock(), projects),
+            null!, null!, null!, null!, null!, queues);
+
+        void Send(long version, string eventName, object value)
+        {
+            var item = new ProjectionEventDto(eventName, JsonSerializer.SerializeToUtf8Bytes(value),
+                "json", version, DetectedAt, CorrelationId, $"event-{version}");
+            _ = handler.Project(new(Tenant, "chatbot", AssociationId, [item]));
+        }
+
+        var decision = Decision(AssociationDecisionKind.Associate, "view-project");
+        var audit = decision.DecisionAudit!;
+        string reference = inline ? $"annotation:{audit.EnvelopeId}" : "note-123";
+        if (inline) { audit = audit with { NoteReference = reference }; }
+        Send(1, decision.EventTypeName!, decision with { DecisionAudit = audit });
+        var before = (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
+        var membership = (await projects.ReadPageAsync(Tenant, "project-001", null, 10, token)).Items;
+        membership.ShouldNotBeEmpty();
+        var proof = inline ? audit : audit with
+        {
+            EnvelopeId = "01ARZ3NDEKTSV4RRFFQ69G5FAF", ExpectedRevision = 1,
+            DecisionSlotId = AssociationDecisionSlot.ForRound(AssociationId, 1),
+            NoteReference = reference, NextAction = "view-history",
+        };
+        var note = new MailboxAssociationAnnotated(AssociationId, IntakeId, Tenant, audit.EnvelopeId, reference,
+            "Internal rationale", proof.ActorId, proof.CheckedAt, proof.CorrelationId, before.RetentionClass,
+            before.RedactionState, 2, proof);
+        string type = AssociationProjectionTranslator.AnnotationEventType;
+        Send(2, type, note with { NoteReference = "unbound" });
+        Send(2, type, note with { EnvelopeId = "unknown" });
+        (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull().SourceVersion.ShouldBe(1);
+        Send(2, type, note);
+        Send(2, type, note);
+        var after = (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
+        JsonSerializer.Serialize(after).ShouldBe(JsonSerializer.Serialize(before with { SourceVersion = 2 }));
+        JsonSerializer.Serialize(after).ShouldNotContain("Internal rationale");
+        (await projects.ReadPageAsync(Tenant, "project-001", null, 10, token)).Items.ShouldBe(membership);
+        (await queues.ReadFamilyAsync(Tenant, OperationalQueueFamily.AmbiguousAssociation, token)).Single().History.Length.ShouldBe(1);
+        string key = $"{Tenant}:review-queue:stream:{ProjectConversationStableId.Hash(AssociationId)}:2";
+        var checkpoint = (await bytes.GetAsync<ReviewQueueCheckpoint>(ChatBotReadModelStoreNames.StateStoreName, key, token))
+            .Value.ShouldNotBeNull();
+        checkpoint.Subjects.ShouldBeEmpty();
+        checkpoint.EventType.ShouldBe(type);
+    }
+
+    private static PublishedAssociationEvent Decision(AssociationDecisionKind kind, string next)
+    {
+        const string delivery = "01ARZ3NDEKTSV4RRFFQ69G5FAE";
+        string digest = new('a', 64);
+        var proof = new AssociationDecisionAudit(delivery, "reviewer", "human", "ui", CorrelationId,
+            digest, AssociationDecisionSlot.ForRound(AssociationId, 0), 0, digest, digest, digest, digest, 1,
+            digest, DetectedAt, DetectedAt.AddMinutes(2), kind == AssociationDecisionKind.Skip ? "duplicate" : "reviewed",
+            next, null, null, null, kind == AssociationDecisionKind.Skip ? "proof-001" : null);
+        var candidate = Candidate();
+        var reference = candidate.EvidenceRefs.Single() with { MatchedValueDisplayToken = "safe-value", RetentionClass = "collaboration_input" };
+        return Published(1) with
+        {
+            EventTypeName = kind switch
+            {
+                AssociationDecisionKind.Associate => AssociationProjectionTranslator.DecisionConfirmedEventType,
+                AssociationDecisionKind.Reject => AssociationProjectionTranslator.DecisionRejectedEventType,
+                AssociationDecisionKind.Defer => AssociationProjectionTranslator.DecisionDeferredEventType,
+                AssociationDecisionKind.Skip => AssociationProjectionTranslator.DecisionSkippedEventType,
+                _ => AssociationProjectionTranslator.DecisionResumedEventType,
+            },
+            ProjectId = kind == AssociationDecisionKind.Associate ? candidate.ProjectId : null,
+            Candidates = kind == AssociationDecisionKind.Skip ? [] : [candidate with { EvidenceRefs = [reference] }],
+            PayloadAssociationId = AssociationId, PayloadSourceVersion = 1,
+            DecisionKind = kind, DecisionAudit = proof, DecidedAt = proof.CheckedAt,
+            ActorId = proof.ActorId, ActorType = proof.ActorType, SurfaceOrigin = proof.Origin,
+        };
+    }
+
     [Fact]
     public async Task HandlerShouldProjectDecisionSnapshotWithoutReplacingEvidence()
     {
@@ -452,7 +580,7 @@ public sealed class AssociationProjectionTests
         AssociationCandidateView view = (await store.GetAsync(Tenant, AssociationId, TestContext.Current.CancellationToken)).ShouldNotBeNull();
         view.LifecycleState.ShouldBe(LifecycleState.Associated);
         view.DecisionKind.ShouldBe(AssociationDecisionKind.Associate);
-        view.DecisionNote.ShouldBe("Reviewed safe metadata.");
+        view.DecisionNote.ShouldBeNull();
         view.DecisionNoteRedactionState.ShouldBe("metadata_only");
         view.Candidates.ShouldHaveSingleItem().ProjectId.ShouldBe("project-001");
     }
@@ -465,7 +593,7 @@ public sealed class AssociationProjectionTests
             {
                 EventTypeName = AssociationProjectionTranslator.DecisionConfirmedEventType,
                 Candidates = null,
-                CandidateProjectIds = ["project-001"],
+                CandidateProjectIds = ["project-001", "restricted-alternative"],
                 EvidenceRefs = [new AssociationEvidenceReference("mailbox:project-id", "hash-project", "ExplicitProjectIdentifier")],
                 ConfidenceInputs =
                 [
@@ -545,6 +673,9 @@ public sealed class AssociationProjectionTests
         view.SupersedesAssociationId.ShouldBe(AssociationId);
         view.CorrectionRationale.ShouldBe("Wrong project selected from safe metadata.");
         view.DownstreamImpactStatus.ShouldBe("preview-only");
+        var status = ChatBotReadQueryResultMapper.BuildAssociationRoutingStatus(view, CorrelationId);
+        status.Candidates.Single().ProjectId.ShouldBe("project-002");
+        status.EvidenceRefs.Single().EvidenceFingerprint.ShouldBe("hash-project-002");
     }
 
     [Fact]

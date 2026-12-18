@@ -253,8 +253,8 @@ public static class ChatBotMessageCatalog
         new(
             ChatBotMessageCodes.AssociationStaleEvidence,
             "Evidence changed.",
-            "The association evidence changed before the decision was accepted.",
-            ChatBotMessageNextActions.RetryLater,
+            "Refresh the review and check the current association evidence before deciding.",
+            ChatBotMessageNextActions.CorrectRequest,
             ChatBotDisabledActionReasons.ProjectionPending,
             ChatBotDetailVisibility.MetadataOnly),
         new(

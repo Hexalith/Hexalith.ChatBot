@@ -133,6 +133,40 @@ internal sealed class MailboxAssociationSourceReader(
         return false;
     }
 
+    /// <summary>Replays the exact association stream before dispatch. Unsupported or incomplete history cannot authorize a decision.</summary>
+    internal async Task<Operations.GovernedOperationState?> ReadDecisionStateAsync(
+        string tenant, string association, long expected, CancellationToken token)
+    {
+        AuthoritativeEventStream? stream = await ReadExactAsync(tenant, association, token).ConfigureAwait(false);
+        if (stream is null || stream.Head != expected) { return null; }
+
+        Operations.GovernedOperationState state = new();
+        foreach (StreamReadEvent item in stream.Events)
+        {
+            if (item.SerializationFormat != "json" || item.Payload.Length is 0 or > 1_048_576) { return null; }
+            string type = item.EventTypeName.Split(',', 2)[0];
+            T Read<T>() => JsonSerializer.Deserialize<T>(item.Payload, JsonSerializerOptions.Web)!;
+            if (type == typeof(MailboxAssociationCandidatesGenerated).FullName) { state.Apply(Read<MailboxAssociationCandidatesGenerated>()); }
+            else if (type == typeof(MailboxAssociationScoringFailedClosed).FullName) { state.Apply(Read<MailboxAssociationScoringFailedClosed>()); }
+            else if (type == typeof(MailboxEmailAssociationConfirmed).FullName) { state.Apply(Read<MailboxEmailAssociationConfirmed>()); }
+            else if (type == typeof(MailboxEmailAssociationRejected).FullName) { state.Apply(Read<MailboxEmailAssociationRejected>()); }
+            else if (type == typeof(MailboxEmailAssociationDeferred).FullName) { state.Apply(Read<MailboxEmailAssociationDeferred>()); }
+            else if (type == typeof(MailboxEmailAssociationMarkedNeedsReview).FullName) { state.Apply(Read<MailboxEmailAssociationMarkedNeedsReview>()); }
+            else if (type == typeof(MailboxEmailAssociationResumed).FullName) { state.Apply(Read<MailboxEmailAssociationResumed>()); }
+            else if (type == typeof(MailboxEmailAssociationSkipped).FullName) { state.Apply(Read<MailboxEmailAssociationSkipped>()); }
+            else if (type == typeof(MailboxAssociationAnnotated).FullName) { state.Apply(Read<MailboxAssociationAnnotated>()); }
+
+            else { return null; }
+            if (state.AssociationDecisionSource is not { } sourceSnapshot ||
+                sourceSnapshot.TenantId != tenant || sourceSnapshot.AssociationId != association)
+            {
+                return null;
+            }
+        }
+
+        return state;
+    }
+
     /// <summary>Checks the native stream head before submitting a delayed result. The aggregate repeats the fence.</summary>
     internal async Task<bool> IsPendingAsync(string associationId, string intakeId, AssociationRoutingAudit delivery,
         CancellationToken cancellationToken)
@@ -173,6 +207,8 @@ internal sealed class MailboxAssociationSourceReader(
                 type != AssociationProjectionTranslator.DecisionRejectedEventType &&
                 type != AssociationProjectionTranslator.DecisionDeferredEventType &&
                 type != AssociationProjectionTranslator.DecisionNeedsReviewEventType &&
+                type != AssociationProjectionTranslator.DecisionResumedEventType &&
+                type != AssociationProjectionTranslator.DecisionSkippedEventType &&
                 type != AssociationProjectionTranslator.CorrectionAcceptedEventType)
             {
                 continue;
@@ -191,6 +227,14 @@ internal sealed class MailboxAssociationSourceReader(
             }
 
             intakeId = exactIntake;
+            if (type == AssociationProjectionTranslator.DecisionConfirmedEventType)
+            {
+                // A confirmation replaces the review set, including flattened alternatives on legacy events.
+                projects.Clear();
+                if (!Add(Property(root, "ProjectId")?.GetString())) { return null; }
+                continue;
+            }
+
             foreach (string field in new[] { "ProjectId", "PriorProjectId", "CorrectedProjectId" })
             {
                 if (Property(root, field) is { ValueKind: not JsonValueKind.Null } project && !Add(project.GetString())) { return null; }

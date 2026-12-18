@@ -64,4 +64,8 @@ internal sealed record AssociationNotification(
     string? RoutingReason = null,
     IReadOnlyList<AssociationReasonCode>? ReasonCodes = null,
     string? OperationId = null,
-    bool ScoringPending = false);
+    bool ScoringPending = false,
+    string? DecisionEnvelopeId = null,
+    string? DecisionEvidenceFingerprint = null,
+    string? ReviewOwnerId = null,
+    DateTimeOffset? RevisitAt = null);

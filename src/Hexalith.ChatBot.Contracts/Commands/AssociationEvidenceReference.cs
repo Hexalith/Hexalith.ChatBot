@@ -12,4 +12,6 @@ public sealed record AssociationEvidenceReference(
     string? VisibilityState = null,
     string? RedactionState = null,
     string? FreshnessState = null,
-    double? ConfidenceContribution = null);
+    double? ConfidenceContribution = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? RetentionClass = null);

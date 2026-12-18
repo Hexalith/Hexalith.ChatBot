@@ -413,6 +413,20 @@ internal sealed class AssociationScoringOrchestrator(
             .Select(static group => group.OrderBy(static rule => rule.Priority).ThenBy(static rule => rule.RoutingRuleId, StringComparer.Ordinal).First())
             .Select(rule => VerifiedSignal(capture.Context, policy, rule.TargetRef, AssociationSignalClass.MailboxRoutingRule, rule.RoutingRuleId))];
 
+    /// <summary>Regenerates admissible signal identities from the captured owner data and bound policy.</summary>
+    internal static bool MatchesCurrentSignals(MailboxAssociationScoringCapture capture, EffectiveAssociationPolicy policy,
+        IReadOnlyList<AssociationDeterministicSignal> signals)
+    {
+        var rules = RuleSignals(policy, capture, [.. policy.Rules.Where(rule => MatchesSource(rule, policy.RuleBindings, capture))]);
+        return signals.All(signal => signal.SignalClass switch
+        {
+            AssociationSignalClass.MailboxRoutingRule => rules.Contains(signal),
+            AssociationSignalClass.ConversationThreadIdentifier => signal == VerifiedSignal(
+                capture.Context, policy, signal.ProjectId, signal.SignalClass),
+            _ => false,
+        });
+    }
+
     private static AssociationDeterministicSignal VerifiedSignal(
         MailboxAssociationContextView source, EffectiveAssociationPolicy policy, string project, AssociationSignalClass signalClass, string? rule = null)
     {

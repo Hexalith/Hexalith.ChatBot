@@ -39,7 +39,8 @@ internal static class ChatBotCanonicalDispatchTarget
             nameof(ResolveMailboxMessageParticipants) or nameof(MarkParticipantResolutionDisposition) or
                 nameof(ResumeParticipantResolutionReview) => "ResolutionId",
             nameof(ScoreMailboxMessageAssociation) or nameof(AssociateEmailToProject) or nameof(RejectEmailProjectAssociation)
-                or nameof(DeferEmailProjectAssociation) or nameof(MarkEmailAssociationNeedsReview) or nameof(CorrectEmailProjectAssociation) => "AssociationId",
+                or nameof(DeferEmailProjectAssociation) or nameof(MarkEmailAssociationNeedsReview) or nameof(CorrectEmailProjectAssociation)
+                or nameof(SkipEmailAssociation) or nameof(ResumeEmailAssociationReview) or nameof(AddWorkflowResolutionAnnotation) => "AssociationId",
             nameof(SetAssociationConfidenceThresholds) => "PolicyId",
             nameof(SubmitTenantPolicyChange) or nameof(ApproveTenantPolicyChange) => "PolicyChangeId",
             nameof(SubmitNotificationRoutingChange) => "RoutingChangeId",

@@ -67,6 +67,17 @@ public sealed record AssociationRoutingStatus(
     MailboxAuthenticityStrictnessPolicySnapshot? StrictnessPolicy = null,
     string? RoutingReason = null)
 {
+    /// <summary>Canonical decision that can be annotated from the confidential review surface.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionEnvelopeId { get; init; }
+
+    /// <summary>Immutable source binding for a decision with no selected candidate.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionEvidenceFingerprint { get; init; }
+
+    /// <summary>Whether this reviewer owns a deferral whose revisit time has arrived.</summary>
+    public bool CanResume { get; init; }
+
     /// <summary>Stable scoring operation across pending and completed deliveries.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? OperationId { get; init; }

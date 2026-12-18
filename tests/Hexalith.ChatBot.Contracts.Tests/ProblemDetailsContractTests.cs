@@ -72,8 +72,10 @@ public static class ProblemDetailsContractTests
         string[] required = Sequence(schema, "required").Children.OfType<YamlScalarNode>().Select(static value => value.Value.ShouldNotBeNull()).ToArray();
         string[] properties = Mapping(schema, "properties").Children.Keys.OfType<YamlScalarNode>().Select(static key => key.Value.ShouldNotBeNull()).ToArray();
 
-        required.ShouldContain("visibility");
-        properties.ShouldBe(["visibility"], ignoreOrder: false);
+        required.ShouldBe(["visibility"]);
+        properties.ShouldBe(["visibility", "mailboxAssociationContext"], ignoreOrder: false);
+        Scalar(Mapping(Mapping(schema, "properties"), "mailboxAssociationContext"), "$ref")
+            .ShouldBe("#/components/schemas/MailboxAssociationContextStatus");
         Scalar(schema, "additionalProperties").ShouldBe("false");
     }
 

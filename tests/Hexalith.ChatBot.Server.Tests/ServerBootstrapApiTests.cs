@@ -2086,6 +2086,35 @@ public sealed class ServerBootstrapApiTests
         public DateTimeOffset UtcNow { get; set; } = utcNow;
     }
 
+    [Theory]
+    [InlineData("actor-alpha", -1, true)]
+    [InlineData("actor-alpha", 1, false)]
+    [InlineData("actor-other", -1, false)]
+    public async Task AssociationRoutingStatusOnlyEnablesResumeForDueAssignedReviewer(string owner, int days, bool expected)
+    {
+        var view = AssociationRoutingViewWithEvidence() with
+        {
+            LifecycleState = ContractLifecycleState.Deferred,
+            ProjectId = null,
+            ProjectDisplayName = null,
+            ReviewOwnerId = owner,
+            RevisitAt = DateTimeOffset.UtcNow.AddDays(days),
+        };
+        var store = new InMemoryAssociationProjectionStore();
+        await store.SaveAsync(view, TestContext.Current.CancellationToken);
+        using var factory = AuthenticatedFactory("tenant-alpha", services =>
+        {
+            services.AddSingleton<IAssociationProjectionStore>(store);
+            MailboxAssociationProjectionTestSource.RegisterCurrent(services, view);
+        });
+        using var client = factory.CreateClient();
+        using var response = await client.SendAsync(AssociationRoutingStatusRequest(view.AssociationId), TestContext.Current.CancellationToken);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var status = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        status.RootElement.GetProperty("canResume").GetBoolean().ShouldBe(expected);
+        status.RootElement.TryGetProperty("reviewOwnerId", out _).ShouldBeFalse();
+    }
+
     [Fact]
     public async Task AssociationRoutingStatusEndpointShouldEnrichWhyPanelEvidenceWithoutRawDetails()
     {

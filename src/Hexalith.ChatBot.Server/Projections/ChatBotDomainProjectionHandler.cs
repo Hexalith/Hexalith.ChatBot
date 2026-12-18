@@ -52,7 +52,8 @@ internal sealed class ChatBotDomainProjectionHandler(
         {
             List<ReviewQueueTransition> queueFacts = [];
             var normalized = projectionEvent with { EventTypeName = projectionEvent.EventTypeName.Split(',', 2)[0] };
-            if (await ProjectEventAsync(request, normalized, queueFacts, associationReplay, cancellationToken).ConfigureAwait(false))
+            bool projected = await ProjectEventAsync(request, normalized, queueFacts, associationReplay, cancellationToken).ConfigureAwait(false);
+            if (projected)
             {
                 applied++;
             }
@@ -61,7 +62,8 @@ internal sealed class ChatBotDomainProjectionHandler(
                 ignored++;
             }
             if (queues is not null && projectionEvent.SequenceNumber > 0 && projectionEvent.Timestamp != default &&
-                (queueFacts.Count > 0 || !RequiresQueueFact(normalized.EventTypeName)))
+                (queueFacts.Count > 0 || !RequiresQueueFact(normalized.EventTypeName) ||
+                    projected && normalized.EventTypeName == AssociationProjectionTranslator.AnnotationEventType))
             {
                 await queues.RecordCoverageAsync(request, projectionEvent, cancellationToken, queueFacts).ConfigureAwait(false);
             }
@@ -280,6 +282,13 @@ internal sealed class ChatBotDomainProjectionHandler(
                     cancellationToken)
                 .ConfigureAwait(false);
             return true;
+        }
+
+        if (projectionEvent.EventTypeName == AssociationProjectionTranslator.AnnotationEventType &&
+            TryCreatePublishedEvent<PublishedAssociationEvent>(request, projectionEvent) is { } annotation)
+        {
+            return await associationReplay.ApplyAnnotationAsync(annotation, cancellationToken, associationHandler).ConfigureAwait(false) &&
+                await associationHandler.ApplyAnnotationAsync(annotation, cancellationToken).ConfigureAwait(false);
         }
 
         if (TryCreatePublishedEvent<PublishedAssociationEvent>(request, projectionEvent) is { } associationEvent &&

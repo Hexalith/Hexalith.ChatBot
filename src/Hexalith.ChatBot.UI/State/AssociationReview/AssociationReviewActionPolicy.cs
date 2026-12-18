@@ -2,9 +2,6 @@ namespace Hexalith.ChatBot.UI.State.AssociationReview;
 
 /// <summary>
 /// Decides which association actions an operator may take and which reason is shown when they may not.
-/// This is a governance-visible gate, so it lives outside the Razor <c>@code</c> block where unit tests can
-/// execute it directly - the repository renders no components under test, so logic left in markup can only
-/// ever be "verified" by asserting that its source text exists.
 /// </summary>
 public static class AssociationReviewActionPolicy
 {
@@ -30,6 +27,40 @@ public static class AssociationReviewActionPolicy
         "projection-invalidation-unavailable",
         "audit-unavailable",
     ];
+
+    /// <summary>Checks the lifecycle, availability and selection shown for a specific action.</summary>
+    public static string DisabledReason(
+        AssociationReviewModel review, string code, bool isSubmitting, AssociationCandidateModel? selected)
+    {
+        ArgumentNullException.ThrowIfNull(review);
+        if (!review.AllowsDecision(code))
+        {
+            return "terminal-state";
+        }
+
+        if (code == "choose-candidate" && selected is not null &&
+            (!selected.RequiredEvidenceComplete || selected.Evidence.Count == 0 ||
+            selected.Evidence.Any(static item => item.State != Design.ChatBotEvidenceState.Available || string.IsNullOrWhiteSpace(item.Fingerprint))))
+        {
+            return "stale-evidence";
+        }
+
+        if (code is "reject-all" or "defer" or "skip" or "resume" &&
+            string.IsNullOrWhiteSpace(review.DecisionEvidenceFingerprint) &&
+            (code == "skip" || !review.Evidence.Any(static item =>
+                item.State == Design.ChatBotEvidenceState.Available && !string.IsNullOrWhiteSpace(item.Fingerprint))))
+        {
+            return "stale-evidence";
+        }
+
+        // Terminal decisions remain immutable. Only a separate linked annotation may be submitted.
+        bool annotation = code == "annotate";
+        return ResolveDecisionDisabledReasonCode(
+            review.IsTerminal && !annotation, isSubmitting, code == "choose-candidate", selected is not null,
+            annotation
+                ? review.DisabledActionReasonCodes.Where(static reason => reason is not ("terminal-state" or "already-decided")).ToArray()
+                : review.DisabledActionReasonCodes);
+    }
 
     /// <summary>Resolves the reason a decision action is disabled, or an empty string when it is enabled.</summary>
     public static string ResolveDecisionDisabledReasonCode(

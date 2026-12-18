@@ -32,4 +32,6 @@ public sealed record MailboxEmailAssociationDeferred(
     string SurfaceOrigin,
     string? DecisionNote,
     string DecisionNoteRedactionState,
-    string PolicySnapshotVersion) : IEventPayload;
+    string PolicySnapshotVersion,
+    AssociationDecisionAudit? DecisionAudit = null,
+    IReadOnlyList<AssociationCandidate>? Candidates = null) : IEventPayload;

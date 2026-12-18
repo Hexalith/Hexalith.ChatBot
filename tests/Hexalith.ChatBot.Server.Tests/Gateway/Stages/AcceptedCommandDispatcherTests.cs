@@ -437,37 +437,16 @@ public sealed partial class AcceptedCommandDispatcherTests
     }
 
     [Fact]
-    public async Task DispatchShouldRouteAssociationDecisionToAssociationAggregateWithPascalCaseMetadataOnlyPayload()
+    public async Task DispatchMustRefuseAssociationDecisionWithoutCurrentOwnerAndAtomicProof()
     {
         RecordingEventStoreGatewayClient gateway = new();
         AcceptedCommandDispatcher dispatcher = new(gateway, new NoOpParticipantResolutionOrchestrator(), new NoOpAssociationScoringOrchestrator(), new FixedClock());
-
-        ChatBotDispatchResult result = await dispatcher.DispatchAsync(
-            Context(
-                WireAssociationDecisionCommand(),
-                commandType: nameof(Hexalith.ChatBot.Contracts.Commands.AssociateEmailToProject)),
-            TestContext.Current.CancellationToken);
-
-        SubmitCommandRequest request = gateway.Submitted.ShouldHaveSingleItem();
-        request.MessageId.ShouldBe(CommandId);
-        request.Tenant.ShouldBe(Tenant);
-        request.Domain.ShouldBe("chatbot");
-        request.AggregateId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAV");
-        request.CommandType.ShouldBe(nameof(Hexalith.ChatBot.Contracts.Commands.AssociateEmailToProject));
-        request.CorrelationId.ShouldBe(CorrelationId);
-        request.Extensions.ShouldNotBeNull();
-        request.Extensions!["surfaceOrigin"].ShouldBe("ui");
-        request.Extensions["decidedAt"].ShouldBe(FixedClock.FixedUtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
-        result.ResourceId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAV");
-
-        JsonElement payload = request.Payload;
-        payload.TryGetProperty("AssociationId", out JsonElement associationId).ShouldBeTrue();
-        associationId.GetString().ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAV");
-        payload.TryGetProperty("DecisionNote", out JsonElement decisionNote).ShouldBeTrue();
-        decisionNote.GetString().ShouldBe("Reviewed safe metadata.");
-        payload.TryGetProperty("associationId", out _).ShouldBeFalse();
-        payload.GetRawText().ShouldNotContain("sender@example.test", Case.Insensitive);
-        payload.GetRawText().ShouldNotContain("raw-body", Case.Insensitive);
+        var context = Context(WireAssociationDecisionCommand(),
+            commandType: nameof(Hexalith.ChatBot.Contracts.Commands.AssociateEmailToProject));
+        await Should.ThrowAsync<AssociationCommitRefusedException>(() =>
+            dispatcher.DispatchAsync(context, TestContext.Current.CancellationToken).AsTask());
+        context.PreparedAggregateId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAV");
+        gateway.Submitted.ShouldBeEmpty();
     }
 
     [Fact]

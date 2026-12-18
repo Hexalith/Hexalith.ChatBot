@@ -11,6 +11,7 @@ using Hexalith.ChatBot.Server.Association.Scoring;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Idempotency;
+using Hexalith.ChatBot.Server.Gateway.Receipts;
 using Hexalith.ChatBot.Server.Gateway.Redaction;
 using Hexalith.ChatBot.Server.Gateway.Status;
 using Hexalith.ChatBot.Server.Gateway.Stages;
@@ -4991,7 +4992,7 @@ public sealed partial class CommandGatewayTests
             Submission(Principal(BoundTenant), AssociationDecisionCommand(), origin: ChatBotSurfaceOrigin.Ui),
             TestContext.Current.CancellationToken);
         ChatBotGatewayResult duplicate = await gateway.SubmitAsync(
-            Submission(Principal(BoundTenant), AssociationDecisionCommand(commandNote: "Reviewed same safe metadata."), origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FBB"),
+            Submission(Principal(BoundTenant), AssociationDecisionCommand(), origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FBB"),
             TestContext.Current.CancellationToken);
 
         first.IsAccepted.ShouldBeTrue();
@@ -5012,7 +5013,7 @@ public sealed partial class CommandGatewayTests
             envelope.SourceEvidenceRefs.Any(static reference => reference.Contains("hash-project", StringComparison.Ordinal)));
 
         string serializedAudit = JsonSerializer.Serialize(auditWriter.Envelopes, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-        serializedAudit.ShouldNotContain("Reviewed same safe metadata.", Case.Insensitive);
+        serializedAudit.ShouldNotContain(AssociationDecisionCommand().DecisionNote!, Case.Insensitive);
         serializedAudit.ShouldNotContain("secret", Case.Insensitive);
     }
 
@@ -5047,6 +5048,126 @@ public sealed partial class CommandGatewayTests
         serialized.ShouldNotContain("project-001", Case.Insensitive);
         serialized.ShouldNotContain("project-002", Case.Insensitive);
         serialized.ShouldNotContain("Reviewed safe metadata.", Case.Insensitive);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AssociationDecisionCompetitionAcrossReviewersRetainsWinnerAndAuditsRejection(bool durable)
+    {
+        var clock = new FixedClock();
+        var state = new FakeCoarseIdempotencyStateClient();
+        var memory = new InMemoryCoarseIdempotencyStore(clock);
+        var dispatcher = new RecordingDispatcher();
+        var sink = new Hexalith.ChatBot.Server.Tests.Audit.RecordingAttemptSink();
+        var gateway = Gateway(dispatcher, clock: clock, attempts: new(clock, sink),
+            idempotencyStore: durable ? new DaprCoarseIdempotencyStore(state, clock) : memory,
+            commandAllowlist: new ChatBotSpineCommandAllowlist());
+        var first = Submission(Principal(BoundTenant), AssociationDecisionCommand(), origin: ChatBotSurfaceOrigin.Ui);
+        var second = CompetingRejection();
+        var token = TestContext.Current.CancellationToken;
+
+        (await gateway.SubmitAsync(first, token)).IsAccepted.ShouldBeTrue();
+        var conflict = await gateway.SubmitAsync(second, token);
+        conflict.Problem.ShouldNotBeNull().Status.ShouldBe(409);
+        conflict.Problem.Code.ShouldBe(CoarseIdempotencyOperationClass.AssociationDecision.ConflictCode);
+        dispatcher.DispatchCount.ShouldBe(1);
+
+        var winner = durable ? state.DomainRecords.Single() : memory.Records.Single();
+        winner.RequesterId.ShouldBe(ActorId);
+        winner.CommandId.ShouldBe(first.Request.CommandId);
+        winner.PriorOutcome.ShouldNotBeNull().CommandId.ShouldBe(first.Request.CommandId);
+        var attempt = sink.Records.ShouldHaveSingleItem();
+        attempt.ActorId.ShouldBe("actor-beta");
+        attempt.OperationId.ShouldBe(second.Request.CommandId);
+        attempt.Operation.ShouldBe(second.Request.CommandType);
+        attempt.ReasonCode.ShouldBe(conflict.Problem.Code);
+        attempt.EvidenceReferences.ShouldContain($"attempt:{Hexalith.ChatBot.Server.Association.AssociationRoutingAudit.Digest(second.Request.Command)}");
+        attempt.EvidenceReferences.ShouldContain($"original:{winner.CommandId}");
+        attempt.EvidenceReferences.ShouldContain($"original-digest:{winner.CanonicalEquivalenceHash}");
+    }
+
+    [Theory]
+    [InlineData("replay")]
+    [InlineData("wrong-disposition")]
+    [InlineData("missing-note-event")]
+    [InlineData("extra-event")]
+    [InlineData("foreign-actor")]
+    [InlineData("denied-project")]
+    [InlineData("missing-project")]
+    [InlineData("competitor")]
+    public async Task AssociationReceiptValidatesCommittedDispositionAndAuthorizesCompetition(string scenario)
+    {
+        var clock = new FixedClock();
+        var token = TestContext.Current.CancellationToken;
+        var authorizer = Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.Authorizer(clock);
+        var confirm = AssociationDecisionCommand();
+        var first = Submission(Principal(BoundTenant), confirm, origin: ChatBotSurfaceOrigin.Ui);
+        var original = new Hexalith.ChatBot.Server.Authentication.ChatBotRequestContext(
+            ActorId, BoundTenant, "human", null, first.Origin, first.Principal);
+        var authority = await authorizer.AuthorizeAsync(original, first.Request.CommandType, false, confirm, token);
+        var principal = authority.Principal.ShouldNotBeNull();
+        var context = new ChatBotGatewayContext(first, new(ActorId, principal, "human", null, original), new(BoundTenant));
+        var scope = principal.ReceiptScope.Where(item => scenario != "missing-project" || item.Owner != "Projects").ToArray();
+        var receipt = new ChatBotCommittedReceipt(BoundTenant, scenario == "foreign-actor" ? "actor-foreign" : ActorId,
+            first.Request.CommandType, scope, ChatBotReceiptFingerprint.Create(context),
+            scenario switch { "missing-note-event" => 2, "extra-event" => 4, _ => 3 },
+            new()
+            {
+                CommandId = first.Request.CommandId, OperationId = first.Request.CommandId,
+                CorrelationId = CorrelationId, AcceptedAt = clock.UtcNow,
+                LifecycleState = scenario == "wrong-disposition" ? Hexalith.ChatBot.Client.Generated.LifecycleState.Rejected
+                    : Hexalith.ChatBot.Client.Generated.LifecycleState.Associated,
+                ReasonCode = ChatBotMessageCode.Command_accepted,
+            }, Hexalith.ChatBot.Server.Association.AssociationRoutingAudit.Digest(scope), confirm.DecisionSlotId);
+        var reader = new SyntheticCommittedReceiptReader(receipt);
+        var sink = new Hexalith.ChatBot.Server.Tests.Audit.RecordingAttemptSink();
+        var store = new InMemoryCoarseIdempotencyStore(clock);
+        var pipeline = new ChatBotCommandAdmissionPipeline(
+            new ClaimsAuthenticationStage(), new ClaimsTenantBindingStage(), new PassThroughAuthorizationStage(),
+            new Hexalith.ChatBot.Tests.TrustedAuthority.SyntheticLegacyRiskClassifier(), new PassThroughApprovalGate(),
+            store, new RecordingAuditWriter(), new RecordingReplayIntentQueue(), new RecordingOperatorAlertSink(),
+            new InMemoryOperationStatusStore(), clock, new CommandSubmissionLifecycleTransitionGuard(),
+            new ChatBotSpineCommandAllowlist(), authorizer, committedReceipts: reader, attempts: new(clock, sink));
+
+        var incoming = scenario is "competitor" or "denied-project" or "missing-project" ? CompetingRejection(scenario != "denied-project") : first;
+        var result = await pipeline.AdmitAsync(incoming, token);
+        reader.Reads.Single().Operation.ShouldBe(confirm.DecisionSlotId);
+        store.RecordCount.ShouldBe(0);
+        if (scenario == "competitor")
+        {
+            result.ReasonCode.ShouldBe(CoarseIdempotencyOperationClass.AssociationDecision.ConflictCode);
+            result.PriorOutcome.ShouldBeNull();
+            var attempt = sink.Records.ShouldHaveSingleItem();
+            attempt.ActorId.ShouldBe("actor-beta");
+            attempt.EvidenceReferences.ShouldContain($"original:{first.Request.CommandId}");
+            attempt.DecisionSlotReference.ShouldStartWith("decision-slot:");
+        }
+        else if (scenario == "replay")
+        {
+            result.PriorOutcome.ShouldBeSameAs(receipt.Outcome);
+        }
+        else
+        {
+            result.ReasonCode.ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+            result.PriorOutcome.ShouldBeNull();
+            sink.Records.ShouldBeEmpty();
+        }
+    }
+
+    private static ChatBotCommandSubmission CompetingRejection(bool authorizedProject = true)
+    {
+        var actor = Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.Principal(new ClaimsPrincipal(
+            new ClaimsIdentity([new("sub", "actor-beta"), new("eventstore:tenant", BoundTenant),
+                new(ParticipantAuthorizationStage.ProjectOwnerClaim, authorizedProject ? "project-001" : "project-002")], "test")));
+        var confirm = AssociationDecisionCommand();
+        var reject = new Hexalith.ChatBot.Contracts.Commands.RejectEmailProjectAssociation(
+            confirm.AssociationId, confirm.IntakeId, Hexalith.ChatBot.Contracts.Enums.AssociationDecisionKind.Reject,
+            null, confirm.CandidateEvidenceFingerprint, confirm.SourceVersion, confirm.SchemaVersion)
+        {
+            ExpectedRevision = confirm.ExpectedRevision, DecisionSlotId = confirm.DecisionSlotId, Reason = "no-match",
+        };
+        return Submission(actor, reject, origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FBB");
     }
 
     [Fact]
@@ -6627,7 +6748,7 @@ public sealed partial class CommandGatewayTests
             authorizationFailureCounter,
             requestAuthorizer: requestAuthorizer ?? Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.Authorizer(clock ?? new FixedClock()),
             admissionEvidence: admissionEvidence ?? new Hexalith.ChatBot.Tests.TrustedAuthority.SyntheticLegacyAdmissionEvidenceValidator(),
-            attempts: attempts);
+            attempts: attempts ?? new(clock ?? new FixedClock(), new Hexalith.ChatBot.Server.Tests.Audit.RecordingAttemptSink()));
 
     private static IChatBotProblemDetailsFactory DefaultProblemDetailsFactory()
         => new ChatBotProblemDetailsFactory(new CoarseUserFacingRedactionStage(), new InMemoryUserFacingMessageTelemetry());
@@ -6636,7 +6757,7 @@ public sealed partial class CommandGatewayTests
         ClaimsPrincipal principal,
         object command,
         string? commandType = null,
-        ChatBotSurfaceOrigin origin = ChatBotSurfaceOrigin.Api,
+        ChatBotSurfaceOrigin? origin = null,
         string commandId = "01ARZ3NDEKTSV4RRFFQ69G5FAY")
         => new(
             principal,
@@ -6649,7 +6770,7 @@ public sealed partial class CommandGatewayTests
             },
             CorrelationId,
             TaskId,
-            origin);
+            origin ?? (command is Hexalith.ChatBot.Contracts.Commands.AssociateEmailToProject ? ChatBotSurfaceOrigin.Ui : ChatBotSurfaceOrigin.Api));
 
     private static Hexalith.ChatBot.Contracts.Commands.CaptureMailboxMessageIntake MailboxCommand(
         string intakeId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
@@ -6783,7 +6904,11 @@ public sealed partial class CommandGatewayTests
             commandNote,
             "hash-project",
             1,
-            "chatbot.association-decision-command.v1");
+            "chatbot.association-decision-command.v1")
+        {
+            ExpectedRevision = 1,
+            DecisionSlotId = Hexalith.ChatBot.Contracts.Identities.AssociationDecisionSlot.ForRound("01ARZ3NDEKTSV4RRFFQ69G5FAV", 1),
+        };
 
     private static Hexalith.ChatBot.Contracts.Commands.CorrectEmailProjectAssociation AssociationCorrectionCommand(
         string? rationale = "Wrong project selected from safe metadata.",

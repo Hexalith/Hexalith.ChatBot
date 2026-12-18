@@ -17,8 +17,13 @@ internal sealed class MailboxAssociationProjectionTestSource(ProjectionEventDto[
 {
     public bool Unverified { get; set; }
 
-    internal void SetAssociationEvent(string associationId, ProjectionEventDto created)
-        => association = (associationId, created);
+    private ProjectionEventDto[] _later = [];
+
+    internal void SetAssociationEvent(string associationId, ProjectionEventDto created, params ProjectionEventDto[] later)
+    {
+        association = (associationId, created);
+        _later = later;
+    }
 
     public Task<AuthoritativeStreamReadResult> ReadAsync(AggregateIdentity identity, CancellationToken cancellationToken = default)
     {
@@ -29,7 +34,7 @@ internal sealed class MailboxAssociationProjectionTestSource(ProjectionEventDto[
         }
 
         ProjectionEventDto[]? stream = identity.AggregateId == MailboxAssociationProjectionTests.Intake ? events
-            : association is { } known && identity.AggregateId == known.AssociationId ? [known.Created] : null;
+            : association is { } known && identity.AggregateId == known.AssociationId ? [known.Created, .. _later] : null;
         return Task.FromResult<AuthoritativeStreamReadResult>(stream is null ? new(null, "source-unverified") : new(
             new(identity, stream.Length, stream[0].Timestamp, [.. stream.Select(item => new StreamReadEvent(item.SequenceNumber,
                 item.EventTypeName, item.Payload, item.SerializationFormat, 1, item.MessageId!, item.CorrelationId, null, item.Timestamp, null))],

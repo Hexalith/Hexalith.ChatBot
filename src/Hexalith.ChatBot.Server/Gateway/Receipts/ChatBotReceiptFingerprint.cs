@@ -40,7 +40,9 @@ internal static class ChatBotReceiptFingerprint
             context.Actor.ActorType,
             context.Actor.ServiceClientId,
             context.Submission.Origin,
-            context.Submission.Request.CommandId,
+            CommandId = Association.AssociationDecisionInput.Supports(commandType)
+                ? Association.AssociationDecisionInput.From((IChatBotCommand)normalized!).Slot
+                : context.Submission.Request.CommandId,
             CommandType = commandType,
             context.Submission.Request.Concurrency,
             Authority = (context.Actor.Principal as ChatBotAuthorityPrincipal)?.ReceiptAuthorityEvidence

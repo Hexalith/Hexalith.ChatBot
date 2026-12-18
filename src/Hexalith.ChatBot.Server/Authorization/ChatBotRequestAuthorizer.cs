@@ -65,7 +65,7 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
         }
         submitted.RetainValidatedEvidence(validated);
         if (!IsCurrent(submitted)) { return false; }
-        if (operation == nameof(ScoreMailboxMessageAssociation))
+        if (operation == nameof(ScoreMailboxMessageAssociation) || Association.AssociationDecisionInput.Supports(operation))
         {
             submitted.ScoringAuthorityReferences = [.. validated.Select(static item =>
                 $"{item.Evidence.Request.Owner}:{item.Evidence.EvidenceId}:{item.Evidence.Version}").Distinct(StringComparer.Ordinal)];
@@ -164,9 +164,8 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
 
     /// <summary>Refreshes all admitted grants plus intake and policy-derived Project scopes at submission.</summary>
     internal async ValueTask<bool> RefreshAssociationAsync(ChatBotAuthorityPrincipal principal, string associationId,
-        string intakeId, IEnumerable<string> projects, CancellationToken token)
+        string intakeId, IEnumerable<string> projects, CancellationToken token, string operation = nameof(ScoreMailboxMessageAssociation))
     {
-        const string operation = nameof(ScoreMailboxMessageAssociation);
         if (!principal.ReceiptScope.Any(scope => scope is { Owner: "ChatBot", Authority: "operation" } &&
             scope.ResourceId == associationId && scope.Operation == operation))
         {
@@ -285,7 +284,9 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
             return Denied(operation);
         }
 
-        if ((row.RequiresHuman && context.ActorClass != "human") || (context.IsMachine && row.AdminScope is not null))
+        if ((row.RequiresHuman && context.ActorClass != "human") || (context.IsMachine && row.AdminScope is not null) ||
+            Association.AssociationDecisionInput.Supports(operation) &&
+                !Association.AssociationDecisionInput.Permitted(operation, context.ActorClass, ChatBotSurfaceOrigins.ToWireValue(context.Origin)))
         {
             return Denied(operation);
         }
@@ -398,6 +399,17 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
             }
 
             requests.Add(Request(context, "ChatBot", intakeId, operation, "operation", true));
+        }
+
+        if (Association.AssociationDecisionInput.Supports(operation))
+        {
+            string? sourceId = ReadString(json, "IntakeId");
+            if (!MailboxMessageIntakeId.TryParse(sourceId, out var intake) || intake.Value != sourceId)
+            {
+                return Denied(operation);
+            }
+
+            requests.Add(Request(context, "ChatBot", sourceId!, operation, "operation", true));
         }
 
         // Resolution workers use their separate machine grant and exact intake scope, not a fictional machine Party.

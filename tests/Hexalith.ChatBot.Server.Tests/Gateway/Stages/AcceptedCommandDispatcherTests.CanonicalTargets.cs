@@ -80,7 +80,7 @@ public sealed partial class AcceptedCommandDispatcherTests
         RecordingEventStoreGatewayClient sdk = new();
         AcceptedCommandDispatcher dispatcher = new(sdk, new NoOpParticipantResolutionOrchestrator(), new NoOpAssociationScoringOrchestrator(), new FixedClock(),
             conversationWriter: new RecordingConversationWriter(), outboundMailboxSender: new SpyOutboundMailboxSender());
-        if (operation == nameof(ScoreMailboxMessageAssociation))
+        if (operation == nameof(ScoreMailboxMessageAssociation) || Hexalith.ChatBot.Server.Association.AssociationDecisionInput.Supports(operation))
         {
             // The no-op scorer has no verified source. It must bind the canonical target but never submit.
             await Should.ThrowAsync<AssociationCommitRefusedException>(() => dispatcher.DispatchAsync(context, TestContext.Current.CancellationToken).AsTask());
@@ -122,13 +122,19 @@ public sealed partial class AcceptedCommandDispatcherTests
         RecordingAuthorityIngestionCoordinator ingestion = new();
         AcceptedCommandDispatcher dispatcher = new(sdk, new NoOpParticipantResolutionOrchestrator(), new NoOpAssociationScoringOrchestrator(), clock,
             correctionPropagation: correction, ingestionBinding: ingestion, conversationWriter: writer);
+        if (effect == "sdk-ingestion")
+        {
+            await Should.ThrowAsync<AssociationCommitRefusedException>(() => dispatcher.DispatchAsync(context, TestContext.Current.CancellationToken).AsTask());
+            sdk.Submitted.ShouldBeEmpty();
+            ingestion.Requests.ShouldBeEmpty();
+            return;
+        }
         await dispatcher.DispatchAsync(context, TestContext.Current.CancellationToken);
         decision.Principal!.IsCurrent(clock.UtcNow).ShouldBeFalse();
         context.ExternalEffectAttempted.ShouldBeTrue();
         context.SdkSubmissionAccepted.ShouldBeTrue();
         sdk.Submitted.ShouldHaveSingleItem();
         if (effect == "sdk-correction") { correction.Requests.ShouldHaveSingleItem(); }
-        if (effect == "sdk-ingestion") { ingestion.Requests.ShouldHaveSingleItem(); }
         if (effect == "conversation-writer") { writer.PrepareCount.ShouldBe(1); }
     }
 
@@ -152,7 +158,8 @@ public sealed partial class AcceptedCommandDispatcherTests
             "01ARZ3NDEKTSV4RRFFQ69G5FAV", "01ARZ3NDEKTSV4RRFFQ69G5FAY", "mailbox-001", "01ARZ3NDEKTSV4RRFFQ69G5FAV",
             "participant-slot", "01ARZ3NDEKTSV4RRFFQ69G5FAZ", 2)),
         nameof(ScoreMailboxMessageAssociation) => WireAssociationScoringCommand(),
-        nameof(AssociateEmailToProject) or nameof(RejectEmailProjectAssociation) or nameof(DeferEmailProjectAssociation) or nameof(MarkEmailAssociationNeedsReview) => WireAssociationDecisionCommand(),
+        nameof(AssociateEmailToProject) or nameof(RejectEmailProjectAssociation) or nameof(DeferEmailProjectAssociation) or nameof(MarkEmailAssociationNeedsReview)
+            or nameof(ResumeEmailAssociationReview) or nameof(SkipEmailAssociation) or nameof(AddWorkflowResolutionAnnotation) => WireAssociationDecisionCommand(),
         nameof(CorrectEmailProjectAssociation) => WireAssociationCorrectionCommand(),
         nameof(RequestFailedWorkflowRetry) => WireWorkflowRetryCommand(),
         nameof(ExecuteLowRiskAIAssistance) => WireLowRiskExecutionCommand(),

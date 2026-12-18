@@ -535,6 +535,7 @@ after = [8]
 hitl = true
 risk = "medium"
 v6_key = "2-9-resolve-ambiguous-association-in-the-live-review-surface"
+notes = ["Expose the authorized Received intake and immutable capture proof for revision-zero SkipEmailAssociation before an association stream exists. The existing routing query starts with a projected association."]
 
 [[entry]]
 id = 10
@@ -768,3 +769,4 @@ after = []
 hitl = false
 risk = "low"
 v6_key = "2-13-recover-mailbox-and-association-work-without-duplicate-effec"
+notes = ["Use the terminal Skipped envelope, slot and capture for the audit-linked ReprocessEmailAssociation successor. Keep the original stream closed and verify both workflow identities."]

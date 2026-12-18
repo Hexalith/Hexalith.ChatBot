@@ -12,4 +12,20 @@ public sealed record DeferEmailProjectAssociation(
     string? DecisionNote,
     string CandidateEvidenceFingerprint,
     long SourceVersion,
-    string SchemaVersion) : IChatBotCommand;
+    string SchemaVersion) : IChatBotCommand
+{
+    /// <summary>Stable identity for the decision in this review round.</summary>
+    public string? DecisionSlotId { get; init; }
+
+    /// <summary>Association stream revision observed before submitting the decision.</summary>
+    public long? ExpectedRevision { get; init; }
+
+    /// <summary>Required disposition reason, independent of optional rationale.</summary>
+    public string? Reason { get; init; }
+
+    /// <summary>Reviewer assigned to resume this review.</summary>
+    public string? OwnerId { get; init; }
+
+    /// <summary>Earliest instant at which the assigned reviewer may resume.</summary>
+    public DateTimeOffset? RevisitAt { get; init; }
+}

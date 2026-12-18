@@ -212,7 +212,10 @@ public sealed partial class CommandGatewayTests
         FakeCoarseIdempotencyStateClient state = new();
         MutableClock clock = new(FixedClock.FixedUtcNow);
         DurableRecoveryEventStoreClient platform = new() { RetainCommittedEvidence = true };
-        ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), AssociationDecisionCommand());
+        // Exercise the same association stream and durable SDK receipt without bypassing the
+        // live capture and Project checks now required for a review decision.
+        var correction = AssociationCorrectionCommand();
+        ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), correction, origin: Hexalith.ChatBot.Contracts.Enums.ChatBotSurfaceOrigin.Ui);
         platform.OnReceivedSubmission = _ => state.ThrowOutcomeWrites = 100;
         AcceptedCommandDispatcher originalDispatcher = new(platform, null!, null!, clock);
         CommandGateway original = Gateway(originalDispatcher, clock: clock,
@@ -226,7 +229,7 @@ public sealed partial class CommandGatewayTests
         state.DomainRecords.Single().PriorOutcome.ShouldBeNull();
         state.IdentityRecords.Single().PriorOutcome.ShouldBeNull();
         platform.SubmissionCount.ShouldBe(1);
-        state.IdentityRecords.Single().DomainReservation!.PreparedAggregateId.ShouldBe(AssociationDecisionCommand().AssociationId);
+        state.IdentityRecords.Single().DomainReservation!.PreparedAggregateId.ShouldBe(correction.AssociationId);
 
         state.IdentityRecords.Single().DomainReservation!.SdkSubmissionAccepted.ShouldBeTrue();
         if (!confirmationPresent)
@@ -492,7 +495,10 @@ public sealed partial class CommandGatewayTests
         FakeCoarseIdempotencyStateClient state = new();
         IAuditReplayIntentQueue queue = productionQueue ? new InMemoryAuditReplayIntentQueue() : new RecordingReplayIntentQueue();
         RecordingDispatcher originalDispatcher = new(onDispatch: () => state.ThrowOutcomeWrites = 100);
-        ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), AssociationDecisionCommand());
+        // Exercise the same association stream and durable SDK receipt without bypassing the
+        // live capture and Project checks now required for a review decision.
+        var correction = AssociationCorrectionCommand();
+        ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), correction, origin: Hexalith.ChatBot.Contracts.Enums.ChatBotSurfaceOrigin.Ui);
         ChatBotGatewayResult failed = await Gateway(originalDispatcher,
             idempotencyStore: new DaprCoarseIdempotencyStore(state, new FixedClock()), replayQueue: queue,
             auditWriter: new RecordingAuditWriter { PostCommitResult = AuditWriteResult.Unavailable() },
@@ -522,7 +528,7 @@ public sealed partial class CommandGatewayTests
         ChatBotGatewayResult replay = await Gateway(replacementDispatcher,
             idempotencyStore: new DaprCoarseIdempotencyStore(state, new FixedClock()), replayQueue: queue,
             commandAllowlist: new ChatBotSpineCommandAllowlist()).SubmitAsync(
-                Submission(Principal(BoundTenant), AssociationDecisionCommand(), commandId: "01ARZ3NDEKTSV4RRFFQ69G5FBB"),
+                Submission(Principal(BoundTenant), correction, origin: Hexalith.ChatBot.Contracts.Enums.ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FBB"),
                 TestContext.Current.CancellationToken);
 
         replay.IsAccepted.ShouldBeTrue();

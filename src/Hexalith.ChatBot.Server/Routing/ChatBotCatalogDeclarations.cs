@@ -41,6 +41,7 @@ public static class ChatBotCatalogDeclarations
         typeof(DecideAiActionApproval), typeof(ExecuteApprovedAIAction), typeof(MarkTaskIntentDisposition),
         typeof(ResolveMailboxMessageParticipants), typeof(MarkParticipantResolutionDisposition), typeof(ResumeParticipantResolutionReview), typeof(ScoreMailboxMessageAssociation), typeof(SetAssociationConfidenceThresholds),
         typeof(AssociateEmailToProject), typeof(RejectEmailProjectAssociation), typeof(DeferEmailProjectAssociation),
+        typeof(SkipEmailAssociation), typeof(ResumeEmailAssociationReview), typeof(AddWorkflowResolutionAnnotation),
         typeof(MarkEmailAssociationNeedsReview), typeof(CorrectEmailProjectAssociation), typeof(StartMailboxAssociationCorrectionPropagation),
         typeof(AcknowledgeMailboxAssociationCorrectionStoreInvalidated), typeof(CompleteMailboxAssociationCorrectionPropagation), typeof(DelayMailboxAssociationCorrectionPropagation),
         typeof(SubmitEscalationPolicyChange), typeof(SubmitMailboxConfigurationChange), typeof(SubmitRetentionConfigurationChange),

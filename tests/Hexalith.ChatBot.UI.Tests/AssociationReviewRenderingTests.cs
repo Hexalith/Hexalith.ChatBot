@@ -20,6 +20,11 @@ namespace Hexalith.ChatBot.UI.Tests;
 
 public sealed class AssociationReviewRenderingTests
 {
+    private static AssociationReviewModel Review => new(
+        "association", "intake", "mailbox", "conversation", null, "NeedsReview", "ambiguous",
+        "within", 0.6, [], [], [], [], [], "policy.v1", "kernel.v1", DateTimeOffset.UnixEpoch,
+        "m365-mailbox-intake", "metadata_only", "collaboration_input", "schema.v1", 1, "correlation");
+
     [Theory]
     [InlineData(null)]
     [InlineData("candidate-required")]
@@ -28,6 +33,7 @@ public sealed class AssociationReviewRenderingTests
     {
         string html = await RenderPairAsync<ChatBotAssociationReviewActions>(new()
         {
+            [nameof(ChatBotAssociationReviewActions.Review)] = Review,
             [nameof(ChatBotAssociationReviewActions.CanCorrect)] = true,
             [nameof(ChatBotAssociationReviewActions.ValidationErrorCode)] = validation,
         });
@@ -39,7 +45,8 @@ public sealed class AssociationReviewRenderingTests
         {
             AssertReferencesResolve(panel);
             panel.ShouldContain("class=\"chatbot-governed-action__reason\"");
-            Regex.Matches(panel, "class=\"chatbot-association-action-wrap\"").Count.ShouldBe(4);
+            Regex.Matches(panel, "class=\"chatbot-association-action-wrap\"").Count.ShouldBe(3);
+            panel.ShouldNotContain("association-action-mark-needs-review");
             Regex.Matches(panel, "<(?:fluent-)?label[^>]*for=\"([^\"]+)\"").Count.ShouldBe(2);
             foreach (string suffix in new[] { "association-decision-note", "association-correction-rationale" })
             {
@@ -51,6 +58,30 @@ public sealed class AssociationReviewRenderingTests
                 field.ShouldContain($"aria-invalid=\"{invalid.ToString().ToLowerInvariant()}\"");
                 description.Contains("association-review-validation", StringComparison.Ordinal).ShouldBe(invalid);
             }
+        }
+    }
+
+    /// <summary>Only the received disposition and valid envelope annotation have controls outside review.</summary>
+    [Theory]
+    [InlineData("Received", null, "skip")]
+    [InlineData("Rejected", "01ARZ3NDEKTSV4RRFFQ69G5FAW", "annotate")]
+    [InlineData("Rejected", "invalid", null)]
+    [InlineData("Deferred", null, null)]
+    public async Task OnlyTheApplicableActionIsExposed(string lifecycle, string? envelope, string? expected)
+    {
+        string html = await RenderPairAsync<ChatBotAssociationReviewActions>(new()
+        {
+            [nameof(ChatBotAssociationReviewActions.Review)] = Review with
+            {
+                LifecycleState = lifecycle,
+                DecisionEnvelopeId = envelope,
+                DecisionEvidenceFingerprint = "capture",
+            },
+        });
+        Regex.Matches(html, "class=\"chatbot-association-action-wrap\"").Count.ShouldBe(expected is null ? 0 : 2);
+        if (expected is not null)
+        {
+            html.ShouldContain($"association-action-{expected}");
         }
     }
 
@@ -157,6 +188,7 @@ public sealed class AssociationReviewRenderingTests
         const string owner = "Owner <reviewer>";
         string html = await RenderPairAsync<ChatBotAssociationReviewActions>(new()
         {
+            [nameof(ChatBotAssociationReviewActions.Review)] = Review,
             [nameof(ChatBotAssociationReviewActions.CanCorrect)] = true,
             [nameof(ChatBotAssociationReviewActions.ResponsibleOwnerRole)] = owner,
         });
@@ -168,8 +200,12 @@ public sealed class AssociationReviewRenderingTests
     [Fact]
     public async Task RevealingCorrectionAndValidationShouldPreserveSurvivingIdsAndLocalReferences()
     {
-        await RenderPairAsync<ChatBotAssociationReviewActions>(new(), new()
+        await RenderPairAsync<ChatBotAssociationReviewActions>(new()
         {
+            [nameof(ChatBotAssociationReviewActions.Review)] = Review,
+        }, new()
+        {
+            [nameof(ChatBotAssociationReviewActions.Review)] = Review,
             [nameof(ChatBotAssociationReviewActions.CanCorrect)] = true,
             [nameof(ChatBotAssociationReviewActions.ValidationErrorCode)] = "correction-target-required",
         }, (before, after) =>

@@ -3249,7 +3249,8 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                         result.ExternalSender,
                         result.StrictnessPolicy,
                         result.RoutingReason,
-                        audit),
+                        audit,
+                        command.ThresholdPolicy),
                 }),
         };
     }
@@ -3262,239 +3263,205 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         return InvalidThreshold(command.PolicyId, ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
     }
 
+    /// <summary>Validates AssociateEmailToProject against the canonical association fold.</summary>
     public static DomainResult Handle(AssociateEmailToProject command, GovernedOperationState? state, CommandEnvelope envelope)
-    {
-        ArgumentNullException.ThrowIfNull(command);
-        ArgumentNullException.ThrowIfNull(envelope);
+        => Decide(AssociationDecisionInput.From(command), state, envelope);
 
-        AssociationDecisionValidation validation = ValidateDecision(
-            command.AssociationId,
-            command.IntakeId,
-            command.DecisionKind,
-            AssociationDecisionKind.Associate,
-            command.CandidateEvidenceFingerprint,
-            command.SourceVersion,
-            command.SchemaVersion,
-            command.DecisionNote,
-            state);
-        if (!validation.IsValid)
-        {
-            return InvalidAssociationDecision(command.AssociationId, validation.ReasonCode);
-        }
-
-        AssociationDecisionSourceSnapshot source = validation.Source!;
-        AssociationCandidate? selected = source.Candidates.FirstOrDefault(candidate => string.Equals(candidate.ProjectId, command.ProjectId, StringComparison.Ordinal));
-        if (selected is null)
-        {
-            return InvalidAssociationDecision(command.AssociationId, "missing_authorized_candidate");
-        }
-
-        if (!EvidenceFingerprintMatches(selected.EvidenceRefs, command.CandidateEvidenceFingerprint))
-        {
-            return InvalidAssociationDecision(command.AssociationId, "stale_evidence");
-        }
-
-        return DomainResult.Success(new IEventPayload[]
-        {
-            new MailboxEmailAssociationConfirmed(
-                command.AssociationId,
-                command.IntakeId,
-                envelope.TenantId,
-                envelope.UserId,
-                ActorType(envelope),
-                source.SourceMailboxId,
-                source.SourceConversationId,
-                source.SourceThreadId,
-                command.DecisionKind,
-                selected.ProjectId,
-                selected.DisplayName,
-                source.Candidates.Select(static candidate => candidate.ProjectId).ToArray(),
-                selected.EvidenceRefs,
-                selected.ConfidenceInputs,
-                source.ConfidenceScore,
-                source.ThresholdBand,
-                source.ReasonCodes,
-                source.ThresholdPolicyVersion,
-                source.DerivationKernelVersion,
-                source.DetectedAt,
-                DecisionTimestamp(envelope, source.DetectedAt),
-                AssociationCandidateView.MailboxSourceProvenance,
-                source.RedactionState,
-                source.RetentionClass,
-                source.SourceVersion + 1,
-                command.SchemaVersion,
-                envelope.CorrelationId,
-                SurfaceOrigin(envelope),
-                validation.SanitizedNote,
-                "metadata_only",
-                source.ThresholdPolicyVersion),
-        });
-    }
-
+    /// <summary>Validates RejectEmailProjectAssociation against the canonical association fold.</summary>
     public static DomainResult Handle(RejectEmailProjectAssociation command, GovernedOperationState? state, CommandEnvelope envelope)
-    {
-        ArgumentNullException.ThrowIfNull(command);
-        ArgumentNullException.ThrowIfNull(envelope);
+        => Decide(AssociationDecisionInput.From(command), state, envelope);
 
-        AssociationDecisionValidation validation = ValidateDecision(
-            command.AssociationId,
-            command.IntakeId,
-            command.DecisionKind,
-            AssociationDecisionKind.Reject,
-            command.CandidateEvidenceFingerprint,
-            command.SourceVersion,
-            command.SchemaVersion,
-            command.DecisionNote,
-            state);
-        if (!validation.IsValid)
-        {
-            return InvalidAssociationDecision(command.AssociationId, validation.ReasonCode);
-        }
-
-        AssociationDecisionSourceSnapshot source = validation.Source!;
-        return DomainResult.Success(new IEventPayload[]
-        {
-            new MailboxEmailAssociationRejected(
-                command.AssociationId,
-                command.IntakeId,
-                envelope.TenantId,
-                envelope.UserId,
-                ActorType(envelope),
-                source.SourceMailboxId,
-                source.SourceConversationId,
-                source.SourceThreadId,
-                command.DecisionKind,
-                source.Candidates.Select(static candidate => candidate.ProjectId).ToArray(),
-                AllEvidenceRefs(source),
-                source.ConfidenceScore,
-                source.ThresholdBand,
-                source.ReasonCodes,
-                source.ThresholdPolicyVersion,
-                source.DerivationKernelVersion,
-                source.DetectedAt,
-                DecisionTimestamp(envelope, source.DetectedAt),
-                AssociationCandidateView.MailboxSourceProvenance,
-                source.RedactionState,
-                source.RetentionClass,
-                source.SourceVersion + 1,
-                command.SchemaVersion,
-                envelope.CorrelationId,
-                SurfaceOrigin(envelope),
-                validation.SanitizedNote,
-                "metadata_only",
-                source.ThresholdPolicyVersion),
-        });
-    }
-
+    /// <summary>Validates DeferEmailProjectAssociation against the canonical association fold.</summary>
     public static DomainResult Handle(DeferEmailProjectAssociation command, GovernedOperationState? state, CommandEnvelope envelope)
-    {
-        ArgumentNullException.ThrowIfNull(command);
-        ArgumentNullException.ThrowIfNull(envelope);
+        => Decide(AssociationDecisionInput.From(command), state, envelope);
 
-        AssociationDecisionValidation validation = ValidateDecision(
-            command.AssociationId,
-            command.IntakeId,
-            command.DecisionKind,
-            AssociationDecisionKind.Defer,
-            command.CandidateEvidenceFingerprint,
-            command.SourceVersion,
-            command.SchemaVersion,
-            command.DecisionNote,
-            state);
-        if (!validation.IsValid)
-        {
-            return InvalidAssociationDecision(command.AssociationId, validation.ReasonCode);
-        }
-
-        AssociationDecisionSourceSnapshot source = validation.Source!;
-        return DomainResult.Success(new IEventPayload[]
-        {
-            new MailboxEmailAssociationDeferred(
-                command.AssociationId,
-                command.IntakeId,
-                envelope.TenantId,
-                envelope.UserId,
-                ActorType(envelope),
-                source.SourceMailboxId,
-                source.SourceConversationId,
-                source.SourceThreadId,
-                command.DecisionKind,
-                source.Candidates.Select(static candidate => candidate.ProjectId).ToArray(),
-                AllEvidenceRefs(source),
-                source.ConfidenceScore,
-                source.ThresholdBand,
-                source.ReasonCodes,
-                source.ThresholdPolicyVersion,
-                source.DerivationKernelVersion,
-                source.DetectedAt,
-                DecisionTimestamp(envelope, source.DetectedAt),
-                AssociationCandidateView.MailboxSourceProvenance,
-                source.RedactionState,
-                source.RetentionClass,
-                source.SourceVersion + 1,
-                command.SchemaVersion,
-                envelope.CorrelationId,
-                SurfaceOrigin(envelope),
-                validation.SanitizedNote,
-                "metadata_only",
-                source.ThresholdPolicyVersion),
-        });
-    }
-
+    /// <summary>Validates MarkEmailAssociationNeedsReview against the canonical association fold.</summary>
     public static DomainResult Handle(MarkEmailAssociationNeedsReview command, GovernedOperationState? state, CommandEnvelope envelope)
-    {
-        ArgumentNullException.ThrowIfNull(command);
-        ArgumentNullException.ThrowIfNull(envelope);
+        => Decide(AssociationDecisionInput.From(command), state, envelope);
 
-        AssociationDecisionValidation validation = ValidateDecision(
-            command.AssociationId,
-            command.IntakeId,
-            command.DecisionKind,
-            AssociationDecisionKind.NeedsReview,
-            command.CandidateEvidenceFingerprint,
-            command.SourceVersion,
-            command.SchemaVersion,
-            command.DecisionNote,
-            state);
-        if (!validation.IsValid)
+    /// <summary>Validates ResumeEmailAssociationReview against the canonical association fold.</summary>
+    public static DomainResult Handle(ResumeEmailAssociationReview command, GovernedOperationState? state, CommandEnvelope envelope)
+        => Decide(AssociationDecisionInput.From(command), state, envelope);
+
+    /// <summary>Validates SkipEmailAssociation against the canonical association fold.</summary>
+    public static DomainResult Handle(SkipEmailAssociation command, GovernedOperationState? state, CommandEnvelope envelope)
+        => Decide(AssociationDecisionInput.From(command), state, envelope);
+
+    /// <summary>Validates AddWorkflowResolutionAnnotation against the canonical association fold.</summary>
+    public static DomainResult Handle(AddWorkflowResolutionAnnotation command, GovernedOperationState? state, CommandEnvelope envelope)
+        => Decide(AssociationDecisionInput.From(command), state, envelope);
+
+    private static DomainResult Decide(AssociationDecisionInput input, GovernedOperationState? state, CommandEnvelope envelope)
+    {
+        ArgumentNullException.ThrowIfNull(envelope);
+        if (!TrySanitizeDecisionNote(input.Note, out string? rationale))
         {
-            return InvalidAssociationDecision(command.AssociationId, validation.ReasonCode);
+            return InvalidAssociationDecision(input.AssociationId, "invalid_decision_note");
         }
 
-        AssociationDecisionSourceSnapshot source = validation.Source!;
-        return DomainResult.Success(new IEventPayload[]
+        AssociationDecisionAudit? audit = AssociationDecisionAudit.Read(input, state, envelope, out var source);
+        if (audit is null || source is null || !MatchesDecision(input, state, source, envelope.TenantId, envelope.UserId, audit.CheckedAt) ||
+            state?.DecisionHistory.ContainsKey(audit.EnvelopeId) == true)
         {
-            new MailboxEmailAssociationMarkedNeedsReview(
-                command.AssociationId,
-                command.IntakeId,
-                envelope.TenantId,
-                envelope.UserId,
-                ActorType(envelope),
-                source.SourceMailboxId,
-                source.SourceConversationId,
-                source.SourceThreadId,
-                command.DecisionKind,
-                source.Candidates.Select(static candidate => candidate.ProjectId).ToArray(),
-                AllEvidenceRefs(source),
-                source.ConfidenceScore,
-                source.ThresholdBand,
-                source.ReasonCodes,
-                source.ThresholdPolicyVersion,
-                source.DerivationKernelVersion,
-                source.DetectedAt,
-                DecisionTimestamp(envelope, source.DetectedAt),
-                AssociationCandidateView.MailboxSourceProvenance,
-                source.RedactionState,
-                source.RetentionClass,
-                source.SourceVersion + 1,
-                command.SchemaVersion,
-                envelope.CorrelationId,
-                SurfaceOrigin(envelope),
-                validation.SanitizedNote,
-                "metadata_only",
-                source.ThresholdPolicyVersion),
-        });
+            return InvalidAssociationDecision(input.AssociationId, "stale_evidence");
+        }
+
+        long revision = audit.ExpectedRevision + 1;
+        string actorType = ActorType(envelope);
+        string origin = SurfaceOrigin(envelope);
+        MailboxAssociationAnnotated Annotation(string target, long version)
+            => new(input.AssociationId, input.IntakeId, envelope.TenantId, target, audit.NoteReference!, rationale,
+                envelope.UserId, audit.CheckedAt, envelope.CorrelationId, source.RetentionClass, source.RedactionState, version, audit);
+        if (input.Command is AddWorkflowResolutionAnnotation annotation)
+        {
+            return DomainResult.Success([Annotation(annotation.EnvelopeId, revision)]);
+        }
+
+        AssociationCandidate? selected = input.Command is AssociateEmailToProject confirm
+            ? source.Candidates.Single(c => c.ProjectId == confirm.ProjectId) : null;
+        AssociationCandidate[] snapshot = [.. (selected is null ? source.Candidates : [selected]).Select(candidate => candidate with
+        {
+            EvidenceRefs = [.. candidate.ConfidenceInputs.Select(item =>
+            {
+                string signal = DeterministicAssociationScorer.SignalClassWireToken(item.SignalClass);
+                return new AssociationEvidenceReference(item.EvidenceReference, item.EvidenceFingerprint, signal,
+                    signal, candidate.EvidenceRefs.Single(reference => reference.EvidenceReference == item.EvidenceReference)
+                        .MatchedValueDisplayToken ?? item.EvidenceFingerprint, "available", source.RedactionState, "fresh", item.Weight,
+                    source.RetentionClass);
+            })],
+        })];
+        IReadOnlyList<AssociationCandidate> candidates = selected is not null ? [snapshot.Single() with { Rank = 1 }] :
+            input.Command is ResumeEmailAssociationReview or RejectEmailProjectAssociation or DeferEmailProjectAssociation ? snapshot : [];
+        IReadOnlyList<AssociationEvidenceReference> evidence = [.. snapshot.SelectMany(candidate => candidate.EvidenceRefs)];
+        IEventPayload disposition = input.Command switch
+        {
+            AssociateEmailToProject => new MailboxEmailAssociationConfirmed(
+                input.AssociationId, input.IntakeId, envelope.TenantId, envelope.UserId, actorType,
+                source.SourceMailboxId, source.SourceConversationId, source.SourceThreadId, input.Kind!.Value,
+                selected!.ProjectId, selected.DisplayName, [selected.ProjectId], evidence, selected.ConfidenceInputs,
+                selected.ConfidenceScore, DeterministicAssociationScorer.BandFor(selected.ConfidenceScore, source.Thresholds!), selected.ReasonCodes,
+                source.ThresholdPolicyVersion, source.DerivationKernelVersion, source.DetectedAt, audit.CheckedAt,
+                AssociationCandidateView.MailboxSourceProvenance, source.RedactionState, source.RetentionClass,
+                revision, input.Schema, envelope.CorrelationId, origin, null, source.RedactionState,
+                source.ThresholdPolicyVersion, audit, candidates),
+            RejectEmailProjectAssociation => new MailboxEmailAssociationRejected(
+                input.AssociationId, input.IntakeId, envelope.TenantId, envelope.UserId, actorType,
+                source.SourceMailboxId, source.SourceConversationId, source.SourceThreadId, input.Kind!.Value,
+                [], evidence, source.ConfidenceScore, source.ThresholdBand, source.ReasonCodes,
+                source.ThresholdPolicyVersion, source.DerivationKernelVersion, source.DetectedAt, audit.CheckedAt,
+                AssociationCandidateView.MailboxSourceProvenance, source.RedactionState, source.RetentionClass,
+                revision, input.Schema, envelope.CorrelationId, origin, null, source.RedactionState,
+                source.ThresholdPolicyVersion, audit, candidates),
+            DeferEmailProjectAssociation => new MailboxEmailAssociationDeferred(
+                input.AssociationId, input.IntakeId, envelope.TenantId, envelope.UserId, actorType,
+                source.SourceMailboxId, source.SourceConversationId, source.SourceThreadId, input.Kind!.Value,
+                [], evidence, source.ConfidenceScore, source.ThresholdBand, source.ReasonCodes,
+                source.ThresholdPolicyVersion, source.DerivationKernelVersion, source.DetectedAt, audit.CheckedAt,
+                AssociationCandidateView.MailboxSourceProvenance, source.RedactionState, source.RetentionClass,
+                revision, input.Schema, envelope.CorrelationId, origin, null, source.RedactionState,
+                source.ThresholdPolicyVersion, audit, candidates),
+            MarkEmailAssociationNeedsReview => new MailboxEmailAssociationMarkedNeedsReview(
+                input.AssociationId, input.IntakeId, envelope.TenantId, envelope.UserId, actorType,
+                source.SourceMailboxId, source.SourceConversationId, source.SourceThreadId, input.Kind!.Value,
+                [], evidence, source.ConfidenceScore, source.ThresholdBand, source.ReasonCodes,
+                source.ThresholdPolicyVersion, source.DerivationKernelVersion, source.DetectedAt, audit.CheckedAt,
+                AssociationCandidateView.MailboxSourceProvenance, source.RedactionState, source.RetentionClass,
+                revision, input.Schema, envelope.CorrelationId, origin, null, source.RedactionState,
+                source.ThresholdPolicyVersion, audit, candidates),
+            ResumeEmailAssociationReview => new MailboxEmailAssociationResumed(
+                input.AssociationId, input.IntakeId, envelope.TenantId, envelope.UserId, actorType,
+                source.SourceMailboxId, source.SourceConversationId, source.SourceThreadId, input.Kind!.Value,
+                [], evidence, source.ConfidenceScore, source.ThresholdBand, source.ReasonCodes,
+                source.ThresholdPolicyVersion, source.DerivationKernelVersion, source.DetectedAt, audit.CheckedAt,
+                AssociationCandidateView.MailboxSourceProvenance, source.RedactionState, source.RetentionClass,
+                revision, input.Schema, envelope.CorrelationId, origin, null, source.RedactionState,
+                source.ThresholdPolicyVersion, audit, candidates),
+            SkipEmailAssociation => new MailboxEmailAssociationSkipped(
+                input.AssociationId, input.IntakeId, envelope.TenantId, envelope.UserId, actorType,
+                source.SourceMailboxId, source.SourceConversationId, source.SourceThreadId, input.Kind!.Value,
+                [], evidence, source.ConfidenceScore, source.ThresholdBand, source.ReasonCodes,
+                source.ThresholdPolicyVersion, source.DerivationKernelVersion, source.DetectedAt, audit.CheckedAt,
+                AssociationCandidateView.MailboxSourceProvenance, source.RedactionState, source.RetentionClass,
+                revision, input.Schema, envelope.CorrelationId, origin, null, source.RedactionState,
+                source.ThresholdPolicyVersion, audit, candidates, audit.SuccessorAssociationId),
+            _ => throw new InvalidOperationException(),
+        };
+        return DomainResult.Success(rationale is null ? [disposition] : [disposition, Annotation(audit.EnvelopeId, revision + 1)]);
     }
+
+    /// <summary>Pure revision, state, capture, and evidence checks shared by dispatch and owner reduction.</summary>
+    internal static bool MatchesDecision(AssociationDecisionInput input, GovernedOperationState? state,
+        AssociationDecisionSourceSnapshot source, string tenant, string actor, DateTimeOffset now)
+    {
+        if (!input.Valid(now) || !TrySanitizeDecisionNote(input.Note, out _) ||
+            (state?.LastAppliedSourceVersion ?? 0) != input.Revision ||
+            input.Slot != AssociationDecisionSlot.ForRound(input.AssociationId, input.Revision!.Value) ||
+            state?.AssociationDecisionIds.Contains(input.Slot!) == true || state?.PendingAssociation is not null ||
+            source.AssociationId != input.AssociationId || source.IntakeId != input.IntakeId ||
+            source.TenantId != tenant || source.RedactionState != DeterministicAssociationScorer.MetadataOnlyRedactionState ||
+            source.RetentionClass != DeterministicAssociationScorer.CollaborationRetentionClass ||
+            source.DerivationKernelVersion != DeterministicAssociationScorer.CurrentKernelVersion ||
+            string.IsNullOrWhiteSpace(source.ThresholdPolicyVersion) || source.DetectedAt > now ||
+            source.CaptureDigest is null || source.PolicyDigest is null || source.CaptureVersion <= 0 ||
+            source.Candidates is null || source.Exclusions is null || source.ReasonCodes is null ||
+            source.Candidates.Any(c => c is null || !ValidCandidate(c, tenant)) ||
+            source.Candidates.Select(c => c.ProjectId).Distinct(StringComparer.Ordinal).Count() != source.Candidates.Count)
+        {
+            return false;
+        }
+
+        if (input.Initial)
+        {
+            return source.LifecycleState == LifecycleState.Received && source.Candidates.Count == 0 &&
+                source.Exclusions.Count == 0 && input.Version == source.CaptureVersion && input.Fingerprint == source.CaptureDigest &&
+                state?.AssociationLifecycleState is null or LifecycleState.Received;
+        }
+
+        if (input.Command is AddWorkflowResolutionAnnotation annotation)
+        {
+            return state?.DecisionHistory.ContainsKey(annotation.EnvelopeId) == true;
+        }
+
+        if (input.Command is AssociateEmailToProject confirm)
+        {
+            return state?.AssociationLifecycleState == LifecycleState.NeedsReview &&
+                source.Thresholds?.PolicyVersion == source.ThresholdPolicyVersion &&
+                source.Candidates.SingleOrDefault(c => c.ProjectId == confirm.ProjectId) is { RequiredEvidenceComplete: true } selected &&
+                source.RequiredEvidence is not null &&
+                source.RequiredEvidence.All(required => selected.ConfidenceInputs.Any(item => item.SignalClass == required)) &&
+                EvidenceFingerprintMatches(selected.EvidenceRefs, confirm.CandidateEvidenceFingerprint);
+        }
+
+        if (input.Fingerprint != source.CaptureDigest && !EvidenceFingerprintMatches(AllEvidenceRefs(source), input.Fingerprint!))
+        {
+            return false;
+        }
+
+        return input.Command is ResumeEmailAssociationReview
+            ? state?.AssociationLifecycleState == LifecycleState.Deferred && state.LastDecision is { } deferred &&
+                deferred.OwnerId == actor && deferred.RevisitAt <= now
+            : state?.AssociationLifecycleState == LifecycleState.NeedsReview;
+    }
+
+    private static bool ValidCandidate(AssociationCandidate candidate, string tenant)
+        => AssociationScoringInput.IsTenantProject(candidate.ProjectId, tenant) &&
+            candidate.ConfidenceScore is >= 0 and <= 1 && candidate.ReasonCodes is { Count: > 0 } &&
+            candidate.EvidenceRefs is { Count: > 0 } && candidate.ConfidenceInputs is { Count: > 0 } &&
+            candidate.EvidenceRefs.Count == candidate.ConfidenceInputs.Count &&
+            candidate.EvidenceRefs.Select(item => item?.EvidenceReference).Distinct(StringComparer.Ordinal).Count() == candidate.EvidenceRefs.Count &&
+            candidate.EvidenceRefs.Select(item => item?.EvidenceFingerprint).Distinct(StringComparer.Ordinal).Count() == candidate.EvidenceRefs.Count &&
+            candidate.EvidenceRefs.All(reference => reference is not null &&
+                AuditMetadata.IsSafeStableIdentifier(reference.EvidenceReference) &&
+                AuditMetadata.IsSafeStableIdentifier(reference.EvidenceFingerprint) &&
+                reference.VisibilityState is null or "available" &&
+                reference.RetentionClass is null or DeterministicAssociationScorer.CollaborationRetentionClass &&
+                (reference.MatchedValueDisplayToken is null || AuditMetadata.IsSafeStableIdentifier(reference.MatchedValueDisplayToken) &&
+                    !reference.MatchedValueDisplayToken.Contains('@')) &&
+                reference.FreshnessState is null or "fresh" && reference.RedactionState is null or "metadata_only" &&
+                candidate.ConfidenceInputs.Count(item => item is not null && item.Weight is >= 0 and <= 1 &&
+                    Enum.IsDefined(item.SignalClass) && item.EvidenceReference == reference.EvidenceReference &&
+                    item.EvidenceFingerprint == reference.EvidenceFingerprint && candidate.ReasonCodes.Contains(item.ReasonCode)) == 1) &&
+            candidate.ConfidenceScore == Math.Round(Math.Min(1, candidate.ConfidenceInputs.Sum(item => item.Weight)), 6, MidpointRounding.AwayFromZero);
 
     public static DomainResult Handle(CorrectEmailProjectAssociation command, GovernedOperationState? state, CommandEnvelope envelope)
     {
@@ -4198,63 +4165,6 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             (result.StrictnessPolicy is null ||
                 IsSafeMetadataToken(result.StrictnessPolicy.PolicyVersion) &&
                 IsSafeMetadataToken(result.StrictnessPolicy.ReasonCode));
-    }
-
-    private static AssociationDecisionValidation ValidateDecision(
-        string associationId,
-        string intakeId,
-        AssociationDecisionKind actualKind,
-        AssociationDecisionKind expectedKind,
-        string candidateEvidenceFingerprint,
-        long sourceVersion,
-        string schemaVersion,
-        string? decisionNote,
-        GovernedOperationState? state)
-    {
-        if (!AssociationWorkflowId.TryParse(associationId, out _) ||
-            !MailboxMessageIntakeId.TryParse(intakeId, out _) ||
-            actualKind != expectedKind ||
-            sourceVersion <= 0 ||
-            string.IsNullOrWhiteSpace(schemaVersion) ||
-            string.IsNullOrWhiteSpace(candidateEvidenceFingerprint))
-        {
-            return AssociationDecisionValidation.Invalid("invalid_association_decision_payload");
-        }
-
-        AssociationDecisionSourceSnapshot? source = state?.AssociationDecisionSource;
-        if (source is null ||
-            !string.Equals(source.AssociationId, associationId, StringComparison.Ordinal) ||
-            !string.Equals(source.IntakeId, intakeId, StringComparison.Ordinal))
-        {
-            return AssociationDecisionValidation.Invalid("missing_association_evidence");
-        }
-
-        if (state!.AssociationDecisionIds.Contains(associationId))
-        {
-            return AssociationDecisionValidation.Invalid("association_already_decided");
-        }
-
-        if (state.AssociationLifecycleState != LifecycleState.NeedsReview)
-        {
-            return AssociationDecisionValidation.Invalid("invalid_association_lifecycle_transition");
-        }
-
-        if (source.SourceVersion != sourceVersion)
-        {
-            return AssociationDecisionValidation.Invalid("stale_evidence");
-        }
-
-        if (!EvidenceFingerprintMatches(AllEvidenceRefs(source), candidateEvidenceFingerprint))
-        {
-            return AssociationDecisionValidation.Invalid("stale_evidence");
-        }
-
-        if (!TrySanitizeDecisionNote(decisionNote, out string? sanitizedNote))
-        {
-            return AssociationDecisionValidation.Invalid("invalid_decision_note");
-        }
-
-        return AssociationDecisionValidation.Valid(source, sanitizedNote);
     }
 
     private static IReadOnlyList<AssociationEvidenceReference> AllEvidenceRefs(AssociationDecisionSourceSnapshot source)
@@ -5577,17 +5487,4 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             or AiActionRiskActionClass.CreatesTasks
             or AiActionRiskActionClass.InvokesTools
             or AiActionRiskActionClass.ActsOnBehalf;
-
-    private sealed record AssociationDecisionValidation(
-        bool IsValid,
-        string ReasonCode,
-        AssociationDecisionSourceSnapshot? Source,
-        string? SanitizedNote)
-    {
-        public static AssociationDecisionValidation Valid(AssociationDecisionSourceSnapshot source, string? sanitizedNote)
-            => new(true, string.Empty, source, sanitizedNote);
-
-        public static AssociationDecisionValidation Invalid(string reasonCode)
-            => new(false, reasonCode, null, null);
-    }
 }

@@ -40,8 +40,20 @@
   <data name="AssociationReview_Action_ChooseCandidate_Consequence" xml:space="preserve"><value>L'association rattache ce message au projet sélectionné et inscrit la décision dans la piste d'audit.</value></data>
   <data name="AssociationReview_Action_Defer" xml:space="preserve"><value>Différer</value></data>
   <data name="AssociationReview_Action_Defer_Consequence" xml:space="preserve"><value>L'élément reste visible pour une revue ultérieure.</value></data>
-  <data name="AssociationReview_Action_MarkNeedsReview" xml:space="preserve"><value>Marquer en revue</value></data>
-  <data name="AssociationReview_Action_MarkNeedsReview_Consequence" xml:space="preserve"><value>L'élément reste en revue sans projet rattaché.</value></data>
+  <data name="AssociationReview_Action_Resume" xml:space="preserve"><value>Reprendre la revue</value></data>
+  <data name="AssociationReview_Action_Resume_Consequence" xml:space="preserve"><value>Remettez le message en revue. Une nouvelle décision est nécessaire pour le rattacher.</value></data>
+  <data name="AssociationReview_Action_Skip" xml:space="preserve"><value>Ignorer le message</value></data>
+  <data name="AssociationReview_Action_Skip_Consequence" xml:space="preserve"><value>Clôturez ce doublon ou ce message exclu sans le rattacher à un projet.</value></data>
+  <data name="AssociationReview_Action_Annotate" xml:space="preserve"><value>Ajouter une référence de note</value></data>
+  <data name="AssociationReview_Action_Annotate_Consequence" xml:space="preserve"><value>Liez une note distincte sans modifier la décision.</value></data>
+  <data name="AssociationReview_DecisionReason" xml:space="preserve"><value>Code de motif obligatoire (par exemple, no-match ou needs-information)</value></data>
+  <data name="AssociationReview_SkipReason" xml:space="preserve"><value>Code de motif obligatoire (duplicate ou declared-exclusion)</value></data>
+  <data name="AssociationReview_Owner" xml:space="preserve"><value>Identifiant du responsable de la revue (obligatoire)</value></data>
+  <data name="AssociationReview_Revisit" xml:space="preserve"><value>Reprendre après (obligatoire, heure UTC future au format AAAA-MM-JJ HH:mm)</value></data>
+  <data name="AssociationReview_SkipReference" xml:space="preserve"><value>Référence de preuve (obligatoire)</value></data>
+  <data name="AssociationReview_NoteReference" xml:space="preserve"><value>Référence de la note protégée (obligatoire)</value></data>
+  <data name="AssociationReview_RequiredInputs" xml:space="preserve"><value>Remplissez les champs obligatoires. Utilisez des codes et identifiants sans espaces et une date UTC future pour le report.</value></data>
+  <data name="AssociationReview_Refresh" xml:space="preserve"><value>Actualiser la revue</value></data>
   <data name="AssociationReview_Action_RejectAll" xml:space="preserve"><value>Rejeter tout</value></data>
   <data name="AssociationReview_Action_RejectAll_Consequence" xml:space="preserve"><value>Aucun candidat n'est choisi ; l'élément est enregistré comme rejeté et quitte la file de revue.</value></data>
   <data name="AssociationReview_Candidate_AccessibleLabel" xml:space="preserve"><value>Candidat {0}. Confiance {1}. {2}</value></data>
@@ -99,7 +111,7 @@
   <data name="MailboxContext_Wait" xml:space="preserve"><value>Attendez la fin de la mise à jour du contexte.</value></data>
   <data name="MailboxContext_Retry" xml:space="preserve"><value>Vérifier de nouveau l’état</value></data>
   <data name="MailboxContext_Contact" xml:space="preserve"><value>Contactez un opérateur autorisé.</value></data>
-  <data name="AssociationReview_SafeNextAction" xml:space="preserve"><value>Revoyez les métadonnées autorisées, puis différez ou escaladez jusqu'à ce que l'enregistrement de décision soit disponible.</value></data>
+  <data name="AssociationReview_SafeNextAction" xml:space="preserve"><value>Consultez les preuves autorisées avant d’enregistrer une décision.</value></data>
   <data name="AssociationReview_SourceMetadata" xml:space="preserve"><value>Métadonnées source</value></data>
   <data name="AssociationReview_Candidate_FallbackLabelTemplate" xml:space="preserve"><value>Projet candidat {0}</value></data>
   <data name="AssociationReview_Confirm_BodyTemplate" xml:space="preserve"><value>Vous allez enregistrer : {0}. Cette décision est inscrite dans la piste d'audit et ne peut pas être annulée depuis cet écran.</value></data>

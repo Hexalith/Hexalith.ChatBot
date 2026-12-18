@@ -19,15 +19,42 @@ public sealed class AssociationReviewStateTests
         Review("Skipped").IsTerminalFailure.ShouldBeTrue();
     }
 
-    /// <summary>
-    /// The shipped consequence copy promises a deferred item "remains visible for later review", so Deferred
-    /// must stay decidable. This pins the behavior that was previously only accidental.
-    /// </summary>
+    /// <summary>The server determines when the assigned reviewer may resume a deferred item.</summary>
     [Fact]
-    public void DeferredIsNotTerminalSoTheItemStaysReDecidable()
+    public void DeferredItemRequiresAuthorizedResumeBeforeAnotherDecision()
     {
-        Review("Deferred").IsDeferred.ShouldBeTrue();
-        Review("Deferred").IsTerminal.ShouldBeFalse();
+        AssociationReviewModel review = Review("Deferred");
+        review.IsDeferred.ShouldBeTrue();
+        review.IsTerminal.ShouldBeFalse();
+        review.AllowsDecision("resume").ShouldBeFalse();
+        review = review with { CanResume = true };
+        review.AllowsDecision("resume").ShouldBeTrue();
+        review.AllowsDecision("choose-candidate").ShouldBeFalse();
+        review.AllowsDecision("reject-all").ShouldBeFalse();
+        review.AllowsDecision("defer").ShouldBeFalse();
+    }
+
+    /// <summary>A refresh must never carry an open confirmation or the old slot to another review revision.</summary>
+    [Fact]
+    public void RefreshKeepsTheSlotOnlyWithinTheSameReviewRevision()
+    {
+        AssociationReviewState original = Loaded() with { DecisionNote = "draft", PendingDecisionCode = "defer" };
+        AssociationReviewState refreshed = AssociationReviewReducers.ReduceLoaded(
+            original, new AssociationReviewLoadedAction(Review("NeedsReview")));
+        refreshed.Review!.DecisionSlotId.ShouldBe(original.Review!.DecisionSlotId);
+        refreshed.DecisionNote.ShouldBe("draft");
+        refreshed.PendingDecisionCode.ShouldBeNull();
+
+        AssociationReviewState delayed = AssociationReviewReducers.ReduceSubmitted(
+            original, new AssociationDecisionSubmittedAction(new AssociationDecisionSubmitResult(
+                "command", "correlation", null, "Deferred", Review("NeedsReview"))));
+        delayed.Review!.DecisionSlotId.ShouldBe(original.Review.DecisionSlotId);
+
+        AssociationReviewState next = AssociationReviewReducers.ReduceLoaded(
+            original, new AssociationReviewLoadedAction(Review("NeedsReview") with { SourceVersion = 3 }));
+        next.Review!.DecisionSlotId.ShouldNotBe(original.Review.DecisionSlotId);
+        next.DecisionNote.ShouldBeEmpty();
+        next.PendingDecisionCode.ShouldBeNull();
     }
 
     [Fact]

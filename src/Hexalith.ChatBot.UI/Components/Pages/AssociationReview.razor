@@ -92,6 +92,17 @@
                                      LiveRegionPoliteness="@ChatBotLiveRegionPoliteness.Polite" />
             }
 
+            @if (CurrentReview is { IsMailboxContextBlocked: false } current &&
+                (current.IsStaleOrDegraded || current.IsDeferred || current.ScoringPending ||
+                State.Value.ErrorScope == AssociationReviewErrorScope.Submit ||
+                AssociationReviewActionPolicy.DisabledReason(current, "choose-candidate", false, State.Value.SelectedCandidate)
+                    is "evidence-expired" or "stale-evidence"))
+            {
+                <FluentButton Id="association-refresh" Type="ButtonType.Button" OnClick="@RetryLoad" Disabled="@State.Value.IsSubmitting">
+                    @UiText[ChatBotUiTextKey.AssociationReviewRefresh]
+                </FluentButton>
+            }
+
             @if (CurrentReview?.MailboxAssociationContext is { } contextStatus)
             {
                 <ChatBotMailboxAssociationStatus ContextStatus="@contextStatus"
@@ -152,13 +163,38 @@
                                          StateFamily="@ChatBotFeedbackStateFamily.ValidationError"
                                          LiveRegionPoliteness="@ChatBotLiveRegionPoliteness.Assertive">
                         @UiText.Get(ChatBotUiTextKey.AssociationReviewConfirmBodyTemplate, PendingDecisionLabel(pending))
+                        @if (pending == "choose-candidate" && State.Value.SelectedCandidate is { } selected)
+                        {
+                            @AssociationReviewRendering.CodeRow(selected.DisplayLabel, selected.ProjectId)
+                        }
                     </ChatBotStatusBanner>
+                    @if (pending is "defer" or "reject-all" or "skip")
+                    {
+                        <FluentTextInput Id="association-decision-reason" Immediate="true" Required="true"
+                                         Label="@UiText[pending == "skip" ? ChatBotUiTextKey.AssociationReviewSkipReason : ChatBotUiTextKey.AssociationReviewDecisionReason]"
+                                         Value="@_inputs.Reason" ValueChanged="@((string? value) => _inputs = _inputs with { Reason = value })" />
+                    }
+                    @if (pending == "defer")
+                    {
+                        <FluentTextInput Id="association-decision-owner" Immediate="true" Required="true"
+                                         Label="@UiText[ChatBotUiTextKey.AssociationReviewOwner]"
+                                         Value="@_inputs.OwnerId" ValueChanged="@((string? value) => _inputs = _inputs with { OwnerId = value })" />
+                        <FluentTextInput Id="association-decision-revisit" Immediate="true" Required="true"
+                                         Label="@UiText[ChatBotUiTextKey.AssociationReviewRevisit]"
+                                         Value="@_inputs.RevisitUtc" ValueChanged="@((string? value) => _inputs = _inputs with { RevisitUtc = value })" />
+                    }
+                    @if (pending is "skip" or "annotate")
+                    {
+                        <FluentTextInput Id="association-decision-reference" Immediate="true" Required="true"
+                                         Label="@UiText[pending == "skip" ? ChatBotUiTextKey.AssociationReviewSkipReference : ChatBotUiTextKey.AssociationReviewNoteReference]"
+                                         Value="@_inputs.Reference" ValueChanged="@((string? value) => _inputs = _inputs with { Reference = value })" />
+                    }
                     <FluentStack Orientation="Orientation.Horizontal" HorizontalGap="0.75rem" Class="chatbot-association-confirm">
                         <ChatBotGovernedAction Label="@UiText[ChatBotUiTextKey.AssociationReviewConfirmSubmit]"
                                                AccessibleLabel="@UiText[ChatBotUiTextKey.AssociationReviewConfirmSubmit]"
                                                StableId="association-review-confirm-submit"
-                                               State="@(State.Value.IsSubmitting ? ChatBotGovernedActionState.DisabledWithReason : ChatBotGovernedActionState.Enabled)"
-                                               DisabledReason="@UiText[ChatBotUiTextKey.AssociationReviewDisabledReasonSubmitInFlight]"
+                                               State="@(State.Value.IsSubmitting || !_inputs.IsComplete(pending) ? ChatBotGovernedActionState.DisabledWithReason : ChatBotGovernedActionState.Enabled)"
+                                               DisabledReason="@UiText[State.Value.IsSubmitting ? ChatBotUiTextKey.AssociationReviewDisabledReasonSubmitInFlight : ChatBotUiTextKey.AssociationReviewRequiredInputs]"
                                                Appearance="ButtonAppearance.Primary"
                                                OnActivate="@ConfirmDecision" />
                         <ChatBotGovernedAction Label="@UiText[ChatBotUiTextKey.AssociationReviewConfirmCancel]"
@@ -171,12 +207,10 @@
                     </FluentStack>
                 }
 
-                <ChatBotAssociationReviewActions HasSelectedCandidate="@(State.Value.SelectedCandidate is not null)"
-                                                 IsTerminal="@review.IsTerminal"
+                <ChatBotAssociationReviewActions Review="@review"
+                                                 SelectedCandidate="@State.Value.SelectedCandidate"
                                                  IsSubmitting="@State.Value.IsSubmitting"
-                                                 HasAuthorizedCandidates="@review.HasAuthorizedCandidates"
                                                  CanCorrect="@CanCorrect(review)"
-                                                 DisabledReasons="@review.DisabledActionReasonCodes"
                                                  DecisionNote="@State.Value.DecisionNote"
                                                  CorrectionRationale="@State.Value.CorrectionRationale"
                                                  CorrectedProjectId="@review.CorrectedProjectId"
@@ -262,6 +296,7 @@
 
     private (AssociationReviewModel Review, string? SelectedCandidateId, AssociationCandidateModel Candidate, AssociationEvidenceModel Evidence, string ChipId)? _openEvidence;
     private bool _focusEvidenceClose;
+    private AssociationDecisionInputs _inputs = new();
 
     [Parameter]
     public string AssociationId { get; set; } = string.Empty;
@@ -434,7 +469,10 @@
             "choose-candidate" => ChatBotUiTextKey.AssociationReviewActionChooseCandidate,
             "reject-all" => ChatBotUiTextKey.AssociationReviewActionRejectAll,
             "defer" => ChatBotUiTextKey.AssociationReviewActionDefer,
-            _ => ChatBotUiTextKey.AssociationReviewActionMarkNeedsReview,
+            "skip" => ChatBotUiTextKey.AssociationReviewActionSkip,
+            "resume" => ChatBotUiTextKey.AssociationReviewActionResume,
+            "annotate" => ChatBotUiTextKey.AssociationReviewActionAnnotate,
+            _ => ChatBotUiTextKey.AssociationReviewValidationDecisionUnavailable,
         }];
 
     private bool IsSelected(AssociationCandidateModel candidate)
@@ -529,10 +567,13 @@
 
     // Opens the confirmation only. Nothing durable is written until ConfirmDecision.
     private void RequestDecision(string decisionCode)
-        => Dispatcher.Dispatch(new RequestAssociationDecisionAction(decisionCode));
+    {
+        _inputs = new();
+        Dispatcher.Dispatch(new RequestAssociationDecisionAction(decisionCode));
+    }
 
     private void ConfirmDecision()
-        => Dispatcher.Dispatch(new ConfirmAssociationDecisionAction());
+        => Dispatcher.Dispatch(new ConfirmAssociationDecisionAction { Inputs = _inputs });
 
     private void CancelDecision()
         => Dispatcher.Dispatch(new CancelAssociationDecisionAction());

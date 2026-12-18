@@ -23,4 +23,9 @@ public sealed record AssociationDecisionSourceSnapshot(
     string RetentionClass,
     long SourceVersion,
     string SchemaVersion,
-    string CorrelationId);
+    string CorrelationId,
+    string? CaptureDigest = null,
+    long CaptureVersion = 0,
+    string? PolicyDigest = null,
+    AssociationThresholdPolicySnapshot? Thresholds = null,
+    IReadOnlyList<AssociationSignalClass>? RequiredEvidence = null);

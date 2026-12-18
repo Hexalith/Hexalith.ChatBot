@@ -20,6 +20,21 @@ public static class AssociationContractTests
     private static readonly string ContractPath = Path.Combine(RepositoryRoot, "src", "Hexalith.ChatBot.Contracts", "openapi", "hexalith.chatbot.v1.yaml");
 
     [Fact]
+    public static void UnsetRetentionKeepsHistoricalEvidenceDigestInput()
+    {
+        var reference = new AssociationEvidenceReference("source", "fingerprint", "conversation-thread-identifier");
+        var historical = new
+        {
+            reference.EvidenceReference, reference.EvidenceFingerprint, reference.EvidenceKind, reference.SignalClass,
+            reference.MatchedValueDisplayToken, reference.VisibilityState, reference.RedactionState, reference.FreshnessState,
+            reference.ConfidenceContribution,
+        };
+        JsonSerializer.SerializeToUtf8Bytes(reference).ShouldBe(JsonSerializer.SerializeToUtf8Bytes(historical));
+        JsonSerializer.SerializeToElement(reference with { RetentionClass = "collaboration_input" }, JsonSerializerOptions.Web)
+            .GetProperty("retentionClass").GetString().ShouldBe("collaboration_input");
+    }
+
+    [Fact]
     public static void AssociationWorkflowIdShouldBeUlidOnly()
     {
         AssociationWorkflowId.TryParse("01ARZ3NDEKTSV4RRFFQ69G5FAV", out AssociationWorkflowId id).ShouldBeTrue();
@@ -366,6 +381,37 @@ public static class AssociationContractTests
         json.ShouldNotContain("raw-body", Case.Insensitive);
     }
 
+    /// <summary>Decision, disposition and annotation commands carry explicit revision and slot bindings.</summary>
+    [Theory]
+    [InlineData(typeof(AssociateEmailToProject), "projectId")]
+    [InlineData(typeof(RejectEmailProjectAssociation), "reason")]
+    [InlineData(typeof(DeferEmailProjectAssociation), "reason,ownerId,revisitAt")]
+    [InlineData(typeof(MarkEmailAssociationNeedsReview), "decisionKind")]
+    [InlineData(typeof(ResumeEmailAssociationReview), "candidateEvidenceFingerprint")]
+    [InlineData(typeof(SkipEmailAssociation), "reason,evidenceReference")]
+    [InlineData(typeof(AddWorkflowResolutionAnnotation), "envelopeId,noteReference")]
+    public static void DecisionInputsRequireRoundAndDispositionFields(Type contract, string disposition)
+    {
+        ArgumentNullException.ThrowIfNull(contract);
+        ArgumentNullException.ThrowIfNull(disposition);
+        YamlMappingNode schemas = Mapping(Mapping(LoadContract(), "components"), "schemas");
+        YamlMappingNode schema = Mapping(schemas, contract.Name);
+        string[] required = Sequence(schema, "required").Children.OfType<YamlScalarNode>()
+            .Select(static node => node.Value.ShouldNotBeNull()).ToArray();
+        string[] expected = ["associationId", "intakeId", "schemaVersion", "decisionSlotId", "expectedRevision", .. disposition.Split(',')];
+        string[] fields = contract.GetProperties().Select(property => JsonNamingPolicy.CamelCase.ConvertName(property.Name)).ToArray();
+        foreach (string field in expected)
+        {
+            required.ShouldContain(field);
+            fields.ShouldContain(field);
+            Mapping(Mapping(schema, "properties"), field).ShouldNotBeNull();
+        }
+
+        fields.ShouldNotContain("actorId");
+        fields.ShouldNotContain("tenantId");
+        fields.ShouldNotContain("surfaceOrigin");
+    }
+
     [Fact]
     public static void OpenApiShouldDeclareAssociationRequiredFieldsAndEnums()
     {
@@ -445,7 +491,7 @@ public static class AssociationContractTests
             .ShouldNotContain("tenantId");
         Sequence(Mapping(schemas, nameof(AssociationDecisionKind)), "enum").Children.OfType<YamlScalarNode>()
             .Select(static node => node.Value.ShouldNotBeNull())
-            .ShouldBe(["associate", "reject", "defer", "needs-review"], ignoreOrder: false);
+            .ShouldBe(["associate", "reject", "defer", "needs-review", "resume", "skip"], ignoreOrder: false);
         Sequence(correctionCommand, "required").Children.OfType<YamlScalarNode>()
             .Select(static node => node.Value.ShouldNotBeNull())
             .ShouldBe(

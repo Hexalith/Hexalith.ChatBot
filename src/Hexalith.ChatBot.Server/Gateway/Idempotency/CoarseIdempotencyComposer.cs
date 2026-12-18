@@ -343,24 +343,15 @@ internal static class CoarseIdempotencyComposer
 
     private static CoarseIdempotencyRecord ComposeAssociationDecisionRecord(ChatBotGatewayContext context, DateTimeOffset now)
     {
-        (string AssociationId, string IntakeId, string DecisionKind, string? ProjectId, string EvidenceFingerprint, long SourceVersion, string SchemaVersion) command = ReadAssociationDecision(context);
+        var command = Association.AssociationDecisionInput.Parse(context.Submission.Request.CommandType, context.Submission.Request.Command);
         CoarseIdempotencyOperationClass operation = CoarseIdempotencyOperationClass.AssociationDecision;
         string commandName = AuditMetadata.SafeCommandName(context.Submission.Request.CommandType);
-        string coarseKeyHash = HashParts(
-            context.TenantBinding.TenantId,
-            command.IntakeId,
-            context.Actor.ActorId,
-            command.DecisionKind);
-        string equivalenceHash = HashParts(
-            context.TenantBinding.TenantId,
-            command.IntakeId,
-            context.Actor.ActorId,
-            command.DecisionKind,
-            command.AssociationId,
-            command.ProjectId ?? string.Empty,
-            command.EvidenceFingerprint,
-            command.SourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            command.SchemaVersion);
+        // All reviewers and mutually exclusive dispositions contend for the same owner revision.
+        string coarseKeyHash = HashParts(context.TenantBinding.TenantId, command.AssociationId,
+            "decision",
+            (command.Revision ?? command.Version).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        string equivalenceHash = HashParts(coarseKeyHash, commandName, context.Actor.ActorId,
+            context.Submission.Origin.ToString(), Association.AssociationRoutingAudit.Digest((object)command.Command));
         DateTimeOffset expiresAt = operation.ReplayWindow is { } replayWindow
             ? now.Add(replayWindow)
             : DateTimeOffset.MaxValue;
@@ -381,10 +372,7 @@ internal static class CoarseIdempotencyComposer
     }
 
     private static bool IsAssociationDecision(ChatBotGatewayContext context)
-        => context.Submission.Request.CommandType is nameof(AssociateEmailToProject)
-            or nameof(RejectEmailProjectAssociation)
-            or nameof(DeferEmailProjectAssociation)
-            or nameof(MarkEmailAssociationNeedsReview);
+        => Association.AssociationDecisionInput.Supports(context.Submission.Request.CommandType);
 
     private static CoarseIdempotencyRecord ComposeAssociationCorrectionRecord(ChatBotGatewayContext context, DateTimeOffset now)
     {
@@ -769,39 +757,6 @@ internal static class CoarseIdempotencyComposer
 
         return element.Deserialize<SetAssociationConfidenceThresholds>(JsonOptions)
             ?? throw new InvalidOperationException("The association-threshold command payload could not be read.");
-    }
-
-    private static (string AssociationId, string IntakeId, string DecisionKind, string? ProjectId, string EvidenceFingerprint, long SourceVersion, string SchemaVersion) ReadAssociationDecision(ChatBotGatewayContext context)
-    {
-        JsonElement element = context.Submission.Request.Command is JsonElement jsonElement
-            ? jsonElement
-            : JsonSerializer.SerializeToElement(context.Submission.Request.Command, JsonOptions);
-
-        string commandType = context.Submission.Request.CommandType ?? string.Empty;
-        if (string.Equals(commandType, nameof(AssociateEmailToProject), StringComparison.Ordinal))
-        {
-            AssociateEmailToProject command = element.Deserialize<AssociateEmailToProject>(JsonOptions)
-                ?? throw new InvalidOperationException("The association-decision command payload could not be read.");
-            return (command.AssociationId, command.IntakeId, command.DecisionKind.ToString(), command.ProjectId, command.CandidateEvidenceFingerprint, command.SourceVersion, command.SchemaVersion);
-        }
-
-        if (string.Equals(commandType, nameof(RejectEmailProjectAssociation), StringComparison.Ordinal))
-        {
-            RejectEmailProjectAssociation command = element.Deserialize<RejectEmailProjectAssociation>(JsonOptions)
-                ?? throw new InvalidOperationException("The association-decision command payload could not be read.");
-            return (command.AssociationId, command.IntakeId, command.DecisionKind.ToString(), null, command.CandidateEvidenceFingerprint, command.SourceVersion, command.SchemaVersion);
-        }
-
-        if (string.Equals(commandType, nameof(DeferEmailProjectAssociation), StringComparison.Ordinal))
-        {
-            DeferEmailProjectAssociation command = element.Deserialize<DeferEmailProjectAssociation>(JsonOptions)
-                ?? throw new InvalidOperationException("The association-decision command payload could not be read.");
-            return (command.AssociationId, command.IntakeId, command.DecisionKind.ToString(), null, command.CandidateEvidenceFingerprint, command.SourceVersion, command.SchemaVersion);
-        }
-
-        MarkEmailAssociationNeedsReview needsReview = element.Deserialize<MarkEmailAssociationNeedsReview>(JsonOptions)
-            ?? throw new InvalidOperationException("The association-decision command payload could not be read.");
-        return (needsReview.AssociationId, needsReview.IntakeId, needsReview.DecisionKind.ToString(), null, needsReview.CandidateEvidenceFingerprint, needsReview.SourceVersion, needsReview.SchemaVersion);
     }
 
     private static CorrectEmailProjectAssociation ReadAssociationCorrection(ChatBotGatewayContext context)

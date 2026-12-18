@@ -176,7 +176,6 @@ public sealed class AssociationDecisionRecordingE2ETests
                                 document.querySelector('[data-routing-refresh]').textContent = 'GetAssociationRoutingStatusAsync re-query count: ' + window.__routingStatusRequeryCount;">Choose candidate</button>
                         <button type="button" aria-label="Reject all" aria-disabled="false">Reject all</button>
                         <button type="button" aria-label="Defer" aria-disabled="false">Defer</button>
-                        <button type="button" aria-label="Mark needs review" aria-disabled="false">Mark needs review</button>
                       </div>
                     </section>
                     <aside class="chatbot-section" aria-labelledby="decision-metadata-title">

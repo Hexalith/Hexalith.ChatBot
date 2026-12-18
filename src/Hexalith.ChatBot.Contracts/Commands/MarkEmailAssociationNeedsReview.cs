@@ -1,15 +1,24 @@
+using System.Text.Json.Serialization;
+
 using Hexalith.ChatBot.Contracts.Enums;
 
 namespace Hexalith.ChatBot.Contracts.Commands;
 
 /// <summary>
-/// Records an authorized reviewer decision to keep an association workflow in needs-review.
+/// Moves received mail to review under worker authority.
 /// </summary>
 public sealed record MarkEmailAssociationNeedsReview(
     string AssociationId,
     string IntakeId,
     AssociationDecisionKind DecisionKind,
-    string? DecisionNote,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DecisionNote,
     string CandidateEvidenceFingerprint,
     long SourceVersion,
-    string SchemaVersion) : IChatBotCommand;
+    string SchemaVersion) : IChatBotCommand
+{
+    /// <summary>Stable identity for the decision in this review round.</summary>
+    public string? DecisionSlotId { get; init; }
+
+    /// <summary>Association stream revision observed before submitting the decision.</summary>
+    public long? ExpectedRevision { get; init; }
+}

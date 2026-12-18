@@ -49,11 +49,12 @@ public sealed class ChatBotCommandAdmissionSequenceTests
         if (association)
         {
             fixture.Submission.Request.Command = new AssociateEmailToProject(
-                "association-alpha", "intake-alpha", "project-alpha", AssociationDecisionKind.Associate,
+                "01ARZ3NDEKTSV4RRFFQ69G5FAB", "01ARZ3NDEKTSV4RRFFQ69G5FAC", "project-alpha", AssociationDecisionKind.Associate,
                 null, "synthetic-candidate-evidence", 7, "chatbot.association-decision-command.v1");
         }
 
-        ChatBotGatewayResult result = await fixture.Gateway.SubmitAsync(fixture.Submission, TestContext.Current.CancellationToken);
+        var submission = association ? fixture.Submission with { Origin = ChatBotSurfaceOrigin.Ui } : fixture.Submission;
+        ChatBotGatewayResult result = await fixture.Gateway.SubmitAsync(submission, TestContext.Current.CancellationToken);
 
         result.Problem!.Code.ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
         fixture.Calls.ShouldBe(expectedCalls.Split(','));

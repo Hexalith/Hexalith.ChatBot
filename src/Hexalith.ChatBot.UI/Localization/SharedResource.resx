@@ -40,8 +40,20 @@
   <data name="AssociationReview_Action_ChooseCandidate_Consequence" xml:space="preserve"><value>The association attaches this message to the selected project and records the decision in the audit trail.</value></data>
   <data name="AssociationReview_Action_Defer" xml:space="preserve"><value>Defer</value></data>
   <data name="AssociationReview_Action_Defer_Consequence" xml:space="preserve"><value>The item remains visible for later review.</value></data>
-  <data name="AssociationReview_Action_MarkNeedsReview" xml:space="preserve"><value>Mark needs review</value></data>
-  <data name="AssociationReview_Action_MarkNeedsReview_Consequence" xml:space="preserve"><value>The item stays in review with no project attached.</value></data>
+  <data name="AssociationReview_Action_Resume" xml:space="preserve"><value>Resume review</value></data>
+  <data name="AssociationReview_Action_Resume_Consequence" xml:space="preserve"><value>Return the message to review. A new decision is required to attach it.</value></data>
+  <data name="AssociationReview_Action_Skip" xml:space="preserve"><value>Skip message</value></data>
+  <data name="AssociationReview_Action_Skip_Consequence" xml:space="preserve"><value>Close this duplicate or excluded message without attaching it to a project.</value></data>
+  <data name="AssociationReview_Action_Annotate" xml:space="preserve"><value>Add a note reference</value></data>
+  <data name="AssociationReview_Action_Annotate_Consequence" xml:space="preserve"><value>Link a separate note without changing the decision.</value></data>
+  <data name="AssociationReview_DecisionReason" xml:space="preserve"><value>Required reason code (for example, no-match or needs-information)</value></data>
+  <data name="AssociationReview_SkipReason" xml:space="preserve"><value>Required reason code (duplicate or declared-exclusion)</value></data>
+  <data name="AssociationReview_Owner" xml:space="preserve"><value>Assigned reviewer ID (required)</value></data>
+  <data name="AssociationReview_Revisit" xml:space="preserve"><value>Revisit after (required, future UTC time in YYYY-MM-DD HH:mm)</value></data>
+  <data name="AssociationReview_SkipReference" xml:space="preserve"><value>Proof reference (required)</value></data>
+  <data name="AssociationReview_NoteReference" xml:space="preserve"><value>Protected note reference (required)</value></data>
+  <data name="AssociationReview_RequiredInputs" xml:space="preserve"><value>Complete the required fields. Use codes and identifiers without spaces and a future UTC date for deferral.</value></data>
+  <data name="AssociationReview_Refresh" xml:space="preserve"><value>Refresh review</value></data>
   <data name="AssociationReview_Action_RejectAll" xml:space="preserve"><value>Reject all</value></data>
   <data name="AssociationReview_Action_RejectAll_Consequence" xml:space="preserve"><value>No candidate is chosen; the item is recorded as rejected and leaves the review queue.</value></data>
   <data name="AssociationReview_Candidate_AccessibleLabel" xml:space="preserve"><value>Candidate {0}. Confidence {1}. {2}</value></data>
@@ -99,7 +111,7 @@
   <data name="MailboxContext_Wait" xml:space="preserve"><value>Wait for the mailbox context to finish updating.</value></data>
   <data name="MailboxContext_Retry" xml:space="preserve"><value>Check status again</value></data>
   <data name="MailboxContext_Contact" xml:space="preserve"><value>Contact an authorized operator.</value></data>
-  <data name="AssociationReview_SafeNextAction" xml:space="preserve"><value>Review authorized metadata, then defer or escalate until decision recording is available.</value></data>
+  <data name="AssociationReview_SafeNextAction" xml:space="preserve"><value>Review authorized evidence before recording a decision.</value></data>
   <data name="AssociationReview_SourceMetadata" xml:space="preserve"><value>Source metadata</value></data>
   <data name="AssociationReview_Candidate_FallbackLabelTemplate" xml:space="preserve"><value>Project candidate {0}</value></data>
   <data name="AssociationReview_Confirm_BodyTemplate" xml:space="preserve"><value>You are about to record: {0}. This decision is recorded in the audit trail and cannot be undone from this screen.</value></data>

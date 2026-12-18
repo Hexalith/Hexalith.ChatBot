@@ -48,7 +48,7 @@ public sealed record AssociationRoutingAudit(
     {
         bool verified = proof is { CurrentRevision: >= 0 } && proof.Profile == context.AdmissionProfile &&
             proof.TenantId == context.TenantBinding.TenantId && proof.ActorId == context.Actor.ActorId &&
-            proof.CommandType == nameof(ScoreMailboxMessageAssociation) && proof.OperationId == context.Submission.Request.CommandId &&
+            proof.CommandType == context.Submission.Request.CommandType && proof.OperationId == context.Submission.Request.CommandId &&
             proof.ObservedAt <= now && now < proof.ExpiresAt;
         string state = !verified ? "unavailable" : proof!.CurrentRevision == 0 ? "Received" :
             pendingVerified ? "NeedsReview" : proof.StageReferences.GetValueOrDefault("association-state") switch
@@ -69,7 +69,11 @@ public sealed record AssociationRoutingAudit(
 
     /// <summary>Includes approved rule bindings, which are internal policy metadata.</summary>
     internal static string PolicyFingerprint(EffectiveAssociationPolicy policy)
-        => Digest(new { policy.Thresholds, policy.Rules, policy.RuleBindings, policy.RequiredEvidence });
+        => Digest(PolicyFacts(policy));
+
+    /// <summary>Exact policy facts checked when restoring thresholds from an earlier scoring event.</summary>
+    internal static object PolicyFacts(EffectiveAssociationPolicy policy)
+        => new { policy.Thresholds, policy.Rules, policy.RuleBindings, policy.RequiredEvidence };
 
     /// <summary>Derives a bounded reason when a specialized scorer route is absent.</summary>
     internal static string ReasonFor(AssociationScoringResult result)

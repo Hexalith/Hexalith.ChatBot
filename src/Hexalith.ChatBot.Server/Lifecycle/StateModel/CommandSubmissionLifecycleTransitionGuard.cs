@@ -1,5 +1,9 @@
-using Hexalith.ChatBot.Server.Gateway;
+using System.Text.Json;
+
 using Hexalith.ChatBot.Contracts.Commands;
+using Hexalith.ChatBot.Contracts.Enums;
+using Hexalith.ChatBot.Server.Association;
+using Hexalith.ChatBot.Server.Gateway;
 
 namespace Hexalith.ChatBot.Server.Lifecycle.StateModel;
 
@@ -10,12 +14,43 @@ internal sealed class CommandSubmissionLifecycleTransitionGuard : ILifecycleTran
         ArgumentNullException.ThrowIfNull(context);
 
         string? commandType = context.Submission.Request.CommandType;
+        if (commandType == nameof(MarkEmailAssociationNeedsReview))
+        {
+            LifecycleTransitionDefinition mark = new(LifecycleStates.Received, LifecycleStates.NeedsReview);
+            return AssociationDecisionInput.Permitted(commandType, context.Actor.ActorType, ChatBotSurfaceOrigins.ToWireValue(context.Submission.Origin))
+                ? LifecycleTransitionValidator.Validate(mark)
+                : LifecycleTransitionValidation.Invalid(mark);
+        }
+
+        if (commandType == nameof(SkipEmailAssociation))
+        {
+            JsonElement payload = JsonSerializer.SerializeToElement(context.Submission.Request.Command);
+            string? reason = payload.ValueKind == JsonValueKind.Object &&
+                (payload.TryGetProperty("reason", out JsonElement value) || payload.TryGetProperty("Reason", out value)) &&
+                value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            return reason switch
+            {
+                "duplicate" => ResolveSkipTransition(LifecycleSkipTrigger.DuplicateSuppression),
+                "declared-exclusion" => ResolveSkipTransition(LifecycleSkipTrigger.OutOfScopeMailbox),
+                _ => LifecycleTransitionValidation.Invalid(new(LifecycleStates.Received, LifecycleStates.Skipped)),
+            };
+        }
+
+        if (commandType == nameof(AddWorkflowResolutionAnnotation))
+        {
+            // Appending rationale has no association lifecycle effect, including on terminal decisions.
+            string? prior = context.AdmissionEvidence?.StageReferences.GetValueOrDefault("association-state");
+            string state = prior is LifecycleStates.Associated or LifecycleStates.Rejected or LifecycleStates.Deferred or
+                LifecycleStates.NeedsReview or LifecycleStates.Skipped ? prior : "unchanged";
+            return LifecycleTransitionValidation.Valid(new(state, state));
+        }
+
         LifecycleTransitionDefinition transition = commandType switch
         {
             nameof(AssociateEmailToProject) => new(LifecycleStates.NeedsReview, LifecycleStates.Associated),
             nameof(RejectEmailProjectAssociation) => new(LifecycleStates.NeedsReview, LifecycleStates.Rejected),
             nameof(DeferEmailProjectAssociation) => new(LifecycleStates.NeedsReview, LifecycleStates.Deferred),
-            nameof(MarkEmailAssociationNeedsReview) => new(LifecycleStates.NeedsReview, LifecycleStates.NeedsReview),
+            nameof(ResumeEmailAssociationReview) => new(LifecycleStates.Deferred, LifecycleStates.NeedsReview),
             nameof(CorrectEmailProjectAssociation) => new(LifecycleStates.Associated, LifecycleStates.Corrected),
             nameof(ApproveMailboxSourceDisable) => new(LifecycleStates.Active, LifecycleStates.Disabled),
             nameof(ApproveServiceClientDisable) => new(LifecycleStates.Active, LifecycleStates.Disabled),

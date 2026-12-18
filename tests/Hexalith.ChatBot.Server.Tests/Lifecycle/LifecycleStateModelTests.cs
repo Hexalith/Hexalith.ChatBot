@@ -182,11 +182,59 @@ public static class LifecycleStateModelTests
         }
     }
 
+    /// <summary>Both a worker origin and an authenticated worker identity are necessary.</summary>
+    [Theory]
+    [InlineData(ChatBotSurfaceOrigin.Worker, "service", true)]
+    [InlineData(ChatBotSurfaceOrigin.Worker, "system", true)]
+    [InlineData(ChatBotSurfaceOrigin.Worker, "human", false)]
+    [InlineData(ChatBotSurfaceOrigin.Ui, "human", false)]
+    [InlineData(ChatBotSurfaceOrigin.Api, "service", false)]
+    [InlineData(ChatBotSurfaceOrigin.Mcp, "service", false)]
+    public static void MarkRequiresWorker(ChatBotSurfaceOrigin origin, string actorType, bool valid)
+    {
+        ChatBotGatewayContext context = Context("MarkEmailAssociationNeedsReview");
+        LifecycleTransitionValidation result = new CommandSubmissionLifecycleTransitionGuard().ValidateCommandSubmission(context with
+        {
+            Actor = context.Actor with { ActorType = actorType },
+            Submission = context.Submission with { Origin = origin },
+        });
+
+        result.IsValid.ShouldBe(valid);
+        result.Transition.ToString().ShouldBe("Received->NeedsReview");
+    }
+
+    /// <summary>The submitted skip reason must select one of the two supported triggers.</summary>
+    [Theory]
+    [InlineData("duplicate", true)]
+    [InlineData("declared-exclusion", true)]
+    [InlineData("unknown", false)]
+    [InlineData(null, false)]
+    public static void SkipRequiresKnownTrigger(string? reason, bool valid)
+    {
+        ChatBotGatewayContext context = Context("SkipEmailAssociation");
+        context.Submission.Request.Command = new { reason };
+        LifecycleTransitionValidation result = new CommandSubmissionLifecycleTransitionGuard().ValidateCommandSubmission(context);
+
+        result.IsValid.ShouldBe(valid);
+        result.Transition.ToString().ShouldBe("Received->Skipped");
+    }
+
+    /// <summary>An annotation does not represent a new association transition.</summary>
+    [Fact]
+    public static void AnnotationsLeaveLifecycleUnchanged()
+    {
+        LifecycleTransitionValidation result = new CommandSubmissionLifecycleTransitionGuard()
+            .ValidateCommandSubmission(Context("AddWorkflowResolutionAnnotation"));
+
+        result.IsValid.ShouldBeTrue();
+        result.Transition.To.ShouldBe(result.Transition.From);
+    }
+
     [Theory]
     [InlineData("AssociateEmailToProject", "NeedsReview", "Associated")]
     [InlineData("RejectEmailProjectAssociation", "NeedsReview", "Rejected")]
     [InlineData("DeferEmailProjectAssociation", "NeedsReview", "Deferred")]
-    [InlineData("MarkEmailAssociationNeedsReview", "NeedsReview", "NeedsReview")]
+    [InlineData("ResumeEmailAssociationReview", "Deferred", "NeedsReview")]
     [InlineData("CorrectEmailProjectAssociation", "Associated", "Corrected")]
     [InlineData("ApproveMailboxSourceDisable", "Active", "Disabled")]
     [InlineData("ApproveServiceClientDisable", "Active", "Disabled")]

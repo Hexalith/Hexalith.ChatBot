@@ -13,4 +13,11 @@ public sealed record AssociateEmailToProject(
     string? DecisionNote,
     string CandidateEvidenceFingerprint,
     long SourceVersion,
-    string SchemaVersion) : IChatBotCommand;
+    string SchemaVersion) : IChatBotCommand
+{
+    /// <summary>Stable identity for the decision in this review round.</summary>
+    public string? DecisionSlotId { get; init; }
+
+    /// <summary>Association stream revision observed before submitting the decision.</summary>
+    public long? ExpectedRevision { get; init; }
+}

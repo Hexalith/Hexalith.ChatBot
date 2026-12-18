@@ -1,11 +1,13 @@
 using Hexalith.ChatBot.Client;
 using Hexalith.ChatBot.Client.Generated;
+using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.UI.Design;
 using Hexalith.ChatBot.UI.Services;
 using Hexalith.ChatBot.UI.State.AssociationReview;
 
 using Shouldly;
 
+using Commands = Hexalith.ChatBot.Contracts.Commands;
 using IChatBotCommand = Hexalith.ChatBot.Contracts.Commands.IChatBotCommand;
 using ChatBotSurfaceOrigin = Hexalith.ChatBot.Contracts.Enums.ChatBotSurfaceOrigin;
 
@@ -51,6 +53,118 @@ public sealed class AssociationReviewServiceTests
         result.CommandId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAC");
         result.Review.AssociationId.ShouldBe(review.AssociationId);
         client.RoutingReadCount.ShouldBe(2);
+    }
+
+    /// <summary>Direct service calls must honor the same state and authority gates as the visible actions.</summary>
+    [Theory]
+    [InlineData("Received", "mark-needs-review")]
+    [InlineData("NeedsReview", "mark-needs-review")]
+    [InlineData("Deferred", "choose-candidate")]
+    [InlineData("Deferred", "reject-all")]
+    [InlineData("Deferred", "defer")]
+    [InlineData("Deferred", "resume")]
+    [InlineData("NeedsReview", "skip")]
+    [InlineData("NeedsReview", "resume")]
+    [InlineData("Skipped", "choose-candidate")]
+    [InlineData("Rejected", "annotate")]
+    public async Task InvalidActionShouldNeverSubmit(string lifecycle, string code)
+    {
+        FakeChatBotClient client = new();
+        AssociationReviewService service = new(client, AssociationReviewTestText.Create());
+        var token = TestContext.Current.CancellationToken;
+        AssociationReviewModel review = await service.GetAssociationReviewAsync("01ARZ3NDEKTSV4RRFFQ69G5FAZ", token);
+        review = review with { LifecycleState = lifecycle };
+
+        await Should.ThrowAsync<InvalidOperationException>(() =>
+            service.SubmitDecisionAsync(review, code, review.Candidates.Single().ProjectId, null, token));
+        client.SubmitCount.ShouldBe(0);
+    }
+
+    /// <summary>Review retries preserve the operation slot and carry the selected candidate's exact fingerprint.</summary>
+    [Fact]
+    public async Task RetryShouldUseTheSameSlotAndNeverUseTheSourceDigestForConfirmation()
+    {
+        FakeChatBotClient client = new();
+        AssociationReviewService service = new(client, AssociationReviewTestText.Create());
+        var token = TestContext.Current.CancellationToken;
+        AssociationReviewModel review = await service.GetAssociationReviewAsync("01ARZ3NDEKTSV4RRFFQ69G5FAZ", token);
+        review = review with { DecisionEvidenceFingerprint = "source" };
+        string project = review.Candidates.Single().ProjectId;
+        await service.SubmitDecisionAsync(review, "choose-candidate", project, null, token);
+        var first = client.SubmittedCommand.ShouldBeOfType<Commands.AssociateEmailToProject>();
+        first.CandidateEvidenceFingerprint.ShouldBe("fingerprint-1");
+        first.ExpectedRevision.ShouldBe(review.SourceVersion);
+        first.DecisionSlotId.ShouldNotBeNullOrEmpty();
+
+        await service.SubmitDecisionAsync(review, "choose-candidate", project, null, token);
+        client.SubmittedCommand.ShouldBe(first);
+    }
+
+    /// <summary>Independent sessions contend for one slot even when they submit different decisions.</summary>
+    [Fact]
+    public async Task IndependentReviewersShareOneSlotPerAssociationRevision()
+    {
+        const string associationId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ";
+        FakeChatBotClient first = new();
+        FakeChatBotClient second = new();
+        AssociationReviewService alice = new(first, AssociationReviewTestText.Create());
+        AssociationReviewService bob = new(second, AssociationReviewTestText.Create());
+        var token = TestContext.Current.CancellationToken;
+        AssociationReviewModel aliceReview = await alice.GetAssociationReviewAsync(associationId, token);
+        AssociationReviewModel bobReview = await bob.GetAssociationReviewAsync(associationId, token);
+        await alice.SubmitDecisionAsync(aliceReview, "choose-candidate", aliceReview.Candidates.Single().ProjectId, null, token);
+        await bob.SubmitDecisionAsync(bobReview, "reject-all", null, null, new AssociationDecisionInputs("no-match"), token);
+        var confirm = first.SubmittedCommand.ShouldBeOfType<Commands.AssociateEmailToProject>();
+        var reject = second.SubmittedCommand.ShouldBeOfType<Commands.RejectEmailProjectAssociation>();
+        confirm.DecisionSlotId.ShouldBe(AssociationDecisionSlot.ForRound(associationId, aliceReview.SourceVersion));
+        reject.DecisionSlotId.ShouldBe(confirm.DecisionSlotId);
+        (bobReview with { SourceVersion = 3 }).DecisionSlotId.ShouldNotBe(confirm.DecisionSlotId);
+    }
+
+    /// <summary>Reasons, proof and note references are independent of candidate selection.</summary>
+    [Fact]
+    public async Task NonAttachmentActionsShouldCarryOnlyTheirRequiredInputs()
+    {
+        FakeChatBotClient client = new();
+        AssociationReviewService service = new(client, AssociationReviewTestText.Create());
+        var token = TestContext.Current.CancellationToken;
+        AssociationReviewModel review = await service.GetAssociationReviewAsync("01ARZ3NDEKTSV4RRFFQ69G5FAZ", token);
+        review = review with { DecisionEvidenceFingerprint = "source", Candidates = [], Evidence = [] };
+        await Should.ThrowAsync<InvalidOperationException>(() =>
+            service.SubmitDecisionAsync(review, "reject-all", null, "note alone", token));
+        await Should.ThrowAsync<InvalidOperationException>(() =>
+            service.SubmitDecisionAsync(review, "defer", null, null, new AssociationDecisionInputs("pending"), token));
+        client.SubmitCount.ShouldBe(0);
+
+        await service.SubmitDecisionAsync(review, "reject-all", null, "optional", new AssociationDecisionInputs("no-match"), token);
+        var reject = client.SubmittedCommand.ShouldBeOfType<Commands.RejectEmailProjectAssociation>();
+        reject.Reason.ShouldBe("no-match");
+        reject.DecisionNote.ShouldBe("optional");
+        reject.CandidateEvidenceFingerprint.ShouldBe("source");
+
+        AssociationReviewModel received = review with { LifecycleState = "Received" };
+        await Should.ThrowAsync<InvalidOperationException>(() =>
+            service.SubmitDecisionAsync(received, "skip", null, null, new AssociationDecisionInputs("unknown", Reference: "proof"), token));
+        await service.SubmitDecisionAsync(received, "skip", null, null, new AssociationDecisionInputs("duplicate", Reference: "proof"), token);
+        var skip = client.SubmittedCommand.ShouldBeOfType<Commands.SkipEmailAssociation>();
+        skip.EvidenceReference.ShouldBe("proof");
+        skip.Reason.ShouldBe("duplicate");
+        skip.ExpectedRevision.ShouldBe(0);
+        skip.SourceVersion.ShouldBe(received.SourceVersion);
+        skip.DecisionSlotId.ShouldBe(AssociationDecisionSlot.ForRound(received.AssociationId, 0));
+        skip.DecisionSlotId.ShouldNotBe(reject.DecisionSlotId);
+
+        AssociationReviewModel rejected = review with
+        {
+            LifecycleState = "Rejected",
+            DecisionEnvelopeId = "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+            DisabledActionReasonCodes = ["terminal-state"],
+        };
+        await service.SubmitDecisionAsync(rejected, "annotate", null, null, new AssociationDecisionInputs(Reference: "note-ref"), token);
+        var note = client.SubmittedCommand.ShouldBeOfType<Commands.AddWorkflowResolutionAnnotation>();
+        note.EnvelopeId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAW");
+        note.NoteReference.ShouldBe("note-ref");
+        note.ExpectedRevision.ShouldBe(review.SourceVersion);
     }
 
     [Fact]

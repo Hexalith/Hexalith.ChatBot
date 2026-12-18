@@ -4994,6 +4994,8 @@ components:
         - candidateEvidenceFingerprint
         - sourceVersion
         - schemaVersion
+        - decisionSlotId
+        - expectedRevision
       properties:
         associationId:
           $ref: "#/components/schemas/AssociationWorkflowId"
@@ -5002,7 +5004,8 @@ components:
         projectId:
           type: string
           minLength: 1
-          maxLength: 256
+          maxLength: 200
+          pattern: "^[A-Za-z0-9._:|-]+$"
         decisionKind:
           $ref: "#/components/schemas/AssociationDecisionKind"
         decisionNote:
@@ -5021,6 +5024,17 @@ components:
           type: string
           minLength: 1
           maxLength: 120
+        decisionSlotId:
+          type: string
+          description: Stable operation ULID for this review round.
+          minLength: 26
+          maxLength: 26
+          pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
+        expectedRevision:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Expected association stream revision.
     RejectEmailProjectAssociation:
       type: object
       additionalProperties: false
@@ -5031,6 +5045,9 @@ components:
         - candidateEvidenceFingerprint
         - sourceVersion
         - schemaVersion
+        - decisionSlotId
+        - expectedRevision
+        - reason
       properties:
         associationId:
           $ref: "#/components/schemas/AssociationWorkflowId"
@@ -5054,6 +5071,22 @@ components:
           type: string
           minLength: 1
           maxLength: 120
+        decisionSlotId:
+          type: string
+          description: Stable operation ULID for this review round.
+          minLength: 26
+          maxLength: 26
+          pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
+        expectedRevision:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Expected association stream revision.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: "^[A-Za-z0-9._:|-]+$"
     DeferEmailProjectAssociation:
       type: object
       additionalProperties: false
@@ -5064,6 +5097,11 @@ components:
         - candidateEvidenceFingerprint
         - sourceVersion
         - schemaVersion
+        - decisionSlotId
+        - expectedRevision
+        - reason
+        - ownerId
+        - revisitAt
       properties:
         associationId:
           $ref: "#/components/schemas/AssociationWorkflowId"
@@ -5087,6 +5125,31 @@ components:
           type: string
           minLength: 1
           maxLength: 120
+        decisionSlotId:
+          type: string
+          description: Stable operation ULID for this review round.
+          minLength: 26
+          maxLength: 26
+          pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
+        expectedRevision:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Expected association stream revision.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: "^[A-Za-z0-9._:|-]+$"
+        ownerId:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: "^[A-Za-z0-9._:|-]+$"
+        revisitAt:
+          type: string
+          format: date-time
+          description: Earliest UTC instant at which the assigned reviewer may resume.
     MarkEmailAssociationNeedsReview:
       type: object
       additionalProperties: false
@@ -5097,6 +5160,8 @@ components:
         - candidateEvidenceFingerprint
         - sourceVersion
         - schemaVersion
+        - decisionSlotId
+        - expectedRevision
       properties:
         associationId:
           $ref: "#/components/schemas/AssociationWorkflowId"
@@ -5104,10 +5169,6 @@ components:
           $ref: "#/components/schemas/MailboxMessageIntakeId"
         decisionKind:
           $ref: "#/components/schemas/AssociationDecisionKind"
-        decisionNote:
-          type: string
-          minLength: 1
-          maxLength: 1024
         candidateEvidenceFingerprint:
           type: string
           minLength: 1
@@ -5116,6 +5177,148 @@ components:
           type: integer
           format: int64
           minimum: 1
+        schemaVersion:
+          type: string
+          minLength: 1
+          maxLength: 120
+        decisionSlotId:
+          type: string
+          description: Stable operation ULID for this review round.
+          minLength: 26
+          maxLength: 26
+          pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
+        expectedRevision:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 0
+          description: Expected association stream revision.
+    ResumeEmailAssociationReview:
+      type: object
+      additionalProperties: false
+      required:
+        - associationId
+        - intakeId
+        - candidateEvidenceFingerprint
+        - sourceVersion
+        - schemaVersion
+        - decisionSlotId
+        - expectedRevision
+      properties:
+        associationId:
+          $ref: "#/components/schemas/AssociationWorkflowId"
+        intakeId:
+          $ref: "#/components/schemas/MailboxMessageIntakeId"
+        candidateEvidenceFingerprint:
+          type: string
+          minLength: 1
+          maxLength: 128
+        sourceVersion:
+          type: integer
+          format: int64
+          minimum: 1
+        schemaVersion:
+          type: string
+          minLength: 1
+          maxLength: 120
+        decisionSlotId:
+          type: string
+          description: Stable operation ULID for this review round.
+          minLength: 26
+          maxLength: 26
+          pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
+        expectedRevision:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Expected association stream revision.
+    SkipEmailAssociation:
+      type: object
+      additionalProperties: false
+      required:
+        - associationId
+        - intakeId
+        - candidateEvidenceFingerprint
+        - sourceVersion
+        - schemaVersion
+        - decisionSlotId
+        - expectedRevision
+        - reason
+        - evidenceReference
+      properties:
+        associationId:
+          $ref: "#/components/schemas/AssociationWorkflowId"
+        intakeId:
+          $ref: "#/components/schemas/MailboxMessageIntakeId"
+        candidateEvidenceFingerprint:
+          type: string
+          minLength: 1
+          maxLength: 128
+        sourceVersion:
+          type: integer
+          format: int64
+          minimum: 1
+        schemaVersion:
+          type: string
+          minLength: 1
+          maxLength: 120
+        decisionSlotId:
+          type: string
+          description: Stable operation ULID for this review round.
+          minLength: 26
+          maxLength: 26
+          pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
+        expectedRevision:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 0
+          description: Expected association stream revision.
+        reason:
+          type: string
+          enum: [duplicate, declared-exclusion]
+        evidenceReference:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: "^[A-Za-z0-9._:|-]+$"
+    AddWorkflowResolutionAnnotation:
+      type: object
+      additionalProperties: false
+      required:
+        - associationId
+        - intakeId
+        - envelopeId
+        - noteReference
+        - decisionSlotId
+        - expectedRevision
+        - schemaVersion
+      properties:
+        associationId:
+          $ref: "#/components/schemas/AssociationWorkflowId"
+        intakeId:
+          $ref: "#/components/schemas/MailboxMessageIntakeId"
+        envelopeId:
+          type: string
+          minLength: 26
+          maxLength: 26
+          pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
+        noteReference:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: "^[A-Za-z0-9._:|-]+$"
+        decisionSlotId:
+          type: string
+          description: Stable operation ULID for this review round.
+          minLength: 26
+          maxLength: 26
+          pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
+        expectedRevision:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Expected association stream revision.
         schemaVersion:
           type: string
           minLength: 1
@@ -8044,6 +8247,9 @@ components:
             - fresh
             - stale
             - unavailable
+        retentionClass:
+          type: string
+          maxLength: 80
         confidenceContribution:
           type: number
           format: double
@@ -8275,6 +8481,15 @@ components:
           description: Stable scoring operation ULID, when recorded.
           minLength: 26
           maxLength: 26
+        decisionEnvelopeId:
+          type: string
+          description: Canonical decision envelope available for annotation.
+        canResume:
+          type: boolean
+          description: The assigned reviewer may request a fresh review.
+        decisionEvidenceFingerprint:
+          type: string
+          description: Current review evidence binding.
         scoringPending:
           type: boolean
           description: Candidate generation remains pending in NeedsReview.
@@ -8492,6 +8707,8 @@ components:
         - reject
         - defer
         - needs-review
+        - resume
+        - skip
     AssociationCorrectionKind:
       type: string
       enum:

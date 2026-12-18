@@ -1,21 +1,17 @@
-using Hexalith.EventStore.DomainService;
+using Hexalith.EventStore.ServiceDefaults.Authentication;
 
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Hexalith.ChatBot.Server.Tests.TrustedAuthority;
 
 /// <summary>
-/// Allows in-process handler fixtures to reach ChatBot admission after the SDK's new workload policy is mapped.
-/// The production host keeps the SDK policy; live topology tests exercise its transport assertion. The replacement
-/// policies stay scheme-bound and authenticated, because the EventStore conforming-host inventory refuses to start a
-/// host, or serve a request, whose named policy is not.
+/// Supplies an in-process workload transport while preserving all SDK operation policies.
 /// </summary>
 internal static class SdkRouteFixtureAuthorization
 {
-    /// <summary>The test-only transport scheme behind the replaced SDK route policies.</summary>
+    /// <summary>The test-only transport scheme for the SDK routes.</summary>
     public const string SchemeName = "ChatBotSdkRouteFixture";
 
     /// <summary>Supplies actual loaded finite receiver inputs before the production SDK maps its receiver.</summary>
@@ -38,14 +34,10 @@ internal static class SdkRouteFixtureAuthorization
                 .AddAuthentication()
                 .AddScheme<AuthenticationSchemeOptions, SdkRouteFixtureAuthenticationHandler>(SchemeName, null);
         }
-        _ = services.PostConfigure<AuthorizationOptions>(options =>
+        _ = services.PostConfigure<AuthenticationOptions>(options =>
         {
-            AuthorizationPolicy fixturePolicy = new AuthorizationPolicyBuilder(SchemeName)
-                .RequireAuthenticatedUser()
-                .Build();
-            options.AddPolicy(EventStoreDomainServicePolicies.Process, fixturePolicy);
-            options.AddPolicy(EventStoreDomainServicePolicies.Query, fixturePolicy);
-            options.AddPolicy(EventStoreDomainServicePolicies.Project, fixturePolicy);
+            options.SchemeMap[EventStoreWorkloadAuthenticationDefaults.WorkloadScheme].HandlerType =
+                typeof(SdkRouteFixtureAuthenticationHandler);
         });
     }
 }

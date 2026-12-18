@@ -1204,10 +1204,7 @@ internal static class AuditEnvelopeFactory
     private static IEnumerable<string> AssociationDecisionEvidenceRefs(ChatBotGatewayContext context)
     {
         string commandType = context.Submission.Request.CommandType ?? string.Empty;
-        if (commandType is not (nameof(AssociateEmailToProject)
-            or nameof(RejectEmailProjectAssociation)
-            or nameof(DeferEmailProjectAssociation)
-            or nameof(MarkEmailAssociationNeedsReview)))
+        if (!Association.AssociationDecisionInput.Supports(commandType))
         {
             yield break;
         }

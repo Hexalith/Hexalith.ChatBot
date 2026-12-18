@@ -1,6 +1,9 @@
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 
+using Hexalith.EventStore.DomainService;
+using Hexalith.EventStore.ServiceDefaults.Authentication;
+
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -8,9 +11,8 @@ using Microsoft.Extensions.Options;
 namespace Hexalith.ChatBot.Server.Tests.TrustedAuthority;
 
 /// <summary>
-/// Test-only authenticated service transport for in-process SDK route fixtures. It preserves every existing
-/// workload claim exactly. Other fixture principals retain their subject and tenant evidence and gain only the
-/// transport's signed service surface. A claimless caller still has no ChatBot subject or tenant authority.
+/// Test transport for handler-level tests. The original actor and relay identities remain unchanged
+/// so absent, contradictory and wrong-operation relay evidence still reaches the denial controls.
 /// </summary>
 /// <param name="options">The scheme options.</param>
 /// <param name="logger">The logger factory.</param>
@@ -23,12 +25,23 @@ internal sealed class SdkRouteFixtureAuthenticationHandler(
     /// <inheritdoc />
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        // The authenticated test transport asserts only its service surface. Existing workload evidence passes
-        // through exactly, including absent or conflicting surfaces used by the SDK denial controls.
-        ClaimsPrincipal principal = Context.User.Identities.Any(static identity => identity.IsAuthenticated && identity.AuthenticationType == "EventStoreWorkload")
-            ? Context.User
-            : new ClaimsPrincipal([.. Context.User.Identities,
-                new ClaimsIdentity([new Claim("eventstore:surface", "service")], Scheme.Name)]);
+        if (!EventStoreDomainServiceRoutes.TryGet(Request.Path.Value, out var route) || route is null)
+        {
+            return Task.FromResult(AuthenticateResult.NoResult());
+        }
+
+        // Keep the synthetic channel distinct from EventStoreWorkload, the sole trusted relay identity.
+        var transport = new ClaimsIdentity(SdkRouteFixtureAuthorization.SchemeName);
+        transport.AddClaim(new Claim(EventStoreWorkloadAuthenticationDefaults.OperationClaimType, route.Operation));
+        if (!Context.User.HasClaim(claim => claim.Type == EventStoreWorkloadAuthenticationDefaults.WorkloadClaimType))
+        {
+            transport.AddClaim(new Claim(EventStoreWorkloadAuthenticationDefaults.WorkloadClaimType, "fixture-transport"));
+        }
+        if (!Context.User.Identities.Any(identity => identity.AuthenticationType == EventStoreWorkloadAuthenticationDefaults.WorkloadScheme))
+        {
+            transport.AddClaim(new Claim("eventstore:surface", "service"));
+        }
+        ClaimsPrincipal principal = new([.. Context.User.Identities, transport]);
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name)));
     }
 }

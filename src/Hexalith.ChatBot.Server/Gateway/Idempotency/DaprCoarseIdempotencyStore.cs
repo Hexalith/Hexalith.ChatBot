@@ -721,7 +721,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
     {
         if (!string.Equals(identity.CallerFingerprint, proposed.CallerFingerprint, StringComparison.Ordinal))
         {
-            return CoarseIdempotencyDecision.Conflict(metadata);
+            return CoarseIdempotencyDecision.Conflict(metadata, identity.CommandId, identity.CallerFingerprint);
         }
 
         if (identity.PriorOutcome is not null)
@@ -783,7 +783,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
     {
         if (!string.Equals(existing.CanonicalEquivalenceHash, proposed.CanonicalEquivalenceHash, StringComparison.Ordinal))
         {
-            return CoarseIdempotencyDecision.Conflict(metadata);
+            return CoarseIdempotencyDecision.Conflict(metadata, existing.CommandId, existing.CanonicalEquivalenceHash);
         }
 
         if (existing.PriorOutcome is null && existing.IdentityKeyHash is { } recoveringIdentityKey &&

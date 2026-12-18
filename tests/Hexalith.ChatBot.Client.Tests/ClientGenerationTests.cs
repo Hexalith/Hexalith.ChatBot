@@ -812,6 +812,12 @@ public static class ClientGenerationTests
         typeof(AssociationRoutingStatus).GetProperty(nameof(AssociationRoutingStatus.CorrectionPanelAvailable))
             .ShouldNotBeNull()
             .PropertyType.ShouldBe(typeof(bool?));
+        typeof(AssociationRoutingStatus).GetProperty(nameof(AssociationRoutingStatus.DecisionEnvelopeId))
+            .ShouldNotBeNull().PropertyType.ShouldBe(typeof(string));
+        typeof(AssociationRoutingStatus).GetProperty(nameof(AssociationRoutingStatus.DecisionEvidenceFingerprint))
+            .ShouldNotBeNull().PropertyType.ShouldBe(typeof(string));
+        typeof(AssociationRoutingStatus).GetProperty(nameof(AssociationRoutingStatus.CanResume))
+            .ShouldNotBeNull().PropertyType.ShouldBe(typeof(bool?));
         typeof(AssociationRoutingStatus).GetProperty("DecisionNote").ShouldBeNull();
         typeof(AssociationRoutingStatus).GetProperty("CorrectionRationale").ShouldBeNull();
         typeof(Hexalith.ChatBot.Client.Generated.AssociationEvidenceReference)

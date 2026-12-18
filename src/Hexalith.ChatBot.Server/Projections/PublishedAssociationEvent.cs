@@ -70,4 +70,9 @@ internal sealed record PublishedAssociationEvent(
     [property: JsonPropertyName("routingReason")] string? RoutingReason = null,
     [property: JsonPropertyName("sourceVersion")] long? PayloadSourceVersion = null,
     [property: JsonPropertyName("reasonCodes")] IReadOnlyList<AssociationReasonCode>? ReasonCodes = null,
-    [property: JsonPropertyName("routingAudit")] Association.AssociationRoutingAudit? RoutingAudit = null);
+    [property: JsonPropertyName("routingAudit")] Association.AssociationRoutingAudit? RoutingAudit = null,
+    [property: JsonPropertyName("decisionAudit")] Association.AssociationDecisionAudit? DecisionAudit = null,
+    [property: JsonPropertyName("envelopeId")] string? EnvelopeId = null,
+    [property: JsonPropertyName("associationId")] string? PayloadAssociationId = null,
+    [property: JsonPropertyName("noteReference")] string? NoteReference = null,
+    [property: JsonPropertyName("annotatedAt")] DateTimeOffset? AnnotatedAt = null);

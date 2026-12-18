@@ -1,5 +1,7 @@
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
+using Hexalith.ChatBot.Contracts.Identities;
+using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Association;
 using Hexalith.ChatBot.Server.Lifecycle.Workflows;
 using Hexalith.ChatBot.Server.Operations;
@@ -14,6 +16,9 @@ internal static class AssociationProjectionTranslator
     public static readonly string DecisionConfirmedEventType = typeof(MailboxEmailAssociationConfirmed).FullName!;
     public static readonly string DecisionRejectedEventType = typeof(MailboxEmailAssociationRejected).FullName!;
     public static readonly string DecisionDeferredEventType = typeof(MailboxEmailAssociationDeferred).FullName!;
+    public static readonly string DecisionResumedEventType = typeof(MailboxEmailAssociationResumed).FullName!;
+    public static readonly string DecisionSkippedEventType = typeof(MailboxEmailAssociationSkipped).FullName!;
+    public static readonly string AnnotationEventType = typeof(MailboxAssociationAnnotated).FullName!;
     public static readonly string DecisionNeedsReviewEventType = typeof(MailboxEmailAssociationMarkedNeedsReview).FullName!;
     public static readonly string CorrectionAcceptedEventType = typeof(MailboxEmailAssociationCorrected).FullName!;
     public static readonly string CorrectionPropagationStartedEventType = typeof(MailboxAssociationCorrectionPropagationStarted).FullName!;
@@ -54,6 +59,28 @@ internal static class AssociationProjectionTranslator
             return null;
         }
 
+        AssociationDecisionAudit? decision = published.DecisionAudit;
+        bool confirmed = published.EventTypeName == DecisionConfirmedEventType;
+        AssociationDecisionKind? expectedKind = DecisionKindFor(published.EventTypeName);
+        if (decision is not null && expectedKind is null ||
+            expectedKind is not null && (published.DecisionKind != expectedKind ||
+                published.LifecycleState is { } declared && declared != lifecycleState ||
+                decision is null && published.DecisionKind is AssociationDecisionKind.Skip or AssociationDecisionKind.Resume ||
+                confirmed && string.IsNullOrWhiteSpace(published.ProjectId) ||
+                !confirmed && (published.ProjectId is not null || outcome == AssociationScoringOutcome.AutoAssociated) ||
+                decision is not null && (decision.ExpectedRevision != published.SequenceNumber - 1 ||
+                    decision.DecisionSlotId != AssociationDecisionSlot.ForRound(published.AggregateId, decision.ExpectedRevision) ||
+                    !ChatBotOperationId.TryParse(decision.EnvelopeId, out _) ||
+                    published.PayloadAssociationId is not null && published.PayloadAssociationId != published.AggregateId ||
+                    published.PayloadSourceVersion is not null && published.PayloadSourceVersion != published.SequenceNumber ||
+                    published.RetentionClass != "collaboration_input" || published.RedactionState != "metadata_only" ||
+                    published.DecidedAt != decision.CheckedAt || decision.ExpiresAt <= decision.CheckedAt ||
+                    published.ActorId != decision.ActorId || published.ActorType != decision.ActorType ||
+                    published.CorrelationId != decision.CorrelationId || published.SurfaceOrigin != decision.Origin)))
+        {
+            return null;
+        }
+
         bool review = published.EventTypeName == CandidatesGeneratedEventType || published.EventTypeName == FailedClosedEventType;
         if (review && (lifecycleState is LifecycleState.Associated or LifecycleState.Corrected or LifecycleState.Correcting or LifecycleState.CorrectionDelayed ||
             outcome == AssociationScoringOutcome.AutoAssociated))
@@ -62,6 +89,15 @@ internal static class AssociationProjectionTranslator
         }
 
         IReadOnlyList<AssociationCandidate> candidates = published.EventTypeName == FailedClosedEventType ? [] : CandidatesFor(published);
+        if (decision is not null && (confirmed && (candidates.Count != 1 || candidates[0].EvidenceRefs.Count == 0) ||
+            candidates.SelectMany(candidate => candidate.EvidenceRefs).Any(reference =>
+            reference.RetentionClass != published.RetentionClass || reference.RedactionState != published.RedactionState ||
+            reference.VisibilityState != "available" || reference.FreshnessState != "fresh" ||
+            !AuditMetadata.IsSafeStableIdentifier(reference.MatchedValueDisplayToken) ||
+            reference.MatchedValueDisplayToken!.Contains('@'))))
+        {
+            return null;
+        }
         string? currentProjectId = review ? null : IsCorrectionEvent(published.EventTypeName)
             ? published.CorrectedProjectId ?? published.ProjectId
             : published.ProjectId;
@@ -82,13 +118,14 @@ internal static class AssociationProjectionTranslator
             published.SourceConversationId,
             published.SourceThreadId,
             currentProjectId,
-            currentProjectId is null ? null : published.ProjectDisplayName,
+            currentProjectId is null ? null : published.CorrectedProjectId is not null
+                ? candidates.FirstOrDefault(candidate => candidate.ProjectId == currentProjectId)?.DisplayName : published.ProjectDisplayName,
             lifecycleState,
             outcome.Value,
             published.ThresholdBand,
             published.ConfidenceScore,
             candidates,
-            published.Exclusions ?? [],
+            IsDecisionEvent(published.EventTypeName) ? [] : published.Exclusions ?? [],
             published.ThresholdPolicyVersion,
             published.DerivationKernelVersion,
             published.RedactionState,
@@ -100,7 +137,7 @@ internal static class AssociationProjectionTranslator
             published.ActorId,
             published.ActorType,
             published.DecidedAt,
-            published.DecisionNote,
+            null,
             published.DecisionNoteRedactionState,
             published.SurfaceOrigin,
             published.PolicySnapshotVersion,
@@ -129,13 +166,17 @@ internal static class AssociationProjectionTranslator
             propagation.PropagationStatus,
             propagation.IsStale,
             audit?.Pending == true ? "operations" : published.ResponsibleOwnerRole,
-            audit?.Pending == true ? "retry-status" : published.SafeNextAction,
+            audit?.Pending == true ? "retry-status" : decision?.NextAction ?? published.SafeNextAction,
             published.ExternalSender,
             published.StrictnessPolicy,
-            published.RoutingReason ?? audit?.Reason,
+            decision?.Reason ?? published.RoutingReason ?? audit?.Reason,
             published.ReasonCodes,
             audit?.OperationId,
-            audit?.Pending == true);
+            audit?.Pending == true,
+            decision?.EnvelopeId,
+            decision?.CaptureDigest ?? audit?.CaptureDigest,
+            decision?.OwnerId,
+            decision?.RevisitAt);
     }
 
     private static AssociationScoringOutcome? OutcomeFor(PublishedAssociationEvent published)
@@ -170,7 +211,9 @@ internal static class AssociationProjectionTranslator
 
     private static LifecycleState LifecycleFor(PublishedAssociationEvent published, AssociationScoringOutcome outcome)
     {
-        if (published.LifecycleState is { } lifecycleState)
+        if (published.EventTypeName == DecisionSkippedEventType) { return LifecycleState.Skipped; }
+        if (published.EventTypeName == DecisionResumedEventType) { return LifecycleState.NeedsReview; }
+        if (!IsDecisionEvent(published.EventTypeName) && published.LifecycleState is { } lifecycleState)
         {
             return lifecycleState;
         }
@@ -222,14 +265,19 @@ internal static class AssociationProjectionTranslator
     }
 
     internal static bool IsAssociationEvent(string eventType)
-        => eventType == CandidatesGeneratedEventType || eventType == AutoAssociatedEventType || eventType == FailedClosedEventType ||
+        => eventType == AnnotationEventType || eventType == CandidatesGeneratedEventType || eventType == AutoAssociatedEventType || eventType == FailedClosedEventType ||
             IsDecisionEvent(eventType) || IsCorrectionEvent(eventType);
 
-    private static bool IsDecisionEvent(string? eventTypeName)
-        => string.Equals(eventTypeName, DecisionConfirmedEventType, StringComparison.Ordinal)
-            || string.Equals(eventTypeName, DecisionRejectedEventType, StringComparison.Ordinal)
-            || string.Equals(eventTypeName, DecisionDeferredEventType, StringComparison.Ordinal)
-            || string.Equals(eventTypeName, DecisionNeedsReviewEventType, StringComparison.Ordinal);
+    private static bool IsDecisionEvent(string? eventTypeName) => DecisionKindFor(eventTypeName) is not null;
+
+    private static AssociationDecisionKind? DecisionKindFor(string? eventTypeName)
+        => eventTypeName == DecisionConfirmedEventType ? AssociationDecisionKind.Associate
+            : eventTypeName == DecisionRejectedEventType ? AssociationDecisionKind.Reject
+            : eventTypeName == DecisionDeferredEventType ? AssociationDecisionKind.Defer
+            : eventTypeName == DecisionNeedsReviewEventType ? AssociationDecisionKind.NeedsReview
+            : eventTypeName == DecisionResumedEventType ? AssociationDecisionKind.Resume
+            : eventTypeName == DecisionSkippedEventType ? AssociationDecisionKind.Skip
+            : null;
 
     /// <summary>Identifies propagation events that carry only changes to a previously projected correction.</summary>
     internal static bool IsPropagationEvent(string? eventType)
@@ -250,53 +298,31 @@ internal static class AssociationProjectionTranslator
 
     private static IReadOnlyList<AssociationCandidate> CandidatesFor(PublishedAssociationEvent published)
     {
-        if (published.Candidates is { Count: > 0 })
+        if (published.EventTypeName == DecisionConfirmedEventType || published.EventTypeName == AutoAssociatedEventType)
         {
-            return published.Candidates;
-        }
-
-        if (published.EventTypeName == AutoAssociatedEventType && published.ProjectId is { } project &&
-            published.EvidenceRefs is { Count: > 0 } evidence)
-        {
+            if (published.ProjectId is not { } project) { return []; }
+            AssociationCandidate? selected = published.Candidates?.FirstOrDefault(c => c.ProjectId == project);
+            if (selected is not null) { return [selected with { Rank = 1 }]; }
+            if (published.EvidenceRefs is not { Count: > 0 } evidence) { return []; }
             return [new(project, published.ProjectDisplayName, published.ConfidenceScore, 1, published.ReasonCodes ?? [],
                 evidence, published.ConfidenceInputs ?? [], true)];
         }
 
-        if (!IsDecisionEvent(published.EventTypeName) &&
-            !IsCorrectionEvent(published.EventTypeName))
+        if (IsCorrectionEvent(published.EventTypeName) && published.CorrectedProjectId is { } corrected)
         {
-            return [];
+            AssociationCandidate? target = published.Candidates?.FirstOrDefault(candidate => candidate.ProjectId == corrected);
+            if (published.EvidenceRefs is not { Count: > 0 } evidence) { return target is null ? [] : [target with { Rank = 1 }]; }
+            // Correction events can carry confidence inputs for the original review set.
+            var inputs = (published.ConfidenceInputs ?? []).Where(input => evidence.Any(reference =>
+                input.EvidenceReference == reference.EvidenceReference && input.EvidenceFingerprint == reference.EvidenceFingerprint));
+            return [new(corrected, target?.DisplayName, published.ConfidenceScore, 1, published.ReasonCodes ?? [],
+                evidence, [.. inputs], false)];
         }
 
-        IReadOnlyList<string> projectIds = published.CandidateProjectIds is { Count: > 0 }
-            ? published.CandidateProjectIds
-            : string.IsNullOrWhiteSpace(published.ProjectId) && string.IsNullOrWhiteSpace(published.CorrectedProjectId)
-                ? []
-                : [published.ProjectId ?? published.CorrectedProjectId!];
-        if (projectIds.Count == 0)
-        {
-            return [];
-        }
-
-        IReadOnlyList<AssociationEvidenceReference> evidenceRefs = published.EvidenceRefs ?? [];
-        IReadOnlyList<AssociationConfidenceInput> confidenceInputs = published.ConfidenceInputs ?? [];
-        AssociationReasonCode reasonCode = published.DecisionKind switch
-        {
-            AssociationDecisionKind.Reject => AssociationReasonCode.NoAuthorizedCandidate,
-            _ => AssociationReasonCode.ExplicitProjectIdentifierMatched,
-        };
-
-        return projectIds
-            .Select((projectId, index) => new AssociationCandidate(
-                projectId,
-                string.Equals(projectId, published.ProjectId, StringComparison.Ordinal) ? published.ProjectDisplayName : null,
-                published.ConfidenceScore,
-                index + 1,
-                [reasonCode],
-                evidenceRefs,
-                confidenceInputs,
-                evidenceRefs.Count > 0))
-            .ToArray();
+        // Historical flattened evidence has no reliable per-candidate provenance.
+        if (IsDecisionEvent(published.EventTypeName) && (published.DecisionAudit is null ||
+            published.DecisionKind is AssociationDecisionKind.Skip or AssociationDecisionKind.NeedsReview)) { return []; }
+        return published.Candidates ?? [];
     }
 
     private static PropagationSnapshot PropagationFor(PublishedAssociationEvent published)

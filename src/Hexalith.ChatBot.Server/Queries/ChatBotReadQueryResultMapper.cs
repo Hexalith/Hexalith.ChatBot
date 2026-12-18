@@ -150,6 +150,10 @@ internal static class ChatBotReadQueryResultMapper
             LifecycleState.Failed or LifecycleState.Skipped => ("operations", "contact-operator"),
             _ => (view.ResponsibleOwnerRole, view.SafeNextAction),
         };
+        if (view.DecisionEnvelopeId is not null && view.SafeNextAction is { } committedAction)
+        {
+            action = committedAction;
+        }
         string[] disabledReasons = BuildAssociationDisabledReasons(view);
         string[] nextActions = BuildAssociationNextActionCodes(view);
 
@@ -164,7 +168,7 @@ internal static class ChatBotReadQueryResultMapper
             view.ThresholdBand,
             view.ConfidenceScore,
             BuildAssociationReasonCodes(view),
-            view.Candidates,
+            view.LifecycleState is LifecycleState.Rejected or LifecycleState.Deferred ? [] : view.Candidates,
             view.Exclusions,
             view.ThresholdPolicyVersion,
             BuildAssociationEvidenceRefs(view),
@@ -623,6 +627,8 @@ internal static class ChatBotReadQueryResultMapper
             { LifecycleState: LifecycleState.Associated } => [ChatBotMessageCodes.AssociationDecisionAccepted],
             { LifecycleState: LifecycleState.Rejected } => [ChatBotMessageCodes.AssociationDecisionRejected],
             { LifecycleState: LifecycleState.Deferred } => [ChatBotMessageCodes.AssociationDecisionDeferred],
+            { LifecycleState: LifecycleState.Skipped, DecisionEnvelopeId: not null } => [ChatBotMessageCodes.AssociationDecisionAccepted],
+            { LifecycleState: LifecycleState.NeedsReview, DecisionEnvelopeId: not null } => [ChatBotMessageCodes.AssociationDecisionNeedsReview],
             { LifecycleState: LifecycleState.Failed or LifecycleState.Skipped } => [ChatBotMessageCodes.AssociationScorerFailedClosed],
             { Candidates.Count: 0 } => [ChatBotMessageCodes.AssociationContextUnavailable],
             { Exclusions.Count: > 0 } => [ChatBotMessageCodes.AssociationCandidateSuppressed],

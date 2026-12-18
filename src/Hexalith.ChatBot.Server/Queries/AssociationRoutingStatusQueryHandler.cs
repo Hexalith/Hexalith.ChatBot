@@ -15,7 +15,7 @@ internal sealed class AssociationRoutingStatusQueryHandler(
     ChatBotRequestContextResolver requestContextResolver,
     ChatBotRequestAuthorizer requestAuthorizer,
     IAssociationProjectionStore projectionStore, ChatBotAttemptRecorder? attempts = null,
-    MailboxAssociationContextReader? mailboxContext = null, MailboxAssociationSourceReader? mailboxSource = null)
+    MailboxAssociationContextReader? mailboxContext = null, MailboxAssociationSourceReader? mailboxSource = null, ISystemClock? clock = null)
     : ChatBotReadQueryHandler<AssociationRoutingStatusQuery>(requestContextResolver, requestAuthorizer, attempts)
 {
     private const string ResponseSchemaVersion = "chatbot.association-routing-status.v1";
@@ -115,7 +115,13 @@ internal sealed class AssociationRoutingStatusQueryHandler(
 
         return ViewMatchesAuthorizedScope(view, scope.ProjectIds)
             ? Payload(ChatBotReadQueryResultMapper.BuildAssociationRoutingStatus(view, query.CorrelationId) with
-                { MailboxAssociationContext = status }, ResponseSchemaVersion)
+                {
+                    MailboxAssociationContext = status,
+                    DecisionEnvelopeId = view.DecisionEnvelopeId,
+                    DecisionEvidenceFingerprint = view.DecisionEvidenceFingerprint,
+                    CanResume = view.LifecycleState == LifecycleState.Deferred && view.ReviewOwnerId == principal.Context.SubjectId &&
+                        view.RevisitAt <= (clock?.UtcNow ?? DateTimeOffset.UtcNow),
+                }, ResponseSchemaVersion)
             : QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
     }
 

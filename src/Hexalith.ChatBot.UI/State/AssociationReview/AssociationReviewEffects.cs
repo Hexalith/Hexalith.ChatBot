@@ -95,18 +95,10 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
 
         // Re-validate against the state as it stands now. The review can refresh to a terminal or blocked
         // state between the render that enabled the action and the confirmation.
-        if (current.Review.IsTerminal)
-        {
-            dispatcher.Dispatch(new AssociationDecisionValidationRejectedAction("terminal-state") { OriginatingLoad = current.CurrentLoad });
-            return;
-        }
-
-        if (AssociationReviewActionPolicy.ResolveDecisionDisabledReasonCode(
-                current.Review.IsTerminal,
+        if (AssociationReviewActionPolicy.DisabledReason(
+                current.Review, decisionCode,
                 isSubmitting: false,
-                requiresCandidate: string.Equals(decisionCode, "choose-candidate", StringComparison.Ordinal),
-                hasSelectedCandidate: current.SelectedCandidate is not null,
-                current.Review.DisabledActionReasonCodes) is { Length: > 0 } blocked)
+                current.SelectedCandidate) is { Length: > 0 } blocked)
         {
             dispatcher.Dispatch(new AssociationDecisionValidationRejectedAction(
                 IsSafeValidationCode(blocked) ? blocked : GenericFailureCode) { OriginatingLoad = current.CurrentLoad });
@@ -120,7 +112,8 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
                     current.Review,
                     decisionCode,
                     current.SelectedCandidateId,
-                    current.DecisionNote)
+                    current.DecisionNote,
+                    action.Inputs)
                 .ConfigureAwait(false);
             dispatcher.Dispatch(new AssociationDecisionSubmittedAction(result) { OriginatingLoad = current.CurrentLoad });
         }
@@ -202,6 +195,7 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
 
     private static bool IsSafeValidationCode(string code)
         => code is "candidate-required"
+            or "decision-input-required"
             or "correction-invalid-lifecycle"
             or "correction-target-required"
             or "correction-source-required"

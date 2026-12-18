@@ -1,0 +1,120 @@
+using System.Text.Json;
+
+using Hexalith.ChatBot.Contracts.Commands;
+using Hexalith.ChatBot.Contracts.Enums;
+using Hexalith.ChatBot.Contracts.Identities;
+using Hexalith.ChatBot.Server.Audit;
+
+namespace Hexalith.ChatBot.Server.Association;
+
+/// <summary>One normalized view of the closed association decision command set.</summary>
+/// <param name="Command">Normalized typed request.</param>
+/// <param name="AssociationId">Association workflow identifier.</param>
+/// <param name="IntakeId">Original email capture identifier.</param>
+/// <param name="Slot">Stable slot for this revision.</param>
+/// <param name="Revision">Expected stream position.</param>
+/// <param name="Version">Submitted evidence version.</param>
+/// <param name="Schema">Submitted command schema.</param>
+/// <param name="Fingerprint">Nominated evidence or capture digest.</param>
+/// <param name="Kind">Disposition when this command makes a decision.</param>
+/// <param name="Note">Optional rationale submitted with a disposition.</param>
+internal sealed record AssociationDecisionInput(
+    IChatBotCommand Command, string AssociationId, string IntakeId, string? Slot, long? Revision,
+    long Version, string Schema, string? Fingerprint, AssociationDecisionKind? Kind, string? Note = null)
+{
+    /// <summary>Distinguishes initial dispositions from review decisions.</summary>
+    internal bool Initial => Command is MarkEmailAssociationNeedsReview or SkipEmailAssociation;
+
+    /// <summary>Gets the exact decision transition target.</summary>
+    internal LifecycleState? Target => Command switch
+    {
+        AssociateEmailToProject => LifecycleState.Associated,
+        RejectEmailProjectAssociation => LifecycleState.Rejected,
+        DeferEmailProjectAssociation => LifecycleState.Deferred,
+        ResumeEmailAssociationReview or MarkEmailAssociationNeedsReview => LifecycleState.NeedsReview,
+        SkipEmailAssociation => LifecycleState.Skipped,
+        _ => null,
+    };
+
+    /// <summary>Gets the bounded decision reason.</summary>
+    internal string Reason => Command switch
+    {
+        RejectEmailProjectAssociation c => c.Reason ?? "",
+        DeferEmailProjectAssociation c => c.Reason ?? "",
+        SkipEmailAssociation c => c.Reason,
+        _ => Command.GetType().Name,
+    };
+
+    /// <summary>Identifies commands competing for a decision slot, including annotations on their own slots.</summary>
+    internal static bool Supports(string? operation)
+        => operation is nameof(AssociateEmailToProject) or nameof(RejectEmailProjectAssociation) or nameof(DeferEmailProjectAssociation)
+            or nameof(MarkEmailAssociationNeedsReview) or nameof(ResumeEmailAssociationReview) or nameof(SkipEmailAssociation)
+            or nameof(AddWorkflowResolutionAnnotation);
+
+    /// <summary>Confines human decisions to the confidential UI and worker dispositions to workers.</summary>
+    internal static bool Permitted(string operation, string actor, string origin)
+        => actor == "human" && origin == "ui" && operation != nameof(MarkEmailAssociationNeedsReview) ||
+            actor is "service" or "system" && origin == "worker" &&
+                operation is nameof(MarkEmailAssociationNeedsReview) or nameof(SkipEmailAssociation);
+
+    /// <summary>Deserializes only a closed contract, dropping any caller-supplied server proof.</summary>
+    internal static AssociationDecisionInput Parse(string operation, object payload)
+    {
+        JsonElement element = payload is JsonElement json ? json : JsonSerializer.SerializeToElement(payload);
+        Type type = typeof(IChatBotCommand).Assembly.GetType($"Hexalith.ChatBot.Contracts.Commands.{operation}", true)!;
+        var input = From((IChatBotCommand)element.Deserialize(type, JsonSerializerOptions.Web)!);
+        if (input.RequiresKind && !element.EnumerateObject().Any(p => p.Name.Equals("decisionKind", StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new JsonException("A decision kind is required.");
+        }
+
+        return input;
+    }
+
+    /// <summary>Whether the contract requires an explicit decision kind on the wire.</summary>
+    internal bool RequiresKind => Command is AssociateEmailToProject or RejectEmailProjectAssociation
+        or DeferEmailProjectAssociation or MarkEmailAssociationNeedsReview;
+
+    /// <summary>Extracts the round, subject, and original evidence nomination.</summary>
+    internal static AssociationDecisionInput From(IChatBotCommand command) => command switch
+    {
+        AssociateEmailToProject c => new(c, c.AssociationId, c.IntakeId, c.DecisionSlotId, c.ExpectedRevision,
+            c.SourceVersion, c.SchemaVersion, c.CandidateEvidenceFingerprint, c.DecisionKind, c.DecisionNote),
+        RejectEmailProjectAssociation c => new(c, c.AssociationId, c.IntakeId, c.DecisionSlotId, c.ExpectedRevision,
+            c.SourceVersion, c.SchemaVersion, c.CandidateEvidenceFingerprint, c.DecisionKind, c.DecisionNote),
+        DeferEmailProjectAssociation c => new(c, c.AssociationId, c.IntakeId, c.DecisionSlotId, c.ExpectedRevision,
+            c.SourceVersion, c.SchemaVersion, c.CandidateEvidenceFingerprint, c.DecisionKind, c.DecisionNote),
+        MarkEmailAssociationNeedsReview c => new(c, c.AssociationId, c.IntakeId, c.DecisionSlotId, c.ExpectedRevision,
+            c.SourceVersion, c.SchemaVersion, c.CandidateEvidenceFingerprint, c.DecisionKind, c.DecisionNote),
+        ResumeEmailAssociationReview c => new(c, c.AssociationId, c.IntakeId, c.DecisionSlotId, c.ExpectedRevision,
+            c.SourceVersion, c.SchemaVersion, c.CandidateEvidenceFingerprint, AssociationDecisionKind.Resume),
+        SkipEmailAssociation c => new(c, c.AssociationId, c.IntakeId, c.DecisionSlotId, c.ExpectedRevision,
+            c.SourceVersion, c.SchemaVersion, c.CandidateEvidenceFingerprint, AssociationDecisionKind.Skip),
+        AddWorkflowResolutionAnnotation c => new(c, c.AssociationId, c.IntakeId, c.DecisionSlotId, c.ExpectedRevision,
+            c.ExpectedRevision, c.SchemaVersion, null, null),
+        _ => throw new JsonException(),
+    };
+
+    /// <summary>Rejects missing, contradictory or unsafe decision fields before side effects.</summary>
+    internal bool Valid(DateTimeOffset now)
+        => AssociationWorkflowId.TryParse(AssociationId, out var association) && association.Value == AssociationId &&
+            MailboxMessageIntakeId.TryParse(IntakeId, out var intake) && intake.Value == IntakeId && IntakeId != AssociationId &&
+            ChatBotOperationId.TryParse(Slot, out var slot) && slot.Value == Slot && Revision is >= 0 and < long.MaxValue &&
+            Version > 0 && (Initial ? Revision == 0 : Revision == Version) &&
+            Schema == "chatbot.association-decision-command.v1" && Safe(Reason) &&
+            (Command is AddWorkflowResolutionAnnotation || Safe(Fingerprint)) && Command switch
+            {
+                AssociateEmailToProject c => Kind == AssociationDecisionKind.Associate && Safe(c.ProjectId),
+                RejectEmailProjectAssociation => Kind == AssociationDecisionKind.Reject,
+                DeferEmailProjectAssociation c => Kind == AssociationDecisionKind.Defer && Safe(c.OwnerId) &&
+                    c.RevisitAt > now && c.RevisitAt.Value.Offset == TimeSpan.Zero,
+                MarkEmailAssociationNeedsReview => Kind == AssociationDecisionKind.NeedsReview && Note is null,
+                ResumeEmailAssociationReview => true,
+                SkipEmailAssociation c => c.Reason is "duplicate" or "declared-exclusion" && Safe(c.EvidenceReference),
+                AddWorkflowResolutionAnnotation c => ChatBotOperationId.TryParse(c.EnvelopeId, out _) && Safe(c.NoteReference),
+                _ => false,
+            };
+
+    private static bool Safe(string? value)
+        => AuditMetadata.IsSafeStableIdentifier(value) && value != "*" && !value!.Contains('@');
+}

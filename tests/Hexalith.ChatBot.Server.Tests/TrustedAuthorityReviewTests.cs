@@ -127,14 +127,18 @@ public sealed class TrustedAuthorityReviewTests
             "Reviewed safe metadata.",
             "hash-project",
             1,
-            "chatbot.association-decision-command.v1");
+            "chatbot.association-decision-command.v1")
+        {
+            ExpectedRevision = 1,
+            DecisionSlotId = Hexalith.ChatBot.Contracts.Identities.AssociationDecisionSlot.ForRound("01ARZ3NDEKTSV4RRFFQ69G5FAV", 1),
+        };
         using IServiceScope scope = factory.Services.CreateScope();
         ChatBotCommandAdmissionDecision decision = await scope.ServiceProvider.GetRequiredService<ChatBotCommandAdmissionPipeline>().AdmitAsync(
             new ChatBotCommandSubmission(TrustedAuthorityFixture.Principal(), new Hexalith.ChatBot.Client.Generated.CommandSubmissionRequest
             {
                 CommandId = Note, CommandType = nameof(AssociateEmailToProject), Command = command,
                 RequestSchemaVersion = Hexalith.ChatBot.Client.Generated.CommandSubmissionRequestRequestSchemaVersion.V1,
-            }, "correlation-alpha", null, ChatBotSurfaceOrigin.Api), TestContext.Current.CancellationToken);
+            }, "correlation-alpha", null, ChatBotSurfaceOrigin.Ui), TestContext.Current.CancellationToken);
         decision.IsAccepted.ShouldBeTrue(decision.ReasonCode);
         owner.Requests.ShouldContain(static request => request.Owner == "Parties" && request.ResourceId == "actor-alpha");
         owner.Requests.ShouldContain(static request => request.Owner == "Projects" && request.ResourceId == "project-001");

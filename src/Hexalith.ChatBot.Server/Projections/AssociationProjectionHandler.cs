@@ -1,4 +1,5 @@
 using Hexalith.ChatBot.Contracts.Enums;
+using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Association.Intake;
 using Hexalith.ChatBot.Server.Lifecycle.Attachments;
@@ -37,6 +38,56 @@ internal sealed class AssociationProjectionHandler
     /// <summary>Creates a request-local fold so SDK replay can reconstruct earlier correction generations.</summary>
     internal AssociationProjectionHandler CreateReplay() => new(new InMemoryAssociationProjectionStore(), _clock);
 
+    /// <summary>Advances the revision of an existing decision without producing another queue or Project item.</summary>
+    internal async Task<bool> ApplyAnnotationAsync(PublishedAssociationEvent note, CancellationToken cancellationToken,
+        AssociationProjectionHandler? fallback = null)
+    {
+        if (note.EventTypeName != AssociationProjectionTranslator.AnnotationEventType ||
+            note.Domain != ChatBotEventStore.DomainName || note.TenantId is not { } tenant ||
+            note.AggregateId is not { } association || association != note.PayloadAssociationId ||
+            note.SequenceNumber < 2 || note.PayloadSourceVersion != note.SequenceNumber ||
+            note.DecisionAudit is not { ActorType: "human", Origin: "ui" } proof ||
+            !ChatBotOperationId.TryParse(proof.EnvelopeId, out _) ||
+            note.EnvelopeId is not { } target || !AuditMetadata.IsSafeStableIdentifier(note.NoteReference) ||
+            proof.NoteReference != note.NoteReference || proof.ActorId != note.ActorId ||
+            proof.CheckedAt != note.AnnotatedAt || proof.CheckedAt >= proof.ExpiresAt ||
+            proof.CorrelationId != note.CorrelationId ||
+            proof.DecisionSlotId != AssociationDecisionSlot.ForRound(association, proof.ExpectedRevision))
+        {
+            return false;
+        }
+
+        bool inline = proof.EnvelopeId == target;
+        if (inline ? proof.ExpectedRevision != note.SequenceNumber - 2 || proof.NoteReference != $"annotation:{target}"
+            : proof.ExpectedRevision != note.SequenceNumber - 1 || proof.NextAction != "view-history")
+        {
+            return false;
+        }
+
+        var prior = await _store.GetAsync(tenant, association, cancellationToken).ConfigureAwait(false);
+        if (prior is null && fallback is not null)
+        {
+            prior = await fallback._store.GetAsync(tenant, association, cancellationToken).ConfigureAwait(false);
+        }
+        if (prior is null || note.SequenceNumber > prior.SourceVersion + 1)
+        {
+            throw new InvalidOperationException("Association decision projection is pending.");
+        }
+        if (prior.IntakeId != note.IntakeId || prior.RetentionClass != note.RetentionClass ||
+            prior.RedactionState != note.RedactionState || prior.DecisionEvidenceFingerprint != proof.CaptureDigest ||
+            prior.DecisionEnvelopeId != target && prior.DecisionEnvelopeIds?.Contains(target) != true ||
+            inline && prior.SourceVersion < note.SequenceNumber && (prior.DecisionEnvelopeId != target ||
+                prior.DecisionActorId != proof.ActorId || prior.DecidedAt != proof.CheckedAt || prior.CorrelationId != note.CorrelationId))
+        {
+            return false;
+        }
+        if (prior.SourceVersion < note.SequenceNumber)
+        {
+            await _store.SaveAsync(prior with { SourceVersion = note.SequenceNumber }, cancellationToken).ConfigureAwait(false);
+        }
+        return true;
+    }
+
     /// <summary>Restores scoring and correction evidence omitted by workflow progress events.</summary>
     internal async Task<AssociationNotification?> TranslateAsync(
         PublishedAssociationEvent published,
@@ -44,6 +95,12 @@ internal sealed class AssociationProjectionHandler
         CancellationToken cancellationToken,
         AssociationProjectionHandler? fallback = null)
     {
+        if (published.EventTypeName == AssociationProjectionTranslator.AnnotationEventType)
+        {
+            _ = await ApplyAnnotationAsync(published, cancellationToken, fallback).ConfigureAwait(false);
+            return null;
+        }
+
         AssociationNotification? complete = AssociationProjectionTranslator.TryCreateNotification(published);
         if (complete is not null || !AssociationProjectionTranslator.IsSparsePropagation(published)
             || published.Domain != ChatBotEventStore.DomainName || published.SequenceNumber <= 0
@@ -233,7 +290,13 @@ internal sealed class AssociationProjectionHandler
             notification.RoutingReason ?? (existing?.ScoringPending == true ? null : existing?.RoutingReason),
             notification.ReasonCodes ?? existing?.ReasonCodes,
             notification.OperationId ?? (existing?.IntakeId == notification.IntakeId ? existing.OperationId : null),
-            notification.ScoringPending);
+            notification.ScoringPending,
+            notification.DecisionEnvelopeId,
+            notification.DecisionEvidenceFingerprint,
+            notification.ReviewOwnerId,
+            notification.RevisitAt,
+            notification.DecisionEnvelopeId is { } envelope
+                ? [.. existing?.DecisionEnvelopeIds ?? [], envelope] : existing?.DecisionEnvelopeIds);
         if (!view.CanProject)
         {
             view = view with { ProjectId = null, ProjectDisplayName = null };

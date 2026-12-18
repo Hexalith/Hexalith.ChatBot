@@ -107,7 +107,8 @@ internal sealed class ChatBotAdmissionEvidenceValidator(
                 context.Submission.Request.CommandType == nameof(ScoreMailboxMessageAssociation) &&
                     (ReadString(payload, "pendingOperationId") is null) != (proof!.CurrentRevision == 0))
             {
-                if (context.Submission.Request.CommandType == nameof(ScoreMailboxMessageAssociation))
+                if (context.Submission.Request.CommandType == nameof(ScoreMailboxMessageAssociation) ||
+                    Association.AssociationDecisionInput.Supports(context.Submission.Request.CommandType))
                 {
                     context.ExpectedAssociationRevision = context.Submission.Request.Concurrency is { } guard &&
                         guard.ExpectedRevision != proof!.CurrentRevision ? guard.ExpectedRevision : expected.SingleOrDefault();

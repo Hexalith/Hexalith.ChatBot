@@ -18,4 +18,12 @@ public enum AssociationDecisionKind
 
     [EnumMember(Value = "needs-review")]
     NeedsReview,
+
+    /// <summary>Resume deferred review.</summary>
+    [EnumMember(Value = "resume")]
+    Resume,
+
+    /// <summary>Exclude received mail with proof.</summary>
+    [EnumMember(Value = "skip")]
+    Skip,
 }

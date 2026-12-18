@@ -138,7 +138,9 @@ public sealed class AuditOperationReconstructorTests
         HashSet<string> reachable = [];
         foreach (string command in new[]
                  {
-                     "CaptureMailboxMessageIntake", "AssociateEmailToProject", "MarkEmailAssociationNeedsReview",
+                     "CaptureMailboxMessageIntake", "ScoreMailboxMessageAssociation", "AssociateEmailToProject",
+                     "MarkEmailAssociationNeedsReview", "SkipEmailAssociation", "ResumeEmailAssociationReview",
+                     "AddWorkflowResolutionAnnotation",
                      "CorrectEmailProjectAssociation", "ProposeAIAction", "DecideAiActionApproval",
                      "ExecuteApprovedAIAction", "CreateOutboundDraft", "ExecuteApprovedOutboundDraft",
                      "SubmitTenantPolicyChange", "AssignTenantAdminRole",

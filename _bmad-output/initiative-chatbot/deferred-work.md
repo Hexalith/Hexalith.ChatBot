@@ -37,3 +37,11 @@
 - source_plan: `_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/story-govern-association-rules-and-confidence-thresholds-plan.md`
   summary: Qualify release association calibration and canonical activation against the exact deployed candidate.
   evidence: Story 2.6 exercises owner evidence, source scope, and audited versioning with controlled fixtures. The Test Architect and relevant owners must supply independently verified A9a calibration with prevalence, adjudication, abstention and confusion-matrix reports, plus accepted A6 protection and A13 owner execution and atomic audit evidence. The owner-backed explicit Project extraction and policy activation dependencies remain open.
+
+- source_plan: `_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/story-record-association-decisions-evidence-and-human-rationale-plan.md`
+  summary: Load authorized Received items on the review surface before the first association event.
+  evidence: Story 2.9 owns live review discovery. The current status handler requires a projected association. Verify a real received-item read and skip through the typed client without deriving authority from the view.
+
+- source_plan: `_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/story-record-association-decisions-evidence-and-human-rationale-plan.md`
+  summary: Qualify successor creation from the terminal skip audit envelope.
+  evidence: Story 2.13 owns ReprocessEmailAssociation. The existing mapping has no executor. Verify a new linked identity and unchanged original stream when recovery is implemented.

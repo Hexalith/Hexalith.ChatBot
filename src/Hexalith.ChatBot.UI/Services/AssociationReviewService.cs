@@ -17,7 +17,7 @@ using ContractAssociateEmailToProject = Hexalith.ChatBot.Contracts.Commands.Asso
 using ContractCorrectEmailProjectAssociation = Hexalith.ChatBot.Contracts.Commands.CorrectEmailProjectAssociation;
 using ContractRejectEmailProjectAssociation = Hexalith.ChatBot.Contracts.Commands.RejectEmailProjectAssociation;
 using ContractDeferEmailProjectAssociation = Hexalith.ChatBot.Contracts.Commands.DeferEmailProjectAssociation;
-using ContractMarkEmailAssociationNeedsReview = Hexalith.ChatBot.Contracts.Commands.MarkEmailAssociationNeedsReview;
+using Commands = Hexalith.ChatBot.Contracts.Commands;
 
 namespace Hexalith.ChatBot.UI.Services;
 
@@ -89,19 +89,34 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
             status.SafeNextAction)
         {
             MailboxAssociationContext = MailboxAssociationReviewStatus.FromRouting(status),
+            DecisionEnvelopeId = status.DecisionEnvelopeId,
+            CanResume = status.CanResume == true,
+            ScoringPending = status.ScoringPending == true,
+            DecisionEvidenceFingerprint = status.DecisionEvidenceFingerprint,
         };
     }
 
-    public async Task<AssociationDecisionSubmitResult> SubmitDecisionAsync(
+    /// <summary>Submits a decision that needs no supplementary input.</summary>
+    public Task<AssociationDecisionSubmitResult> SubmitDecisionAsync(
         AssociationReviewModel review,
         string decisionCode,
         string? selectedCandidateId,
         string? decisionNote,
         CancellationToken cancellationToken = default)
+        => SubmitDecisionAsync(review, decisionCode, selectedCandidateId, decisionNote, new AssociationDecisionInputs(), cancellationToken);
+
+    /// <summary>Submits a confirmed human action with the revision and evidence shown to the reviewer.</summary>
+    public async Task<AssociationDecisionSubmitResult> SubmitDecisionAsync(
+        AssociationReviewModel review,
+        string decisionCode,
+        string? selectedCandidateId,
+        string? decisionNote,
+        AssociationDecisionInputs inputs,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(review);
-        string? normalizedNote = NormalizeNote(decisionNote);
-        IChatBotCommand command = BuildDecisionCommand(review, decisionCode, selectedCandidateId, normalizedNote);
+        ArgumentNullException.ThrowIfNull(inputs);
+        IChatBotCommand command = BuildDecisionCommand(review, decisionCode, selectedCandidateId, decisionNote, inputs);
         CommandSubmissionResponse accepted = await _client
             .SubmitAsync(command, review.CorrelationId, origin: ChatBotSurfaceOrigin.Ui, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
@@ -184,61 +199,65 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
         AssociationReviewModel review,
         string decisionCode,
         string? selectedCandidateId,
-        string? decisionNote)
+        string? decisionNote,
+        AssociationDecisionInputs inputs)
     {
-        string evidenceFingerprint = DecisionEvidenceFingerprint(review, selectedCandidateId);
+        const string schema = "chatbot.association-decision-command.v1";
+        AssociationCandidateModel? selected = decisionCode == "choose-candidate"
+            ? review.Candidates.SingleOrDefault(candidate => candidate.ProjectId == selectedCandidateId)
+            : null;
+        if (AssociationReviewActionPolicy.DisabledReason(review, decisionCode, false, selected) is { Length: > 0 } blocked)
+        {
+            throw new InvalidOperationException(blocked);
+        }
+
+        if (!inputs.IsComplete(decisionCode))
+        {
+            throw new InvalidOperationException("decision-input-required");
+        }
+
+        string slot = review.DecisionSlotId;
+        long revision = review.ExpectedRevision;
+        if (decisionCode == "annotate")
+        {
+            return new Commands.AddWorkflowResolutionAnnotation(
+                review.AssociationId, review.IntakeId, review.DecisionEnvelopeId!, inputs.Reference!, slot, revision, schema);
+        }
+
+        string fingerprint = DecisionEvidenceFingerprint(review, selected);
         return decisionCode switch
         {
             "choose-candidate" => new ContractAssociateEmailToProject(
-                review.AssociationId,
-                review.IntakeId,
-                RequiredSelectedCandidate(review, selectedCandidateId).ProjectId,
-                ContractAssociationDecisionKind.Associate,
-                decisionNote,
-                evidenceFingerprint,
-                review.SourceVersion,
-                "chatbot.association-decision-command.v1"),
+                review.AssociationId, review.IntakeId, selected!.ProjectId, ContractAssociationDecisionKind.Associate,
+                NormalizeNote(decisionNote), fingerprint, revision, schema)
+                { DecisionSlotId = slot, ExpectedRevision = revision },
             "reject-all" => new ContractRejectEmailProjectAssociation(
-                review.AssociationId,
-                review.IntakeId,
-                ContractAssociationDecisionKind.Reject,
-                decisionNote,
-                evidenceFingerprint,
-                review.SourceVersion,
-                "chatbot.association-decision-command.v1"),
+                review.AssociationId, review.IntakeId, ContractAssociationDecisionKind.Reject,
+                NormalizeNote(decisionNote), fingerprint, revision, schema)
+                { DecisionSlotId = slot, ExpectedRevision = revision, Reason = inputs.Reason },
             "defer" => new ContractDeferEmailProjectAssociation(
-                review.AssociationId,
-                review.IntakeId,
-                ContractAssociationDecisionKind.Defer,
-                decisionNote,
-                evidenceFingerprint,
-                review.SourceVersion,
-                "chatbot.association-decision-command.v1"),
-            "mark-needs-review" => new ContractMarkEmailAssociationNeedsReview(
-                review.AssociationId,
-                review.IntakeId,
-                ContractAssociationDecisionKind.NeedsReview,
-                decisionNote,
-                evidenceFingerprint,
-                review.SourceVersion,
-                "chatbot.association-decision-command.v1"),
-            _ => throw new ArgumentException("Unknown association decision action.", nameof(decisionCode)),
+                review.AssociationId, review.IntakeId, ContractAssociationDecisionKind.Defer,
+                NormalizeNote(decisionNote), fingerprint, revision, schema)
+                {
+                    DecisionSlotId = slot,
+                    ExpectedRevision = revision,
+                    Reason = inputs.Reason,
+                    OwnerId = inputs.OwnerId,
+                    RevisitAt = inputs.RevisitAt,
+                },
+            "resume" => new Commands.ResumeEmailAssociationReview(
+                review.AssociationId, review.IntakeId, fingerprint, revision, schema, slot, revision),
+            "skip" => new Commands.SkipEmailAssociation(
+                review.AssociationId, review.IntakeId, fingerprint, review.SourceVersion, schema, slot, revision, inputs.Reason!, inputs.Reference!),
+            _ => throw new InvalidOperationException("terminal-state"),
         };
     }
 
-    private static AssociationCandidateModel RequiredSelectedCandidate(AssociationReviewModel review, string? selectedCandidateId)
-        => review.Candidates.FirstOrDefault(candidate => string.Equals(candidate.ProjectId, selectedCandidateId, StringComparison.Ordinal))
-            ?? throw new InvalidOperationException("candidate-required");
-
-    private static string DecisionEvidenceFingerprint(AssociationReviewModel review, string? selectedCandidateId)
+    private static string DecisionEvidenceFingerprint(AssociationReviewModel review, AssociationCandidateModel? selected)
     {
-        AssociationCandidateModel? selected = review.Candidates.FirstOrDefault(candidate => string.Equals(candidate.ProjectId, selectedCandidateId, StringComparison.Ordinal));
-
-        // The fingerprint binds the governed decision to the evidence it was made on. Falling back to another
-        // candidate's evidence would stamp the command with a fingerprint the reviewer never saw and defeat
-        // the server's evidence-binding check, so a candidate without usable evidence fails closed instead.
+        // Confirmation may never borrow evidence from the source or a different candidate.
         string? fingerprint = selected is null
-            ? UsableFingerprint(review.Evidence)
+            ? review.DecisionEvidenceFingerprint ?? UsableFingerprint(review.Evidence)
             : UsableFingerprint(selected.Evidence);
 
         return string.IsNullOrWhiteSpace(fingerprint)

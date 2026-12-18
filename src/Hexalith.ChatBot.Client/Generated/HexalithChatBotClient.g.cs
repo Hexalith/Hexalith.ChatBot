@@ -6874,6 +6874,18 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("schemaVersion", Required = Newtonsoft.Json.Required.Always)]
         public string SchemaVersion { get; set; } = default!;
 
+        /// <summary>
+        /// Stable operation ULID for this review round.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Always)]
+        public string DecisionSlotId { get; set; } = default!;
+
+        /// <summary>
+        /// Expected association stream revision.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("expectedRevision", Required = Newtonsoft.Json.Required.Always)]
+        public long ExpectedRevision { get; set; } = default!;
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -6901,6 +6913,21 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [Newtonsoft.Json.JsonProperty("schemaVersion", Required = Newtonsoft.Json.Required.Always)]
         public string SchemaVersion { get; set; } = default!;
+
+        /// <summary>
+        /// Stable operation ULID for this review round.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Always)]
+        public string DecisionSlotId { get; set; } = default!;
+
+        /// <summary>
+        /// Expected association stream revision.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("expectedRevision", Required = Newtonsoft.Json.Required.Always)]
+        public long ExpectedRevision { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("reason", Required = Newtonsoft.Json.Required.Always)]
+        public string Reason { get; set; } = default!;
 
     }
 
@@ -6930,6 +6957,30 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("schemaVersion", Required = Newtonsoft.Json.Required.Always)]
         public string SchemaVersion { get; set; } = default!;
 
+        /// <summary>
+        /// Stable operation ULID for this review round.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Always)]
+        public string DecisionSlotId { get; set; } = default!;
+
+        /// <summary>
+        /// Expected association stream revision.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("expectedRevision", Required = Newtonsoft.Json.Required.Always)]
+        public long ExpectedRevision { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("reason", Required = Newtonsoft.Json.Required.Always)]
+        public string Reason { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("ownerId", Required = Newtonsoft.Json.Required.Always)]
+        public string OwnerId { get; set; } = default!;
+
+        /// <summary>
+        /// Earliest UTC instant at which the assigned reviewer may resume.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("revisitAt", Required = Newtonsoft.Json.Required.Always)]
+        public System.DateTimeOffset RevisitAt { get; set; } = default!;
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -6946,14 +6997,129 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
         public AssociationDecisionKind DecisionKind { get; set; } = default!;
 
-        [Newtonsoft.Json.JsonProperty("decisionNote", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
-        public string? DecisionNote { get; set; } = default!;
+        [Newtonsoft.Json.JsonProperty("candidateEvidenceFingerprint", Required = Newtonsoft.Json.Required.Always)]
+        public string CandidateEvidenceFingerprint { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceVersion", Required = Newtonsoft.Json.Required.Always)]
+        public long SourceVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("schemaVersion", Required = Newtonsoft.Json.Required.Always)]
+        public string SchemaVersion { get; set; } = default!;
+
+        /// <summary>
+        /// Stable operation ULID for this review round.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Always)]
+        public string DecisionSlotId { get; set; } = default!;
+
+        /// <summary>
+        /// Expected association stream revision.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("expectedRevision", Required = Newtonsoft.Json.Required.Always)]
+        public long ExpectedRevision { get; set; } = default!;
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ResumeEmailAssociationReview
+    {
+
+        [Newtonsoft.Json.JsonProperty("associationId", Required = Newtonsoft.Json.Required.Always)]
+        public string AssociationId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("intakeId", Required = Newtonsoft.Json.Required.Always)]
+        public string IntakeId { get; set; } = default!;
 
         [Newtonsoft.Json.JsonProperty("candidateEvidenceFingerprint", Required = Newtonsoft.Json.Required.Always)]
         public string CandidateEvidenceFingerprint { get; set; } = default!;
 
         [Newtonsoft.Json.JsonProperty("sourceVersion", Required = Newtonsoft.Json.Required.Always)]
         public long SourceVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("schemaVersion", Required = Newtonsoft.Json.Required.Always)]
+        public string SchemaVersion { get; set; } = default!;
+
+        /// <summary>
+        /// Stable operation ULID for this review round.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Always)]
+        public string DecisionSlotId { get; set; } = default!;
+
+        /// <summary>
+        /// Expected association stream revision.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("expectedRevision", Required = Newtonsoft.Json.Required.Always)]
+        public long ExpectedRevision { get; set; } = default!;
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class SkipEmailAssociation
+    {
+
+        [Newtonsoft.Json.JsonProperty("associationId", Required = Newtonsoft.Json.Required.Always)]
+        public string AssociationId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("intakeId", Required = Newtonsoft.Json.Required.Always)]
+        public string IntakeId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("candidateEvidenceFingerprint", Required = Newtonsoft.Json.Required.Always)]
+        public string CandidateEvidenceFingerprint { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceVersion", Required = Newtonsoft.Json.Required.Always)]
+        public long SourceVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("schemaVersion", Required = Newtonsoft.Json.Required.Always)]
+        public string SchemaVersion { get; set; } = default!;
+
+        /// <summary>
+        /// Stable operation ULID for this review round.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Always)]
+        public string DecisionSlotId { get; set; } = default!;
+
+        /// <summary>
+        /// Expected association stream revision.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("expectedRevision", Required = Newtonsoft.Json.Required.Always)]
+        public long ExpectedRevision { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("reason", Required = Newtonsoft.Json.Required.Always)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public SkipEmailAssociationReason Reason { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("evidenceReference", Required = Newtonsoft.Json.Required.Always)]
+        public string EvidenceReference { get; set; } = default!;
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class AddWorkflowResolutionAnnotation
+    {
+
+        [Newtonsoft.Json.JsonProperty("associationId", Required = Newtonsoft.Json.Required.Always)]
+        public string AssociationId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("intakeId", Required = Newtonsoft.Json.Required.Always)]
+        public string IntakeId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("envelopeId", Required = Newtonsoft.Json.Required.Always)]
+        public string EnvelopeId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("noteReference", Required = Newtonsoft.Json.Required.Always)]
+        public string NoteReference { get; set; } = default!;
+
+        /// <summary>
+        /// Stable operation ULID for this review round.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Always)]
+        public string DecisionSlotId { get; set; } = default!;
+
+        /// <summary>
+        /// Expected association stream revision.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("expectedRevision", Required = Newtonsoft.Json.Required.Always)]
+        public long ExpectedRevision { get; set; } = default!;
 
         [Newtonsoft.Json.JsonProperty("schemaVersion", Required = Newtonsoft.Json.Required.Always)]
         public string SchemaVersion { get; set; } = default!;
@@ -9311,6 +9477,9 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
         public AssociationEvidenceReferenceFreshnessState? FreshnessState { get; set; } = default!;
 
+        [Newtonsoft.Json.JsonProperty("retentionClass", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? RetentionClass { get; set; } = default!;
+
         [Newtonsoft.Json.JsonProperty("confidenceContribution", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public double? ConfidenceContribution { get; set; } = default!;
 
@@ -9520,6 +9689,24 @@ namespace Hexalith.ChatBot.Client.Generated
         public string? OperationId { get; set; } = default!;
 
         /// <summary>
+        /// Canonical decision envelope available for annotation.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("decisionEnvelopeId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? DecisionEnvelopeId { get; set; } = default!;
+
+        /// <summary>
+        /// The assigned reviewer may request a fresh review.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("canResume", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? CanResume { get; set; } = default!;
+
+        /// <summary>
+        /// Current review evidence binding.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("decisionEvidenceFingerprint", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? DecisionEvidenceFingerprint { get; set; } = default!;
+
+        /// <summary>
         /// Candidate generation remains pending in NeedsReview.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("scoringPending", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
@@ -9726,6 +9913,12 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [System.Runtime.Serialization.EnumMember(Value = @"needs-review")]
         NeedsReview = 3,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"resume")]
+        Resume = 4,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"skip")]
+        Skip = 5,
 
     }
 
@@ -11712,6 +11905,18 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [System.Runtime.Serialization.EnumMember(Value = @"recipient")]
         Recipient = 1,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum SkipEmailAssociationReason
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"duplicate")]
+        Duplicate = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"declared-exclusion")]
+        DeclaredExclusion = 1,
 
     }
 

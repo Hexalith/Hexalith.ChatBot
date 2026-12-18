@@ -189,6 +189,8 @@ internal sealed class CommandGateway(
             await AbortUndispatchedIndependentlyAsync(idempotency, response).ConfigureAwait(false);
             return ChatBotGatewayResult.Denied(refusal.Reason switch
             {
+                Contracts.Messages.ChatBotMessageCodes.AssociationStaleEvidence when Association.AssociationDecisionInput.Supports(submission.Request.CommandType) =>
+                    problemDetailsFactory.CreateIdempotencyConflict(submission.CorrelationId, submission.TaskId, refusal.Reason),
                 ChatBotAuthorizationReasonCodes.AuthorizationDenied =>
                     problemDetailsFactory.CreateAuthorizationProblem(refusal.Reason, submission.CorrelationId, submission.TaskId),
                 Contracts.Messages.ChatBotMessageCodes.AuditUnavailable =>

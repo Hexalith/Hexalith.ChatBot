@@ -1,5 +1,5 @@
 using Hexalith.ChatBot.Client.Generated;
-using Hexalith.ChatBot.UI.Design;
+using Hexalith.ChatBot.Contracts.Identities;
 
 namespace Hexalith.ChatBot.UI.State.AssociationReview;
 
@@ -69,13 +69,36 @@ public sealed record AssociationReviewModel(
     /// </summary>
     public bool IsTerminalFailure => LifecycleState is "Rejected" or "Failed" or "Skipped";
 
-    /// <summary>
-    /// Gets a value indicating whether the association was deferred. Deferred is deliberately NOT terminal:
-    /// the shipped consequence copy promises the item "remains visible for later review", so a deferred
-    /// association stays re-decidable from this surface. Pinned by
-    /// <c>AssociationReviewModelTests.DeferredIsNotTerminalSoTheItemStaysReDecidable</c>.
-    /// </summary>
+    /// <summary>Deferred items can only return to review through an authorized resume.</summary>
     public bool IsDeferred => LifecycleState is "Deferred";
+
+    /// <summary>Received points to the immutable capture before the first association event.</summary>
+    public long ExpectedRevision => LifecycleState == "Received" ? 0 : SourceVersion;
+
+    /// <summary>All reviewers and retries share the same identity for this association revision.</summary>
+    public string DecisionSlotId => AssociationDecisionSlot.ForRound(AssociationId, ExpectedRevision);
+
+    /// <summary>Server-provided canonical envelope available for a separate annotation.</summary>
+    public string? DecisionEnvelopeId { get; init; }
+
+    /// <summary>Immutable source binding for decisions that select no Project.</summary>
+    public string? DecisionEvidenceFingerprint { get; init; }
+
+    /// <summary>Pending candidate generation has not yet produced a reviewable source.</summary>
+    public bool ScoringPending { get; init; }
+
+    /// <summary>Whether this reviewer may resume a deferred item now.</summary>
+    public bool CanResume { get; init; }
+
+    /// <summary>Restricts the actions both at render time and before submission.</summary>
+    public bool AllowsDecision(string code) => !IsMailboxContextBlocked && !ScoringPending && code switch
+    {
+        "choose-candidate" or "reject-all" or "defer" => LifecycleState == "NeedsReview",
+        "resume" => IsDeferred && CanResume,
+        "skip" => LifecycleState == "Received",
+        "annotate" => ChatBotIdentity.IsValidUlid(DecisionEnvelopeId),
+        _ => false,
+    };
 
     public bool IsPropagationBlocking => LifecycleState is "Correcting" or "Correction-delayed" || IsCorrectedContextStale;
 

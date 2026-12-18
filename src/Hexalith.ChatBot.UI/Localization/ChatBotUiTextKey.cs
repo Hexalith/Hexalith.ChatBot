@@ -144,8 +144,20 @@ public static class ChatBotUiTextKey
     public const string AssociationReviewActionChooseCandidateConsequence = "AssociationReview_Action_ChooseCandidate_Consequence";
     public const string AssociationReviewActionDefer = "AssociationReview_Action_Defer";
     public const string AssociationReviewActionDeferConsequence = "AssociationReview_Action_Defer_Consequence";
-    public const string AssociationReviewActionMarkNeedsReview = "AssociationReview_Action_MarkNeedsReview";
-    public const string AssociationReviewActionMarkNeedsReviewConsequence = "AssociationReview_Action_MarkNeedsReview_Consequence";
+    public const string AssociationReviewActionResume = "AssociationReview_Action_Resume";
+    public const string AssociationReviewActionResumeConsequence = "AssociationReview_Action_Resume_Consequence";
+    public const string AssociationReviewActionSkip = "AssociationReview_Action_Skip";
+    public const string AssociationReviewActionSkipConsequence = "AssociationReview_Action_Skip_Consequence";
+    public const string AssociationReviewActionAnnotate = "AssociationReview_Action_Annotate";
+    public const string AssociationReviewActionAnnotateConsequence = "AssociationReview_Action_Annotate_Consequence";
+    public const string AssociationReviewDecisionReason = "AssociationReview_DecisionReason";
+    public const string AssociationReviewSkipReason = "AssociationReview_SkipReason";
+    public const string AssociationReviewOwner = "AssociationReview_Owner";
+    public const string AssociationReviewRevisit = "AssociationReview_Revisit";
+    public const string AssociationReviewSkipReference = "AssociationReview_SkipReference";
+    public const string AssociationReviewNoteReference = "AssociationReview_NoteReference";
+    public const string AssociationReviewRequiredInputs = "AssociationReview_RequiredInputs";
+    public const string AssociationReviewRefresh = "AssociationReview_Refresh";
     public const string AssociationReviewActionRejectAll = "AssociationReview_Action_RejectAll";
     public const string AssociationReviewActionRejectAllConsequence = "AssociationReview_Action_RejectAll_Consequence";
     public const string AssociationReviewCandidateAccessibleLabel = "AssociationReview_Candidate_AccessibleLabel";
@@ -1133,8 +1145,20 @@ public static class ChatBotUiTextKey
         AssociationReviewActionChooseCandidateConsequence,
         AssociationReviewActionDefer,
         AssociationReviewActionDeferConsequence,
-        AssociationReviewActionMarkNeedsReview,
-        AssociationReviewActionMarkNeedsReviewConsequence,
+        AssociationReviewActionResume,
+        AssociationReviewActionResumeConsequence,
+        AssociationReviewActionSkip,
+        AssociationReviewActionSkipConsequence,
+        AssociationReviewActionAnnotate,
+        AssociationReviewActionAnnotateConsequence,
+        AssociationReviewDecisionReason,
+        AssociationReviewSkipReason,
+        AssociationReviewOwner,
+        AssociationReviewRevisit,
+        AssociationReviewSkipReference,
+        AssociationReviewNoteReference,
+        AssociationReviewRequiredInputs,
+        AssociationReviewRefresh,
         AssociationReviewActionRejectAll,
         AssociationReviewActionRejectAllConsequence,
         AssociationReviewCandidateAccessibleLabel,

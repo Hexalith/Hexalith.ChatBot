@@ -1,3 +1,4 @@
+using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Admission;
 
@@ -9,6 +10,12 @@ internal sealed class SyntheticAssociationAdmissionValidator(Func<long> readRevi
 {
     /// <summary>Original admitted input for the simulated owner's terminal receipt.</summary>
     internal ChatBotGatewayContext? Admitted { get; private set; }
+
+    internal IReadOnlyDictionary<string, string> DecisionProof { get; init; } = new Dictionary<string, string>();
+    internal bool RefuseFinalAudit { get; init; }
+    internal bool RefuseFinalProfile { get; init; }
+    internal bool FinalAuditChecked { get; private set; }
+    internal Hexalith.ChatBot.Server.Audit.ISystemClock? Clock { get; init; }
 
     /// <summary>Simulates a stalled owner on the first automatic commit check.</summary>
     internal bool DelayAutomaticRefresh { get; init; }
@@ -23,9 +30,13 @@ internal sealed class SyntheticAssociationAdmissionValidator(Func<long> readRevi
 
         Admitted = context;
         var source = new SyntheticAdmissionEvidenceSource();
+        if (Clock is not null) { source.UtcNow = Clock.UtcNow; }
+        long revision = readRevision();
         source.ProfileEvidence = new(context.TenantBinding.TenantId, context.Actor.ActorId, context.Submission.Request.CommandType,
-            context.Submission.Request.CommandId, ChatBotAdmissionProfile.Workflow, readRevision(), "synthetic-guard",
-            new Dictionary<string, string>(), source.UtcNow, source.UtcNow.AddMinutes(1));
+            context.Submission.Request.CommandId, ChatBotAdmissionProfile.Workflow, revision, "synthetic-guard",
+            DecisionProof, source.UtcNow, source.UtcNow.AddMinutes(1),
+            AuthorizedDecisionSlotId: Hexalith.ChatBot.Server.Association.AssociationDecisionInput.Supports(context.Submission.Request.CommandType)
+                ? Hexalith.ChatBot.Contracts.Identities.AssociationDecisionSlot.ForRound(context.PreparedAggregateId!, revision) : null);
         return await new ChatBotAdmissionEvidenceValidator(source, source).ValidateOperationAsync(context, cancellationToken).ConfigureAwait(false);
     }
 
@@ -35,9 +46,14 @@ internal sealed class SyntheticAssociationAdmissionValidator(Func<long> readRevi
 
     /// <inheritdoc />
     public ValueTask<string?> ValidateProfileAsync(ChatBotGatewayContext context, CancellationToken cancellationToken)
-        => ValueTask.FromResult<string?>(null);
+        => ValueTask.FromResult<string?>(RefuseFinalProfile && context.AdmissionEnvelope is not null
+            ? ChatBotMessageCodes.CanonicalExecutionUnavailable : null);
 
     /// <inheritdoc />
     public ValueTask<string?> ValidateAtomicParticipationAsync(ChatBotGatewayContext context, CancellationToken cancellationToken)
-        => ValueTask.FromResult<string?>(null);
+    {
+        FinalAuditChecked = context.AdmissionEnvelope?.SourceEvidenceRefs.Any(reference =>
+            reference.StartsWith("decision-envelope:", StringComparison.Ordinal)) == true;
+        return ValueTask.FromResult<string?>(FinalAuditChecked && RefuseFinalAudit ? ChatBotMessageCodes.AuditUnavailable : null);
+    }
 }

@@ -56,7 +56,8 @@ internal sealed class AcceptedCommandDispatcher(
     AssociationPolicyResolver? associationPolicy = null,
     MailboxAssociationSourceReader? associationSource = null,
     IChatBotAdmissionEvidenceValidator? admissionEvidence = null,
-    ChatBotAttemptRecorder? attempts = null) : ICommandDispatcher
+    ChatBotAttemptRecorder? attempts = null,
+    Adapters.Projects.IProjectDirectory? directory = null) : ICommandDispatcher
 {
     // Story 8.2: always-on operational metrics seam. Defaults to no-op so existing call sites/tests keep working;
     // DI injects the real singleton in production.
@@ -109,6 +110,11 @@ internal sealed class AcceptedCommandDispatcher(
             if (plan.Score is { } score)
             {
                 plan = plan with { Payload = await BindScoreAsync(context, score, cancellationToken).ConfigureAwait(false) };
+            }
+
+            if (plan.Decision is { } decision)
+            {
+                plan = plan with { Payload = await BindDecisionAsync(context, decision, cancellationToken).ConfigureAwait(false) };
             }
 
             SubmitCommandRequest request = new(
@@ -1155,13 +1161,14 @@ internal sealed class AcceptedCommandDispatcher(
             return new EventStoreDispatchPlan(send.DraftId, commandType, payload);
         }
 
-        if (IsAssociationDecisionCommand(commandType))
+        if (AssociationDecisionInput.Supports(commandType))
         {
-            EventStoreDispatchPlan? decisionPlan = BuildAssociationDecisionPlan(commandType, command, context);
-            if (decisionPlan is not null)
-            {
-                return decisionPlan;
-            }
+            AssociationDecisionInput decision = AssociationDecisionInput.Parse(commandType, command);
+            IngestionBindingRequest? binding = decision.Command is AssociateEmailToProject confirm
+                ? new(context.TenantBinding.TenantId, decision.AssociationId, decision.IntakeId, confirm.ProjectId,
+                    confirm.SourceVersion, context.Submission.CorrelationId, DaprIngestionBindingCoordinator.WorkflowInstanceIdFor(
+                        context.TenantBinding.TenantId, decision.AssociationId, decision.IntakeId, confirm.SourceVersion)) : null;
+            return new EventStoreDispatchPlan(decision.AssociationId, commandType, default, IngestionBinding: binding, Decision: decision);
         }
 
         if (string.Equals(commandType, nameof(CorrectEmailProjectAssociation), StringComparison.Ordinal))
@@ -1254,67 +1261,176 @@ internal sealed class AcceptedCommandDispatcher(
         }
     }
 
-    private static bool IsAssociationDecisionCommand(string commandType)
-        => commandType is nameof(AssociateEmailToProject)
-            or nameof(RejectEmailProjectAssociation)
-            or nameof(DeferEmailProjectAssociation)
-            or nameof(MarkEmailAssociationNeedsReview);
-
-    private static EventStoreDispatchPlan? BuildAssociationDecisionPlan(
-        string commandType,
-        JsonElement command,
-        ChatBotGatewayContext context)
+    private async ValueTask<JsonElement> BindDecisionAsync(ChatBotGatewayContext context, AssociationDecisionInput input,
+        CancellationToken token)
     {
-        if (string.Equals(commandType, nameof(AssociateEmailToProject), StringComparison.Ordinal))
+        string tenant = context.TenantBinding.TenantId;
+        string operation = input.Command.GetType().Name;
+        string delivery = context.Submission.Request.CommandId;
+        string reason = ChatBotMessageCodes.AssociationStaleEvidence;
+        try
         {
-            AssociateEmailToProject payload = ReadPayload<AssociateEmailToProject>(command);
-            ValidateAssociationDecision(payload.AssociationId, payload.IntakeId, payload.SourceVersion, payload.SchemaVersion);
-            if (string.IsNullOrWhiteSpace(payload.ProjectId))
+            if (context.Actor.Principal is not ChatBotAuthorityPrincipal principal || context.AdmissionEnvelope is not { } envelope ||
+                authorizer is null || associationPolicy is null || associationSource is null || admissionEvidence is null ||
+                !input.Valid(clock.UtcNow) || context.PreparedAggregateId != input.AssociationId ||
+                !AssociationDecisionInput.Permitted(operation, principal.Context.ActorClass,
+                    ChatBotSurfaceOrigins.ToWireValue(context.Submission.Origin)) ||
+                !principal.ReceiptScope.Any(scope => scope is { Owner: "ChatBot", Authority: "operation" } &&
+                    scope.Operation == operation && scope.ResourceId == input.IntakeId))
             {
-                throw new CommandDispatchValidationException("The association-decision command is missing its selected project identity.");
+                throw new AssociationCommitRefusedException(reason);
             }
 
-            IngestionBindingRequest binding = new(
-                context.TenantBinding.TenantId,
-                payload.AssociationId,
-                payload.IntakeId,
-                payload.ProjectId,
-                payload.SourceVersion,
-                context.Submission.CorrelationId,
-                DaprIngestionBindingCoordinator.WorkflowInstanceIdFor(
-                    context.TenantBinding.TenantId,
-                    payload.AssociationId,
-                    payload.IntakeId,
-                    payload.SourceVersion));
-            return new EventStoreDispatchPlan(
-                payload.AssociationId,
-                commandType,
-                JsonSerializer.SerializeToElement(payload),
-                IngestionBinding: binding);
-        }
+            var capture = await associationSource.ReadScoringCaptureAsync(tenant, input.IntakeId, token).ConfigureAwait(false);
+            EffectiveAssociationPolicy? policy = await associationPolicy.ResolveAsync(tenant, token).ConfigureAwait(false);
+            if (capture?.Context is not { Status: "current" } original || policy is null)
+            {
+                throw new AssociationCommitRefusedException(reason);
+            }
 
-        if (string.Equals(commandType, nameof(RejectEmailProjectAssociation), StringComparison.Ordinal))
+            string policyDigest = AssociationRoutingAudit.PolicyFingerprint(policy);
+            GovernedOperationState? state = input.Initial ? null :
+                await associationSource.ReadDecisionStateAsync(tenant, input.AssociationId, input.Revision!.Value, token).ConfigureAwait(false);
+            AssociationDecisionSourceSnapshot? source = input.Initial
+                ? new(input.AssociationId, input.IntakeId, tenant, original.MailboxId, original.ConversationId, original.ThreadId,
+                    [], [], LifecycleState.Received, 0, AssociationThresholdBand.FailClosed, [AssociationReasonCode.NoAuthorizedCandidate],
+                    policy.Thresholds.PolicyVersion, DeterministicAssociationScorer.CurrentKernelVersion, clock.UtcNow,
+                    DeterministicAssociationScorer.MetadataOnlyRedactionState, DeterministicAssociationScorer.CollaborationRetentionClass,
+                    original.SourceVersion, input.Schema, context.Submission.CorrelationId,
+                    original.CaptureDigest, original.SourceVersion, policyDigest)
+                : state?.AssociationDecisionSource;
+            bool restoreThresholds = source is { Thresholds: null, Candidates.Count: > 0 } &&
+                source.PolicyDigest == policyDigest && source.ThresholdPolicyVersion == policy.Thresholds.PolicyVersion;
+            if (restoreThresholds) { source = source! with { Thresholds = policy.Thresholds }; }
+
+            if (source is null || source.CaptureDigest != original.CaptureDigest || source.CaptureVersion != original.SourceVersion ||
+                source.SourceMailboxId != original.MailboxId || source.SourceConversationId != original.ConversationId ||
+                source.SourceThreadId != original.ThreadId || source.PolicyDigest != policyDigest ||
+                source.ThresholdPolicyVersion != policy.Thresholds.PolicyVersion ||
+                !GovernedOperationAggregate.MatchesDecision(input, state, source, tenant, context.Actor.ActorId, clock.UtcNow))
+            {
+                throw new AssociationCommitRefusedException(reason);
+            }
+
+            // Refresh only the selected candidate on confirmation. Other decisions cover the review set.
+            AssociationCandidate[] candidates = [.. source.Candidates.Where(candidate =>
+                input.Command switch
+                {
+                    AssociateEmailToProject confirm => candidate.ProjectId == confirm.ProjectId,
+                    AddWorkflowResolutionAnnotation when state?.CurrentAssociationProjectId is { } current => candidate.ProjectId == current,
+                    _ => true,
+                })];
+            string[] projects = [.. candidates.Select(candidate => candidate.ProjectId)];
+            reason = ChatBotAuthorizationReasonCodes.AuthorizationDenied;
+            if (!await authorizer.RefreshAssociationAsync(principal, input.AssociationId, input.IntakeId, projects, token, operation).ConfigureAwait(false))
+            {
+                throw new AssociationCommitRefusedException(reason);
+            }
+
+            reason = ChatBotMessageCodes.AssociationStaleEvidence;
+            if (input.Command is ResumeEmailAssociationReview || input.Command is not AddWorkflowResolutionAnnotation && candidates.Length > 0)
+            {
+                AssociationDeterministicSignal[] signals = [.. candidates.SelectMany(candidate => candidate.ConfidenceInputs.Select(item =>
+                    new AssociationDeterministicSignal(item.SignalClass, candidate.ProjectId, item.EvidenceReference,
+                        item.EvidenceFingerprint, item.Weight, policy.RequiredEvidence.Contains(item.SignalClass))))];
+                if (candidates.Length > 0 && source.Thresholds != policy.Thresholds ||
+                    input.Command is AssociateEmailToProject && !policy.RequiredEvidence.All(required =>
+                        signals.Any(item => item.SignalClass == required)) ||
+                    !AssociationScoringOrchestrator.MatchesCurrentSignals(capture, policy, signals))
+                {
+                    throw new AssociationCommitRefusedException(reason);
+                }
+
+                var result = directory is null ? null : await directory.FindAuthorizedCandidatesAsync(new(tenant,
+                    original.ConversationId, original.ThreadId, signals, context.Submission.CorrelationId, true), token).ConfigureAwait(false);
+                if (result is not { IsAvailable: true } || result.Exclusions.Count != 0 ||
+                    result.ConversationAmbiguous != source.ReasonCodes.Contains(AssociationReasonCode.ConflictingDeterministicEvidence) ||
+                    result.Candidates.Count != candidates.Length || candidates.Any(candidate =>
+                        result.Candidates.SingleOrDefault(current => current.ProjectId == candidate.ProjectId) is not { } verified ||
+                        verified.DisplayName != candidate.DisplayName ||
+                        !AssociationScoringInput.OrderSignals(verified.Signals).SequenceEqual(
+                            AssociationScoringInput.OrderSignals(signals.Where(item => item.ProjectId == candidate.ProjectId)))))
+                {
+                    throw new AssociationCommitRefusedException(reason);
+                }
+            }
+
+            if (await admissionEvidence.ValidateOperationAsync(context, token).ConfigureAwait(false) is not null ||
+                await admissionEvidence.ValidateProfileAsync(context, token).ConfigureAwait(false) is not null ||
+                context.AdmissionEvidence is not { } proof || proof.CurrentRevision != input.Revision ||
+                proof.TenantId != tenant || proof.ActorId != context.Actor.ActorId || proof.OperationId != delivery ||
+                proof.CommandType != operation || proof.Profile != context.AdmissionProfile || proof.ObservedAt > clock.UtcNow ||
+                proof.ExpiresAt <= clock.UtcNow || proof.AuthorizedDecisionSlotId != input.Slot ||
+                input.Slot != AssociationDecisionSlot.ForRound(input.AssociationId, proof.CurrentRevision) ||
+                input.Command is DeferEmailProjectAssociation defer &&
+                    proof.StageReferences.GetValueOrDefault("defer-owner") != AssociationRoutingAudit.Digest(new
+                    {
+                        TenantId = tenant, defer.AssociationId, defer.IntakeId, defer.OwnerId,
+                    }) ||
+                input.Command is SkipEmailAssociation skip && proof.StageReferences.GetValueOrDefault($"skip-{skip.Reason}") !=
+                    AssociationRoutingAudit.Digest(new { skip.AssociationId, skip.IntakeId, skip.Reason, skip.EvidenceReference, original.CaptureDigest }) ||
+                await associationPolicy.ResolveAsync(tenant, token).ConfigureAwait(false) is not { } refreshed ||
+                AssociationRoutingAudit.PolicyFingerprint(refreshed) != policyDigest)
+            {
+                throw new AssociationCommitRefusedException(reason);
+            }
+
+            reason = ChatBotAuthorizationReasonCodes.AuthorizationDenied;
+            if (!await authorizer.RefreshAssociationAsync(principal, input.AssociationId, input.IntakeId, projects, token, operation).ConfigureAwait(false) ||
+                principal.ScoringReceiptScope is not { Count: > 0 } scope)
+            {
+                throw new AssociationCommitRefusedException(reason);
+            }
+
+            string before = (state?.AssociationLifecycleState ?? LifecycleState.Received).ToString();
+            string after = input.Target?.ToString() ?? before;
+            var participating = envelope with
+            {
+                ResourceId = input.AssociationId,
+                PolicySnapshotId = source.ThresholdPolicyVersion,
+                StateTransition = $"{before}->{after}",
+                ReasonCode = input.Reason,
+                Outcome = after,
+                SourceEvidenceRefs = [
+                    .. envelope.SourceEvidenceRefs, .. principal.ScoringAuthorityReferences,
+                    $"decision-envelope:{delivery}", $"decision-slot:{input.Slot}", $"revision:{input.Revision}",
+                    $"capture:{source.CaptureDigest}", $"policy:{policyDigest}", $"kernel:{source.DerivationKernelVersion}",
+                    $"decision:{AssociationRoutingAudit.Digest((object)input.Command)}",
+                ],
+            };
+            context.SetAdmissionEnvelope(participating);
+            reason = ChatBotMessageCodes.AuditUnavailable;
+            if (await admissionEvidence.ValidateAtomicParticipationAsync(context, token).ConfigureAwait(false) is null)
+            {
+                token.ThrowIfCancellationRequested();
+                reason = ChatBotMessageCodes.AssociationStaleEvidence;
+                DateTimeOffset now = clock.UtcNow;
+                if (proof.ExpiresAt > now && input.Valid(now) && principal.IsCurrent(now))
+                {
+                    return AssociationDecisionAudit.Create(input, source, delivery, context.Actor.ActorId, principal.Context.ActorClass,
+                        ChatBotSurfaceOrigins.ToWireValue(context.Submission.Origin), context.Submission.CorrelationId,
+                        AssociationRoutingAudit.Digest(participating),
+                        AssociationRoutingAudit.Digest(scope), now, proof.ExpiresAt).Bind(input, source, restoreThresholds ? policy : null);
+                }
+            }
+        }
+        catch (Exception) when (!token.IsCancellationRequested)
         {
-            RejectEmailProjectAssociation payload = ReadPayload<RejectEmailProjectAssociation>(command);
-            ValidateAssociationDecision(payload.AssociationId, payload.IntakeId, payload.SourceVersion, payload.SchemaVersion);
-            return new EventStoreDispatchPlan(payload.AssociationId, commandType, JsonSerializer.SerializeToElement(payload));
+            // Dependency details can include protected evidence. Report only the bounded category.
         }
 
-        if (string.Equals(commandType, nameof(DeferEmailProjectAssociation), StringComparison.Ordinal))
+        token.ThrowIfCancellationRequested();
+        if (attempts is null || !await attempts.RecordAsync(reason == ChatBotMessageCodes.AssociationStaleEvidence
+                ? ChatBotAttemptKind.InvalidTransition : ChatBotAttemptKind.AuthorizationDenial,
+            context.Actor.RequestContext, operation, reason, context.Submission.CorrelationId, token, context.PreparedAggregateId, null,
+            AssociationRoutingAudit.AttemptEvidence(context, input.Revision ?? 0, context.AdmissionEvidence, clock.UtcNow),
+            ChatBotOperationId.TryParse(delivery, out var id) ? id : null,
+            context.AdmissionEvidence?.AuthorizedDecisionSlotId).ConfigureAwait(false))
         {
-            DeferEmailProjectAssociation payload = ReadPayload<DeferEmailProjectAssociation>(command);
-            ValidateAssociationDecision(payload.AssociationId, payload.IntakeId, payload.SourceVersion, payload.SchemaVersion);
-            return new EventStoreDispatchPlan(payload.AssociationId, commandType, JsonSerializer.SerializeToElement(payload));
+            reason = ChatBotMessageCodes.AuditUnavailable;
         }
 
-        if (string.Equals(commandType, nameof(MarkEmailAssociationNeedsReview), StringComparison.Ordinal))
-        {
-            MarkEmailAssociationNeedsReview payload = ReadPayload<MarkEmailAssociationNeedsReview>(command);
-            ValidateAssociationDecision(payload.AssociationId, payload.IntakeId, payload.SourceVersion, payload.SchemaVersion);
-            return new EventStoreDispatchPlan(payload.AssociationId, commandType, JsonSerializer.SerializeToElement(payload));
-        }
-
-        return null;
+        throw new AssociationCommitRefusedException(reason);
     }
 
     private static void ValidateAssociationDecision(
@@ -1375,5 +1491,6 @@ internal sealed class AcceptedCommandDispatcher(
         JsonElement Payload,
         CorrectionPropagationRequest? CorrectionPropagation = null,
         IngestionBindingRequest? IngestionBinding = null,
-        ScoreMailboxMessageAssociation? Score = null);
+        ScoreMailboxMessageAssociation? Score = null,
+        AssociationDecisionInput? Decision = null);
 }

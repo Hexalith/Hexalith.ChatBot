@@ -915,7 +915,7 @@ public sealed class GovernedOperationState
             e.RetentionClass,
             e.SourceVersion,
             e.SchemaVersion,
-            e.CorrelationId);
+            e.CorrelationId, e.RoutingAudit?.CaptureDigest, e.RoutingAudit?.CaptureVersion ?? 0, e.RoutingAudit?.PolicyDigest, e.Thresholds, e.RoutingAudit?.RequiredEvidence);
         AssociationLifecycleState = e.LifecycleState;
     }
 
@@ -948,7 +948,7 @@ public sealed class GovernedOperationState
             e.RetentionClass,
             e.SourceVersion,
             e.SchemaVersion,
-            e.CorrelationId);
+            e.CorrelationId, e.RoutingAudit?.CaptureDigest, e.RoutingAudit?.CaptureVersion ?? 0, e.RoutingAudit?.PolicyDigest);
         AssociationLifecycleState = LifecycleState.Associated;
         CurrentAssociationProjectId = e.ProjectId;
         CurrentAssociationProjectDisplayName = e.ProjectDisplayName;
@@ -982,50 +982,103 @@ public sealed class GovernedOperationState
             e.RetentionClass,
             e.SourceVersion,
             e.SchemaVersion,
-            e.CorrelationId);
+            e.CorrelationId, e.RoutingAudit?.CaptureDigest, e.RoutingAudit?.CaptureVersion ?? 0, e.RoutingAudit?.PolicyDigest);
         AssociationLifecycleState = e.LifecycleState;
     }
 
-    public void Apply(MailboxEmailAssociationConfirmed e)
+
+    private readonly Dictionary<string, AssociationDecisionAudit> _decisionHistory = new(StringComparer.Ordinal);
+    private readonly List<MailboxAssociationAnnotated> _annotations = [];
+
+    /// <summary>Decision proofs keyed by canonical envelope, across all review rounds.</summary>
+    public IReadOnlyDictionary<string, AssociationDecisionAudit> DecisionHistory => _decisionHistory;
+
+    /// <summary>Independent human annotations ordered by committed revision.</summary>
+    public IReadOnlyList<MailboxAssociationAnnotated> Annotations => _annotations;
+
+    /// <summary>Most recent disposition, unaffected by annotations.</summary>
+    public AssociationDecisionAudit? LastDecision { get; private set; }
+
+    /// <summary>Retains the annotation without replacing decision facts.</summary>
+    public void Apply(MailboxAssociationAnnotated e)
     {
         ArgumentNullException.ThrowIfNull(e);
         NoteApplied();
-        PendingAssociation = null;
-        _ = _associationDecisionIds.Add(e.AssociationId);
         LastAssociationDecisionSourceVersion = e.SourceVersion;
-        AssociationLifecycleState = LifecycleState.Associated;
+        _annotations.Add(e);
+        _ = _associationDecisionIds.Add(e.DecisionAudit.DecisionSlotId);
+    }
+
+    private void ApplyDisposition(string associationId, long version, LifecycleState lifecycle, AssociationDecisionAudit? audit)
+    {
+        NoteApplied();
+        PendingAssociation = null;
+        _ = _associationIds.Add(associationId);
+        _ = _associationDecisionIds.Add(audit?.DecisionSlotId ?? associationId);
+        LastAssociationDecisionSourceVersion = version;
+        AssociationLifecycleState = lifecycle;
+        LastDecision = audit;
+        if (audit is not null) { _decisionHistory.Add(audit.EnvelopeId, audit); }
+    }
+
+    /// <summary>Folds the committed Confirmed disposition.</summary>
+    public void Apply(MailboxEmailAssociationConfirmed e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        ApplyDisposition(e.AssociationId, e.SourceVersion, LifecycleState.Associated, e.DecisionAudit);
         CurrentAssociationProjectId = e.ProjectId;
         CurrentAssociationProjectDisplayName = e.ProjectDisplayName;
     }
 
+    /// <summary>Folds the committed Rejected disposition.</summary>
     public void Apply(MailboxEmailAssociationRejected e)
     {
         ArgumentNullException.ThrowIfNull(e);
-        NoteApplied();
-        PendingAssociation = null;
-        _ = _associationDecisionIds.Add(e.AssociationId);
-        LastAssociationDecisionSourceVersion = e.SourceVersion;
-        AssociationLifecycleState = LifecycleState.Rejected;
+        ApplyDisposition(e.AssociationId, e.SourceVersion, LifecycleState.Rejected, e.DecisionAudit);
     }
 
+    /// <summary>Folds the committed Deferred disposition.</summary>
     public void Apply(MailboxEmailAssociationDeferred e)
     {
         ArgumentNullException.ThrowIfNull(e);
-        NoteApplied();
-        PendingAssociation = null;
-        _ = _associationDecisionIds.Add(e.AssociationId);
-        LastAssociationDecisionSourceVersion = e.SourceVersion;
-        AssociationLifecycleState = LifecycleState.Deferred;
+        ApplyDisposition(e.AssociationId, e.SourceVersion, LifecycleState.Deferred, e.DecisionAudit);
     }
 
+    /// <summary>Folds the committed MarkedNeedsReview disposition.</summary>
     public void Apply(MailboxEmailAssociationMarkedNeedsReview e)
     {
         ArgumentNullException.ThrowIfNull(e);
-        NoteApplied();
-        PendingAssociation = null;
-        _ = _associationDecisionIds.Add(e.AssociationId);
-        LastAssociationDecisionSourceVersion = e.SourceVersion;
-        AssociationLifecycleState = LifecycleState.NeedsReview;
+        ApplyDisposition(e.AssociationId, e.SourceVersion, LifecycleState.NeedsReview, e.DecisionAudit);
+        if (e.DecisionAudit is { } proof)
+        {
+            AssociationDecisionSource = new(e.AssociationId, e.IntakeId, e.TenantId, e.SourceMailboxId,
+                e.SourceConversationId, e.SourceThreadId, [], [], LifecycleState.Received, e.ConfidenceScore,
+                e.ThresholdBand, e.ReasonCodes, e.ThresholdPolicyVersion, e.DerivationKernelVersion, e.DetectedAt,
+                e.RedactionState, e.RetentionClass, proof.CaptureVersion, e.SchemaVersion, e.CorrelationId,
+                proof.CaptureDigest, proof.CaptureVersion, proof.PolicyDigest);
+        }
+    }
+
+    /// <summary>Folds the committed Resumed disposition.</summary>
+    public void Apply(MailboxEmailAssociationResumed e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        ApplyDisposition(e.AssociationId, e.SourceVersion, LifecycleState.NeedsReview, e.DecisionAudit);
+    }
+
+    /// <summary>Folds the committed Skipped disposition.</summary>
+    public void Apply(MailboxEmailAssociationSkipped e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        ApplyDisposition(e.AssociationId, e.SourceVersion, LifecycleState.Skipped, e.DecisionAudit);
+        if (e.DecisionAudit is { } proof)
+        {
+            AssociationDecisionSource = new(e.AssociationId, e.IntakeId, e.TenantId, e.SourceMailboxId,
+                e.SourceConversationId, e.SourceThreadId, [], [], LifecycleState.Received, e.ConfidenceScore,
+                e.ThresholdBand, e.ReasonCodes, e.ThresholdPolicyVersion, e.DerivationKernelVersion, e.DetectedAt,
+                e.RedactionState, e.RetentionClass, proof.CaptureVersion, e.SchemaVersion, e.CorrelationId,
+                proof.CaptureDigest, proof.CaptureVersion, proof.PolicyDigest);
+        }
     }
 
     public void Apply(MailboxEmailAssociationCorrected e)

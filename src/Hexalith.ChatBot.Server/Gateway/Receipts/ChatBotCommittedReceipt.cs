@@ -12,6 +12,7 @@ namespace Hexalith.ChatBot.Server.Gateway.Receipts;
 /// <param name="Revision">Committed owner revision, held for authoritative status and not the legacy HTTP submission contract.</param>
 /// <param name="Outcome">Immutable metadata-only committed outcome returned by the reader.</param>
 /// <param name="ScoringScopeDigest">Scope binding from the committed scoring event, required for association replay.</param>
+/// <param name="DecisionSlotId">Stable round identity on an association decision receipt.</param>
 internal sealed record ChatBotCommittedReceipt(
     string TenantId,
     string ActorId,
@@ -20,4 +21,5 @@ internal sealed record ChatBotCommittedReceipt(
     string Fingerprint,
     long Revision,
     CommandSubmissionResponse Outcome,
-    string? ScoringScopeDigest = null);
+    string? ScoringScopeDigest = null,
+    string? DecisionSlotId = null);

@@ -25,7 +25,7 @@ internal sealed class ChatBotAttemptRecorder(
         .Concat(typeof(ChatBotAuthorizationReasonCodes).GetFields().Where(static field => field.IsLiteral && field.FieldType == typeof(string))
             .Select(static field => (string)field.GetRawConstantValue()!))
         .Concat([ChatBotRefusalReasonCodes.PolicySnapshotUnavailable, ChatBotRefusalReasonCodes.ApprovalStateInvalid,
-            LifecycleTransitionReasonCodes.InvalidTransition, "queue_summary_read", "missing_project_authorization",
+            LifecycleTransitionReasonCodes.InvalidTransition, "idempotency_conflict_association_decision", "queue_summary_read", "missing_project_authorization",
             "risk_not_low_risk", "missing_context_package", "low_risk_policy_false", "policy_surface_mismatch", "insufficient-authority"])
         .ToHashSet(StringComparer.Ordinal);
 

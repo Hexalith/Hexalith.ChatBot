@@ -30,6 +30,7 @@ public static class ChatBotCatalogAdapters
         Adapter<DecideAiActionApproval>(), Adapter<ExecuteApprovedAIAction>(), Adapter<MarkTaskIntentDisposition>(),
         Adapter<ResolveMailboxMessageParticipants>(), Adapter<MarkParticipantResolutionDisposition>(), Adapter<ResumeParticipantResolutionReview>(), Adapter<ScoreMailboxMessageAssociation>(), Adapter<SetAssociationConfidenceThresholds>(),
         Adapter<AssociateEmailToProject>(), Adapter<RejectEmailProjectAssociation>(), Adapter<DeferEmailProjectAssociation>(),
+        Adapter<SkipEmailAssociation>(), Adapter<ResumeEmailAssociationReview>(), Adapter<AddWorkflowResolutionAnnotation>(),
         Adapter<MarkEmailAssociationNeedsReview>(), Adapter<CorrectEmailProjectAssociation>(), Adapter<StartMailboxAssociationCorrectionPropagation>(),
         Adapter<AcknowledgeMailboxAssociationCorrectionStoreInvalidated>(), Adapter<CompleteMailboxAssociationCorrectionPropagation>(), Adapter<DelayMailboxAssociationCorrectionPropagation>(),
         Adapter<SubmitEscalationPolicyChange>(), Adapter<SubmitMailboxConfigurationChange>(), Adapter<SubmitRetentionConfigurationChange>(),

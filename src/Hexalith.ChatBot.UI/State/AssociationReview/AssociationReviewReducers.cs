@@ -47,6 +47,8 @@ public static class AssociationReviewReducers
         {
             IsLoading = false,
             Review = action.Review,
+            DecisionNote = action.Review.DecisionSlotId == state.Review?.DecisionSlotId ? state.DecisionNote : string.Empty,
+            PendingDecisionCode = null,
             SelectedCandidateId = ReconcileSelection(action.Review, state.SelectedCandidateId),
             ErrorCode = null,
             ErrorScope = AssociationReviewErrorScope.None,
@@ -78,7 +80,7 @@ public static class AssociationReviewReducers
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(action);
-        return state with { SelectedCandidateId = action.CandidateId, ValidationErrorCode = null };
+        return state with { SelectedCandidateId = action.CandidateId, PendingDecisionCode = null, ValidationErrorCode = null };
     }
 
     [ReducerMethod]
