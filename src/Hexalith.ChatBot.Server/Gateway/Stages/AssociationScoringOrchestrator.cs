@@ -5,6 +5,7 @@ using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Queries;
 using Hexalith.ChatBot.Server.Adapters.Projects;
+using Hexalith.ChatBot.Server.Association;
 using Hexalith.ChatBot.Server.Association.Scoring;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Authorization;
@@ -43,9 +44,44 @@ internal sealed class AssociationScoringOrchestrator(
 
         // Story 8.2: association-scoring latency (operation-class `association`), full orchestration duration.
         long startTimestamp = _timeProvider.GetTimestamp();
+        cancellationToken.ThrowIfCancellationRequested();
+        using var timeout = new CancellationTokenSource(ScoringBudget, _timeProvider);
+        using var lookup = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellationToken);
+        CancellationToken token = lookup.Token;
+        AssociationScoringPreparation progress = new(null, null, [], string.Empty);
         try
         {
-            return await ScoreCoreAsync(command, context, startTimestamp, cancellationToken).ConfigureAwait(false);
+            // Bound even synchronous adapters and adapters that ignore their cancellation token.
+            Task<ScoreMailboxMessageAssociation> work = Task.Run(async () => await ScoreCoreAsync(
+                command, context, snapshot => Volatile.Write(ref progress, snapshot), startTimestamp, token).ConfigureAwait(false), token);
+            ScoreMailboxMessageAssociation scored;
+            try
+            {
+                scored = await work.WaitAsync(token).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not (ChatBotAuthorityLapsedException or MailboxAssociationContextUnavailableException)
+                || timeout.IsCancellationRequested)
+            {
+                _ = work.ContinueWith(static failed => _ = failed.Exception, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                cancellationToken.ThrowIfCancellationRequested();
+                scored = Review(command, context, Volatile.Read(ref progress), clock.UtcNow, pending: timeout.IsCancellationRequested);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (context.Actor.Principal is not ChatBotAuthorityPrincipal principal || !principal.IsCurrent(clock.UtcNow))
+            {
+                throw new ChatBotAuthorityLapsedException();
+            }
+
+            AssociationScoringPreparation observed = Volatile.Read(ref progress);
+            if (timeout.IsCancellationRequested || _timeProvider.GetElapsedTime(startTimestamp) >= ScoringBudget)
+            {
+                scored = Review(command, context, observed, clock.UtcNow, pending: true);
+            }
+
+            context.ScoringPreparation = observed with { ScoreDigest = AssociationRoutingAudit.Digest(scored) };
+            return scored;
         }
         finally
         {
@@ -53,9 +89,37 @@ internal sealed class AssociationScoringOrchestrator(
         }
     }
 
+    internal static ScoreMailboxMessageAssociation Review(ScoreMailboxMessageAssociation command,
+        ChatBotGatewayContext context, AssociationScoringPreparation preparation, DateTimeOffset detectedAt, bool pending)
+    {
+        MailboxAssociationContextView? source = preparation.Source;
+        AssociationThresholdPolicySnapshot thresholds = preparation.Policy?.Thresholds ?? _unavailableThresholds;
+        AssociationScoringResult result = DeterministicAssociationScorer.Score(new AssociationScoringInput(
+            command.AssociationId, command.IntakeId, source?.MailboxId ?? "redacted", source?.ConversationId ?? "redacted",
+            source?.ThreadId, [], [], [], thresholds, detectedAt, context.Submission.CorrelationId,
+            RequiredEvidence: [], PreparationFailure: pending ? AssociationReasonCode.AuthorizationEvidenceUnavailable
+                : AssociationReasonCode.ScorerError)).Result;
+        return command with
+        {
+            SourceMailboxId = result.SourceMailboxId,
+            SourceConversationId = result.SourceConversationId,
+            SourceThreadId = result.SourceThreadId,
+            ThresholdPolicy = thresholds,
+            DeterministicSignals = [],
+            Candidates = [],
+            Exclusions = [],
+            Result = result with { RoutingReason = pending ? AssociationRoutingAudit.PendingReason : "scorer-error" },
+            ScoringKernelVersion = result.KernelVersion,
+            ExternalSender = null,
+            StrictnessPolicy = result.StrictnessPolicy,
+            Authenticity = null,
+        };
+    }
+
     private async ValueTask<ScoreMailboxMessageAssociation> ScoreCoreAsync(
         ScoreMailboxMessageAssociation command,
         ChatBotGatewayContext context,
+        Action<AssociationScoringPreparation> report,
         long startTimestamp,
         CancellationToken cancellationToken)
     {
@@ -94,21 +158,10 @@ internal sealed class AssociationScoringOrchestrator(
             throw new ChatBotAuthorityLapsedException();
         }
 
-        TimeSpan remaining = ScoringBudget - _timeProvider.GetElapsedTime(startTimestamp);
-        using var timeout = new CancellationTokenSource(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero, _timeProvider);
-        using var lookup = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellationToken);
-        EffectiveAssociationPolicy? effective = null;
-        if (policyResolver is not null && remaining > TimeSpan.Zero)
-        {
-            try
-            {
-                effective = await policyResolver.ResolveAsync(tenant, lookup.Token).AsTask().WaitAsync(lookup.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                // A policy that cannot be observed within the scoring budget cannot authorize a disposition.
-            }
-        }
+        report(new(source, null, [], string.Empty));
+        EffectiveAssociationPolicy? effective = policyResolver is null ? null :
+            await policyResolver.ResolveAsync(tenant, cancellationToken).ConfigureAwait(false);
+        report(new(source, effective, [], string.Empty));
 
         cancellationToken.ThrowIfCancellationRequested();
         if (!authority.IsCurrent(clock.UtcNow))
@@ -128,8 +181,9 @@ internal sealed class AssociationScoringOrchestrator(
         string[] additionalRuleTargets = [.. matchedRules.Select(static rule => rule.TargetRef)
             .Where(project => !authority.HasProject(project)).Distinct(StringComparer.Ordinal)];
         bool missingProjectScope = matchedRules.Any(rule => !AssociationScoringInput.IsTenantProject(rule.TargetRef, tenant)) ||
-            additionalRuleTargets.Length > 0 && !await AuthorizeRuleTargetsAsync(
-                authorizer, authority, additionalRuleTargets, lookup.Token, cancellationToken).ConfigureAwait(false);
+            additionalRuleTargets.Length > 0 && !await authorizer.HasAssociationRuleProjectAuthoritiesAsync(
+                authority, additionalRuleTargets, cancellationToken).ConfigureAwait(false);
+        report(new(source, effective, missingProjectScope ? [] : additionalRuleTargets, string.Empty));
         AssociationDeterministicSignal[] rules = effective is null || missingProjectScope ? [] : RuleSignals(effective, capture, matchedRules);
         bool unverifiedDirectClaim = scoped.Any(signal => signal.SignalClass == AssociationSignalClass.ExplicitProjectIdentifier ||
             (signal.SignalClass == AssociationSignalClass.MailboxRoutingRule && !rules.Any(rule => rule.ProjectId == signal.ProjectId)));
@@ -148,11 +202,23 @@ internal sealed class AssociationScoringOrchestrator(
             claims = [.. AssociationScoringInput.OrderSignals(rules.Concat(threadClaims))];
             if (claims.Length > 0)
             {
-                directory = await FindCandidatesAsync(
+                directory = await projectDirectory.FindAuthorizedCandidatesAsync(
                     new ProjectDirectoryAssociationRequest(tenant, source.ConversationId, source.ThreadId, claims,
                         context.Submission.CorrelationId, CheckConversationAmbiguity: true),
-                    lookup.Token, cancellationToken).ConfigureAwait(false);
+                    cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        if (directory.Candidates is null || directory.Exclusions is null ||
+            directory.Candidates.Any(static candidate => candidate?.Signals is null) ||
+            directory.Exclusions.Any(static exclusion => exclusion is null))
+        {
+            return Review(command, context, new(source, effective, [], string.Empty), clock.UtcNow, pending: false);
+        }
+
+        if (HasContradictoryEvidence(directory, claims))
+        {
+            preparationFailure = AssociationReasonCode.AuthorizationEvidenceUnavailable;
         }
 
         if (preparationFailure is null && rules.Any(rule => !directory.Candidates.Any(candidate =>
@@ -170,7 +236,7 @@ internal sealed class AssociationScoringOrchestrator(
 
         MailboxAuthenticityStrictnessPolicySnapshot? strictness = capture.Authenticity?.StrictnessPolicy is
             { Strictness: MailboxAuthenticityStrictness.Strict or MailboxAuthenticityStrictness.Paranoid } verified ? verified : null;
-        AssociationScoringComputation computation = DeterministicAssociationScorer.Score(new AssociationScoringInput(
+        AssociationScoringInput input = new(
             command.AssociationId,
             command.IntakeId,
             source.MailboxId,
@@ -189,7 +255,16 @@ internal sealed class AssociationScoringOrchestrator(
             malformed,
             effective?.RequiredEvidence ?? [],
             preparationFailure,
-            directory.ConversationAmbiguous));
+            directory.ConversationAmbiguous);
+        AssociationScoringComputation computation = DeterministicAssociationScorer.Score(input);
+        if (computation.Result.Outcome == AssociationScoringOutcome.AutoAssociated)
+        {
+            string digest = AssociationRoutingAudit.Digest(computation);
+            report(new(source, effective, additionalRuleTargets, string.Empty)
+            {
+                VerifyOwnerAsync = token => VerifyOwnerAsync(tenant, input, digest, startTimestamp, token),
+            });
+        }
 
         cancellationToken.ThrowIfCancellationRequested();
         if (!authority.IsCurrent(clock.UtcNow))
@@ -209,6 +284,87 @@ internal sealed class AssociationScoringOrchestrator(
             StrictnessPolicy = computation.Result.StrictnessPolicy,
             Authenticity = capture.Authenticity,
         };
+    }
+
+    // A null result means the original budget expired. False indicates changed or unavailable owner evidence.
+    private async Task<bool?> VerifyOwnerAsync(string tenant, AssociationScoringInput input, string digest,
+        long startTimestamp, CancellationToken cancellationToken)
+    {
+        TimeSpan remaining = ScoringBudget - _timeProvider.GetElapsedTime(startTimestamp);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (remaining <= TimeSpan.Zero) { return null; }
+        using var timeout = new CancellationTokenSource(remaining, _timeProvider);
+        using var lookup = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellationToken);
+        var token = lookup.Token;
+        Task<bool> work = Task.Run(async () =>
+        {
+            var directory = await projectDirectory.FindAuthorizedCandidatesAsync(new ProjectDirectoryAssociationRequest(
+                tenant, input.SourceConversationId, input.SourceThreadId, input.Signals,
+                input.CorrelationId, CheckConversationAmbiguity: true), token).ConfigureAwait(false);
+            if (!directory.IsAvailable || directory.ConversationAmbiguous || HasContradictoryEvidence(directory, input.Signals))
+            {
+                return false;
+            }
+
+            var verified = DeterministicAssociationScorer.Score(input with
+            {
+                AuthorizedCandidates = directory.Candidates,
+                Exclusions = directory.Exclusions,
+            });
+            return AssociationRoutingAudit.Digest(verified) == digest;
+        }, token);
+        try
+        {
+            bool verified = await work.WaitAsync(token).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return timeout.IsCancellationRequested || _timeProvider.GetElapsedTime(startTimestamp) >= ScoringBudget ? null : verified;
+        }
+        catch (Exception) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+        finally
+        {
+            _ = work.ContinueWith(static failed => _ = failed.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+    }
+
+    private static bool HasContradictoryEvidence(ProjectDirectoryAssociationResult directory,
+        IReadOnlyList<AssociationDeterministicSignal> claims)
+    {
+        foreach (AssociationExclusion exclusion in directory.Exclusions)
+        {
+            if (!claims.Any(claim => claim.ProjectId == exclusion.ProjectId)) { continue; }
+            if (exclusion.State is AssociationExclusionState.Unauthorized or AssociationExclusionState.TenantMismatch or
+                AssociationExclusionState.Ambiguous || !DeterministicAssociationScorer.IsDisclosableExclusion(exclusion) ||
+                !AuditMetadata.IsSafeStableIdentifier(exclusion.EvidenceReference) ||
+                !AuditMetadata.IsSafeStableIdentifier(exclusion.EvidenceFingerprint))
+            {
+                return true;
+            }
+
+            // Ignore evidence belonging to a different source. A partial match is inconsistent.
+            if (!claims.Any(claim => claim.ProjectId == exclusion.ProjectId &&
+                claim.EvidenceReference == exclusion.EvidenceReference && claim.EvidenceFingerprint == exclusion.EvidenceFingerprint))
+            {
+                if (claims.Any(claim => claim.ProjectId == exclusion.ProjectId &&
+                    (claim.EvidenceReference == exclusion.EvidenceReference || claim.EvidenceFingerprint == exclusion.EvidenceFingerprint)))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (exclusion.State == AssociationExclusionState.Archived &&
+                directory.Candidates.Any(candidate => candidate.ProjectId == exclusion.ProjectId && candidate.Signals.Any(claims.Contains)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool MatchesSource(MailboxRoutingRule rule, IReadOnlyList<AssociationPolicyApprovedRuleBinding> bindings,
@@ -234,41 +390,6 @@ internal sealed class AssociationScoringOrchestrator(
         string fingerprint = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
         return new(signalClass, project, $"association-source:{fingerprint}", fingerprint, M0VerifiedSignalWeight,
             policy.RequiredEvidence.Contains(signalClass));
-    }
-
-    private static async ValueTask<bool> AuthorizeRuleTargetsAsync(ChatBotRequestAuthorizer authorizer,
-        ChatBotAuthorityPrincipal authority, string[] projects, CancellationToken lookupToken, CancellationToken cancellationToken)
-    {
-        try
-        {
-            lookupToken.ThrowIfCancellationRequested();
-            return await authorizer.HasAssociationRuleProjectAuthoritiesAsync(authority, projects, lookupToken)
-                .AsTask().WaitAsync(lookupToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            return false;
-        }
-    }
-
-    private async ValueTask<ProjectDirectoryAssociationResult> FindCandidatesAsync(
-        ProjectDirectoryAssociationRequest request,
-        CancellationToken lookupToken,
-        CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        try
-        {
-            lookupToken.ThrowIfCancellationRequested();
-            ProjectDirectoryAssociationResult result = await projectDirectory.FindAuthorizedCandidatesAsync(request, lookupToken)
-                .AsTask().WaitAsync(lookupToken).ConfigureAwait(false);
-            lookupToken.ThrowIfCancellationRequested();
-            return result;
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            return ProjectDirectoryAssociationResult.Unavailable();
-        }
     }
 
     private async ValueTask<MailboxAssociationContextStatus?> AuthorizeFailureDetailsAsync(ChatBotGatewayContext context,

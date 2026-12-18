@@ -28,4 +28,5 @@ public sealed record MailboxAssociationCandidatesGenerated(
     string CorrelationId,
     MailboxExternalSenderPosture? ExternalSender = null,
     MailboxAuthenticityStrictnessPolicySnapshot? StrictnessPolicy = null,
-    string? RoutingReason = null) : IEventPayload;
+    string? RoutingReason = null,
+    AssociationRoutingAudit? RoutingAudit = null) : IEventPayload;

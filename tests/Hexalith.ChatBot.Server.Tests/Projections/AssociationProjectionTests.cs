@@ -11,6 +11,7 @@ using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Stages;
 using Hexalith.ChatBot.Server.Projections;
+using Hexalith.ChatBot.Server.Queries;
 using Hexalith.ChatBot.Server.Tests.Audit;
 using Hexalith.ChatBot.Tests.TrustedAuthority;
 
@@ -234,6 +235,53 @@ public sealed class AssociationProjectionTests
         body.ShouldNotContain(Tenant, Case.Insensitive);
     }
 
+    [Theory]
+    [InlineData(LifecycleState.NeedsReview, false)]
+    [InlineData(LifecycleState.NeedsReview, true)]
+    [InlineData(LifecycleState.Rejected, false)]
+    [InlineData(LifecycleState.Deferred, false)]
+    [InlineData(LifecycleState.Failed, false)]
+    [InlineData(LifecycleState.Skipped, false)]
+    public async Task UnfinishedRoutesKeepLinksButCannotAttachEvenWithAProjectHint(LifecycleState lifecycle, bool pending)
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        var store = new InMemoryAssociationProjectionStore();
+        var projects = new InMemoryProjectConversationProjectionStore();
+        var handler = new AssociationProjectionHandler(store, new FixedClock(), projects);
+        AssociationNotification notification = Notification(1) with
+        {
+            LifecycleState = lifecycle,
+            Outcome = pending ? AssociationScoringOutcome.FailedClosed : AssociationScoringOutcome.CandidatesGenerated,
+            OperationId = AssociationId,
+            ScoringPending = pending,
+            Candidates = pending ? [] : [Candidate()],
+            RoutingReason = pending ? AssociationRoutingAudit.PendingReason : null,
+        };
+        await handler.HandleAsync(notification, token);
+        (await handler.HandleAsync(Notification(1), token)).ShouldBe(AssociationProjectionHandler.ProjectionOutcome.Ignored);
+        var view = (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
+        view.ProjectId.ShouldBeNull();
+        (await projects.ReadPageAsync(Tenant, "project-001", null, 10, token)).Items.ShouldBeEmpty();
+        var status = ChatBotReadQueryResultMapper.BuildAssociationRoutingStatus(view, "read-correlation");
+        status.ScoringPending.ShouldBe(pending);
+        status.OperationId.ShouldBe(AssociationId);
+        status.CorrelationId.ShouldBe(CorrelationId);
+        status.LifecycleState.ShouldBe(lifecycle);
+        status.IntakeId.ShouldBe(IntakeId);
+        status.SourceConversationId.ShouldBe("conversation-001");
+        status.ResponsibleOwnerRole.ShouldNotBeNullOrWhiteSpace();
+        status.SafeNextAction.ShouldNotBeNullOrWhiteSpace();
+        if (!pending) { status.EvidenceRefs.ShouldNotBeEmpty(); }
+    }
+
+    [Fact]
+    public static void CandidateEventsCannotClaimAutomaticAttachment()
+        => AssociationProjectionTranslator.TryCreateNotification(Published(1) with
+        {
+            EventTypeName = AssociationProjectionTranslator.CandidatesGeneratedEventType,
+            Outcome = AssociationScoringOutcome.AutoAssociated,
+        }).ShouldBeNull();
+
     [Fact]
     public async Task HandlerShouldIgnoreDuplicateOrStaleAssociationNotifications()
     {
@@ -315,6 +363,67 @@ public sealed class AssociationProjectionTests
         notification.LifecycleState.ShouldBe(LifecycleState.NeedsReview);
         notification.ProjectId.ShouldBeNull();
         notification.ThresholdBand.ShouldBe(AssociationThresholdBand.FailClosed);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ConfirmationRetryCanRepairProjectWriteWhenScoringArrivesOutOfOrder(bool lateScore)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var store = new InMemoryAssociationProjectionStore();
+        var handler = new AssociationProjectionHandler(store, new FixedClock());
+        var scoring = Notification(1) with
+        {
+            LifecycleState = LifecycleState.NeedsReview,
+            Outcome = AssociationScoringOutcome.CandidatesGenerated,
+            ProjectId = null, OperationId = "01ARZ3NDEKTSV4RRFFQ69G5FAE",
+        };
+        var decision = AssociationProjectionTranslator.TryCreateNotification(Published(2) with
+        {
+            EventTypeName = AssociationProjectionTranslator.DecisionConfirmedEventType,
+            DecisionKind = AssociationDecisionKind.Associate,
+            ActorId = "reviewer", ActorType = "human", DecidedAt = DetectedAt,
+        }).ShouldNotBeNull();
+        if (!lateScore) { await handler.HandleAsync(scoring, token); }
+        await handler.HandleAsync(decision, token);
+        if (lateScore) { await handler.HandleAsync(scoring, token); }
+        var view = (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
+        view.OperationId.ShouldBe(scoring.OperationId);
+        view.SourceVersion.ShouldBe(2);
+        view.DecisionActorId.ShouldBe("reviewer");
+        var projects = new InMemoryProjectConversationProjectionStore();
+        var retry = new AssociationProjectionHandler(store, new FixedClock(), projects);
+        await retry.HandleAsync(decision, token);
+        (await projects.ReadPageAsync(Tenant, "project-001", null, 10, token)).Items.ShouldNotBeEmpty();
+    }
+
+    [Fact]
+    public async Task DegradedStatusPreservesBoundedPendingIdentityWithoutSourceOrCandidates()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var store = new InMemoryAssociationProjectionStore();
+        var pending = NeedsReviewView() with
+        {
+            ScoringPending = true, OperationId = "01ARZ3NDEKTSV4RRFFQ69G5FAE", RoutingReason = AssociationRoutingAudit.PendingReason,
+        };
+        await store.SaveAsync(pending, token);
+        using var factory = AssociationRoutingStatusFactory(store, true);
+        using var client = factory.CreateClient();
+        factory.Services.GetRequiredService<Hexalith.EventStore.Client.Projections.IReadModelStore>()
+            .ShouldBeOfType<MailboxAssociationProjectionTestStore>().IsUnavailable = true;
+        using var response = await client.GetAsync($"/api/v1/associations/{AssociationId}/routing-status", token);
+        var body = await response.Content.ReadAsStringAsync(token);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK, body);
+        body.ShouldNotContain("project-001");
+        body.ShouldNotContain("controlled-mailbox-001");
+        var status = (await response.Content.ReadFromJsonAsync<AssociationRoutingStatus>(token)).ShouldNotBeNull();
+        status.ScoringPending.ShouldBeTrue();
+        status.OperationId.ShouldBe(pending.OperationId);
+        status.CorrelationId.ShouldBe(pending.CorrelationId);
+        status.RoutingReason.ShouldBe(AssociationRoutingAudit.PendingReason);
+        status.ResponsibleOwnerRole.ShouldBe("operations");
+        status.SafeNextAction.ShouldBe("retry-status");
     }
 
     [Fact]

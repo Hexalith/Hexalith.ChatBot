@@ -63,3 +63,10 @@ tests/Hexalith.ChatBot.Contracts.Tests/AssociationPolicyContractTests.cs whitesp
 tests/Hexalith.ChatBot.Server.Tests/Governance/Policy/AssociationPolicyChangeWorkflowTests.cs whitespace=cr-at-eol
 tests/Hexalith.ChatBot.Server.Tests/Governance/Policy/AssociationPolicyFixture.cs whitespace=cr-at-eol
 tests/Hexalith.ChatBot.Server.Tests/Governance/Policy/AssociationPolicyResolverTests.cs whitespace=cr-at-eol
+src/Hexalith.ChatBot.Server/Gateway/Admission/ChatBotAdmissionEvidenceValidator.cs whitespace=cr-at-eol
+src/Hexalith.ChatBot.Server/Authorization/ChatBotAuthorityPrincipal.cs whitespace=cr-at-eol
+src/Hexalith.ChatBot.Server/Gateway/Receipts/ChatBotCommittedReceipt.cs whitespace=cr-at-eol
+src/Hexalith.ChatBot.Server/Association/AssociationRoutingAudit.cs whitespace=cr-at-eol
+src/Hexalith.ChatBot.Server/Association/Scoring/AssociationScoringPreparation.cs whitespace=cr-at-eol
+src/Hexalith.ChatBot.Server/Gateway/Stages/AssociationCommitRefusedException.cs whitespace=cr-at-eol
+tests/Hexalith.ChatBot.Server.Tests/Gateway/SyntheticAssociationAdmissionValidator.cs whitespace=cr-at-eol

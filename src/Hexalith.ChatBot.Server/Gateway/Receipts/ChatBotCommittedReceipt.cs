@@ -11,6 +11,7 @@ namespace Hexalith.ChatBot.Server.Gateway.Receipts;
 /// <param name="Fingerprint">Digest of the original normalized input, authority versions, policy/approval input, and concurrency.</param>
 /// <param name="Revision">Committed owner revision, held for authoritative status and not the legacy HTTP submission contract.</param>
 /// <param name="Outcome">Immutable metadata-only committed outcome returned by the reader.</param>
+/// <param name="ScoringScopeDigest">Scope binding from the committed scoring event, required for association replay.</param>
 internal sealed record ChatBotCommittedReceipt(
     string TenantId,
     string ActorId,
@@ -18,4 +19,5 @@ internal sealed record ChatBotCommittedReceipt(
     IReadOnlyList<ChatBotOwnerAuthorityRequest> AuthorityScope,
     string Fingerprint,
     long Revision,
-    CommandSubmissionResponse Outcome);
+    CommandSubmissionResponse Outcome,
+    string? ScoringScopeDigest = null);

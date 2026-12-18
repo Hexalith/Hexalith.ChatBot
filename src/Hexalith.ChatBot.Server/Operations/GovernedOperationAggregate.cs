@@ -3076,7 +3076,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             return InvalidAssociation(command.AssociationId, "invalid_association_identity");
         }
 
-        if (state?.AssociationIds.Contains(command.AssociationId) == true)
+        if (command.PendingOperationId is null && state?.AssociationIds.Contains(command.AssociationId) == true)
         {
             return InvalidAssociation(command.AssociationId, "association_scoring_already_recorded");
         }
@@ -3098,8 +3098,8 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             return InvalidAssociation(command.AssociationId, "invalid_association_scoring_payload");
         }
 
-        if (command.Candidates.Any(static candidate =>
-            string.IsNullOrWhiteSpace(candidate.ProjectId) ||
+        if (command.Candidates.Any(candidate =>
+            candidate is null || !AssociationScoringInput.IsTenantProject(candidate.ProjectId, envelope.TenantId) ||
             !IsValidScore(candidate.ConfidenceScore) ||
             candidate.Rank <= 0 ||
             candidate.ReasonCodes is null ||
@@ -3120,6 +3120,35 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         }
 
         if (RoutesToReview(command.Result) && !IsValidReviewTransition())
+        {
+            return InvalidAssociation(command.AssociationId, "invalid_association_lifecycle_transition");
+        }
+
+        AssociationRoutingAudit? audit = AssociationRoutingAudit.Read(command, envelope);
+        if (audit is null || command.IntakeId == command.AssociationId ||
+            command.Exclusions.Any(exclusion => exclusion is null ||
+                !AssociationScoringInput.IsTenantProject(exclusion.ProjectId, envelope.TenantId) ||
+                exclusion.State is AssociationExclusionState.Unauthorized or AssociationExclusionState.TenantMismatch) ||
+            command.Result.Outcome == AssociationScoringOutcome.AutoAssociated && !MatchesVerifiedScore(command, audit))
+        {
+            return InvalidAssociation(command.AssociationId, "invalid_association_scoring_payload");
+        }
+
+        long current = state?.LastAppliedSourceVersion ?? 0;
+        if (audit.ExpectedRevision != current || current == long.MaxValue)
+        {
+            return InvalidAssociation(command.AssociationId, "stale_evidence");
+        }
+
+        if (command.PendingOperationId is null
+            ? current != 0 || state?.AssociationLifecycleState is not (null or LifecycleState.Received)
+            : state?.PendingAssociation is not { } pending || !audit.Completes(pending) ||
+                state.AssociationLifecycleState != LifecycleState.NeedsReview || state.AssociationDecisionIds.Count != 0 ||
+                state.AssociationDecisionSource is not { } prior || prior.SourceVersion != current ||
+                prior.AssociationId != command.AssociationId || prior.TenantId != envelope.TenantId || prior.IntakeId != command.IntakeId ||
+                prior.CorrelationId != envelope.CorrelationId ||
+                pending.CaptureVersion > 0 && (prior.SourceMailboxId != command.SourceMailboxId ||
+                    prior.SourceConversationId != command.SourceConversationId || prior.SourceThreadId != command.SourceThreadId))
         {
             return InvalidAssociation(command.AssociationId, "invalid_association_lifecycle_transition");
         }
@@ -3150,7 +3179,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                         result.DetectedAt.ToUniversalTime(),
                         result.RedactionState,
                         result.RetentionClass,
-                        1,
+                        current + 1,
                         result.SchemaVersion,
                         envelope.CorrelationId,
                         envelope.UserId,
@@ -3160,7 +3189,9 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                         result.DetectedAt.ToUniversalTime(),
                         result.ExternalSender,
                         result.StrictnessPolicy,
-                        result.RoutingReason),
+                        result.RoutingReason,
+                        audit,
+                        command.Exclusions),
                 }),
             AssociationScoringOutcome.FailedClosed =>
                 DomainResult.Success(new IEventPayload[]
@@ -3182,12 +3213,13 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                         result.DetectedAt.ToUniversalTime(),
                         result.RedactionState,
                         result.RetentionClass,
-                        1,
+                        current + 1,
                         result.SchemaVersion,
                         envelope.CorrelationId,
                         result.ExternalSender,
                         result.StrictnessPolicy,
-                        result.RoutingReason),
+                        result.RoutingReason,
+                        audit),
                 }),
             _ =>
                 DomainResult.Success(new IEventPayload[]
@@ -3211,12 +3243,13 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                         result.DetectedAt.ToUniversalTime(),
                         result.RedactionState,
                         result.RetentionClass,
-                        1,
+                        current + 1,
                         result.SchemaVersion,
                         envelope.CorrelationId,
                         result.ExternalSender,
                         result.StrictnessPolicy,
-                        result.RoutingReason),
+                        result.RoutingReason,
+                        audit),
                 }),
         };
     }
@@ -4108,6 +4141,42 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             result.ConfidenceScore >= command.ThresholdPolicy.THigh &&
             Math.Abs(result.ConfidenceScore - candidate.ConfidenceScore) <= 0.000001 &&
             result.ReasonCodes.Contains(AssociationReasonCode.RequiredEvidencePresent);
+    }
+
+    private static bool MatchesVerifiedScore(ScoreMailboxMessageAssociation command, AssociationRoutingAudit audit)
+    {
+        AssociationCandidate candidate = command.Candidates![0];
+        AssociationScoringResult result = command.Result!;
+        if (command.DeterministicSignals.Any(signal => signal is null || !AssociationScoringInput.IsM0Signal(signal) ||
+                !AssociationScoringInput.IsWellFormed(signal) || signal.ProjectId != candidate.ProjectId ||
+                signal.RequiredForAutoAssociation != audit.RequiredEvidence.Contains(signal.SignalClass)) ||
+            result.ReasonCodes.Contains(AssociationReasonCode.ConflictingDeterministicEvidence) ||
+            command.StrictnessPolicy?.Strictness == MailboxAuthenticityStrictness.Permissive)
+        {
+            return false;
+        }
+
+        // Only the winner's signals survive normalization. Other archived nominations are
+        // disclosable metadata bound by the score digest, not evidence for the winner.
+        if (command.Exclusions!.Any(exclusion => exclusion.ProjectId == candidate.ProjectId ||
+            exclusion.State != AssociationExclusionState.Archived || exclusion.ReasonCode != AssociationReasonCode.NoAuthorizedCandidate ||
+            !AuditMetadata.IsSafeStableIdentifier(exclusion.EvidenceReference) ||
+            !AuditMetadata.IsSafeStableIdentifier(exclusion.EvidenceFingerprint)))
+        {
+            return false;
+        }
+
+        // Recompute the decision, including threshold, required classes, confidence inputs, evidence and strictness.
+        AssociationScoringComputation verified = DeterministicAssociationScorer.Score(new(
+            command.AssociationId, command.IntakeId, command.SourceMailboxId, command.SourceConversationId,
+            command.SourceThreadId, command.DeterministicSignals,
+            [new(candidate.ProjectId, candidate.DisplayName, command.DeterministicSignals)], [],
+            command.ThresholdPolicy!, result.DetectedAt, result.CorrelationId, command.ExternalSender,
+            command.StrictnessPolicy?.PolicyVersion == "policy-unavailable" ? null : command.StrictnessPolicy,
+            command.Authenticity, RequiredEvidence: audit.RequiredEvidence));
+        return verified.Result.Outcome == AssociationScoringOutcome.AutoAssociated &&
+            AssociationRoutingAudit.Digest(verified) == AssociationRoutingAudit.Digest(new AssociationScoringComputation(
+                result, command.Candidates, [], command.DeterministicSignals));
     }
 
     private static bool IsConsistentAssociationResult(ScoreMailboxMessageAssociation command, CommandEnvelope envelope)

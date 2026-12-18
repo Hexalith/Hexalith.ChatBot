@@ -50,6 +50,17 @@ internal static class AuditEnvelopeFactory
             stateTransition: transition.ToString(),
             outcome: "proposed",
             resourceId: dispatchResult.ResourceId);
+        if (context.ScoringPreparation is not null && context.AdmissionEnvelope is { } scoring)
+        {
+            envelope = envelope with
+            {
+                PolicySnapshotId = scoring.PolicySnapshotId,
+                // Keep the dispatch reason and the unique command/operation references used by receipt recovery.
+                SourceEvidenceRefs = [.. envelope.SourceEvidenceRefs, .. scoring.SourceEvidenceRefs,
+                    $"routing-reason:{scoring.ReasonCode}", $"intended-routing:{scoring.Outcome}"],
+            };
+        }
+
         List<string> receiptRefs =
         [
             .. envelope.SourceEvidenceRefs,

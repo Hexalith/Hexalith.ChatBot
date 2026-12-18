@@ -288,6 +288,12 @@ internal static class CoarseIdempotencyComposer
             command.IntakeId ?? string.Empty,
             AssociationKernelVersionOrDefault(command.ScoringKernelVersion),
             signalFingerprint);
+        if (command.PendingOperationId is not null)
+        {
+            // Preserve historical keys. Completion has its own delivery identity under the original operation.
+            coarseKeyHash = HashParts(coarseKeyHash, command.AssociationId, command.PendingOperationId,
+                command.ExpectedRevision?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty);
+        }
 
         return new CoarseIdempotencyRecord(
             context.TenantBinding.TenantId,

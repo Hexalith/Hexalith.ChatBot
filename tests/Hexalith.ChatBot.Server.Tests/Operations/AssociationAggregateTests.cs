@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Messages;
@@ -22,7 +24,7 @@ public static class AssociationAggregateTests
     [Fact]
     public static void HandleAssociationScoringShouldEmitAutoAssociatedMetadataOnlyEvent()
     {
-        DomainResult result = GovernedOperationAggregate.Handle(Command(AssociationScoringOutcome.AutoAssociated), null, Envelope());
+        DomainResult result = Score(Automatic());
 
         result.IsSuccess.ShouldBeTrue();
         MailboxEmailAssociatedToProject associated = result.Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxEmailAssociatedToProject>();
@@ -43,12 +45,22 @@ public static class AssociationAggregateTests
     }
 
     [Fact]
+    public static void AutomaticAssociationRetainsOnlyDisclosableArchivedExclusionsFromOtherNominations()
+    {
+        AssociationExclusion archived = new("project-002", AssociationExclusionState.Archived,
+            AssociationReasonCode.NoAuthorizedCandidate, "association-source:archive", "archive-digest");
+        var command = Automatic() with { Exclusions = [archived] };
+        var accepted = Score(command).Events.Single().ShouldBeOfType<MailboxEmailAssociatedToProject>();
+        accepted.ProjectId.ShouldBe("project-001");
+        accepted.Exclusions.ShouldNotBeNull().ShouldHaveSingleItem().ShouldBe(archived);
+        Score(command with { Exclusions = [archived with { ProjectId = accepted.ProjectId }] }).IsRejection.ShouldBeTrue();
+        Score(command with { Exclusions = [archived with { State = AssociationExclusionState.Stale }] }).IsRejection.ShouldBeTrue();
+    }
+
+    [Fact]
     public static void HandleAssociationScoringShouldEmitFailedClosedForNonAutoOutcome()
     {
-        DomainResult result = GovernedOperationAggregate.Handle(
-            Command(AssociationScoringOutcome.FailedClosed) with { Candidates = [] },
-            null,
-            Envelope());
+        DomainResult result = Score(Command(AssociationScoringOutcome.FailedClosed) with { Candidates = [], DeterministicSignals = [] });
 
         result.Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxAssociationScoringFailedClosed>()
             .ReasonCodes.ShouldContain(AssociationReasonCode.NoAuthorizedCandidate);
@@ -62,7 +74,7 @@ public static class AssociationAggregateTests
             AssociationThresholdBand.Ambiguous,
             0.75);
 
-        DomainResult result = GovernedOperationAggregate.Handle(command, null, Envelope());
+        DomainResult result = Score(command);
 
         result.IsSuccess.ShouldBeTrue();
         result.Events.ShouldNotContain(static e => e is MailboxEmailAssociatedToProject);
@@ -81,7 +93,7 @@ public static class AssociationAggregateTests
             AssociationThresholdBand.FailClosed,
             0.55);
 
-        DomainResult result = GovernedOperationAggregate.Handle(command, null, Envelope());
+        DomainResult result = Score(command);
 
         result.IsSuccess.ShouldBeTrue();
         MailboxAssociationCandidatesGenerated routed = result.Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxAssociationCandidatesGenerated>();
@@ -232,7 +244,7 @@ public static class AssociationAggregateTests
             },
         };
 
-        DomainResult result = GovernedOperationAggregate.Handle(command, null, Envelope());
+        DomainResult result = Score(command);
 
         result.IsSuccess.ShouldBeTrue();
         MailboxAssociationScoringFailedClosed routed = result.Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxAssociationScoringFailedClosed>();
@@ -248,7 +260,7 @@ public static class AssociationAggregateTests
             DeterministicSignals = [],
             Candidates = [],
         };
-        MailboxAssociationScoringFailedClosed source = GovernedOperationAggregate.Handle(command, null, Envelope())
+        MailboxAssociationScoringFailedClosed source = Score(command)
             .Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxAssociationScoringFailedClosed>();
         GovernedOperationState replay = new();
         replay.Apply(source);
@@ -325,6 +337,88 @@ public static class AssociationAggregateTests
         result.IsRejection.ShouldBeTrue();
         result.Events.ShouldHaveSingleItem().ShouldBeOfType<AssociationThresholdPolicyInvalidRejection>()
             .ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.PolicySnapshotUnavailable);
+    }
+
+    [Fact]
+    public static void DelayedCompletionRequiresTheSamePendingOperationPolicyAndRevision()
+    {
+        var pending = Command(AssociationScoringOutcome.FailedClosed) with
+        {
+            DeterministicSignals = [],
+            Candidates = [],
+            Result = Command(AssociationScoringOutcome.FailedClosed).Result! with { RoutingReason = AssociationRoutingAudit.PendingReason },
+        };
+        var first = Score(pending).Events.Single().ShouldBeOfType<MailboxAssociationScoringFailedClosed>();
+        GovernedOperationState state = new();
+        state.Apply(JsonSerializer.Deserialize<MailboxAssociationScoringFailedClosed>(JsonSerializer.Serialize(first))!);
+        state.CurrentAssociationProjectId.ShouldBeNull();
+        state.PendingAssociation.ShouldNotBeNull().OperationId.ShouldBe(Envelope().MessageId);
+        var completion = Automatic() with { ExpectedRevision = 1, PendingOperationId = Envelope().MessageId };
+        Score(completion with { ExpectedRevision = 0 }, state).IsRejection.ShouldBeTrue();
+        Score(completion with { PendingOperationId = IntakeId }, state).IsRejection.ShouldBeTrue();
+        Score(completion, state, policy: new string('b', 64)).IsRejection.ShouldBeTrue();
+
+        var completed = Score(completion, state).Events.Single().ShouldBeOfType<MailboxEmailAssociatedToProject>();
+        completed.SourceVersion.ShouldBe(2);
+        completed.RoutingAudit!.OperationId.ShouldBe(first.RoutingAudit!.OperationId);
+        completed.RoutingAudit.Pending.ShouldBeFalse();
+        state.Apply(JsonSerializer.Deserialize<MailboxEmailAssociatedToProject>(JsonSerializer.Serialize(completed))!);
+        state.PendingAssociation.ShouldBeNull();
+        state.CurrentAssociationProjectId.ShouldBe("project-001");
+        Score(completion, state).IsRejection.ShouldBeTrue();
+
+        GovernedOperationState intervened = new();
+        intervened.Apply(first);
+        intervened.Apply(new MailboxEmailAssociationDeferred(AssociationId, IntakeId, Tenant, "reviewer", "human",
+            first.SourceMailboxId, first.SourceConversationId, first.SourceThreadId, AssociationDecisionKind.Defer,
+            [], [], 0, first.ThresholdBand, first.ReasonCodes, first.ThresholdPolicyVersion, first.DerivationKernelVersion,
+            first.DetectedAt, first.DetectedAt.AddMinutes(1), "m365-mailbox-intake", first.RedactionState, first.RetentionClass,
+            2, first.SchemaVersion, CorrelationId, "ui", null, "metadata_only", first.ThresholdPolicyVersion));
+        Score(completion, intervened).IsRejection.ShouldBeTrue();
+        Score(completion with { ExpectedRevision = 2 }, intervened).IsRejection.ShouldBeTrue();
+        intervened.AssociationLifecycleState.ShouldBe(LifecycleState.Deferred);
+        intervened.CurrentAssociationProjectId.ShouldBeNull();
+    }
+
+    [Fact]
+    public static void SubmittedEligibilityAndInconsistentOrMissingEvidenceCannotCommit()
+    {
+        var score = Automatic();
+        GovernedOperationAggregate.Handle(score, null, Envelope()).IsRejection.ShouldBeTrue();
+        Score(score with { Candidates = [score.Candidates![0] with { EvidenceRefs = [] }] }).IsRejection.ShouldBeTrue();
+        Score(score with { Candidates = [score.Candidates![0] with { ConfidenceInputs = [] }] }).IsRejection.ShouldBeTrue();
+        Score(score with { Result = score.Result! with
+        {
+            ReasonCodes = [AssociationReasonCode.RequiredEvidencePresent, AssociationReasonCode.ConflictingDeterministicEvidence],
+        } }).IsRejection.ShouldBeTrue();
+        GovernedOperationAggregate.Handle(score with { Result = score.Result! with { ConfidenceScore = double.NaN } },
+            null, Envelope()).IsRejection.ShouldBeTrue();
+    }
+
+    private static ScoreMailboxMessageAssociation Automatic()
+    {
+        var command = Command(AssociationScoringOutcome.AutoAssociated);
+        var verified = DeterministicAssociationScorer.Score(new(AssociationId, IntakeId, command.SourceMailboxId,
+            command.SourceConversationId, command.SourceThreadId, command.DeterministicSignals,
+            [new("project-001", "Project One", command.DeterministicSignals)], [], command.ThresholdPolicy!,
+            command.Result!.DetectedAt, CorrelationId, RequiredEvidence: [AssociationSignalClass.ExplicitProjectIdentifier]));
+        return command with { Candidates = verified.Candidates, Result = verified.Result, StrictnessPolicy = verified.Result.StrictnessPolicy };
+    }
+
+    private static DomainResult Score(ScoreMailboxMessageAssociation command, GovernedOperationState? state = null, string? policy = null)
+    {
+        var envelope = Envelope();
+        string delivery = command.PendingOperationId is null ? envelope.MessageId : "01ARZ3NDEKTSV4RRFFQ69G5FAF";
+        AssociationRoutingAudit binding = new(command.PendingOperationId ?? delivery, delivery, Tenant, envelope.UserId,
+            "system", "worker", CorrelationId, command.ExpectedRevision ?? 0, 2, new string('c', 64),
+            policy ?? new string('a', 64), [AssociationSignalClass.ExplicitProjectIdentifier], AssociationRoutingAudit.Digest(command),
+            AssociationRoutingAudit.ReasonFor(command.Result!), command.Result!.RoutingReason == AssociationRoutingAudit.PendingReason);
+        return GovernedOperationAggregate.Handle(command, state, envelope with
+        {
+            MessageId = delivery,
+            Payload = JsonSerializer.SerializeToUtf8Bytes(binding.Bind(command)),
+            Extensions = new() { ["actorType"] = "system", ["surfaceOrigin"] = "worker" },
+        });
     }
 
     private static ScoreMailboxMessageAssociation Command(
@@ -421,10 +515,7 @@ public static class AssociationAggregateTests
 
     private static GovernedOperationState StateWithNeedsReviewCandidates(bool includeCorrectionCandidate = false)
     {
-        DomainResult routed = GovernedOperationAggregate.Handle(
-            Command(AssociationScoringOutcome.CandidatesGenerated, AssociationThresholdBand.Ambiguous, 0.75, includeCorrectionCandidate),
-            null,
-            Envelope());
+        DomainResult routed = Score(Command(AssociationScoringOutcome.CandidatesGenerated, AssociationThresholdBand.Ambiguous, 0.75, includeCorrectionCandidate));
         GovernedOperationState state = new();
         state.Apply(routed.Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxAssociationCandidatesGenerated>());
         return state;

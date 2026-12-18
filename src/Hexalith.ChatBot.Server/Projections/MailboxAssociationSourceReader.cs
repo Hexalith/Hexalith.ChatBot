@@ -133,6 +133,26 @@ internal sealed class MailboxAssociationSourceReader(
         return false;
     }
 
+    /// <summary>Checks the native stream head before submitting a delayed result. The aggregate repeats the fence.</summary>
+    internal async Task<bool> IsPendingAsync(string associationId, string intakeId, AssociationRoutingAudit delivery,
+        CancellationToken cancellationToken)
+    {
+        AuthoritativeEventStream? stream = await ReadExactAsync(delivery.TenantId, associationId, cancellationToken).ConfigureAwait(false);
+        if (stream is null || stream.Head != delivery.ExpectedRevision || stream.Head <= 0 ||
+            stream.Events[^1] is not { SerializationFormat: "json" } item ||
+            !MailboxAssociationContextFold.ExactType(item.EventTypeName, AssociationProjectionTranslator.FailedClosedEventType))
+        {
+            return false;
+        }
+
+        MailboxAssociationScoringFailedClosed? prior = JsonSerializer.Deserialize<MailboxAssociationScoringFailedClosed>(
+            item.Payload, JsonSerializerOptions.Web);
+        return prior?.RoutingAudit is { } pending && prior.SourceVersion == stream.Head &&
+            prior.LifecycleState == Contracts.Enums.LifecycleState.NeedsReview && prior.AssociationId == associationId &&
+            prior.IntakeId == intakeId && prior.TenantId == delivery.TenantId && prior.CorrelationId == delivery.CorrelationId &&
+            delivery.Completes(pending);
+    }
+
     /// <summary>Extracts bounded scope from canonical events before reading the derived candidate view.</summary>
     internal async Task<AssociationRoutingScope?> ReadRoutingScopeAsync(
         string tenantId, string associationId, CancellationToken cancellationToken)

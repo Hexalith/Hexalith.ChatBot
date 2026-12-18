@@ -46,8 +46,23 @@ internal static class AssociationProjectionTranslator
         }
 
         LifecycleState lifecycleState = LifecycleFor(published, outcome.Value);
-        IReadOnlyList<AssociationCandidate> candidates = CandidatesFor(published);
-        string? currentProjectId = IsCorrectionEvent(published.EventTypeName)
+        AssociationRoutingAudit? audit = published.RoutingAudit;
+        if (audit is not null && (audit.TenantId != published.TenantId || audit.CorrelationId != published.CorrelationId ||
+                audit.ExpectedRevision != published.SequenceNumber - 1 ||
+                audit.Pending && (published.EventTypeName != FailedClosedEventType || lifecycleState != LifecycleState.NeedsReview)))
+        {
+            return null;
+        }
+
+        bool review = published.EventTypeName == CandidatesGeneratedEventType || published.EventTypeName == FailedClosedEventType;
+        if (review && (lifecycleState is LifecycleState.Associated or LifecycleState.Corrected or LifecycleState.Correcting or LifecycleState.CorrectionDelayed ||
+            outcome == AssociationScoringOutcome.AutoAssociated))
+        {
+            return null;
+        }
+
+        IReadOnlyList<AssociationCandidate> candidates = published.EventTypeName == FailedClosedEventType ? [] : CandidatesFor(published);
+        string? currentProjectId = review ? null : IsCorrectionEvent(published.EventTypeName)
             ? published.CorrectedProjectId ?? published.ProjectId
             : published.ProjectId;
         PropagationSnapshot propagation = PropagationFor(published);
@@ -67,7 +82,7 @@ internal static class AssociationProjectionTranslator
             published.SourceConversationId,
             published.SourceThreadId,
             currentProjectId,
-            published.ProjectDisplayName,
+            currentProjectId is null ? null : published.ProjectDisplayName,
             lifecycleState,
             outcome.Value,
             published.ThresholdBand,
@@ -113,12 +128,14 @@ internal static class AssociationProjectionTranslator
             propagation.EstimatedCompletionAtUtc,
             propagation.PropagationStatus,
             propagation.IsStale,
-            published.ResponsibleOwnerRole,
-            published.SafeNextAction,
+            audit?.Pending == true ? "operations" : published.ResponsibleOwnerRole,
+            audit?.Pending == true ? "retry-status" : published.SafeNextAction,
             published.ExternalSender,
             published.StrictnessPolicy,
-            published.RoutingReason,
-            published.ReasonCodes);
+            published.RoutingReason ?? audit?.Reason,
+            published.ReasonCodes,
+            audit?.OperationId,
+            audit?.Pending == true);
     }
 
     private static AssociationScoringOutcome? OutcomeFor(PublishedAssociationEvent published)
@@ -236,6 +253,13 @@ internal static class AssociationProjectionTranslator
         if (published.Candidates is { Count: > 0 })
         {
             return published.Candidates;
+        }
+
+        if (published.EventTypeName == AutoAssociatedEventType && published.ProjectId is { } project &&
+            published.EvidenceRefs is { Count: > 0 } evidence)
+        {
+            return [new(project, published.ProjectDisplayName, published.ConfidenceScore, 1, published.ReasonCodes ?? [],
+                evidence, published.ConfidenceInputs ?? [], true)];
         }
 
         if (!IsDecisionEvent(published.EventTypeName) &&

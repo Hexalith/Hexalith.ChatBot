@@ -41,9 +41,14 @@ public sealed class AssociationPolicyChangeWorkflowTests
         var command = new ScoreMailboxMessageAssociation("01ARZ3NDEKTSV4RRFFQ69G5FAV",
             score.Result.IntakeId, score.Result.SourceMailboxId, score.Result.SourceConversationId, score.Result.SourceThreadId,
             score.Signals, thresholds, score.Candidates, score.Exclusions, score.Result, score.Result.KernelVersion);
+        AssociationRoutingAudit audit = new(command.AssociationId, command.AssociationId, Tenant, "synthetic-worker",
+            "service", "worker", score.Result.CorrelationId, 0, 1, new string('a', 64),
+            AssociationRoutingAudit.PolicyFingerprint(AssociationPolicyValues.Read(firstVersion.Values, firstVersion.SnapshotId, null)),
+            [], AssociationRoutingAudit.Digest(command), AssociationRoutingAudit.ReasonFor(score.Result), false);
         var envelope = new Hexalith.EventStore.Contracts.Commands.CommandEnvelope(
             command.AssociationId, Tenant, "chatbot", command.AssociationId, nameof(ScoreMailboxMessageAssociation),
-            [], score.Result.CorrelationId, null, "synthetic-worker", null);
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(audit.Bind(command)), score.Result.CorrelationId, null,
+            "synthetic-worker", new() { ["actorType"] = "service", ["surfaceOrigin"] = "worker" });
         object committed = GovernedOperationAggregate.Handle(command, null, envelope).Events.ShouldHaveSingleItem();
         historicalDecision.Apply(committed.ShouldBeOfType<MailboxEmailAssociatedToProject>());
 

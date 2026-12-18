@@ -1,6 +1,7 @@
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.Contracts.Queries;
+using Hexalith.ChatBot.Server.Association;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Authentication;
 using Hexalith.ChatBot.Server.Authorization;
@@ -87,7 +88,8 @@ internal sealed class AssociationRoutingStatusQueryHandler(
             .ConfigureAwait(false);
 
         if (view is null || view.TenantId != query.TenantId || view.AssociationId != parsedAssociationId.Value ||
-            view.IntakeId != scope.IntakeId)
+            view.IntakeId != scope.IntakeId || view.RedactionState != "metadata_only" ||
+            view.RetentionClass != "collaboration_input")
         {
             return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
         }
@@ -108,7 +110,7 @@ internal sealed class AssociationRoutingStatusQueryHandler(
         if (status.State != MailboxAssociationContextState.Current)
         {
             // The authorized link and intake status are proven. No candidate or correction data is disclosed.
-            return Payload(SafeDegraded(parsedAssociationId.Value, scope.IntakeId, view.SourceVersion, query.CorrelationId, status), ResponseSchemaVersion);
+            return Payload(SafeDegraded(view, query.CorrelationId, status), ResponseSchemaVersion);
         }
 
         return ViewMatchesAuthorizedScope(view, scope.ProjectIds)
@@ -124,12 +126,14 @@ internal sealed class AssociationRoutingStatusQueryHandler(
             view.Candidates.All(candidate => candidate is not null && authorized.Contains(candidate.ProjectId)) &&
             view.Exclusions.All(exclusion => exclusion is not null && authorized.Contains(exclusion.ProjectId));
 
-    private static object SafeDegraded(string associationId, string verifiedIntakeId, long associationVersion,
-        string correlationId, MailboxAssociationContextStatus status)
-        => new
+    private static object SafeDegraded(AssociationCandidateView view, string correlationId, MailboxAssociationContextStatus status)
+    {
+        bool pending = view.ScoringPending && view.LifecycleState == LifecycleState.NeedsReview &&
+            ChatBotOperationId.TryParse(view.OperationId, out _) && ChatBotCorrelationId.TryParse(view.CorrelationId, out _);
+        return new
         {
-            AssociationId = associationId,
-            IntakeId = verifiedIntakeId,
+            view.AssociationId,
+            view.IntakeId,
             SourceMailboxId = "redacted",
             SourceConversationId = "redacted",
             LifecycleState = LifecycleState.NeedsReview,
@@ -147,11 +151,16 @@ internal sealed class AssociationRoutingStatusQueryHandler(
             RedactionState = "metadata_only",
             RetentionClass = "collaboration_input",
             SchemaVersion = ResponseSchemaVersion,
-            SourceVersion = associationVersion,
-            CorrelationId = correlationId,
+            view.SourceVersion,
+            CorrelationId = pending ? view.CorrelationId : correlationId,
+            OperationId = pending ? view.OperationId : null,
+            ScoringPending = pending,
+            ResponsibleOwnerRole = pending ? "operations" : null,
+            SafeNextAction = pending ? "retry-status" : null,
             DisabledActionReasonCodes = new[] { "projection-pending", MailboxAssociationContextStatus.UnavailableRoutingReason },
             NextActionReasonCodes = Array.Empty<string>(),
-            RoutingReason = MailboxAssociationContextStatus.UnavailableRoutingReason,
+            RoutingReason = pending ? AssociationRoutingAudit.PendingReason : MailboxAssociationContextStatus.UnavailableRoutingReason,
             MailboxAssociationContext = status,
         };
+    }
 }

@@ -181,7 +181,7 @@ internal sealed class DeterministicAssociationScorer
             [],
             []);
 
-    private static bool IsDisclosableExclusion(AssociationExclusion exclusion)
+    internal static bool IsDisclosableExclusion(AssociationExclusion exclusion)
         => (exclusion.State, exclusion.ReasonCode) is
             (AssociationExclusionState.Archived, AssociationReasonCode.NoAuthorizedCandidate) or
             (AssociationExclusionState.Stale or AssociationExclusionState.Unavailable, AssociationReasonCode.AuthorizationEvidenceUnavailable) or

@@ -80,6 +80,14 @@ public sealed partial class AcceptedCommandDispatcherTests
         RecordingEventStoreGatewayClient sdk = new();
         AcceptedCommandDispatcher dispatcher = new(sdk, new NoOpParticipantResolutionOrchestrator(), new NoOpAssociationScoringOrchestrator(), new FixedClock(),
             conversationWriter: new RecordingConversationWriter(), outboundMailboxSender: new SpyOutboundMailboxSender());
+        if (operation == nameof(ScoreMailboxMessageAssociation))
+        {
+            // The no-op scorer has no verified source. It must bind the canonical target but never submit.
+            await Should.ThrowAsync<AssociationCommitRefusedException>(() => dispatcher.DispatchAsync(context, TestContext.Current.CancellationToken).AsTask());
+            context.PreparedAggregateId.ShouldBe(canonical);
+            sdk.Submitted.ShouldBeEmpty();
+            return;
+        }
         ChatBotDispatchResult result = await dispatcher.DispatchAsync(context, TestContext.Current.CancellationToken);
         SubmitCommandRequest submitted = sdk.Submitted.ShouldHaveSingleItem();
         submitted.CommandType.ShouldBe(operation);

@@ -155,6 +155,45 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
         CancellationToken cancellationToken, ChatBotAuthorityPrincipal? principal = null)
         => HasProjectAuthoritiesCoreAsync(context, projects, operation, isQuery: true, cancellationToken, principal);
 
+    /// <summary>Refreshes all admitted grants plus intake and policy-derived Project scopes at submission.</summary>
+    internal async ValueTask<bool> RefreshAssociationAsync(ChatBotAuthorityPrincipal principal, string associationId,
+        string intakeId, IEnumerable<string> projects, CancellationToken token)
+    {
+        const string operation = nameof(ScoreMailboxMessageAssociation);
+        if (!principal.ReceiptScope.Any(scope => scope is { Owner: "ChatBot", Authority: "operation" } &&
+            scope.ResourceId == associationId && scope.Operation == operation))
+        {
+            return false;
+        }
+
+        ChatBotOwnerAuthorityRequest[] scope = [
+            .. principal.ReceiptScope,
+            Request(principal.Context, "ChatBot", intakeId, operation, "operation", true),
+            .. projects.Distinct(StringComparer.Ordinal).Select(project =>
+                Request(principal.Context, "Projects", project, operation, "project", true)),
+        ];
+        scope = scope.Distinct().ToArray();
+        if (!await AuthorizeReceiptScopeAsync(principal, operation, scope, token).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        principal.ScoringReceiptScope = scope;
+        return true;
+    }
+
+    /// <summary>Checks the owner-bound scope before authorizing a scoring receipt replay.</summary>
+    internal static bool MatchesScoringScope(object payload, IReadOnlyList<ChatBotOwnerAuthorityRequest> scope, string? scopeDigest)
+    {
+        if (scopeDigest is null || Association.AssociationRoutingAudit.Digest(scope) != scopeDigest) { return false; }
+        var command = payload as ScoreMailboxMessageAssociation ??
+            JsonSerializer.SerializeToElement(payload, _jsonOptions).Deserialize<ScoreMailboxMessageAssociation>(_jsonOptions);
+        return command is not null && command.AssociationId != command.IntakeId &&
+            scope.Any(item => item is { Owner: "ChatBot", Authority: "operation" } && item.ResourceId == command.AssociationId) &&
+            scope.Any(item => item is { Owner: "ChatBot", Authority: "operation" } && item.ResourceId == command.IntakeId) &&
+            scope.Any(item => item is { Owner: "Projects", Authority: "project" });
+    }
+
     /// <summary>Retains current Projects owner authority for exact targets derived from a verified association policy.</summary>
     internal ValueTask<bool> HasAssociationRuleProjectAuthoritiesAsync(
         ChatBotAuthorityPrincipal principal, IEnumerable<string> projects, CancellationToken cancellationToken)

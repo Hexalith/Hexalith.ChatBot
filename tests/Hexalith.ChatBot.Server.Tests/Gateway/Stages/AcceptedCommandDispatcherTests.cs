@@ -422,27 +422,18 @@ public sealed partial class AcceptedCommandDispatcherTests
     }
 
     [Fact]
-    public async Task DispatchShouldScoreAssociationBeforeSubmittingToEventStore()
+    public async Task DispatchShouldRefuseScorerWithoutBoundEvidenceBeforeEventStore()
     {
         RecordingEventStoreGatewayClient gateway = new();
         RecordingAssociationScoringOrchestrator orchestrator = new();
         AcceptedCommandDispatcher dispatcher = new(gateway, new NoOpParticipantResolutionOrchestrator(), orchestrator, new FixedClock());
 
-        ChatBotDispatchResult result = await dispatcher.DispatchAsync(
-            Context(
-                WireAssociationScoringCommand(),
-                commandType: nameof(Hexalith.ChatBot.Contracts.Commands.ScoreMailboxMessageAssociation)),
-            TestContext.Current.CancellationToken);
-
-        SubmitCommandRequest request = gateway.Submitted.ShouldHaveSingleItem();
-        request.AggregateId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAB");
-        request.CommandType.ShouldBe(nameof(Hexalith.ChatBot.Contracts.Commands.ScoreMailboxMessageAssociation));
-        result.ResourceId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAB");
+        await Should.ThrowAsync<AssociationCommitRefusedException>(() => dispatcher.DispatchAsync(
+            Context(WireAssociationScoringCommand(), commandType: nameof(Hexalith.ChatBot.Contracts.Commands.ScoreMailboxMessageAssociation)),
+            TestContext.Current.CancellationToken).AsTask());
         orchestrator.ScoreCount.ShouldBe(1);
         orchestrator.TenantId.ShouldBe(Tenant);
-        request.Payload.TryGetProperty("Result", out JsonElement resultPayload).ShouldBeTrue();
-        resultPayload.GetProperty("Outcome").GetString().ShouldBe("candidates-generated");
-        request.Payload.TryGetProperty("result", out _).ShouldBeFalse();
+        gateway.Submitted.ShouldBeEmpty();
     }
 
     [Fact]

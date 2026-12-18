@@ -6786,6 +6786,18 @@ namespace Hexalith.ChatBot.Client.Generated
     public partial class ScoreMailboxMessageAssociation
     {
 
+        /// <summary>
+        /// Original operation ULID for delayed scoring. Submit with a fresh command ID and the original correlation.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("pendingOperationId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? PendingOperationId { get; set; } = default!;
+
+        /// <summary>
+        /// Association stream revision, required for delayed completion. Initial delivery targets zero.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("expectedRevision", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public long? ExpectedRevision { get; set; } = default!;
+
         [Newtonsoft.Json.JsonProperty("associationId", Required = Newtonsoft.Json.Required.Always)]
         public string AssociationId { get; set; } = default!;
 
@@ -9500,6 +9512,18 @@ namespace Hexalith.ChatBot.Client.Generated
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
     public partial class AssociationRoutingStatus
     {
+
+        /// <summary>
+        /// Stable scoring operation ULID, when recorded.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("operationId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? OperationId { get; set; } = default!;
+
+        /// <summary>
+        /// Candidate generation remains pending in NeedsReview.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("scoringPending", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? ScoringPending { get; set; } = default!;
 
         [Newtonsoft.Json.JsonProperty("associationId", Required = Newtonsoft.Json.Required.Always)]
         public string AssociationId { get; set; } = default!;

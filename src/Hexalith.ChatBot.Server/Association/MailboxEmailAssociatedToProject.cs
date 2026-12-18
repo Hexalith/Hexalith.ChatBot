@@ -33,4 +33,6 @@ public sealed record MailboxEmailAssociatedToProject(
     DateTimeOffset DecidedAt = default,
     MailboxExternalSenderPosture? ExternalSender = null,
     MailboxAuthenticityStrictnessPolicySnapshot? StrictnessPolicy = null,
-    string? RoutingReason = null) : IEventPayload;
+    string? RoutingReason = null,
+    AssociationRoutingAudit? RoutingAudit = null,
+    IReadOnlyList<AssociationExclusion>? Exclusions = null) : IEventPayload;

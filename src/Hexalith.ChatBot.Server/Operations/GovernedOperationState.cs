@@ -886,10 +886,14 @@ public sealed class GovernedOperationState
             resumed.Observation, resumed.PredecessorWorkflowId, resumed.FreshEvidenceRef);
     }
 
+    /// <summary>Original scoring operation, cleared by any intervening association disposition.</summary>
+    public AssociationRoutingAudit? PendingAssociation { get; private set; }
+
     public void Apply(MailboxAssociationCandidatesGenerated e)
     {
         ArgumentNullException.ThrowIfNull(e);
         NoteApplied();
+        PendingAssociation = null;
         _ = _associationIds.Add(e.AssociationId);
         AssociationDecisionSource = new AssociationDecisionSourceSnapshot(
             e.AssociationId,
@@ -919,6 +923,7 @@ public sealed class GovernedOperationState
     {
         ArgumentNullException.ThrowIfNull(e);
         NoteApplied();
+        PendingAssociation = null;
         _ = _associationIds.Add(e.AssociationId);
         AssociationDecisionSource = new AssociationDecisionSourceSnapshot(
             e.AssociationId,
@@ -951,6 +956,8 @@ public sealed class GovernedOperationState
     {
         ArgumentNullException.ThrowIfNull(e);
         NoteApplied();
+        PendingAssociation = e.RoutingAudit is { Pending: true } && e.LifecycleState == LifecycleState.NeedsReview
+            ? e.RoutingAudit : null;
         _ = _associationIds.Add(e.AssociationId);
         AssociationDecisionSource = new AssociationDecisionSourceSnapshot(
             e.AssociationId,
@@ -980,6 +987,7 @@ public sealed class GovernedOperationState
     {
         ArgumentNullException.ThrowIfNull(e);
         NoteApplied();
+        PendingAssociation = null;
         _ = _associationDecisionIds.Add(e.AssociationId);
         LastAssociationDecisionSourceVersion = e.SourceVersion;
         AssociationLifecycleState = LifecycleState.Associated;
@@ -991,6 +999,7 @@ public sealed class GovernedOperationState
     {
         ArgumentNullException.ThrowIfNull(e);
         NoteApplied();
+        PendingAssociation = null;
         _ = _associationDecisionIds.Add(e.AssociationId);
         LastAssociationDecisionSourceVersion = e.SourceVersion;
         AssociationLifecycleState = LifecycleState.Rejected;
@@ -1000,6 +1009,7 @@ public sealed class GovernedOperationState
     {
         ArgumentNullException.ThrowIfNull(e);
         NoteApplied();
+        PendingAssociation = null;
         _ = _associationDecisionIds.Add(e.AssociationId);
         LastAssociationDecisionSourceVersion = e.SourceVersion;
         AssociationLifecycleState = LifecycleState.Deferred;
@@ -1009,6 +1019,7 @@ public sealed class GovernedOperationState
     {
         ArgumentNullException.ThrowIfNull(e);
         NoteApplied();
+        PendingAssociation = null;
         _ = _associationDecisionIds.Add(e.AssociationId);
         LastAssociationDecisionSourceVersion = e.SourceVersion;
         AssociationLifecycleState = LifecycleState.NeedsReview;

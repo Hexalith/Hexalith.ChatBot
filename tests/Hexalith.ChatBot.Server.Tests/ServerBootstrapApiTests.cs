@@ -3346,6 +3346,7 @@ public sealed class ServerBootstrapApiTests
             services =>
             {
                 services.AddSingleton<ISpineCommandAllowlist, ChatBotSpineCommandAllowlist>();
+                services.AddSingleton<IChatBotAdmissionEvidenceValidator>(new SyntheticAssociationAdmissionValidator(() => 0));
                 services.AddSingleton<IProjectDirectory>(projectDirectory);
                 services.AddSingleton<IAssociationPolicySource>(new FixedAssociationPolicySource(policy));
                 MailboxAssociationProjectionTestSource.RegisterCurrent(services);
@@ -3401,6 +3402,7 @@ public sealed class ServerBootstrapApiTests
             services =>
             {
                 services.AddSingleton<ISpineCommandAllowlist, ChatBotSpineCommandAllowlist>();
+                services.AddSingleton<IChatBotAdmissionEvidenceValidator>(new SyntheticAssociationAdmissionValidator(() => 0));
                 services.AddSingleton<IProjectDirectory>(projectDirectory);
                 services.AddSingleton<IAssociationPolicySource>(new FixedAssociationPolicySource(AssociationPolicyResolution.Missing));
                 MailboxAssociationProjectionTestSource.RegisterCurrent(services);
@@ -4312,10 +4314,10 @@ public sealed class ServerBootstrapApiTests
                 request.Domain,
                 request.AggregateId,
                 request.CommandType,
-                [],
+                JsonSerializer.SerializeToUtf8Bytes(request.Payload),
                 request.CorrelationId ?? request.MessageId,
                 null,
-                "actor-alpha",
+                request.Extensions!["actorId"],
                 request.Extensions is null ? null : new Dictionary<string, string>(request.Extensions, StringComparer.Ordinal));
             DomainResult result = GovernedOperationAggregate.Handle(command, null, envelope);
 

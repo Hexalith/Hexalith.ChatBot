@@ -17,4 +17,13 @@ public sealed record ScoreMailboxMessageAssociation(
     string ScoringKernelVersion,
     MailboxExternalSenderPosture? ExternalSender = null,
     MailboxAuthenticityStrictnessPolicySnapshot? StrictnessPolicy = null,
-    MailboxAuthenticityMetadata? Authenticity = null) : IChatBotCommand;
+    MailboxAuthenticityMetadata? Authenticity = null) : IChatBotCommand
+{
+    /// <summary>Original scoring operation when completing a pending review with a new delivery ID.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PendingOperationId { get; init; }
+
+    /// <summary>Association stream revision observed before scoring. Initial delivery targets revision zero.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? ExpectedRevision { get; init; }
+}

@@ -314,6 +314,34 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
         scored.Result.DetectedAt.ShouldBe(DetectedAt);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DependencyErrorsAndMalformedResultsBecomeEmptyMetadataOnlyReview(bool malformed)
+    {
+        var directory = new RecordingProjectDirectory(_ => malformed
+            ? new ProjectDirectoryAssociationResult(true, null!, [])
+            : throw new InvalidOperationException("private-lookup@example.test"));
+        var score = await Create(directory).ScoreAsync(Command(null), await AdmittedContextAsync(), TestContext.Current.CancellationToken);
+        score.Result!.Outcome.ShouldBe(AssociationScoringOutcome.FailedClosed);
+        score.Result.ReasonCodes.ShouldBe([AssociationReasonCode.ScorerError]);
+        score.Candidates.ShouldBeEmpty();
+        score.DeterministicSignals.ShouldBeEmpty();
+        JsonSerializer.Serialize(score).ShouldNotContain("private-lookup");
+    }
+
+    [Fact]
+    public async Task CallerCancellationDuringCaptureCannotBecomePendingReview()
+    {
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var directory = new RecordingProjectDirectory(EchoVerified);
+        var context = await AdmittedContextAsync();
+        await Should.ThrowAsync<OperationCanceledException>(() => Create(directory, observeRead: caller.Cancel)
+            .ScoreAsync(Command(null), context, caller.Token).AsTask());
+        context.ScoringPreparation.ShouldBeNull();
+        directory.Request.ShouldBeNull();
+    }
+
     [Fact]
     public async Task ScoreAsyncShouldRecordAssociationLatencyOnceForTheBoundTenant()
     {
@@ -416,6 +444,43 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
         }
 
         directory.Request.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(AssociationExclusionState.TenantMismatch, AssociationReasonCode.AuthorizationEvidenceUnavailable)]
+    [InlineData(AssociationExclusionState.Stale, AssociationReasonCode.NoAuthorizedCandidate)]
+    [InlineData(AssociationExclusionState.Ambiguous, AssociationReasonCode.MultipleAuthorizedCandidates)]
+    [InlineData(AssociationExclusionState.Archived, AssociationReasonCode.NoAuthorizedCandidate)]
+    public async Task ContradictoryOwnerExclusionCannotBeHiddenByAnEligibleCandidate(
+        AssociationExclusionState state, AssociationReasonCode reason)
+    {
+        var directory = new RecordingProjectDirectory(request =>
+        {
+            var signal = request.Signals.Single();
+            return EchoVerified(request) with { Exclusions = [new(signal.ProjectId, state, reason,
+                signal.EvidenceReference, signal.EvidenceFingerprint)] };
+        });
+        var score = await Create(directory).ScoreAsync(Command(null), await AdmittedContextAsync(), TestContext.Current.CancellationToken);
+        score.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.FailedClosed);
+        score.Candidates.ShouldNotBeNull().ShouldBeEmpty();
+        score.Exclusions.ShouldNotBeNull().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task CallerCancellationDuringOwnerRefreshCannotBecomePendingReview()
+    {
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        int reads = 0;
+        var directory = new RecordingProjectDirectory(EchoVerified, () =>
+        {
+            if (++reads == 2) { caller.Cancel(); }
+        });
+        var context = await AdmittedContextAsync();
+        var score = await Create(directory).ScoreAsync(Command(null), context, caller.Token);
+        score.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.AutoAssociated);
+        var verify = context.ScoringPreparation.ShouldNotBeNull().VerifyOwnerAsync.ShouldNotBeNull();
+        await Should.ThrowAsync<OperationCanceledException>(() => verify(caller.Token));
+        reads.ShouldBe(2);
     }
 
     [Fact]

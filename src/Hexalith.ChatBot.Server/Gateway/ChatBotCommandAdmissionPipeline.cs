@@ -661,6 +661,8 @@ internal sealed class ChatBotCommandAdmissionPipeline(
 
             if (!string.Equals(receipt.TenantId, principal.Context.TenantId, StringComparison.Ordinal) ||
                 !string.Equals(receipt.ActorId, principal.Context.SubjectId, StringComparison.Ordinal) ||
+                receipt.CommandType == nameof(Contracts.Commands.ScoreMailboxMessageAssociation) &&
+                    !ChatBotRequestAuthorizer.MatchesScoringScope(submission.Request.Command, receipt.AuthorityScope, receipt.ScoringScopeDigest) ||
                 !await requestAuthorizer.AuthorizeReceiptScopeAsync(principal, receipt.CommandType, receipt.AuthorityScope, cancellationToken).ConfigureAwait(false))
             {
                 // Stored foreign or now-inaccessible data must not distinguish the request from an unverified operation.
@@ -860,7 +862,12 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         ChatBotGatewayContext context, string code, CancellationToken cancellationToken,
         string? storedReason = null, bool approvalRefusal = false)
     {
-        bool transition = code is LifecycleTransitionReasonCodes.InvalidTransition or ChatBotRefusalReasonCodes.ApprovalStateInvalid;
+        bool staleAssociation = code == ChatBotMessageCodes.AssociationStaleEvidence;
+        bool transition = staleAssociation || code is LifecycleTransitionReasonCodes.InvalidTransition or ChatBotRefusalReasonCodes.ApprovalStateInvalid;
+        if (staleAssociation && attempts is null)
+        {
+            return ChatBotCommandAdmissionDecision.Rejected(AuditFailureReasonCodes.AuditUnavailable, context.Submission.CorrelationId, context.Submission.TaskId);
+        }
         bool ai = context.AdmissionProfile is ChatBotAdmissionProfile.AiRead or ChatBotAdmissionProfile.AiEffect;
         bool mailboxIntake = context.AdmissionProfile == ChatBotAdmissionProfile.MailboxIntake;
         if (attempts is not null && (transition || ai || approvalRefusal || mailboxIntake))
@@ -890,9 +897,16 @@ internal sealed class ChatBotCommandAdmissionPipeline(
                 ai ? ChatBotAttemptKind.BlockedAi :
                 mailboxIntake && context.Actor.RequestContext?.IsMachine == true ? ChatBotAttemptKind.ServiceClientFailure :
                 ChatBotAttemptKind.AuthorizationDenial;
-            _ = await attempts.RecordAsync(kind, context.Actor.RequestContext, request.CommandType, storedReason ?? code,
-                context.Submission.CorrelationId, cancellationToken, scope, policyRef, context.AuthorityEvidenceReferences,
+            IReadOnlyList<string>? evidence = staleAssociation
+                ? Association.AssociationRoutingAudit.AttemptEvidence(context, context.ExpectedAssociationRevision ?? 0, current ? proof : null, now)
+                : context.AuthorityEvidenceReferences;
+            bool recorded = await attempts.RecordAsync(kind, context.Actor.RequestContext, request.CommandType, storedReason ?? code,
+                context.Submission.CorrelationId, cancellationToken, scope, policyRef, evidence,
                 operationId, decisionSlot).ConfigureAwait(false);
+            if (staleAssociation && !recorded)
+            {
+                code = AuditFailureReasonCodes.AuditUnavailable;
+            }
         }
 
         return ChatBotCommandAdmissionDecision.Rejected(code, context.Submission.CorrelationId, context.Submission.TaskId);

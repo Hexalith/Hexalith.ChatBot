@@ -102,11 +102,19 @@ internal sealed class ChatBotAdmissionEvidenceValidator(
                 return ChatBotMessageCodes.CanonicalExecutionUnavailable;
             }
             if (!MatchesCurrentOperation(context, proof) || !hasRevision && string.IsNullOrWhiteSpace(proof!.OwnerConcurrencyGuardReference)) { return ChatBotMessageCodes.CanonicalExecutionUnavailable; }
-            if (context.Submission.Request.Concurrency is { } concurrency && concurrency.ExpectedRevision != proof!.CurrentRevision)
+            if (context.Submission.Request.Concurrency is { } concurrency && concurrency.ExpectedRevision != proof!.CurrentRevision ||
+                expected.Length == 1 && expected[0] != proof!.CurrentRevision)
             {
+                if (context.Submission.Request.CommandType == nameof(ScoreMailboxMessageAssociation))
+                {
+                    context.ExpectedAssociationRevision = context.Submission.Request.Concurrency is { } guard &&
+                        guard.ExpectedRevision != proof!.CurrentRevision ? guard.ExpectedRevision : expected.SingleOrDefault();
+                    context.SetAdmissionEvidence(proof!);
+                    return ChatBotMessageCodes.AssociationStaleEvidence;
+                }
+
                 return ChatBotMessageCodes.CommandContractInvalid;
             }
-            if (expected.Length == 1 && expected[0] != proof!.CurrentRevision) { return ChatBotMessageCodes.CommandContractInvalid; }
             context.SetAdmissionEvidence(proof!);
             return null;
         }

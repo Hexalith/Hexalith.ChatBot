@@ -28,6 +28,9 @@ internal sealed record ChatBotGatewayContext(
         AdmissionProfile = profile;
     }
 
+    /// <summary>The submitted scoring revision that disagreed with fresh owner evidence.</summary>
+    internal long? ExpectedAssociationRevision { get; set; }
+
     /// <summary>Current operation-bound owner proof read once before classification or applicable profile checks.</summary>
     public ChatBotProfileAdmissionEvidence? AdmissionEvidence { get; private set; }
 
@@ -47,6 +50,9 @@ internal sealed record ChatBotGatewayContext(
         ArgumentNullException.ThrowIfNull(envelope);
         AdmissionEnvelope = envelope;
     }
+
+    /// <summary>Server-verified scoring inputs for the final commit check.</summary>
+    internal Association.Scoring.AssociationScoringPreparation? ScoringPreparation { get; set; }
 
     public CoarseIdempotencyMetadata? Idempotency { get; private set; }
 

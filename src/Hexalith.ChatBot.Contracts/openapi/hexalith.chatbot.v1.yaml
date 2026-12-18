@@ -4930,6 +4930,16 @@ components:
         - result
         - scoringKernelVersion
       properties:
+        pendingOperationId:
+          type: string
+          description: Original operation ULID for delayed scoring. Submit with a fresh command ID and the original correlation.
+          minLength: 26
+          maxLength: 26
+        expectedRevision:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Association stream revision, required for delayed completion. Initial delivery targets zero.
         associationId:
           $ref: "#/components/schemas/AssociationWorkflowId"
         intakeId:
@@ -8260,6 +8270,14 @@ components:
         - disabledActionReasonCodes
         - nextActionReasonCodes
       properties:
+        operationId:
+          type: string
+          description: Stable scoring operation ULID, when recorded.
+          minLength: 26
+          maxLength: 26
+        scoringPending:
+          type: boolean
+          description: Candidate generation remains pending in NeedsReview.
         associationId:
           $ref: "#/components/schemas/AssociationWorkflowId"
         intakeId:

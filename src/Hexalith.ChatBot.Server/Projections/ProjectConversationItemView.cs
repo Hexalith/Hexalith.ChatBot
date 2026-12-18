@@ -921,7 +921,7 @@ internal sealed record ProjectConversationItemView(
         ProjectConversationSourceEmailView? source = null)
     {
         ArgumentNullException.ThrowIfNull(view);
-        if (string.IsNullOrWhiteSpace(view.ProjectId))
+        if (!view.CanProject || string.IsNullOrWhiteSpace(view.ProjectId))
         {
             return null;
         }
@@ -964,7 +964,7 @@ internal sealed record ProjectConversationItemView(
         ProjectConversationSourceEmailView? source = null)
     {
         ArgumentNullException.ThrowIfNull(view);
-        if (string.IsNullOrWhiteSpace(view.ProjectId) ||
+        if (!view.CanProject || string.IsNullOrWhiteSpace(view.ProjectId) ||
             (view.DecisionKind is null && view.CorrectionKind is null))
         {
             return null;
@@ -1091,6 +1091,8 @@ internal sealed record ProjectConversationItemView(
             {
                 ParticipantResolutionStatus.Quarantined => "recheck-participant-evidence",
                 ParticipantResolutionStatus.Unresolved => "review-participant-evidence",
+                _ when association.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed
+                    => association.SafeNextAction ?? "wait-for-propagation",
                 _ => "none",
             },
             participant.ResolutionId,

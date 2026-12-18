@@ -67,6 +67,13 @@ public sealed record AssociationRoutingStatus(
     MailboxAuthenticityStrictnessPolicySnapshot? StrictnessPolicy = null,
     string? RoutingReason = null)
 {
+    /// <summary>Stable scoring operation across pending and completed deliveries.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OperationId { get; init; }
+
+    /// <summary>Whether scoring still awaits completion while the association remains in review.</summary>
+    public bool ScoringPending { get; init; }
+
     /// <summary>Gets the authorized intake projection status when the source link was verified.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public MailboxAssociationContextStatus? MailboxAssociationContext { get; init; }

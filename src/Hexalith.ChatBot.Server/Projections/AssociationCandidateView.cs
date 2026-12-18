@@ -65,10 +65,19 @@ public sealed record AssociationCandidateView(
     MailboxExternalSenderPosture? ExternalSender = null,
     MailboxAuthenticityStrictnessPolicySnapshot? StrictnessPolicy = null,
     string? RoutingReason = null,
-    IReadOnlyList<AssociationReasonCode>? ReasonCodes = null)
+    IReadOnlyList<AssociationReasonCode>? ReasonCodes = null,
+    string? OperationId = null,
+    bool ScoringPending = false)
 {
     public const string CurrentSchemaVersion = "chatbot.association-candidate-view.v1";
     public const string MailboxSourceProvenance = "m365-mailbox-intake";
+
+    /// <summary>Only a committed attachment or its correction can feed Project read models.</summary>
+    internal bool CanProject => !ScoringPending && !string.IsNullOrWhiteSpace(ProjectId) &&
+        RedactionState == "metadata_only" && RetentionClass == "collaboration_input" &&
+        (LifecycleState is LifecycleState.Corrected or LifecycleState.Correcting or LifecycleState.CorrectionDelayed ||
+            LifecycleState == LifecycleState.Associated &&
+            (DecisionKind == AssociationDecisionKind.Associate || Outcome == AssociationScoringOutcome.AutoAssociated));
 
     public static string KeyFor(string tenantId, string associationId)
     {

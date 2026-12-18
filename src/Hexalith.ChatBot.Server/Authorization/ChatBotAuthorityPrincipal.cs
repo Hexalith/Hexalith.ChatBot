@@ -86,6 +86,9 @@ internal sealed class ChatBotAuthorityPrincipal : ClaimsPrincipal
     /// <summary>Exact owner scopes bound during authorization, excluding supplemental query reads.</summary>
     internal IReadOnlyList<ChatBotOwnerAuthorityRequest> ReceiptScope => _evidence.Select(static item => item.Evidence.Request).ToArray();
 
+    /// <summary>Exact scoring grants refreshed at dispatch, including intake and policy-derived Projects.</summary>
+    internal IReadOnlyList<ChatBotOwnerAuthorityRequest>? ScoringReceiptScope { get; set; }
+
     /// <summary>Validated owner evidence for structured receipt equivalence, separate from audit display references.</summary>
     internal IEnumerable<ChatBotOwnerAuthorityEvidence> ReceiptAuthorityEvidence => _evidence.Select(static item => item.Evidence);
 

@@ -6,6 +6,13 @@ using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.Contracts.Queries;
+using Hexalith.ChatBot.Contracts.Messages;
+using Hexalith.ChatBot.Server.Association;
+using Hexalith.ChatBot.Server.Association.Scoring;
+using Hexalith.ChatBot.Server.Authorization;
+using Hexalith.ChatBot.Server.Gateway.Admission;
+using Hexalith.ChatBot.Server.Governance.Policy;
+using Hexalith.ChatBot.Server.Projections;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Observability;
 using Hexalith.ChatBot.Server.Adapters.AiProvider;
@@ -44,7 +51,12 @@ internal sealed class AcceptedCommandDispatcher(
     IOutboundChannelRateLimitProvider? outboundChannelRateLimitProvider = null,
     IOutboundChannelSendHistory? outboundChannelSendHistory = null,
     IChatBotMetrics? metrics = null,
-    IChatBotAdmissionMarker? admissionMarker = null) : ICommandDispatcher
+    IChatBotAdmissionMarker? admissionMarker = null,
+    ChatBotRequestAuthorizer? authorizer = null,
+    AssociationPolicyResolver? associationPolicy = null,
+    MailboxAssociationSourceReader? associationSource = null,
+    IChatBotAdmissionEvidenceValidator? admissionEvidence = null,
+    ChatBotAttemptRecorder? attempts = null) : ICommandDispatcher
 {
     // Story 8.2: always-on operational metrics seam. Defaults to no-op so existing call sites/tests keep working;
     // DI injects the real singleton in production.
@@ -94,6 +106,11 @@ internal sealed class AcceptedCommandDispatcher(
                 throw new InvalidOperationException("The prepared dispatch target could not be durably bound.");
             }
 
+            if (plan.Score is { } score)
+            {
+                plan = plan with { Payload = await BindScoreAsync(context, score, cancellationToken).ConfigureAwait(false) };
+            }
+
             SubmitCommandRequest request = new(
                 MessageId: context.Submission.Request.CommandId,
                 Tenant: context.TenantBinding.TenantId,
@@ -140,7 +157,7 @@ internal sealed class AcceptedCommandDispatcher(
             return new ChatBotDispatchResult(context.PreparedAcceptedAt ?? clock.UtcNow.ToUniversalTime(), plan.AggregateId);
         }
         catch (Exception exception) when (
-            exception is not (ChatBotAuthorityLapsedException or CommandDispatchValidationException or MailboxAssociationContextUnavailableException)
+            exception is not (AssociationCommitRefusedException or ChatBotAuthorityLapsedException or CommandDispatchValidationException or MailboxAssociationContextUnavailableException)
             && (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             && !context.ExternalEffectAttempted)
         {
@@ -150,6 +167,134 @@ internal sealed class AcceptedCommandDispatcher(
         {
             RecordDispatchLatency(context, startTimestamp);
         }
+    }
+
+    private async ValueTask<JsonElement> BindScoreAsync(ChatBotGatewayContext context, ScoreMailboxMessageAssociation score,
+        CancellationToken cancellationToken)
+    {
+        string tenant = context.TenantBinding.TenantId;
+        string delivery = context.Submission.Request.CommandId;
+        long expected = score.ExpectedRevision ?? 0;
+        bool delayed = score.PendingOperationId is not null;
+        bool pendingVerified = false;
+        ChatBotProfileAdmissionEvidence? observed = null;
+        string reason = ChatBotMessageCodes.AssociationStaleEvidence;
+        try
+        {
+            if (context.ScoringPreparation is not { } prepared || score.Result is not { } result ||
+                prepared.ScoreDigest != AssociationRoutingAudit.Digest(score) || score.AssociationId != context.PreparedAggregateId ||
+                context.Actor.Principal is not ChatBotAuthorityPrincipal principal || context.AdmissionEnvelope is not { } envelope ||
+                authorizer is null || admissionEvidence is null ||
+                (delayed ? expected <= 0 || !ChatBotOperationId.TryParse(score.PendingOperationId, out _) : expected != 0))
+            {
+                throw new AssociationCommitRefusedException(reason);
+            }
+
+            AssociationRoutingAudit binding = new(score.PendingOperationId ?? delivery, delivery, tenant, context.Actor.ActorId,
+                principal.Context.ActorClass, ChatBotSurfaceOrigins.ToWireValue(context.Submission.Origin),
+                context.Submission.CorrelationId, expected, prepared.Source?.SourceVersion ?? 0, prepared.Source?.CaptureDigest,
+                prepared.Policy is null ? null : AssociationRoutingAudit.PolicyFingerprint(prepared.Policy),
+                prepared.Policy?.RequiredEvidence ?? [], prepared.ScoreDigest, AssociationRoutingAudit.ReasonFor(result),
+                result.RoutingReason == AssociationRoutingAudit.PendingReason);
+            string? refusal = await admissionEvidence.ValidateOperationAsync(context, cancellationToken).ConfigureAwait(false);
+            if (refusal is null or ChatBotMessageCodes.AssociationStaleEvidence)
+            {
+                observed = context.AdmissionEvidence;
+            }
+
+            if (refusal is not null || observed is not { } proof || proof.CurrentRevision != expected ||
+                proof.TenantId != tenant || proof.ActorId != context.Actor.ActorId || proof.OperationId != delivery ||
+                proof.CommandType != nameof(ScoreMailboxMessageAssociation) || proof.Profile != context.AdmissionProfile ||
+                proof.ObservedAt > clock.UtcNow || proof.ExpiresAt <= clock.UtcNow ||
+                delayed && (associationSource is null || !await associationSource.IsPendingAsync(
+                    score.AssociationId, score.IntakeId, binding, cancellationToken).ConfigureAwait(false)) ||
+                !binding.Pending && prepared.Source is null)
+            {
+                throw new AssociationCommitRefusedException(reason);
+            }
+
+            pendingVerified = delayed;
+            if (prepared.Policy is null
+                ? delayed || result.Outcome != AssociationScoringOutcome.FailedClosed
+                : associationPolicy is null || await associationPolicy.ResolveAsync(tenant, cancellationToken).ConfigureAwait(false) is not { } current ||
+                    binding.PolicyDigest != AssociationRoutingAudit.PolicyFingerprint(current))
+            {
+                throw new AssociationCommitRefusedException(reason);
+            }
+
+            reason = ChatBotAuthorizationReasonCodes.AuthorizationDenied;
+            string[] projects = [.. prepared.RuleTargets, .. score.Candidates!.Select(candidate => candidate.ProjectId),
+                .. score.Exclusions!.Select(exclusion => exclusion.ProjectId)];
+            if (!await authorizer.RefreshAssociationAsync(principal, score.AssociationId, score.IntakeId,
+                projects, cancellationToken).ConfigureAwait(false))
+            {
+                throw new AssociationCommitRefusedException(reason);
+            }
+
+            reason = ChatBotMessageCodes.AssociationStaleEvidence;
+            if (result.Outcome == AssociationScoringOutcome.AutoAssociated)
+            {
+                bool? verified = prepared.VerifyOwnerAsync is null ? false :
+                    await prepared.VerifyOwnerAsync(cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (verified == false || delayed && verified is null)
+                {
+                    throw new AssociationCommitRefusedException(reason);
+                }
+
+                if (verified is null)
+                {
+                    score = AssociationScoringOrchestrator.Review(score, context, prepared, clock.UtcNow, pending: true);
+                    result = score.Result!;
+                    binding = binding with { ScoreDigest = AssociationRoutingAudit.Digest(score), Pending = true, Reason = AssociationRoutingAudit.PendingReason };
+                    context.ScoringPreparation = prepared with { ScoreDigest = binding.ScoreDigest, VerifyOwnerAsync = null };
+                }
+            }
+
+            binding = binding with { ScoringScopeDigest = AssociationRoutingAudit.Digest(principal.ScoringReceiptScope) };
+            string before = delayed ? "NeedsReview" : "Received";
+            string after = result.Outcome == AssociationScoringOutcome.AutoAssociated ? "Associated" : "NeedsReview";
+            context.SetAdmissionEnvelope(envelope with
+            {
+                ResourceId = score.AssociationId,
+                PolicySnapshotId = score.ThresholdPolicy!.PolicyVersion,
+                StateTransition = $"{before}->{after}",
+                ReasonCode = binding.Reason,
+                Outcome = binding.Pending ? "pending-review" : after,
+                SourceEvidenceRefs = [
+                    $"scoring-operation:{binding.OperationId}", $"revision:{expected}", $"capture:{binding.CaptureVersion}",
+                    $"kernel:{result.KernelVersion}", $"score:{binding.ScoreDigest}",
+                    .. score.DeterministicSignals.Select(signal => signal.EvidenceReference),
+                ],
+            });
+            reason = ChatBotMessageCodes.AuditUnavailable;
+            if (await admissionEvidence.ValidateAtomicParticipationAsync(context, cancellationToken).ConfigureAwait(false) is null)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                reason = ChatBotMessageCodes.AssociationStaleEvidence;
+                if (proof.ExpiresAt > clock.UtcNow)
+                {
+                    return binding.Bind(score);
+                }
+            }
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Dependency details may contain protected facts. Only the closed failure category leaves this boundary.
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (attempts is null || !await attempts.RecordAsync(
+            reason == ChatBotMessageCodes.AssociationStaleEvidence ? ChatBotAttemptKind.InvalidTransition : ChatBotAttemptKind.AuthorizationDenial,
+            context.Actor.RequestContext, nameof(ScoreMailboxMessageAssociation), reason, context.Submission.CorrelationId, cancellationToken,
+            context.PreparedAggregateId, context.ScoringPreparation?.Policy?.Thresholds.PolicyVersion,
+            AssociationRoutingAudit.AttemptEvidence(context, expected, observed, clock.UtcNow, pendingVerified),
+            ChatBotOperationId.TryParse(delivery, out var operation) ? operation : null).ConfigureAwait(false))
+        {
+            reason = ChatBotMessageCodes.AuditUnavailable;
+        }
+
+        throw new AssociationCommitRefusedException(reason);
     }
 
     private void RequireCurrentAuthority(ChatBotGatewayContext context)
@@ -283,8 +428,7 @@ internal sealed class AcceptedCommandDispatcher(
             ScoreMailboxMessageAssociation scored = await associationScoring
                 .ScoreAsync(commandPayload, context, cancellationToken)
                 .ConfigureAwait(false);
-            JsonElement payload = JsonSerializer.SerializeToElement(scored);
-            return new EventStoreDispatchPlan(scored.AssociationId, commandType, payload);
+            return new EventStoreDispatchPlan(commandPayload.AssociationId, commandType, default, Score: scored);
         }
 
         if (string.Equals(commandType, nameof(SetAssociationConfidenceThresholds), StringComparison.Ordinal))
@@ -1211,5 +1355,6 @@ internal sealed class AcceptedCommandDispatcher(
         string CommandType,
         JsonElement Payload,
         CorrectionPropagationRequest? CorrectionPropagation = null,
-        IngestionBindingRequest? IngestionBinding = null);
+        IngestionBindingRequest? IngestionBinding = null,
+        ScoreMailboxMessageAssociation? Score = null);
 }

@@ -141,6 +141,15 @@ internal static class ChatBotReadQueryResultMapper
 
     public static AssociationRoutingStatus BuildAssociationRoutingStatus(AssociationCandidateView view, string requestCorrelationId)
     {
+        (string? owner, string? action) = view.LifecycleState switch
+        {
+            LifecycleState.NeedsReview when view.ScoringPending => ("operations", "retry-status"),
+            LifecycleState.NeedsReview => ("association-reviewer", "review-evidence"),
+            LifecycleState.Rejected => ("association-reviewer", "inspect-rejection"),
+            LifecycleState.Deferred => ("association-reviewer", "review-deferred"),
+            LifecycleState.Failed or LifecycleState.Skipped => ("operations", "contact-operator"),
+            _ => (view.ResponsibleOwnerRole, view.SafeNextAction),
+        };
         string[] disabledReasons = BuildAssociationDisabledReasons(view);
         string[] nextActions = BuildAssociationNextActionCodes(view);
 
@@ -193,15 +202,19 @@ internal static class ChatBotReadQueryResultMapper
             view.PropagationProgressDenominator,
             view.PropagationEstimatedCompletionAtUtc,
             view.IsCorrectedContextStale,
-            view.ResponsibleOwnerRole,
-            view.SafeNextAction,
+            owner,
+            action,
             view.WorkflowInstanceId,
             view.RequiredStoreKeys,
             view.CompletedStoreKeys,
             view.FailedStoreKeys,
             view.ExternalSender,
             view.StrictnessPolicy,
-            view.RoutingReason);
+            view.RoutingReason)
+        {
+            OperationId = view.OperationId,
+            ScoringPending = view.ScoringPending,
+        };
     }
 
     private static bool RequestMatchesEtag(HttpContext httpContext, string etag)
@@ -607,7 +620,10 @@ internal static class ChatBotReadQueryResultMapper
         {
             { LifecycleState: LifecycleState.Correcting } => [ChatBotMessageCodes.AssociationCorrectionPropagationPending],
             { LifecycleState: LifecycleState.CorrectionDelayed } => [ChatBotMessageCodes.AssociationCorrectionPropagationDelayed],
-            { Candidates.Count: 0, LifecycleState: LifecycleState.Failed } => [ChatBotMessageCodes.AssociationScorerFailedClosed],
+            { LifecycleState: LifecycleState.Associated } => [ChatBotMessageCodes.AssociationDecisionAccepted],
+            { LifecycleState: LifecycleState.Rejected } => [ChatBotMessageCodes.AssociationDecisionRejected],
+            { LifecycleState: LifecycleState.Deferred } => [ChatBotMessageCodes.AssociationDecisionDeferred],
+            { LifecycleState: LifecycleState.Failed or LifecycleState.Skipped } => [ChatBotMessageCodes.AssociationScorerFailedClosed],
             { Candidates.Count: 0 } => [ChatBotMessageCodes.AssociationContextUnavailable],
             { Exclusions.Count: > 0 } => [ChatBotMessageCodes.AssociationCandidateSuppressed],
             { DownstreamImpactStatus: "complete" } => [ChatBotMessageCodes.AssociationCorrectionPropagationComplete],

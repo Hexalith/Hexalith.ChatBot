@@ -1,3 +1,4 @@
+using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Association.Intake;
 using Hexalith.ChatBot.Server.Lifecycle.Attachments;
@@ -127,8 +128,31 @@ internal sealed class AssociationProjectionHandler
         AssociationCandidateView? existing = await _store
             .GetAsync(notification.TenantId, notification.AssociationId, cancellationToken)
             .ConfigureAwait(false);
+        if (existing is not null && existing.SourceVersion == notification.SourceVersion && notification.PropagationStatus is null)
+        {
+            // A retry can follow a successful association save and a failed Project write. Repair only
+            // from the stored view, never from a conflicting delivery at the same revision.
+            if (existing.CanProject && existing.ProjectId == notification.ProjectId && existing.IntakeId == notification.IntakeId &&
+                existing.LifecycleState == notification.LifecycleState &&
+                (existing.OperationId == notification.OperationId ||
+                    notification is { OperationId: null, DecisionKind: AssociationDecisionKind.Associate, DecisionActorType: "human" } &&
+                    existing.DecisionKind == notification.DecisionKind && existing.DecisionActorType == notification.DecisionActorType &&
+                    existing.DecisionActorId == notification.DecisionActorId && existing.DecidedAt == notification.DecidedAt))
+            {
+                await ProjectConversationAsync(existing, runSideEffects, cancellationToken).ConfigureAwait(false);
+            }
+
+            return ProjectionOutcome.Ignored;
+        }
+
         if (existing is not null && existing.SourceVersion > notification.SourceVersion)
         {
+            // A human decision can be delivered before the scoring event. Fill only its missing identity.
+            if (existing.OperationId is null && notification.OperationId is not null && existing.IntakeId == notification.IntakeId)
+            {
+                await _store.SaveAsync(existing with { OperationId = notification.OperationId }, cancellationToken).ConfigureAwait(false);
+            }
+
             return ProjectionOutcome.Ignored;
         }
 
@@ -202,15 +226,27 @@ internal sealed class AssociationProjectionHandler
             propagation.EstimatedCompletionAtUtc,
             propagation.PropagationStatus,
             propagation.IsCorrectedContextStale,
-            notification.ResponsibleOwnerRole ?? priorPropagation?.ResponsibleOwnerRole,
-            notification.SafeNextAction ?? priorPropagation?.SafeNextAction,
+            notification.ResponsibleOwnerRole ?? (existing?.ScoringPending == true ? null : priorPropagation?.ResponsibleOwnerRole),
+            notification.SafeNextAction ?? (existing?.ScoringPending == true ? null : priorPropagation?.SafeNextAction),
             notification.ExternalSender ?? existing?.ExternalSender,
             notification.StrictnessPolicy ?? existing?.StrictnessPolicy,
-            notification.RoutingReason ?? existing?.RoutingReason,
-            notification.ReasonCodes ?? existing?.ReasonCodes);
+            notification.RoutingReason ?? (existing?.ScoringPending == true ? null : existing?.RoutingReason),
+            notification.ReasonCodes ?? existing?.ReasonCodes,
+            notification.OperationId ?? (existing?.IntakeId == notification.IntakeId ? existing.OperationId : null),
+            notification.ScoringPending);
+        if (!view.CanProject)
+        {
+            view = view with { ProjectId = null, ProjectDisplayName = null };
+        }
 
         await _store.SaveAsync(view, cancellationToken).ConfigureAwait(false);
-        if (_conversationStore is not null)
+        await ProjectConversationAsync(view, runSideEffects, cancellationToken).ConfigureAwait(false);
+        return ProjectionOutcome.Applied;
+    }
+
+    private async Task ProjectConversationAsync(AssociationCandidateView view, bool runSideEffects, CancellationToken cancellationToken)
+    {
+        if (_conversationStore is not null && view.CanProject)
         {
             ProjectConversationSourceEmailView? source = await _conversationStore
                 .GetSourceEmailAsync(view.TenantId, view.IntakeId, cancellationToken)
@@ -262,8 +298,6 @@ internal sealed class AssociationProjectionHandler
                 .InvalidateAsync(view, cancellationToken)
                 .ConfigureAwait(false);
         }
-
-        return ProjectionOutcome.Applied;
     }
 
     public Task<ProjectionOutcome> HandleAsync(

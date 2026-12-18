@@ -184,6 +184,18 @@ internal sealed class CommandGateway(
             cancellationToken.ThrowIfCancellationRequested();
             dispatchResult = await dispatcher.DispatchAsync(context, cancellationToken).ConfigureAwait(false);
         }
+        catch (AssociationCommitRefusedException refusal) when (!context.ExternalEffectAttempted)
+        {
+            await AbortUndispatchedIndependentlyAsync(idempotency, response).ConfigureAwait(false);
+            return ChatBotGatewayResult.Denied(refusal.Reason switch
+            {
+                ChatBotAuthorizationReasonCodes.AuthorizationDenied =>
+                    problemDetailsFactory.CreateAuthorizationProblem(refusal.Reason, submission.CorrelationId, submission.TaskId),
+                Contracts.Messages.ChatBotMessageCodes.AuditUnavailable =>
+                    problemDetailsFactory.CreateAuditUnavailable(submission.CorrelationId, submission.TaskId),
+                _ => problemDetailsFactory.CreateDependencyUnavailable(submission.CorrelationId, submission.TaskId),
+            });
+        }
         catch (ChatBotAuthorityLapsedException) when (!context.ExternalEffectAttempted)
         {
             await AbortUndispatchedIndependentlyAsync(idempotency, response).ConfigureAwait(false);
@@ -419,7 +431,8 @@ internal sealed class CommandGateway(
             return ChatBotGatewayResult.Denied(problemDetailsFactory.CreateProjectAiContextPackageUnavailable(decision.CorrelationId, decision.TaskId));
         }
 
-        if (reasonCode.StartsWith("idempotency_conflict_", StringComparison.Ordinal))
+        if (reasonCode == Contracts.Messages.ChatBotMessageCodes.AssociationStaleEvidence ||
+            reasonCode.StartsWith("idempotency_conflict_", StringComparison.Ordinal))
         {
             return ChatBotGatewayResult.Denied(problemDetailsFactory.CreateIdempotencyConflict(decision.CorrelationId, decision.TaskId, reasonCode));
         }

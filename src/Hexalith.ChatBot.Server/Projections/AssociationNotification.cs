@@ -62,4 +62,6 @@ internal sealed record AssociationNotification(
     MailboxExternalSenderPosture? ExternalSender = null,
     MailboxAuthenticityStrictnessPolicySnapshot? StrictnessPolicy = null,
     string? RoutingReason = null,
-    IReadOnlyList<AssociationReasonCode>? ReasonCodes = null);
+    IReadOnlyList<AssociationReasonCode>? ReasonCodes = null,
+    string? OperationId = null,
+    bool ScoringPending = false);
