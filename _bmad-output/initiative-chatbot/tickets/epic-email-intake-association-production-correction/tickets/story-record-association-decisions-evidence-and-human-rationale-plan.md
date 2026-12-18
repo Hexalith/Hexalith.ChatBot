@@ -3,7 +3,7 @@ title: Record Association Decisions, Evidence, and Human Rationale
 type: feature
 ticket: 8
 created: '2026-12-18'
-status: in-review
+status: built
 baseline_revision: 82af742acf20ef37a7b37448451f6a9d3035a6d4
 route: full
 route_source: pinned
@@ -133,9 +133,9 @@ Consolidate common decision checks. Bind the slot to the review round so resume 
 
 Run `run-with-temp python3 .github/scripts/with-source-mapping.py dotnet build tests/Hexalith.ChatBot.Server.Tests/Hexalith.ChatBot.Server.Tests.csproj --configuration Debug -m:1` and affected Contracts, architecture, UI and integration equivalents in disposable workspaces. Run built assemblies with `-class '*Association*'` and focused gateway, authority, lifecycle, catalog and A13 refusal filters. Require zero failures and skips, including live Kestrel and Chromium with grid layout for UI. Check serialized outcomes, projection replay, attempt audit and `git diff --check`. Record blockers separately and leave in review.
 
-### Verification evidence for maintainer review
+## Completion
 
-The uncommitted changes are based on the revision in frontmatter. No production write, release qualification, or story closure is claimed. Controlled gateway tests exercise the commit path. The native harness proves projection rebuild and isolation only.
+Maintainer approval was received on 2026-12-18 for Story 2.8 at `8caf6a4fb0bfceed988364942416e70e175f6564`. The build is approved. The story remains in review pending required CI and Release package-mode evidence on that revision. The focused results below include pre-commit verification and do not establish release qualification. Controlled gateway tests exercise the commit path. The native harness proves projection rebuild and isolation only.
 
 | Matrix rows | Passing checks |
 |---|---|
@@ -146,6 +146,8 @@ The uncommitted changes are based on the revision in frontmatter. No production 
 | Evidence | Server `AssociationAggregateTests.ConfirmationPreservesOnlyTheSelectedScoreBandAndSignal` and `AssociationProjectionTests.DecisionStatusKeepsBoundActionsAndOnlyAuthorizedEvidence`. |
 | Note | Server `AssociationAggregateTests.AnnotationCannotRepairAnAbsentDecisionOrChangeItsConsequence` and `AssociationProjectionTests.SeparateAnnotationAdvancesOnlyTheCursorAndEmptyCheckpointOnce`. |
 | Competition | Server `CommandGatewayTests.AssociationDecisionCompetitionAcrossReviewersRetainsWinnerAndAuditsRejection` and `AssociationReceiptValidatesCommittedDispositionAndAuthorizesCompetition`. |
+
+Stories 2.9 and 2.13 own pre-decision discovery and successor execution respectively. The A6 and A13 production gates remain closed.
 
 Private workspaces used `run-with-temp`. Debug builds used source mapping and Release builds used `dotnet build <project> --configuration Release -p:UseHexalithProjectReferences=false -m:1 /nr:false`. Test assemblies ran individually with `dotnet <assembly> -reporter verbose` and the focused filters above. The final set passed 2,862 distinct cases, zero failed or skipped. Contracts 640, Client 154, Server 1,714 across overlapping filters, UI 300, Kestrel/Chromium 16, Architecture 36, Integration 2. The integration checks were `OwnerGatewayRefusesOnlyChatBotCommandsWhileAtomicExecutionIsUnavailable` and `CHATBOT_TEST_CONFIGURATION=Release bash tests/Hexalith.ChatBot.IntegrationTests/run-native-mailbox-association-projection.sh`. Local logs are under `.artifacts/story28-validation/final/`. `git diff --check` passed.
 

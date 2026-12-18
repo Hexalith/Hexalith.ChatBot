@@ -2696,3 +2696,10 @@ These are neighboring Story 8.1 (`ca2e7e7f`) and Story 1.7 (`38682429`) contract
 - source_plan: `_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/story-resolve-participants-and-contain-unresolved-actors-plan.md`
   summary: Qualify exact current Parties email binding and Tenants participation-policy proof.
   evidence: The pinned Parties search does not support tenant-bound exact email search and its signed authority query only proves eligibility for a known Party ID. The pinned Tenants authority query proves the tenant-owner role, not whether the specific intake's participant resolution and email-only participation are permitted under a current version. Neither can authorize these paths today. Closure requires owner-approved, signed request/tenant-bound contracts for exact unique email binding, internal/external type, eligibility/revocation, immutable owner revision, and current participation policy. Prove valid, absent, ambiguous, stale, revoked, malformed, conflicting and cross-tenant responses plus A6 retention and A13 owner-atomic persistence before activating production resolution or email-only context. A positive disposable fixture cannot qualify a producer, a reader grant, or production persistence.
+
+## Story 2.8 association decisions
+
+Source plan for both follow-ups is `_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/story-record-association-decisions-evidence-and-human-rationale-plan.md`.
+
+- Story 2.9 owns review discovery before the first association event. Close when the confidential UI loads an authorized Received intake with immutable capture proof and submits a revision-zero skip through the typed client. Verify denial for unauthorized callers.
+- Story 2.13 owns successor execution after a terminal skip. Close when authorized reprocessing uses the reserved successor identity, links both workflow histories and leaves the original skipped decision unchanged. Verify replay produces no duplicate Project effects.

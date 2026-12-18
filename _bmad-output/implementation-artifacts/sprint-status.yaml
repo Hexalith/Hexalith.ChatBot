@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 07-20-2026 11:30
-last_updated: 2026-12-05
+last_updated: 2026-12-18
 project: chatbot
 project_key: NOKEY
 tracking_system: file-system
@@ -52,7 +52,7 @@ development_status:
   1-12-accept-live-canonical-operation-execution: backlog
   epic-1-retrospective: optional
 
-  epic-2: backlog
+  epic-2: in-progress
   2-1-provision-a-governed-mailbox-source-and-ingestion-client: backlog
   2-2-capture-an-immutable-mailbox-source-record: backlog
   2-3-separate-immutable-mail-sources-from-rebuildable-projections: backlog
@@ -60,7 +60,7 @@ development_status:
   2-5-generate-deterministic-authorized-association-candidates: backlog
   2-6-govern-association-rules-and-confidence-thresholds: backlog
   2-7-route-association-outcomes-without-silent-contamination: backlog
-  2-8-record-association-decisions-evidence-and-human-rationale: backlog
+  2-8-record-association-decisions-evidence-and-human-rationale: review
   2-9-resolve-ambiguous-association-in-the-live-review-surface: backlog
   2-10-correct-and-supersede-a-project-association: backlog
   2-11-coordinate-complete-correction-propagation: backlog
