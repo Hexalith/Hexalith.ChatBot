@@ -169,6 +169,33 @@ public sealed class ProjectsProjectDirectoryTests
     }
 
     [Fact]
+    public async Task RuleOnlyLookupDetectsConversationReassignmentWithoutReturningTheOtherProject()
+    {
+        string linked = "project-1";
+        var directory = new ProjectsProjectDirectory(new FakeProjectsClient(
+            getProject: key => ActiveProject(key, "Roadmap"),
+            resolve: _ => new Generated.ProjectResolution
+            {
+                Result = Generated.ResolutionResult.SingleCandidate,
+                Candidates = [Candidate(linked, "Private name")],
+            }));
+        var request = Request([Signal(AssociationSignalClass.MailboxRoutingRule, "project-1")]) with
+        {
+            CheckConversationAmbiguity = true,
+        };
+        var first = await directory.FindAuthorizedCandidatesAsync(request, TestContext.Current.CancellationToken);
+        first.ConversationAmbiguous.ShouldBeFalse();
+
+        linked = "project-2";
+        var second = await directory.FindAuthorizedCandidatesAsync(request, TestContext.Current.CancellationToken);
+        second.ConversationAmbiguous.ShouldBeTrue();
+        second.Candidates.ShouldHaveSingleItem().ProjectId.ShouldBe("project-1");
+        string serialized = System.Text.Json.JsonSerializer.Serialize(second);
+        serialized.ShouldNotContain(linked);
+        serialized.ShouldNotContain("Private name");
+    }
+
+    [Fact]
     public async Task SurfacesAmbiguousConversationExclusion()
     {
         var directory = new ProjectsProjectDirectory(new FakeProjectsClient(

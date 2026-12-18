@@ -932,8 +932,11 @@ public sealed class GovernedOperationState
             e.SourceMailboxId,
             e.SourceConversationId,
             e.SourceThreadId,
-            [],
-            [],
+            e.EvidenceRefs is { Count: > 0 }
+                ? [new(e.ProjectId, e.ProjectDisplayName, e.ConfidenceScore, 1, e.ReasonCodes,
+                    e.EvidenceRefs, e.ConfidenceInputs, true)]
+                : [],
+            e.Exclusions ?? [],
             LifecycleState.Associated,
             e.ConfidenceScore,
             e.ThresholdBand,

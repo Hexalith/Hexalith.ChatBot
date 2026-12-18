@@ -64,7 +64,14 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
             return false;
         }
         submitted.RetainValidatedEvidence(validated);
-        return IsCurrent(submitted);
+        if (!IsCurrent(submitted)) { return false; }
+        if (operation == nameof(ScoreMailboxMessageAssociation))
+        {
+            submitted.ScoringAuthorityReferences = [.. validated.Select(static item =>
+                $"{item.Evidence.Request.Owner}:{item.Evidence.EvidenceId}:{item.Evidence.Version}").Distinct(StringComparer.Ordinal)];
+        }
+
+        return true;
     }
 
     private static bool SupportsSecondOwnerReceiptScope(string operation)

@@ -56,7 +56,9 @@ internal static class AuditEnvelopeFactory
             {
                 PolicySnapshotId = scoring.PolicySnapshotId,
                 // Keep the dispatch reason and the unique command/operation references used by receipt recovery.
-                SourceEvidenceRefs = [.. envelope.SourceEvidenceRefs, .. scoring.SourceEvidenceRefs,
+                SourceEvidenceRefs = [.. envelope.SourceEvidenceRefs,
+                    .. scoring.SourceEvidenceRefs.Except(envelope.SourceEvidenceRefs, StringComparer.Ordinal)
+                        .Where(static reference => !reference.StartsWith("phase:", StringComparison.Ordinal)),
                     $"routing-reason:{scoring.ReasonCode}", $"intended-routing:{scoring.Outcome}"],
             };
         }

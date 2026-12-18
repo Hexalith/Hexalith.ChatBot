@@ -49,6 +49,7 @@ internal sealed class AssociationScoringOrchestrator(
         using var lookup = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellationToken);
         CancellationToken token = lookup.Token;
         AssociationScoringPreparation progress = new(null, null, [], string.Empty);
+        bool verifyAtDispatch = false;
         try
         {
             // Bound even synchronous adapters and adapters that ignore their cancellation token.
@@ -80,12 +81,20 @@ internal sealed class AssociationScoringOrchestrator(
                 scored = Review(command, context, observed, clock.UtcNow, pending: true);
             }
 
-            context.ScoringPreparation = observed with { ScoreDigest = AssociationRoutingAudit.Digest(scored) };
+            verifyAtDispatch = scored.Result?.Outcome == AssociationScoringOutcome.AutoAssociated && observed.VerifyOwnerAsync is not null;
+            context.ScoringPreparation = observed with
+            {
+                ScoreDigest = AssociationRoutingAudit.Digest(scored),
+                VerifyOwnerAsync = verifyAtDispatch ? observed.VerifyOwnerAsync : null,
+            };
             return scored;
         }
         finally
         {
-            _metrics.RecordAssociationLatency(context.TenantBinding.TenantId, _timeProvider.GetElapsedTime(startTimestamp).TotalMilliseconds);
+            if (!verifyAtDispatch)
+            {
+                _metrics.RecordAssociationLatency(context.TenantBinding.TenantId, _timeProvider.GetElapsedTime(startTimestamp).TotalMilliseconds);
+            }
         }
     }
 
@@ -209,9 +218,7 @@ internal sealed class AssociationScoringOrchestrator(
             }
         }
 
-        if (directory.Candidates is null || directory.Exclusions is null ||
-            directory.Candidates.Any(static candidate => candidate?.Signals is null) ||
-            directory.Exclusions.Any(static exclusion => exclusion is null))
+        if (IsMalformed(directory, claims))
         {
             return Review(command, context, new(source, effective, [], string.Empty), clock.UtcNow, pending: false);
         }
@@ -262,7 +269,17 @@ internal sealed class AssociationScoringOrchestrator(
             string digest = AssociationRoutingAudit.Digest(computation);
             report(new(source, effective, additionalRuleTargets, string.Empty)
             {
-                VerifyOwnerAsync = token => VerifyOwnerAsync(tenant, input, digest, startTimestamp, token),
+                VerifyOwnerAsync = async (refresh, token) =>
+                {
+                    try
+                    {
+                        return await VerifyOwnerAsync(tenant, input, digest, startTimestamp, refresh, token).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        _metrics.RecordAssociationLatency(tenant, _timeProvider.GetElapsedTime(startTimestamp).TotalMilliseconds);
+                    }
+                },
             });
         }
 
@@ -288,7 +305,7 @@ internal sealed class AssociationScoringOrchestrator(
 
     // A null result means the original budget expired. False indicates changed or unavailable owner evidence.
     private async Task<bool?> VerifyOwnerAsync(string tenant, AssociationScoringInput input, string digest,
-        long startTimestamp, CancellationToken cancellationToken)
+        long startTimestamp, Func<CancellationToken, Task> refresh, CancellationToken cancellationToken)
     {
         TimeSpan remaining = ScoringBudget - _timeProvider.GetElapsedTime(startTimestamp);
         cancellationToken.ThrowIfCancellationRequested();
@@ -301,7 +318,8 @@ internal sealed class AssociationScoringOrchestrator(
             var directory = await projectDirectory.FindAuthorizedCandidatesAsync(new ProjectDirectoryAssociationRequest(
                 tenant, input.SourceConversationId, input.SourceThreadId, input.Signals,
                 input.CorrelationId, CheckConversationAmbiguity: true), token).ConfigureAwait(false);
-            if (!directory.IsAvailable || directory.ConversationAmbiguous || HasContradictoryEvidence(directory, input.Signals))
+            if (!directory.IsAvailable || directory.ConversationAmbiguous ||
+                IsMalformed(directory, input.Signals) || HasContradictoryEvidence(directory, input.Signals))
             {
                 return false;
             }
@@ -316,10 +334,15 @@ internal sealed class AssociationScoringOrchestrator(
         try
         {
             bool verified = await work.WaitAsync(token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (!verified) { return false; }
+
+            // Refresh only after the final directory lookup. Never abandon a task mutating admission evidence.
+            await refresh(token).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            return timeout.IsCancellationRequested || _timeProvider.GetElapsedTime(startTimestamp) >= ScoringBudget ? null : verified;
+            return timeout.IsCancellationRequested || _timeProvider.GetElapsedTime(startTimestamp) >= ScoringBudget ? null : true;
         }
-        catch (Exception) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             return null;
         }
@@ -329,6 +352,13 @@ internal sealed class AssociationScoringOrchestrator(
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
     }
+
+    private static bool IsMalformed(ProjectDirectoryAssociationResult directory,
+        IReadOnlyList<AssociationDeterministicSignal> claims)
+        => directory.Candidates is null || directory.Exclusions is null ||
+            directory.Candidates.Any(candidate => candidate is null ||
+                candidate.Signals is null && claims.Any(claim => claim.ProjectId == candidate.ProjectId)) ||
+            directory.Exclusions.Any(static exclusion => exclusion is null);
 
     private static bool HasContradictoryEvidence(ProjectDirectoryAssociationResult directory,
         IReadOnlyList<AssociationDeterministicSignal> claims)

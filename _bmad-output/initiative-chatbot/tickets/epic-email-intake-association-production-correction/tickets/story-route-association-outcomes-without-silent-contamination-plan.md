@@ -95,6 +95,22 @@ Quick review identified 4 high and 5 medium issues. All concern existing scoring
 
 All nine findings were patched. Owner assignment and ambiguity are checked again within the ten-second budget. Archived alternatives remain separate from evidence for the winner. Contradictory exclusions block automatic routing. Receipt validation includes refreshed intake and Project grants. Dispatch audit preserves the proposed outcome and the event records the committed transition. Refusal evidence separates expected and observed revisions. Authorized degraded reads and the queue preserve pending actions. Replaying a confirmation can repair an incomplete projection.
 
+### Resumed Quick review
+
+| Finding | Verdict | Route | Evidence |
+|---|---|---|---|
+| Rule versus linked conversation | high | patch | The Projects adapter checks the linked Project only for thread signals. A rule for A can survive a single linked result for B unchanged. |
+| Owner lookup race | high | patch | A change during the second directory call escapes the earlier policy and grant checks. Finish candidate verification before refreshing commit evidence. |
+| Candidate deadline and latency | medium | patch | Commit reads currently precede final candidate verification and the latency sample omits it. Keep both lookups within the same budget and measure through verification. Even a pending write requires successful commit checks. |
+| Implicit initial revision | high | patch | An absent or null expected revision produces an empty revision list. With an owner guard a stale submission can reach coarse replay before dispatch. |
+| Grant references | high | patch | The refreshed request digest contains no grant versions. The scoring envelope drops the original references and omits the refreshed intake and rule grants. |
+| Automatic replay | medium | patch | The status projection now exposes winner evidence and archived exclusions while the aggregate still folds empty lists. Its correction fingerprint check cannot match the recorded evidence. |
+| Unrequested malformed candidate | medium | patch | A null signal list on an unrelated Project can change the disposition before the scorer filters rows by authorized claims. |
+
+All seven findings were patched. Automatic routing now checks the owner assignment before refreshing the revision, policy and grants under the same deadline. A timeout requires independent validation before a pending disposition can be written. Initial delivery cannot substitute a positive revision for pending operation identity.
+
+The rebuilt Debug projects passed 22 Contracts, 675 Server class and 335 Server method cases with no failures or skips. The overlapping selections cover 812 distinct cases including the Projects adapter, refreshed grant versions, stale duplicates, reassignment, both policy and grant races, a stalled revision read, delayed completion and correction after replay. The existing integration assembly passed the separate owner gateway refusal check. Local logs are under `.artifacts/story27-review-*.log`. The AppHost check above again exited 6 with the same FrontComposer qualification error. Production writes remain blocked.
+
 ## Design Notes
 
 AD-9 excludes persisted Proposed. Treat a proposal as input while Received. Preserve worker scoring and the distinct AssociateEmailToProject reviewer command. Express pending as operation metadata on review and fence completion against intervening decisions. Use one validation path for initial and delayed scoring. Keep attempt records separate from canonical mutation evidence.

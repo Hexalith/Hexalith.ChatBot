@@ -119,7 +119,11 @@ internal sealed class ProjectsProjectDirectory(Generated.IClient projects) : IPr
             cancellationToken.ThrowIfCancellationRequested();
             // The owner disposition remains authoritative even when only one of its rows is in the caller's scope.
             return new ProjectDirectoryAssociationResult(true, candidates, exclusions,
-                conversation?.Result == Generated.ResolutionResult.MultipleCandidates);
+                conversation?.Result == Generated.ResolutionResult.MultipleCandidates ||
+                request.CheckConversationAmbiguity && conversation?.Result == Generated.ResolutionResult.SingleCandidate &&
+                    (conversation.Candidates is not { Count: 1 } ||
+                     conversation.Candidates.Single() is not { ProjectId: { } linked } ||
+                     candidates.Any(candidate => candidate.ProjectId != linked)));
         }
         catch (Exception ex) when (ex is Generated.HexalithProjectsApiException or HttpRequestException or
             OperationCanceledException or InvalidOperationException)

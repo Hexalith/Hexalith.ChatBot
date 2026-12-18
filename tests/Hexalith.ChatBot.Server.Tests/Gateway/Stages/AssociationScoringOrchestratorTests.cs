@@ -476,10 +476,13 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
             if (++reads == 2) { caller.Cancel(); }
         });
         var context = await AdmittedContextAsync();
-        var score = await Create(directory).ScoreAsync(Command(null), context, caller.Token);
+        var metrics = new RecordingChatBotMetrics();
+        var score = await Create(directory, metrics).ScoreAsync(Command(null), context, caller.Token);
+        metrics.Latencies.ShouldBeEmpty();
         score.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.AutoAssociated);
         var verify = context.ScoringPreparation.ShouldNotBeNull().VerifyOwnerAsync.ShouldNotBeNull();
-        await Should.ThrowAsync<OperationCanceledException>(() => verify(caller.Token));
+        await Should.ThrowAsync<OperationCanceledException>(() => verify(_ => Task.CompletedTask, caller.Token));
+        metrics.Latencies.ShouldHaveSingleItem().TenantId.ShouldBe(Tenant);
         reads.ShouldBe(2);
     }
 
@@ -498,6 +501,8 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
                 new(allowed.ProjectId, "Roadmap", [mismatched, unrequested, foreign, learned, ..request.Signals, ..request.Signals]),
                 new(foreign.ProjectId, "Foreign", [foreign]),
                 new(unauthorized.ProjectId, "Unauthorized", [unauthorized]),
+                new(foreign.ProjectId, "Foreign", null!),
+                new(unrequested.ProjectId, "Unrequested", null!),
                 new(unrequested.ProjectId, "Unrequested", [unrequested]),
             ], [
                 new(allowed.ProjectId, AssociationExclusionState.Stale, AssociationReasonCode.AuthorizationEvidenceUnavailable,
@@ -510,12 +515,15 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
 
         CancellationToken token = TestContext.Current.CancellationToken;
         ScoreMailboxMessageAssociation baseline = await Create(clean).ScoreAsync(Command(null), await AdmittedContextAsync(), token);
+        var context = await AdmittedContextAsync();
         ScoreMailboxMessageAssociation score = await Create(mixed).ScoreAsync(Command(null) with
         {
             DeterministicSignals = [foreign, allowed, unauthorized, learned, allowed],
             ScoringKernelVersion = DeterministicAssociationScorer.LegacyKernelVersion,
-        }, await AdmittedContextAsync(), token);
+        }, context, token);
 
+        var verify = context.ScoringPreparation.ShouldNotBeNull().VerifyOwnerAsync.ShouldNotBeNull();
+        (await verify(_ => Task.CompletedTask, token)).ShouldBe(true);
         mixed.Request.ShouldNotBeNull().Signals.ShouldHaveSingleItem().ShouldBe(clean.Request!.Signals[0]);
         JsonSerializer.Serialize(score).ShouldBe(JsonSerializer.Serialize(baseline));
         score.ScoringKernelVersion.ShouldBe("association-deterministic.kernel.m0.v3");

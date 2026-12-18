@@ -14,6 +14,6 @@ internal sealed record AssociationScoringPreparation(
     IReadOnlyList<string> RuleTargets,
     string ScoreDigest)
 {
-    /// <summary>Repeats the exact owner lookup with the original normalized inputs and deadline before attachment.</summary>
-    internal Func<CancellationToken, Task<bool?>>? VerifyOwnerAsync { get; init; }
+    /// <summary>Repeats the owner lookup and refreshes commit proofs within the original scoring deadline.</summary>
+    internal Func<Func<CancellationToken, Task>, CancellationToken, Task<bool?>>? VerifyOwnerAsync { get; init; }
 }

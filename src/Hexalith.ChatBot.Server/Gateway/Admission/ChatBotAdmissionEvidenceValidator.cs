@@ -103,7 +103,9 @@ internal sealed class ChatBotAdmissionEvidenceValidator(
             }
             if (!MatchesCurrentOperation(context, proof) || !hasRevision && string.IsNullOrWhiteSpace(proof!.OwnerConcurrencyGuardReference)) { return ChatBotMessageCodes.CanonicalExecutionUnavailable; }
             if (context.Submission.Request.Concurrency is { } concurrency && concurrency.ExpectedRevision != proof!.CurrentRevision ||
-                expected.Length == 1 && expected[0] != proof!.CurrentRevision)
+                expected.Length == 1 && expected[0] != proof!.CurrentRevision ||
+                context.Submission.Request.CommandType == nameof(ScoreMailboxMessageAssociation) &&
+                    (ReadString(payload, "pendingOperationId") is null) != (proof!.CurrentRevision == 0))
             {
                 if (context.Submission.Request.CommandType == nameof(ScoreMailboxMessageAssociation))
                 {
@@ -372,6 +374,12 @@ internal sealed class ChatBotAdmissionEvidenceValidator(
                 values.Add(revision);
             }
         }
+        // Initial scoring targets an empty stream even when the optional revision is omitted or null.
+        if (contract == typeof(ScoreMailboxMessageAssociation) && values.Count == 0)
+        {
+            values.Add(0);
+        }
+
         revisions = values.ToArray();
         return true;
     }

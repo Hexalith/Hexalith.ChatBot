@@ -196,46 +196,13 @@ internal sealed class AcceptedCommandDispatcher(
                 prepared.Policy is null ? null : AssociationRoutingAudit.PolicyFingerprint(prepared.Policy),
                 prepared.Policy?.RequiredEvidence ?? [], prepared.ScoreDigest, AssociationRoutingAudit.ReasonFor(result),
                 result.RoutingReason == AssociationRoutingAudit.PendingReason);
-            string? refusal = await admissionEvidence.ValidateOperationAsync(context, cancellationToken).ConfigureAwait(false);
-            if (refusal is null or ChatBotMessageCodes.AssociationStaleEvidence)
-            {
-                observed = context.AdmissionEvidence;
-            }
-
-            if (refusal is not null || observed is not { } proof || proof.CurrentRevision != expected ||
-                proof.TenantId != tenant || proof.ActorId != context.Actor.ActorId || proof.OperationId != delivery ||
-                proof.CommandType != nameof(ScoreMailboxMessageAssociation) || proof.Profile != context.AdmissionProfile ||
-                proof.ObservedAt > clock.UtcNow || proof.ExpiresAt <= clock.UtcNow ||
-                delayed && (associationSource is null || !await associationSource.IsPendingAsync(
-                    score.AssociationId, score.IntakeId, binding, cancellationToken).ConfigureAwait(false)) ||
-                !binding.Pending && prepared.Source is null)
-            {
-                throw new AssociationCommitRefusedException(reason);
-            }
-
-            pendingVerified = delayed;
-            if (prepared.Policy is null
-                ? delayed || result.Outcome != AssociationScoringOutcome.FailedClosed
-                : associationPolicy is null || await associationPolicy.ResolveAsync(tenant, cancellationToken).ConfigureAwait(false) is not { } current ||
-                    binding.PolicyDigest != AssociationRoutingAudit.PolicyFingerprint(current))
-            {
-                throw new AssociationCommitRefusedException(reason);
-            }
-
-            reason = ChatBotAuthorizationReasonCodes.AuthorizationDenied;
-            string[] projects = [.. prepared.RuleTargets, .. score.Candidates!.Select(candidate => candidate.ProjectId),
-                .. score.Exclusions!.Select(exclusion => exclusion.ProjectId)];
-            if (!await authorizer.RefreshAssociationAsync(principal, score.AssociationId, score.IntakeId,
-                projects, cancellationToken).ConfigureAwait(false))
-            {
-                throw new AssociationCommitRefusedException(reason);
-            }
-
-            reason = ChatBotMessageCodes.AssociationStaleEvidence;
+            // Complete the budgeted candidate lookups before obtaining the final commit proofs.
+            // Even a timeout must pass current revision, policy, authority and atomic audit checks.
+            observed = context.AdmissionEvidence;
             if (result.Outcome == AssociationScoringOutcome.AutoAssociated)
             {
                 bool? verified = prepared.VerifyOwnerAsync is null ? false :
-                    await prepared.VerifyOwnerAsync(cancellationToken).ConfigureAwait(false);
+                    await prepared.VerifyOwnerAsync(RefreshCommitProofsAsync, cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (verified == false || delayed && verified is null)
                 {
@@ -251,7 +218,18 @@ internal sealed class AcceptedCommandDispatcher(
                 }
             }
 
-            binding = binding with { ScoringScopeDigest = AssociationRoutingAudit.Digest(principal.ScoringReceiptScope) };
+            if (result.Outcome != AssociationScoringOutcome.AutoAssociated)
+            {
+                // A timed-out proposal has no authority to write. Validate the pending disposition independently.
+                await RefreshCommitProofsAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            if (observed is null || principal.ScoringReceiptScope is not { Count: > 0 } scope)
+            {
+                throw new AssociationCommitRefusedException(reason);
+            }
+
+            binding = binding with { ScoringScopeDigest = AssociationRoutingAudit.Digest(scope) };
             string before = delayed ? "NeedsReview" : "Received";
             string after = result.Outcome == AssociationScoringOutcome.AutoAssociated ? "Associated" : "NeedsReview";
             context.SetAdmissionEnvelope(envelope with
@@ -262,6 +240,8 @@ internal sealed class AcceptedCommandDispatcher(
                 ReasonCode = binding.Reason,
                 Outcome = binding.Pending ? "pending-review" : after,
                 SourceEvidenceRefs = [
+                    .. envelope.SourceEvidenceRefs,
+                    .. principal.ScoringAuthorityReferences,
                     $"scoring-operation:{binding.OperationId}", $"revision:{expected}", $"capture:{binding.CaptureVersion}",
                     $"kernel:{result.KernelVersion}", $"score:{binding.ScoreDigest}",
                     .. score.DeterministicSignals.Select(signal => signal.EvidenceReference),
@@ -272,9 +252,48 @@ internal sealed class AcceptedCommandDispatcher(
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 reason = ChatBotMessageCodes.AssociationStaleEvidence;
-                if (proof.ExpiresAt > clock.UtcNow)
+                if (observed.ExpiresAt > clock.UtcNow)
                 {
                     return binding.Bind(score);
+                }
+            }
+
+            async Task RefreshCommitProofsAsync(CancellationToken token)
+            {
+                reason = ChatBotMessageCodes.AssociationStaleEvidence;
+                string? refusal = await admissionEvidence.ValidateOperationAsync(context, token).ConfigureAwait(false);
+                if (refusal is null or ChatBotMessageCodes.AssociationStaleEvidence)
+                {
+                    observed = context.AdmissionEvidence;
+                }
+
+                if (refusal is not null || observed is not { } proof || proof.CurrentRevision != expected ||
+                    proof.TenantId != tenant || proof.ActorId != context.Actor.ActorId || proof.OperationId != delivery ||
+                    proof.CommandType != nameof(ScoreMailboxMessageAssociation) || proof.Profile != context.AdmissionProfile ||
+                    proof.ObservedAt > clock.UtcNow || proof.ExpiresAt <= clock.UtcNow ||
+                    delayed && (associationSource is null || !await associationSource.IsPendingAsync(
+                        score.AssociationId, score.IntakeId, binding, token).ConfigureAwait(false)) ||
+                    !binding.Pending && prepared.Source is null)
+                {
+                    throw new AssociationCommitRefusedException(reason);
+                }
+
+                pendingVerified = delayed;
+                if (prepared.Policy is null
+                    ? delayed || result.Outcome != AssociationScoringOutcome.FailedClosed
+                    : associationPolicy is null || await associationPolicy.ResolveAsync(tenant, token).ConfigureAwait(false) is not { } current ||
+                        binding.PolicyDigest != AssociationRoutingAudit.PolicyFingerprint(current))
+                {
+                    throw new AssociationCommitRefusedException(reason);
+                }
+
+                reason = ChatBotAuthorizationReasonCodes.AuthorizationDenied;
+                string[] projects = [.. prepared.RuleTargets, .. score.Candidates!.Select(candidate => candidate.ProjectId),
+                    .. score.Exclusions!.Select(exclusion => exclusion.ProjectId)];
+                if (!await authorizer.RefreshAssociationAsync(principal, score.AssociationId, score.IntakeId,
+                    projects, token).ConfigureAwait(false))
+                {
+                    throw new AssociationCommitRefusedException(reason);
                 }
             }
         }

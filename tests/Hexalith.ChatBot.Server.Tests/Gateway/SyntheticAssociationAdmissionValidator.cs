@@ -10,15 +10,23 @@ internal sealed class SyntheticAssociationAdmissionValidator(Func<long> readRevi
     /// <summary>Original admitted input for the simulated owner's terminal receipt.</summary>
     internal ChatBotGatewayContext? Admitted { get; private set; }
 
+    /// <summary>Simulates a stalled owner on the first automatic commit check.</summary>
+    internal bool DelayAutomaticRefresh { get; init; }
+
     /// <inheritdoc />
-    public ValueTask<string?> ValidateOperationAsync(ChatBotGatewayContext context, CancellationToken cancellationToken)
+    public async ValueTask<string?> ValidateOperationAsync(ChatBotGatewayContext context, CancellationToken cancellationToken)
     {
+        if (DelayAutomaticRefresh && context.ScoringPreparation?.VerifyOwnerAsync is not null)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(15), cancellationToken).ConfigureAwait(false);
+        }
+
         Admitted = context;
         var source = new SyntheticAdmissionEvidenceSource();
         source.ProfileEvidence = new(context.TenantBinding.TenantId, context.Actor.ActorId, context.Submission.Request.CommandType,
             context.Submission.Request.CommandId, ChatBotAdmissionProfile.Workflow, readRevision(), "synthetic-guard",
             new Dictionary<string, string>(), source.UtcNow, source.UtcNow.AddMinutes(1));
-        return new ChatBotAdmissionEvidenceValidator(source, source).ValidateOperationAsync(context, cancellationToken);
+        return await new ChatBotAdmissionEvidenceValidator(source, source).ValidateOperationAsync(context, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />

@@ -53,6 +53,18 @@ public static class AssociationAggregateTests
         var accepted = Score(command).Events.Single().ShouldBeOfType<MailboxEmailAssociatedToProject>();
         accepted.ProjectId.ShouldBe("project-001");
         accepted.Exclusions.ShouldNotBeNull().ShouldHaveSingleItem().ShouldBe(archived);
+        var replay = new GovernedOperationState();
+        replay.Apply(JsonSerializer.Deserialize<MailboxEmailAssociatedToProject>(JsonSerializer.Serialize(accepted))!);
+        var source = replay.AssociationDecisionSource.ShouldNotBeNull();
+        source.Exclusions.ShouldHaveSingleItem().ShouldBe(archived);
+        var winner = source.Candidates.ShouldHaveSingleItem();
+        winner.ProjectId.ShouldBe(accepted.ProjectId);
+        winner.EvidenceRefs.ShouldBe(accepted.EvidenceRefs);
+        winner.ConfidenceInputs.ShouldBe(accepted.ConfidenceInputs);
+        var correction = CorrectionCommand(accepted.SourceVersion,
+            evidenceFingerprint: winner.EvidenceRefs.Single().EvidenceFingerprint) with { TargetProjectId = "project-003" };
+        GovernedOperationAggregate.Handle(correction, replay, DecisionEnvelope(nameof(CorrectEmailProjectAssociation)))
+            .IsSuccess.ShouldBeTrue();
         Score(command with { Exclusions = [archived with { ProjectId = accepted.ProjectId }] }).IsRejection.ShouldBeTrue();
         Score(command with { Exclusions = [archived with { State = AssociationExclusionState.Stale }] }).IsRejection.ShouldBeTrue();
     }
