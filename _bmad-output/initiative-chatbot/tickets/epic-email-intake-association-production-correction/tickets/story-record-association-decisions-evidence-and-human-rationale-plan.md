@@ -3,7 +3,7 @@ title: Record Association Decisions, Evidence, and Human Rationale
 type: feature
 ticket: 8
 created: '2026-12-18'
-status: built
+status: in-review
 baseline_revision: 82af742acf20ef37a7b37448451f6a9d3035a6d4
 route: full
 route_source: pinned
@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 7
+review_loop_iteration: 8
 context:
   - AGENTS.md
   - docs/adrs/audit-two-phase.md
@@ -279,6 +279,18 @@ I6|high|patch|Incremental annotations must preserve a previously committed dispo
 I7|medium|patch|Preserve safe signal metadata and retention on each evidence reference and expose permitted decision evidence on non-attachment reads.
 
 All 39 patch rows were addressed, including overlapping reports. The three deferred rows refer to two follow-ups recorded in the initiative and ticket tree. The 178 targeted review checks passed. The test transport now preserves the SDK workload policies. The projection preserves correction concurrency across annotations and advances queue coverage without repeating membership effects.
+
+### Quick review after the December 19 Group 1 findings
+
+Inspection at `a336e4de3902012043967e9dd7e6689e2367a12d` identified five further issues. The 21 open Group 1 patches remain outstanding. Iteration 8 exceeds the workflow limit and awaits escalation.
+
+|Finding|Verdict|Route|Evidence|
+|---|---|---|---|
+|Q54|high|bad_plan|In ChatBotCommandAdmissionPipeline.cs, when no receipt reader is registered, ValidateOperationAsync rejects an earlier revision before RecordAdmissionAsync. The controlled HTTP fixture reads the event count, so after a successful decision the same round loses both equivalent replay and typed competition. The existing replay test adds a receipt reader.|
+|Q55|high|bad_plan|AssociationProjectionHandler.cs saves the association before writing both Projects. If A to B misses A and B to C completes, redelivery of A to B backfills links alone. A retains the old associated item and GetIngestionSourceAsync reads its old revision. Repair must preserve newer membership and avoid repeated side effects.|
+|Q56|high|bad_plan|AcceptedCommandDispatcher.cs can reject Resume on temporary directory drift without moving the head. AssociationReviewReducers.cs blocks the same revision even when an authorized reload again reports CanResume. A deferred round has no reject action to recover through.|
+|Q57|medium|bad_plan|AssociationReview.razor clears the form when a pending conflict hides Review. ReduceLoaded compares the refreshed slot against that missing view and drops the note too. An authorized retry after release loses the draft even on the same route and round.|
+|Q58|medium|patch|AssociationProjectionTranslator.cs supplies only the current Project on confirmation and correction. The UI correction gate checks selection but lacks the source and distinct target checks enforced by AssociationReviewService.cs. An otherwise enabled action can only fail on this single candidate. Preserve confidentiality and gate the action on a distinct authorized destination.|
 
 ## Design Notes
 
