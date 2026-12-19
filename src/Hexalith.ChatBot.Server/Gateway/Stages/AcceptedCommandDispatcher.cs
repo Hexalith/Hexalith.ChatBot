@@ -116,6 +116,18 @@ internal sealed class AcceptedCommandDispatcher(
             {
                 var binding = await BindDecisionAsync(context, decision, cancellationToken).ConfigureAwait(false);
                 plan = plan with { Payload = binding.Payload, DecisionTime = binding.CheckedAt };
+                if (decision.Command is AssociateEmailToProject confirm)
+                {
+                    // The confirmation produces the Project item. A following note advances only the review cursor.
+                    long version = decision.Revision!.Value + 1;
+                    string tenant = context.TenantBinding.TenantId;
+                    plan = plan with
+                    {
+                        IngestionBinding = new(tenant, decision.AssociationId, decision.IntakeId, confirm.ProjectId,
+                            version, context.Submission.CorrelationId, DaprIngestionBindingCoordinator.WorkflowInstanceIdFor(
+                                tenant, decision.AssociationId, decision.IntakeId, version)),
+                    };
+                }
             }
 
             SubmitCommandRequest request = new(
@@ -1173,11 +1185,7 @@ internal sealed class AcceptedCommandDispatcher(
             {
                 throw new CommandDispatchValidationException("Invalid association decision.", exception);
             }
-            IngestionBindingRequest? binding = decision.Command is AssociateEmailToProject confirm
-                ? new(context.TenantBinding.TenantId, decision.AssociationId, decision.IntakeId, confirm.ProjectId,
-                    confirm.SourceVersion, context.Submission.CorrelationId, DaprIngestionBindingCoordinator.WorkflowInstanceIdFor(
-                        context.TenantBinding.TenantId, decision.AssociationId, decision.IntakeId, confirm.SourceVersion)) : null;
-            return new EventStoreDispatchPlan(decision.AssociationId, commandType, default, IngestionBinding: binding, Decision: decision);
+            return new EventStoreDispatchPlan(decision.AssociationId, commandType, default, Decision: decision);
         }
 
         if (string.Equals(commandType, nameof(CorrectEmailProjectAssociation), StringComparison.Ordinal))
@@ -1395,9 +1403,23 @@ internal sealed class AcceptedCommandDispatcher(
                 }
             }
 
-            if (await admissionEvidence.ValidateOperationAsync(context, token).ConfigureAwait(false) is not null ||
-                await admissionEvidence.ValidateProfileAsync(context, token).ConfigureAwait(false) is not null ||
-                context.AdmissionEvidence is not { } proof || proof.CurrentRevision != input.Revision ||
+            string? refusal = await admissionEvidence.ValidateOperationAsync(context, token).ConfigureAwait(false)
+                ?? await admissionEvidence.ValidateProfileAsync(context, token).ConfigureAwait(false);
+            if (refusal is not null || context.AdmissionEvidence is not { } proof)
+            {
+                throw new AssociationCommitRefusedException(refusal switch
+                {
+                    ChatBotMessageCodes.CommandContractInvalid or ChatBotAuthorizationReasonCodes.InvalidCommandPayload
+                        => ChatBotMessageCodes.CommandContractInvalid,
+                    ChatBotAuthorizationReasonCodes.AuthorizationDenied or ChatBotAuthorizationReasonCodes.CommandNotAllowlisted
+                        or ChatBotAuthorizationReasonCodes.TenantMismatch or ChatBotAuthorizationReasonCodes.AuthenticationDenied
+                        => ChatBotAuthorizationReasonCodes.AuthorizationDenied,
+                    ChatBotMessageCodes.AssociationStaleEvidence => ChatBotMessageCodes.AssociationStaleEvidence,
+                    ChatBotMessageCodes.AuditUnavailable => ChatBotMessageCodes.AuditUnavailable,
+                    _ => ChatBotMessageCodes.DependencyDegraded,
+                });
+            }
+            if (proof.CurrentRevision != input.Revision ||
                 proof.TenantId != tenant || proof.ActorId != context.Actor.ActorId || proof.OperationId != delivery ||
                 proof.CommandType != operation || proof.Profile != context.AdmissionProfile || proof.ObservedAt > clock.UtcNow ||
                 proof.ExpiresAt <= clock.UtcNow || proof.AuthorizedDecisionSlotId != input.Slot ||
@@ -1474,6 +1496,10 @@ internal sealed class AcceptedCommandDispatcher(
         }
 
         token.ThrowIfCancellationRequested();
+        if (reason == ChatBotMessageCodes.CommandContractInvalid)
+        {
+            throw new CommandDispatchValidationException("Invalid association decision.");
+        }
         if (reason is ChatBotMessageCodes.AuditUnavailable or ChatBotMessageCodes.DependencyDegraded)
         {
             throw new AssociationCommitRefusedException(reason);

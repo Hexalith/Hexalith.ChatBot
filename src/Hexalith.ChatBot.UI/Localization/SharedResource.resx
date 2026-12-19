@@ -52,6 +52,8 @@
   <data name="AssociationReview_Revisit" xml:space="preserve"><value>Revisit after (required, future UTC time in YYYY-MM-DD HH:mm)</value></data>
   <data name="AssociationReview_SkipReference" xml:space="preserve"><value>Proof reference (required)</value></data>
   <data name="AssociationReview_NoteReference" xml:space="preserve"><value>Protected note reference (required)</value></data>
+  <data name="AssociationReview_InvalidNote" xml:space="preserve"><value>Remove sensitive details, file paths and control characters from the note.</value></data>
+  <data name="AssociationReview_NoteTooLong" xml:space="preserve"><value>Shorten the decision note to 1,024 characters or fewer.</value></data>
   <data name="AssociationReview_InvalidIdentifier" xml:space="preserve"><value>Use 1 to 200 characters. Enter letters A–Z or a–z, digits, or the symbols . - _ : |.</value></data>
   <data name="AssociationReview_InvalidRevisit" xml:space="preserve"><value>Enter a future UTC date and time in YYYY-MM-DD HH:mm format.</value></data>
   <data name="AssociationReview_InvalidSkipReason" xml:space="preserve"><value>Enter duplicate or declared-exclusion.</value></data>

@@ -32,6 +32,9 @@ internal sealed class FakeChatBotClient(string? submissionErrorCode = null) : IC
     /// <summary>Gets an optional observer for attempted submissions at the typed client boundary.</summary>
     public Action<IChatBotCommand, string?, ChatBotSurfaceOrigin>? SubmissionObserved { get; init; }
 
+    /// <summary>Controls when the typed submission finishes during browser interaction tests.</summary>
+    public Task<CommandSubmissionResponse>? PendingSubmission { get; init; }
+
     /// <summary>Overrides the typed operation status read for governed detail scenarios.</summary>
     public Func<string, CancellationToken, Task<OperationStatus>>? OperationStatusRead { get; init; }
 
@@ -61,6 +64,11 @@ internal sealed class FakeChatBotClient(string? submissionErrorCode = null) : IC
         CancellationToken cancellationToken = default)
     {
         SubmissionObserved?.Invoke(command, correlationId, origin);
+
+        if (PendingSubmission is not null)
+        {
+            return PendingSubmission;
+        }
 
         if (submissionErrorCode is not null)
         {

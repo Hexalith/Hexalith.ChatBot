@@ -71,6 +71,7 @@ src/Hexalith.ChatBot.Server/Association/Scoring/AssociationScoringPreparation.cs
 src/Hexalith.ChatBot.Server/Gateway/Stages/AssociationCommitRefusedException.cs whitespace=cr-at-eol
 tests/Hexalith.ChatBot.Server.Tests/Gateway/SyntheticAssociationAdmissionValidator.cs whitespace=cr-at-eol
 tests/Hexalith.ChatBot.UI.E2E.Tests/MailboxAssociationProjectionBrowserTests.cs whitespace=cr-at-eol
+tests/Hexalith.ChatBot.UI.E2E.Tests/FakeChatBotClient.cs whitespace=cr-at-eol
 tests/Hexalith.ChatBot.UI.Tests/AssociationReviewRenderingTests.cs whitespace=cr-at-eol
 src/Hexalith.ChatBot.Server/Audit/ChatBotAttemptRecorder.cs whitespace=cr-at-eol
 src/Hexalith.ChatBot.Server/Gateway/Receipts/ChatBotReceiptFingerprint.cs whitespace=cr-at-eol

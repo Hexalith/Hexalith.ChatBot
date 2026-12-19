@@ -157,6 +157,8 @@ public static class ChatBotUiTextKey
     public const string AssociationReviewSkipReference = "AssociationReview_SkipReference";
     public const string AssociationReviewNoteReference = "AssociationReview_NoteReference";
     /// <summary>Localized association review text for InvalidIdentifier.</summary>
+    public const string AssociationReviewInvalidNote = "AssociationReview_InvalidNote";
+    public const string AssociationReviewNoteTooLong = "AssociationReview_NoteTooLong";
     public const string AssociationReviewInvalidIdentifier = "AssociationReview_InvalidIdentifier";
     /// <summary>Localized association review text for InvalidRevisit.</summary>
     public const string AssociationReviewInvalidRevisit = "AssociationReview_InvalidRevisit";
@@ -1167,6 +1169,8 @@ public static class ChatBotUiTextKey
         AssociationReviewRevisit,
         AssociationReviewSkipReference,
         AssociationReviewNoteReference,
+        AssociationReviewInvalidNote,
+        AssociationReviewNoteTooLong,
         AssociationReviewInvalidIdentifier,
         AssociationReviewInvalidRevisit,
         AssociationReviewInvalidSkipReason,

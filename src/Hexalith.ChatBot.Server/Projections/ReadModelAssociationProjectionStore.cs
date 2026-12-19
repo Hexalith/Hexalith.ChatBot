@@ -26,9 +26,29 @@ internal sealed class ReadModelAssociationProjectionStore(IReadModelStore store)
                 store,
                 ChatBotReadModelStoreNames.StateStoreName,
                 AssociationCandidateView.KeyFor(view.TenantId, view.AssociationId),
-                current => current is not null && current.SourceVersion > view.SourceVersion ? current : view,
+                current => MergeDecisionLinks(current, view),
                 new ReadModelWriteContext(Category: nameof(AssociationCandidateView), ProjectionType: nameof(AssociationProjectionHandler), CorrelationId: view.CorrelationId),
                 cancellationToken: cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private static AssociationCandidateView MergeDecisionLinks(AssociationCandidateView? current, AssociationCandidateView incoming)
+    {
+        if (current is null) { return incoming; }
+
+        // A backfill and a note can both have read the same predecessor. Merge inside the
+        // conditional write so every retry uses the latest persisted decision history.
+        var (earlier, latest) = current.SourceVersion > incoming.SourceVersion ? (incoming, current) : (current, incoming);
+        if (earlier.TenantId != latest.TenantId || earlier.AssociationId != latest.AssociationId ||
+            earlier.IntakeId != latest.IntakeId || earlier.DecisionEvidenceFingerprint is null ||
+            earlier.DecisionEvidenceFingerprint != latest.DecisionEvidenceFingerprint ||
+            earlier.DecisionEnvelopeIds is not { Count: > 0 } links)
+        {
+            return latest;
+        }
+
+        var known = latest.DecisionEnvelopeIds ?? [];
+        string[] missing = [.. links.Except(known, StringComparer.Ordinal)];
+        return missing.Length == 0 ? latest : latest with { DecisionEnvelopeIds = [.. missing, .. known] };
     }
 }

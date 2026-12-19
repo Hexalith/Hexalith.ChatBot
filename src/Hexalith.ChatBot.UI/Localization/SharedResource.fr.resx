@@ -52,6 +52,8 @@
   <data name="AssociationReview_Revisit" xml:space="preserve"><value>Reprendre après (obligatoire, heure UTC future au format AAAA-MM-JJ HH:mm)</value></data>
   <data name="AssociationReview_SkipReference" xml:space="preserve"><value>Référence de preuve (obligatoire)</value></data>
   <data name="AssociationReview_NoteReference" xml:space="preserve"><value>Référence de la note protégée (obligatoire)</value></data>
+  <data name="AssociationReview_InvalidNote" xml:space="preserve"><value>Retirez de la note les informations sensibles, les chemins de fichiers et les caractères de contrôle.</value></data>
+  <data name="AssociationReview_NoteTooLong" xml:space="preserve"><value>Limitez la note de décision à 1 024 caractères.</value></data>
   <data name="AssociationReview_InvalidIdentifier" xml:space="preserve"><value>Saisissez entre 1 et 200 caractères. Utilisez les lettres A–Z ou a–z, les chiffres ou les symboles . - _ : |.</value></data>
   <data name="AssociationReview_InvalidRevisit" xml:space="preserve"><value>Saisissez une date et une heure futures en UTC au format AAAA-MM-JJ HH:mm.</value></data>
   <data name="AssociationReview_InvalidSkipReason" xml:space="preserve"><value>Saisissez duplicate ou declared-exclusion.</value></data>

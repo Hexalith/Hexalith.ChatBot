@@ -287,8 +287,8 @@ internal sealed class ChatBotDomainProjectionHandler(
         if (projectionEvent.EventTypeName == AssociationProjectionTranslator.AnnotationEventType &&
             TryCreatePublishedEvent<PublishedAssociationEvent>(request, projectionEvent) is { } annotation)
         {
-            return await associationReplay.ApplyAnnotationAsync(annotation, cancellationToken, associationHandler).ConfigureAwait(false) &&
-                await associationHandler.ApplyAnnotationAsync(annotation, cancellationToken).ConfigureAwait(false);
+            // The request can start mid-stream. Only the durable view has all prior decision links.
+            return await associationHandler.ApplyAnnotationAsync(annotation, cancellationToken).ConfigureAwait(false);
         }
 
         if (TryCreatePublishedEvent<PublishedAssociationEvent>(request, projectionEvent) is { } associationEvent &&

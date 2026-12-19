@@ -104,6 +104,7 @@
             }
 
             @if (State.Value is { RefusedDecision: not null, IsLoading: false, ErrorScope: not AssociationReviewErrorScope.Load }
+                || State.Value is { AwaitingProjection: not null, IsLoading: false, ErrorScope: not AssociationReviewErrorScope.Load }
                 || CurrentReview is { IsMailboxContextBlocked: false } current &&
                 (current.IsStaleOrDegraded || current.IsDeferred || current.ScoringPending ||
                 State.Value.ErrorScope == AssociationReviewErrorScope.Submit ||
@@ -165,6 +166,7 @@
                                 <ChatBotAssociationCandidateRow Candidate="@candidate"
                                                                 ThresholdBand="@review.ThresholdBand"
                                                                 IsSelected="@IsSelected(candidate)"
+                                                                Disabled="@State.Value.IsSubmitting"
                                                                 TabbableIndex="@RovingTabIndex(candidate)"
                                                                 OnSelected="@SelectCandidate"
                                                                 OnMove="@MoveSelection"
@@ -238,8 +240,8 @@
                         <ChatBotGovernedAction Label="@UiText[ChatBotUiTextKey.AssociationReviewConfirmCancel]"
                                                AccessibleLabel="@UiText[ChatBotUiTextKey.AssociationReviewConfirmCancel]"
                                                StableId="association-review-confirm-cancel"
-                                               State="@ChatBotGovernedActionState.Enabled"
-                                               DisabledReason=""
+                                               State="@(State.Value.IsSubmitting ? ChatBotGovernedActionState.DisabledWithReason : ChatBotGovernedActionState.Enabled)"
+                                               DisabledReason="@UiText[ChatBotUiTextKey.AssociationReviewDisabledReasonSubmitInFlight]"
                                                Appearance="ButtonAppearance.Outline"
                                                OnActivate="@CancelDecision" />
                     </FluentStack>
@@ -337,6 +339,7 @@
     private AssociationDecisionInputs _inputs = new();
     private readonly Dictionary<string, FluentTextInput> _controls = [];
     private ElementReference? _validationSummary;
+    private bool _noteWasInvalid;
     private ElementReference? _refreshedStatus;
     private long _focusedConflict = -1;
 
@@ -369,6 +372,9 @@
         base.OnParametersSet();
         if (string.IsNullOrWhiteSpace(AssociationId) || Review?.AssociationId != AssociationId)
         {
+            _inputs = new();
+            _controls.Clear();
+            _openEvidence = null;
             Dispatcher.Dispatch(new LoadAssociationReviewAction(AssociationId));
         }
     }
@@ -404,9 +410,16 @@
             await refreshed.FocusAsync().ConfigureAwait(true);
         }
 
+        bool noteInvalid = state.ValidationErrorCode is "association-review-note-invalid" or "association-review-note-too-long";
+        if (noteInvalid || _noteWasInvalid || state.ValidationErrorCode == "decision-input-required")
+        {
+            _noteWasInvalid = noteInvalid;
+            await InvokeFocusScriptAsync("HexalithChatBot.syncAssociationErrors",
+                noteInvalid && FailureFocus.TryClaimFocus(state.FailureActivation)).ConfigureAwait(true);
+        }
+
         if (state.ValidationErrorCode == "decision-input-required")
         {
-            await InvokeFocusScriptAsync("HexalithChatBot.syncAssociationErrors").ConfigureAwait(true);
             if (_validationSummary is { } validation && FailureFocus.TryClaimFocus(state.FailureActivation))
             {
                 await validation.FocusAsync().ConfigureAwait(true);
@@ -599,7 +612,7 @@
     /// <summary>Arrow-key navigation required by the radiogroup pattern.</summary>
     private void MoveSelection((string CandidateId, int Delta) move)
     {
-        if (Review is not { Candidates.Count: > 0 } review)
+        if (State.Value.IsSubmitting || Review is not { Candidates.Count: > 0 } review)
         {
             return;
         }

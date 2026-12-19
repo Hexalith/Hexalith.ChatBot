@@ -90,7 +90,7 @@ public sealed record AssociationReviewModel(
     /// <summary>Whether this reviewer may resume a deferred item now.</summary>
     public bool CanResume { get; init; }
 
-    /// <summary>A current reread of the same round after a stale confirmation permits only rejection.</summary>
+    /// <summary>A current reread of the same round after stale confirmation or deferral permits only rejection.</summary>
     internal bool RejectOnly { get; init; }
 
     /// <summary>Restricts the actions both at render time and before submission.</summary>

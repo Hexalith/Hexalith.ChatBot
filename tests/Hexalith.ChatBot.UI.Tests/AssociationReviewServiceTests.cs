@@ -55,6 +55,21 @@ public sealed class AssociationReviewServiceTests
         client.RoutingReadCount.ShouldBe(2);
     }
 
+    [Fact]
+    public async Task TimeoutOnRefreshCannotReopenAnAcceptedReview()
+    {
+        FakeChatBotClient client = new() { TimeoutAfterAcceptance = true };
+        AssociationReviewService service = new(client, AssociationReviewTestText.Create());
+        var token = TestContext.Current.CancellationToken;
+        var review = await service.GetAssociationReviewAsync("01ARZ3NDEKTSV4RRFFQ69G5FAZ", token);
+        var result = await service.SubmitDecisionAsync(review, "choose-candidate", review.Candidates.Single().ProjectId, null, token);
+        var state = new AssociationReviewState(false, true, review, review.Candidates.Single().ProjectId, "draft", "", null, null);
+        var accepted = AssociationReviewReducers.ReduceSubmitted(state, new(result));
+        accepted.LastAcceptedOperation.ShouldNotBeNull().CommandId.ShouldBe(result.CommandId);
+        accepted.Review.ShouldBeNull();
+        client.SubmitCount.ShouldBe(1);
+    }
+
     /// <summary>Direct service calls must honor the same state and authority gates as the visible actions.</summary>
     [Theory]
     [InlineData("Received", "mark-needs-review")]
@@ -356,6 +371,27 @@ public sealed class AssociationReviewServiceTests
             .DecisionNote.ShouldBe("First line\nSecond line");
     }
 
+    [Theory]
+    [InlineData("SECRET")]
+    [InlineData("Bearer\ncredential")]
+    [InlineData("raw-body")]
+    [InlineData("provider  payload")]
+    [InlineData("sender@example.org")]
+    [InlineData("/home/reviewer")]
+    [InlineData(@"C:\data")]
+    [InlineData("hidden\u0001character")]
+    public async Task InvalidDecisionNotesNeverReachSubmission(string note)
+    {
+        FakeChatBotClient client = new();
+        AssociationReviewService service = new(client, AssociationReviewTestText.Create());
+        var token = TestContext.Current.CancellationToken;
+        var review = await service.GetAssociationReviewAsync("01ARZ3NDEKTSV4RRFFQ69G5FAZ", token);
+        var failure = await Should.ThrowAsync<InvalidOperationException>(() =>
+            service.SubmitDecisionAsync(review, "choose-candidate", review.Candidates.Single().ProjectId, note, token));
+        failure.Message.ShouldBe("association-review-note-invalid");
+        client.SubmitCount.ShouldBe(0);
+    }
+
     [Fact]
     public async Task ServiceShouldRejectANoteBeyondTheDocumentedCap()
     {
@@ -387,6 +423,8 @@ public sealed class AssociationReviewServiceTests
         public ChatBotSurfaceOrigin SubmittedOrigin { get; private set; }
 
         public bool ReturnEmptyCandidates { get; init; }
+
+        public bool TimeoutAfterAcceptance { get; init; }
 
         public bool ReturnRestrictedEvidence { get; init; }
 
@@ -440,6 +478,11 @@ public sealed class AssociationReviewServiceTests
         {
             LastAssociationId = associationId;
             RoutingReadCount++;
+            if (TimeoutAfterAcceptance && SubmitCount > 0)
+            {
+                throw new TaskCanceledException("refresh timeout", new TimeoutException());
+            }
+
             return Task.FromResult(CreateStatus(associationId, ReturnEmptyCandidates, ReturnRestrictedEvidence, ReturnStructurallyRedactedEvidence, ReturnCorrectedAssociation, OmitPriorProjectId, EvidenceOverride));
         }
 

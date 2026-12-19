@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 1
+review_loop_iteration: 3
 context:
   - AGENTS.md
   - docs/adrs/audit-two-phase.md
@@ -85,6 +85,23 @@ Review iteration 1 resumes from the committed implementation. The server review 
 
 Use run-with-temp for disposable jobs. Create copies, package feeds and outputs beneath its TMPDIR, preserve useful logs outside it and wait for children before exit. Preserve the current checkout and submodule revisions. Keep the plan in review after validation.
 
+### Review iteration 2
+
+Quick review found six cases the original tasks left uncovered. KEEP the committed implementation at a0432f791b319e197bcd56fde3e5879ecd0cef65, all earlier dispositions, authorization checks, legacy replay, confidentiality, localized UI and production refusals. No uncommitted product edits preceded this iteration.
+
+- [x] Q12–Q13. In Server Projections/AssociationProjectionHandler.cs and ChatBotDomainProjectionHandler.cs validate earlier decision links across mixed batches. Keep the durable decision authoritative. Repair a partially written Project on matching confirmation redelivery after a note without repeating effects on annotation or changing a later correction. Verify persisted membership, cursor and empty queue checkpoint in Server.Tests/Projections/AssociationProjectionTests.cs.
+- [x] Q14. In Server Operations/GovernedOperationAggregate.cs and Projections/AssociationProjectionTranslator.cs distinguish unverified historical rejection evidence from freshly verified signals. Preserve original values and allow dismissal after drift. Verify event and authorized read in Server.Tests/Gateway/CommandGatewayAdmissionApiE2ETests.cs and Projections/AssociationProjectionTests.cs.
+- [x] Q15–Q16. In UI State/AssociationReview/AssociationReviewReducers.cs and AssociationReviewState.cs allow only rejection after authorized same-round refresh for stale defer as for stale confirm. After acceptance preserve the operation but hide the consumed review through failed or lagging reads until a newer authorized revision. Check manual refresh and navigation in UI.Tests/AssociationReviewStateTests.cs.
+- [x] Q17. Align UI Services/AssociationReviewService.cs and server note validation. In UI Components/Pages/AssociationReview.razor and the review state and localization files retain valid inputs and focus the invalid note with localized feedback. Verify in UI.Tests and UI.E2E.Tests/MailboxAssociationProjectionBrowserTests.cs.
+
+### Review iteration 3
+
+The follow-up Quick review found annotation ordering and navigation cases omitted from the earlier tasks. KEEP all earlier fixes and tests, particularly the mixed-batch durable link check, exact confirmation retry identity, selected evidence, note validation and localization, conflict neutrality and stale rejection-only recovery. Re-derive the affected projection retry and review navigation logic. Preserve all pre-existing committed work, production refusals and unrelated edits.
+
+- [x] Q18. In Server Operations/GovernedOperationState.cs and GovernedOperationAggregate.cs keep the last correction generation stable across later notes. Continue to require the current cursor for a new human correction. Prove a matching propagation start after a note and refusal of wrong generations in Server.Tests/Operations/AssociationAggregateTests.cs or correction tests.
+- [x] Q19–Q20. In Server Projections/AssociationProjectionHandler.cs request redelivery for valid pending annotation targets when an earlier decision is missing, while ignoring malformed links and keeping queue coverage closed until verified. Restore the matching confirmation repair after notes (Q13) and cover the equivalent interrupted correction writes to prior and destination Projects. Never reapply a superseded generation or advance a cursor from an unverified note. Verify out-of-order redelivery, coverage, persisted membership, idempotency and supersession in Server.Tests/Projections/AssociationProjectionTests.cs.
+- [x] Q21–Q22. In UI State/AssociationReview/AssociationReviewState.cs and AssociationReviewReducers.cs retain only minimal pending or refused round identity across A to B to A navigation within the same circuit. Never retain evidence, receipts or drafts across routes. Keep a lagging read blocked, preserve reject-only recovery on a current authorized read and release each guard on a newer authorized revision. In Components/Pages/AssociationReview.razor and reducers prevent selection or cancellation changing an in-flight decision. Test the actual navigation chain and stale response while submitting in UI.Tests/AssociationReviewStateTests.cs and verify live browser behavior.
+
 ## Review Triage Log
 
 The initial Quick review identified Q1–Q6. The follow-up review identified Q7–Q11.
@@ -102,7 +119,22 @@ The initial Quick review identified Q1–Q6. The follow-up review identified Q7�
 |Q9|medium|patch|The correction path still assigns review-wide confidence to an unmatched destination. Use the existing missing-evidence fallback and preserve the matching references.|
 |Q10|medium|patch|The reducer rejects a same-revision authorized reread after stale confirmation. The server allows rejection on candidate drift, so offer only rejection for that reread and keep conflicts blocked.|
 |Q11|medium|patch|The UI identifier predicate accepts markers rejected by AuditMetadata, causing the form to close on a server refusal. Align the validation to preserve valid input.|
-
+|Q12|high|bad_plan|After a later disposition creates a local view, ApplyAnnotationAsync bypasses the persisted envelope list. A false result prevents both durable application and queue coverage.|
+|Q13|high|bad_plan|SaveAsync precedes Project writes. A separately delivered note advances SourceVersion past a failed confirmation and its retry only backfills identities.|
+|Q14|high|bad_plan|BindDecisionAsync intentionally omits directory refresh for Reject. Decide still stamps fresh on every retained signal and the translator requires it even in reject-drift.|
+|Q15|medium|patch|WasConfirmation excludes a stale defer after drift. No revision advanced and the authorized reread cannot restore rejection.|
+|Q16|high|bad_plan|RefreshAfterAcceptedAsync returns the submitted review on read failure. ReduceSubmitted checks only refused rounds, exposing the same candidates and new actions again.|
+|Q17|medium|bad_plan|NormalizeNote checks length alone. A marker refused by TrySanitizeDecisionNote reaches the generic submit failure which closes the new deferral fields.|
+|Q18|high|bad_plan|Applying a note changes LastAssociationDecisionSourceVersion while the scheduled start still carries the original correction version. The start guard then rejects that generation.|
+|Q19|high|bad_plan|Resume can arrive before Deferred. The missing target then returns false and the fan-out acknowledges the note before backfill, leaving a gap.|
+|Q20|high|bad_plan|A note can advance a partially saved Corrected view past the retry, while the older delivery branch repairs only Associated views.|
+|Q21|high|bad_plan|ReduceLoad clears both guards on navigation. On returning to the same association the same revision can become actionable again.|
+|Q22|medium|patch|Cancel and selection clear PendingDecisionCode while a request is running, so a stale result loses its dismissal flag.|
+|Q23|high|patch|The rewritten confirmation binding supplies the consumed revision to ingestion. The Project source uses the emitted confirmation revision and ValidateContext requires equality. Use the confirmation revision for both request and workflow ID.|
+|Q24|high|patch|The read-model update chooses one snapshot by SourceVersion. Concurrent annotation and earlier-envelope backfill can lose either snapshot’s decision links. Union matching history inside the existing conditional update.|
+|Q25|false|reject|An inline annotation for a note-free decision cannot be emitted. Decide constructs both from the same immutable audit in one event batch only when sanitized rationale is present. A standalone command cannot reuse the target envelope.|
+|Q26|medium|patch|A late definitive authorization or audit refusal leaves the originating pending guard waiting for an impossible successor. Release only that matching guard for known pre-commit failures.|
+|Q27|medium|patch|The final operation and profile checks discard their finite reasons, misreporting an owner outage as stale evidence. Preserve the existing failure mapping and reserve stale for actual drift.|
 
 Round 1. 27 high, 14 medium, 1 low, 0 false, 0 maybe-false. B, E, V and I identify blind, edge, verification and intent review in reporting order.
 
@@ -213,6 +245,33 @@ The story remains in review with two independent validation blockers.
 
 - `aspire run --non-interactive` and source-mapped Debug builds of UI, UI E2E, Architecture and Integration encountered the existing FrontComposer qualification guard for EventStore 7.0.1 at `Directory.Build.targets(95,5)`. Package-mode Release builds succeeded.
 - `dotnet tests/Hexalith.ChatBot.Architecture.Tests/bin/Release/net11.0/Hexalith.ChatBot.Architecture.Tests.dll -reporter verbose -class '*AdmissionProfileFitnessTests' -class '*ScaffoldArchitectureTests' -class '*TrustedAuthorityBoundaryTests'` passed 79 of 80, zero skipped. Running the same assembly with `-method '*RootDeclaredSiblingPackageWrappersShouldDelegateVersionsToSharedBuildsCatalog'` on unchanged `5329d69553185744fd276a65f96b33ca0781ecc9` reproduced the failure. Projects defines Microsoft.Bcl.Cryptography outside the shared Builds catalog. Dependency pins and checks are unchanged.
+
+### Review iteration 2 verification
+
+The December 19 working tree based on `a0432f791b319e197bcd56fde3e5879ecd0cef65` passed all ten matrix rows in the checks above. The initial focused selections and final reruns covered 3,134 distinct cases. An independent run on the final edits passed 2,224 cases with zero failures and skips. Debug covered 529 Server class cases, 132 additional gateway and eligibility cases, 640 Contracts and 154 Client. Release package mode covered 708 UI, 19 Kestrel/Chromium, 40 Architecture, one A13 refusal and one native projection isolation case. The browser check now requires evidence to stay hidden until a newer revision and then verifies redaction. Commands and results are in `.artifacts/story28-q12-q17/` and `.artifacts/story28-check-31Hq4F60/`. `git diff --check` passed.
+
+| Findings | Verified behavior |
+|---|---|
+| Q12–Q13 | Server `MixedBatchCanAnnotateAnEarlierDurableDecision` and `ConfirmationRetryAfterNoteRepairsOnlyTheOriginalMembership` verify checkpoint coverage and repair without replacing the later correction. |
+| Q14 | Server `AssociationConfirmationRequiresCurrentOwnerEvidenceAndReplaysOnlyTheSelectedProject` (reject-drift) and `AuthorizedReadShowsTheOriginalRejectionSignalWithoutClaimingFreshness` preserve the evidence with unavailable freshness. |
+| Q15–Q16 | UI `RefusedRoundRequiresANewerAuthorizedStatus`, `AcceptedRoundStaysHiddenAcrossFailedAndLaggingRefreshes`, `TimeoutOnRefreshCannotReopenAnAcceptedReview` and browser `RevokedEvidenceClosesThePanelAfterRefresh` cover recovery and consumed rounds. |
+| Q17 | UI `InvalidDecisionNotesNeverReachSubmission`, `InvalidNoteRetainsTheDecisionAndEnablesCorrection` and browser `HumanReviewShouldDeferThenResumeOnANewRevisionWithoutOfferingWorkerActions` verify validation, focus, accessible feedback and draft retention. |
+
+`aspire start --non-interactive --isolated --apphost src/Hexalith.ChatBot.AppHost/Hexalith.ChatBot.AppHost.csproj` and source-mapped Debug builds of UI.Tests, UI.E2E.Tests, Architecture.Tests and IntegrationTests failed at FrontComposer `Directory.Build.targets(95,5)` because EventStore 7.0.1 lacks qualification. A6 and A13 remain closed. Successful decisions use controlled commits. The story stays in review pending CI and release evidence.
+
+### Review iteration 3 verification
+
+Q18–Q20 passed Server `NoteAdvancesHumanCorrectionCursorWithoutChangingScheduledPropagationGeneration`, `MixedBatchCanAnnotateAnEarlierDurableDecision` (both orderings), `ConfirmationRetryAfterNoteRepairsOnlyTheOriginalMembership` and `CorrectionRetryAfterNoteRepairsBothProjectsOnlyForTheCurrentGeneration`. The current stream revision governs the next human command. A note leaves the scheduled correction generation and Project item identities unchanged. Missing decision links require redelivery before queue coverage advances.
+
+Q21–Q22 passed UI `ReturningToAnInFlightRoundKeepsOnlyTheGuard`, `InFlightDecisionRemainsDismissibleAfterStaleResponseAndNavigation`, `NavigationPreservesIndependentRoundGuardsAndDiscardsPrivateReviewData` and live browser `ReviewRoundSurvivesNavigationWithoutDraftOrReceipt`. Only round identity and recovery state survive route changes within the circuit.
+
+The focused verification and independent repeat both passed 2,320 cases, zero failed or skipped, covering all ten matrix rows. Debug comprised 747 Server, 640 Contracts and 154 Client. Release package mode comprised 716 UI, 21 Kestrel/Chromium, 40 Architecture, one A13 refusal and one native projection isolation test. Commands and results are in `.artifacts/story28-q18-q22/` and `.artifacts/story28-check-0OloXrK0/`. The same Aspire and Debug qualification blocker persists. Production gates and review status remain unchanged.
+
+### Final Quick review patches
+
+Q23 and Q27 passed `CommandGatewayAdmissionApiE2ETests.AssociationConfirmationRequiresCurrentOwnerEvidenceAndReplaysOnlyTheSelectedProject` including inline-note and profile-refusal. The ingestion request and workflow ID use the projected confirmation revision. Unavailable proof returns 503. Q24 passed `AssociationProjectionTests.DecisionBackfillAndNoteKeepBothLinksInEitherSaveOrder`. Q26 passed all eight `AssociationReviewEffectsTests.OnlyDefinitiveLateRefusalsReleaseTheSubmittedRound` cases. Q25 was rejected on the event producer evidence above.
+
+The December 19 post-patch run passed **2,330 tests, zero failed or skipped**. Debug Server passed 616 class-filtered and 133 gateway and eligibility cases, Contracts 640 and Client 154. Release package-mode UI passed 724, Kestrel/Chromium 21, Architecture 40 and Integration two (owner refusal and native projection isolation). All ten matrix rows were checked against the passing test logs in `.artifacts/story28-check-sjQmBtIZ/`. `git diff --check` passed. The FrontComposer qualification blocker remains. No production writes or release qualification are claimed.
 
 ## Code Review
 

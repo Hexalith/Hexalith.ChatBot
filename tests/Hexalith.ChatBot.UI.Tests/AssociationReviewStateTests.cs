@@ -10,13 +10,15 @@ public sealed class AssociationReviewStateTests
 {
     /// <summary>A pending conflict or stale round cannot be resubmitted from the same or older projection.</summary>
     [Theory]
-    [InlineData("association_stale_evidence", false)]
-    [InlineData("idempotency_conflict_association_decision", true)]
-    public void RefusedRoundRequiresANewerAuthorizedStatus(string reason, bool conflict)
+    [InlineData("association_stale_evidence", false, "choose-candidate")]
+    [InlineData("association_stale_evidence", false, "defer")]
+    [InlineData("idempotency_conflict_association_decision", true, "choose-candidate")]
+    [InlineData("idempotency_conflict_association_decision", true, "defer")]
+    public void RefusedRoundRequiresANewerAuthorizedStatus(string reason, bool conflict, string action)
     {
         AssociationReviewState original = Loaded() with
         {
-            PendingDecisionCode = "choose-candidate",
+            PendingDecisionCode = action,
             SelectedCandidateId = "project-a",
             Review = Review("NeedsReview", Candidate("project-a")) with { SourceVersion = 2 },
         };
@@ -120,6 +122,24 @@ public sealed class AssociationReviewStateTests
         (fields with { RevisitUtc = "2099-01-01 11:00" }).IsComplete("defer").ShouldBeTrue();
     }
 
+    [Theory]
+    [InlineData("association-review-note-invalid")]
+    [InlineData("association-review-note-too-long")]
+    public void InvalidNoteRetainsTheDecisionAndEnablesCorrection(string code)
+    {
+        var original = Loaded() with { PendingDecisionCode = "defer", DecisionNote = "draft" };
+        var invalid = AssociationReviewReducers.ReduceDecisionRejected(
+            AssociationReviewReducers.ReduceSubmitStarted(original), new(code));
+        invalid.PendingDecisionCode.ShouldBe("defer");
+        invalid.DecisionNote.ShouldBe("draft");
+        invalid.ValidationErrorCode.ShouldBe(code);
+        invalid.FailureActivation.ShouldBe(original.FailureActivation + 1);
+        invalid.IsSubmitting.ShouldBeFalse();
+        var corrected = AssociationReviewReducers.ReduceDecisionNote(invalid, new("revised"));
+        corrected.ValidationErrorCode.ShouldBeNull();
+        corrected.PendingDecisionCode.ShouldBe("defer");
+    }
+
     [Fact]
     public void SuccessfulTerminalOutcomesAreNotFailures()
     {
@@ -160,13 +180,186 @@ public sealed class AssociationReviewStateTests
         AssociationReviewState delayed = AssociationReviewReducers.ReduceSubmitted(
             original, new AssociationDecisionSubmittedAction(new AssociationDecisionSubmitResult(
                 "command", "correlation", null, "Deferred", Review("NeedsReview"))));
-        delayed.Review!.DecisionSlotId.ShouldBe(original.Review.DecisionSlotId);
+        delayed.Review.ShouldBeNull();
+        delayed.LastAcceptedOperation.ShouldNotBeNull().CommandId.ShouldBe("command");
 
         AssociationReviewState next = AssociationReviewReducers.ReduceLoaded(
             original, new AssociationReviewLoadedAction(Review("NeedsReview") with { SourceVersion = 3 }));
         next.Review!.DecisionSlotId.ShouldNotBe(original.Review.DecisionSlotId);
         next.DecisionNote.ShouldBeEmpty();
         next.PendingDecisionCode.ShouldBeNull();
+    }
+
+    [Fact]
+    public void AcceptedRoundStaysHiddenAcrossFailedAndLaggingRefreshes()
+    {
+        AssociationReviewState original = Loaded() with { PendingDecisionCode = "defer", DecisionNote = "draft", SelectedCandidateId = "project-a" };
+        var submitted = original.Review!;
+        var pending = AssociationReviewReducers.ReduceSubmitted(original, new(new AssociationDecisionSubmitResult(
+            "command", "correlation", null, "Proposed", submitted)));
+        pending.SelectedCandidateId.ShouldBeNull();
+        pending.DecisionNote.ShouldBeEmpty();
+        var loading = AssociationReviewReducers.ReduceLoad(pending, new("association-A"));
+        var failed = AssociationReviewReducers.ReduceFailed(loading, new("timeout"));
+        failed.Review.ShouldBeNull();
+        failed.LastAcceptedOperation.ShouldNotBeNull().CommandId.ShouldBe("command");
+        var next = Review("Deferred") with { SourceVersion = 2 };
+        foreach (var lagging in new[]
+        {
+            submitted, next with { IntakeId = "foreign" }, next with { AssociationId = "foreign" },
+            next with { ScoringPending = true }, next with { DisabledActionReasonCodes = ["not-authorized"] },
+        })
+        {
+            loading = AssociationReviewReducers.ReduceLoad(failed, new("association-A"));
+            failed = AssociationReviewReducers.ReduceLoaded(loading, new(lagging));
+            failed.Review.ShouldBeNull();
+            failed.LastAcceptedOperation.ShouldBe(pending.LastAcceptedOperation);
+            AssociationReviewReducers.ReduceDecisionRequested(failed, new("defer")).ShouldBeSameAs(failed);
+            AssociationReviewReducers.ReduceSubmitStarted(failed).ShouldBeSameAs(failed);
+        }
+
+        var other = AssociationReviewReducers.ReduceLoad(failed, new("association-B"));
+        other.LastAcceptedOperation.ShouldBeNull();
+        other.AwaitingProjection.ShouldBeNull();
+        AssociationReviewReducers.ReduceLoaded(other, new(next) { OriginatingLoad = loading.CurrentLoad }).ShouldBeSameAs(other);
+
+        var advanced = AssociationReviewReducers.ReduceLoaded(AssociationReviewReducers.ReduceLoad(failed, new("association-A")), new(next));
+        advanced.Review.ShouldBe(next);
+        advanced.AwaitingProjection.ShouldBeNull();
+        advanced.LastAcceptedOperation.ShouldBe(pending.LastAcceptedOperation);
+    }
+
+    [Fact]
+    public void EmptyRouteCannotExposeOrDiscardAnEarlierRound()
+    {
+        var state = AssociationReviewReducers.ReduceSubmitFailed(Loaded(), new("association_stale_evidence"));
+        foreach (var route in new[] { null, string.Empty, " " })
+        {
+            state = AssociationReviewReducers.ReduceLoad(state, new(route!));
+            state.CurrentRound.ShouldBeNull();
+            state.Review.ShouldBeNull();
+        }
+        AssociationReviewReducers.ReduceLoad(state, new("association-A")).RefusedDecision.ShouldNotBeNull();
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void ReturningToAnInFlightRoundKeepsOnlyTheGuard(bool stale, bool respondWhileAway)
+    {
+        var first = Review("NeedsReview", Candidate("project-a")) with
+        {
+            MailboxAssociationContext = new() { State = Client.Generated.MailboxAssociationContextState.Current },
+        };
+        var load = new LoadAssociationReviewAction(first.AssociationId);
+        var state = AssociationReviewReducers.ReduceLoaded(AssociationReviewReducers.ReduceLoad(Empty(), load), new(first));
+        state = AssociationReviewReducers.ReduceSubmitStarted(AssociationReviewReducers.ReduceDecisionRequested(state, new("choose-candidate")));
+        var second = Review("NeedsReview", Candidate("project-b")) with { AssociationId = "association-B" };
+        state = AssociationReviewReducers.ReduceLoaded(AssociationReviewReducers.ReduceLoad(state, new("association-B")), new(second));
+        AssociationReviewState Respond(AssociationReviewState current)
+            => stale ? AssociationReviewReducers.ReduceSubmitFailed(current, new("association_stale_evidence") { OriginatingLoad = load })
+                : AssociationReviewReducers.ReduceSubmitted(current, new(new AssociationDecisionSubmitResult(
+                    "receipt-a", "correlation-a", null, "Proposed", first)) { OriginatingLoad = load });
+
+        if (respondWhileAway)
+        {
+            state = Respond(state);
+            state.Review.ShouldBeSameAs(second);
+            state.ErrorCode.ShouldBeNull();
+            state.LastAcceptedOperation.ShouldBeNull();
+        }
+        else
+        {
+            state = AssociationReviewReducers.ReduceLoaded(AssociationReviewReducers.ReduceLoad(state, new("association-A")), new(first));
+            state.Review.ShouldBeNull();
+            state = Respond(state);
+            state.Review.ShouldBeNull();
+        }
+        state = AssociationReviewReducers.ReduceLoaded(AssociationReviewReducers.ReduceLoad(state, new("association-A")), new(first));
+        state.LastAcceptedOperation.ShouldBeNull();
+        if (stale) { state.Review.ShouldNotBeNull().RejectOnly.ShouldBeTrue(); }
+        else { state.Review.ShouldBeNull(); }
+        state = AssociationReviewReducers.ReduceLoaded(AssociationReviewReducers.ReduceLoad(state, new("association-A")),
+            new(first with { SourceVersion = 2 }));
+        state.CurrentRound.ShouldBeNull();
+        state.Review.ShouldNotBeNull().RejectOnly.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void NavigationPreservesIndependentRoundGuardsAndDiscardsPrivateReviewData()
+    {
+        static AssociationReviewState Navigate(AssociationReviewState state, AssociationReviewModel review)
+        {
+            var load = new LoadAssociationReviewAction(review.AssociationId);
+            var loading = AssociationReviewReducers.ReduceLoad(state, load);
+            loading.Review.ShouldBeNull();
+            loading.LastAcceptedOperation.ShouldBeNull();
+            loading.SelectedCandidateId.ShouldBeNull();
+            loading.PendingDecisionCode.ShouldBeNull();
+            loading.DecisionNote.ShouldBeEmpty();
+            loading.CorrectionRationale.ShouldBeEmpty();
+            return AssociationReviewReducers.ReduceLoaded(loading, new(review) { OriginatingLoad = load });
+        }
+
+        var first = Review("NeedsReview", Candidate("project-a"));
+        var second = Review("NeedsReview", Candidate("project-b")) with { AssociationId = "association-B", IntakeId = "intake-b" };
+        var state = Navigate(Empty(), first);
+        state = AssociationReviewReducers.ReduceSubmitted(state, new(new AssociationDecisionSubmitResult(
+            "receipt-a", "correlation-a", null, "Proposed", first)) { OriginatingLoad = state.CurrentLoad });
+        state.LastAcceptedOperation.ShouldNotBeNull();
+        state = Navigate(state, second);
+        state.Review.ShouldBe(second);
+        state = AssociationReviewReducers.ReduceSubmitFailed(
+            state with { PendingDecisionCode = "defer", DecisionNote = "draft-b", CorrectionRationale = "rationale-b" },
+            new("idempotency_conflict_association_decision") { OriginatingLoad = state.CurrentLoad });
+        state = Navigate(state, first);
+        state.Review.ShouldBeNull();
+        state.AwaitingProjection.ShouldNotBeNull();
+        state = Navigate(state, second with { SourceVersion = 2, DisabledActionReasonCodes = ["not-authorized"] });
+        state.Review.ShouldBeNull();
+        state.RefusedDecision.ShouldNotBeNull();
+        state = Navigate(state, first with { SourceVersion = 2, LifecycleState = "Deferred" });
+        state.Review.ShouldNotBeNull().LifecycleState.ShouldBe("Deferred");
+        state.AwaitingProjection.ShouldBeNull();
+        state = Navigate(state, second);
+        state.Review.ShouldBeNull();
+        var loaded = AssociationReviewReducers.ReduceLoad(state, new("association-B"));
+        state = AssociationReviewReducers.ReduceLoaded(loaded, new(second with { SourceVersion = 2, LifecycleState = "Rejected" }));
+        state.RefreshedAfterConflict.ShouldBeTrue();
+        state.RefusedDecision.ShouldBeNull();
+        state.OtherRounds.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("choose-candidate")]
+    [InlineData("defer")]
+    public void InFlightDecisionRemainsDismissibleAfterStaleResponseAndNavigation(string decision)
+    {
+        var first = Review("NeedsReview", Candidate("project-a"), Candidate("project-b")) with
+        {
+            MailboxAssociationContext = new() { State = Client.Generated.MailboxAssociationContextState.Current },
+        };
+        var state = AssociationReviewReducers.ReduceLoaded(AssociationReviewReducers.ReduceLoad(Empty(), new("association-A")), new(first));
+        state = AssociationReviewReducers.ReduceSelected(state, new("project-a"));
+        state = AssociationReviewReducers.ReduceSubmitStarted(AssociationReviewReducers.ReduceDecisionRequested(state, new(decision)));
+        state.IsSubmitting.ShouldBeTrue();
+        AssociationReviewReducers.ReduceSelected(state, new("project-b")).ShouldBeSameAs(state);
+        AssociationReviewReducers.ReduceDecisionCancelled(state).ShouldBeSameAs(state);
+        state = AssociationReviewReducers.ReduceSubmitFailed(state,
+            new("association_stale_evidence") { OriginatingLoad = state.CurrentLoad });
+        var other = AssociationReviewReducers.ReduceLoad(state, new("association-B"));
+        other = AssociationReviewReducers.ReduceLoaded(other, new(first with { AssociationId = "association-B" }));
+        state = AssociationReviewReducers.ReduceLoad(other, new("association-A"));
+        state = AssociationReviewReducers.ReduceLoaded(state, new(first) { OriginatingLoad = state.CurrentLoad });
+        state.Review.ShouldNotBeNull().RejectOnly.ShouldBeTrue();
+        state.Review.AllowsDecision("reject-all").ShouldBeTrue();
+        state.Review.AllowsDecision(decision).ShouldBeFalse();
+        state = AssociationReviewReducers.ReduceLoaded(AssociationReviewReducers.ReduceLoad(state, new("association-A")),
+            new(first with { SourceVersion = 2 }));
+        state.RefusedDecision.ShouldBeNull();
+        state.Review.ShouldNotBeNull().AllowsDecision(decision).ShouldBeTrue();
     }
 
     [Fact]

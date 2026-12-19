@@ -269,6 +269,7 @@ public sealed class GovernedOperationState
     /// </summary>
     public IReadOnlyDictionary<string, CommandCapabilityRateLimitConfigured> CommandCapabilityRateLimits => _commandCapabilityRateLimits;
 
+    /// <summary>Revision of the last disposition or correction, stable across notes and propagation progress.</summary>
     public long? LastAssociationDecisionSourceVersion { get; private set; }
 
     public LifecycleState? AssociationLifecycleState { get; private set; }
@@ -1005,7 +1006,6 @@ public sealed class GovernedOperationState
     {
         ArgumentNullException.ThrowIfNull(e);
         NoteApplied();
-        LastAssociationDecisionSourceVersion = e.SourceVersion;
         _annotations.Add(e);
         _ = _associationDecisionIds.Add(e.DecisionAudit.DecisionSlotId);
     }

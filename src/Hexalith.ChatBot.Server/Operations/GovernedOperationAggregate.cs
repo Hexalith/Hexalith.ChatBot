@@ -25,8 +25,6 @@ using Hexalith.EventStore.Contracts.Commands;
 using Hexalith.EventStore.Contracts.Events;
 using Hexalith.EventStore.Contracts.Results;
 using System.Globalization;
-using System.Text;
-using System.Text.RegularExpressions;
 
 namespace Hexalith.ChatBot.Server.Operations;
 
@@ -3324,6 +3322,8 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
 
         AssociationCandidate? selected = input.Command is AssociateEmailToProject confirm
             ? source.Candidates.Single(c => c.ProjectId == confirm.ProjectId) : null;
+        // A rejection dismisses the original candidates without refreshing their directory signals.
+        string freshness = input.Command is RejectEmailProjectAssociation ? "unavailable" : "fresh";
         AssociationCandidate[] snapshot = [.. (selected is null ? source.Candidates : [selected]).Select(candidate => candidate with
         {
             EvidenceRefs = [.. candidate.ConfidenceInputs.Select(item =>
@@ -3331,7 +3331,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                 string signal = DeterministicAssociationScorer.SignalClassWireToken(item.SignalClass);
                 return new AssociationEvidenceReference(item.EvidenceReference, item.EvidenceFingerprint, signal,
                     signal, candidate.EvidenceRefs.Single(reference => reference.EvidenceReference == item.EvidenceReference)
-                        .MatchedValueDisplayToken ?? item.EvidenceFingerprint, "available", source.RedactionState, "fresh", item.Weight,
+                        .MatchedValueDisplayToken ?? item.EvidenceFingerprint, "available", source.RedactionState, freshness, item.Weight,
                     source.RetentionClass);
             })],
         })];
@@ -3499,7 +3499,9 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             return InvalidAssociationCorrection(command.AssociationId, "invalid_association_lifecycle_transition");
         }
 
-        long currentSourceVersion = state.LastAssociationDecisionSourceVersion ?? source.SourceVersion;
+        // A new human correction consumes the stream head, including notes and propagation events.
+        // A scheduled propagation start below remains bound to the original correction.
+        long currentSourceVersion = state.LastAppliedSourceVersion;
         if (currentSourceVersion != command.SourceVersion)
         {
             return InvalidAssociationCorrection(command.AssociationId, "stale_evidence");
@@ -3581,8 +3583,8 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             !string.Equals(source.AssociationId, command.AssociationId, StringComparison.Ordinal) ||
             !string.Equals(source.IntakeId, command.IntakeId, StringComparison.Ordinal) ||
             state.LastAssociationDecisionSourceVersion != command.SourceVersion ||
-            string.IsNullOrWhiteSpace(command.PriorProjectId) ||
-            string.IsNullOrWhiteSpace(command.CorrectedProjectId) ||
+            string.IsNullOrWhiteSpace(command.PriorProjectId) || command.PriorProjectId != state.PriorAssociationProjectId ||
+            string.IsNullOrWhiteSpace(command.CorrectedProjectId) || command.CorrectedProjectId != state.CurrentAssociationProjectId ||
             command.RequiredStoreKeys is not { Count: > 0 } ||
             command.RequiredStoreKeys.Any(static key => !CorrectionPropagationStoreKeys.RequiredM0Set.Contains(key)) ||
             command.EstimatedCompletionAtUtc < command.StartedAtUtc ||
@@ -4190,30 +4192,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
 
     /// <summary>Validates protected rationale before admission and event creation.</summary>
     internal static bool TrySanitizeDecisionNote(string? note, out string? sanitized)
-    {
-        sanitized = null;
-        if (string.IsNullOrWhiteSpace(note))
-        {
-            return true;
-        }
-
-        string normalized = Regex.Replace(note.Normalize(NormalizationForm.FormC).Trim(), @"\s+", " ");
-        if (normalized.Length > 1024 ||
-            normalized.Any(char.IsControl) ||
-            ContainsUnsafeNoteMarker(normalized))
-        {
-            return false;
-        }
-
-        sanitized = normalized;
-        return true;
-    }
-
-    private static bool ContainsUnsafeNoteMarker(string value)
-    {
-        string[] markers = ["secret", "bearer ", "raw-body", "provider payload", "sender@", "/home/", "C:\\"];
-        return markers.Any(marker => value.Contains(marker, StringComparison.OrdinalIgnoreCase));
-    }
+        => AssociationNotePolicy.TryNormalize(note, out sanitized);
 
     private static string ActorType(CommandEnvelope envelope, string fallback = "human")
         => envelope.Extensions is not null &&

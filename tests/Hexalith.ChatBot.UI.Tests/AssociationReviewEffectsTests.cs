@@ -266,6 +266,53 @@ public sealed class AssociationReviewEffectsTests
         dispatcher.Actions.OfType<AssociationDecisionSubmittedAction>().ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData("authorization_denied", "authorization-denied", false, true)]
+    [InlineData("authorization_denied", "authorization-denied", true, true)]
+    [InlineData("audit_unavailable", "audit-unavailable", false, true)]
+    [InlineData("audit_unavailable", "audit-unavailable", true, true)]
+    [InlineData("audit_unavailable", "dispatch-unavailable", false, false)]
+    [InlineData("audit_unavailable", "dispatch-unavailable", true, false)]
+    [InlineData("dependency_degraded", "dependency-unavailable", false, false)]
+    [InlineData("idempotency_conflict_association_decision", "conflict", true, false)]
+    public async Task OnlyDefinitiveLateRefusalsReleaseTheSubmittedRound(string code, string type, bool returned, bool release)
+    {
+        RecordingClient client = new();
+        var initial = StateOf(client, "choose-candidate");
+        var first = initial.Review.ShouldNotBeNull();
+        var load = new LoadAssociationReviewAction(first.AssociationId);
+        FakeState state = new(initial with { CurrentLoad = load, IsSubmitting = true });
+        AssociationReviewEffects effects = new(new AssociationReviewService(client, AssociationReviewTestText.Create()), state);
+        RecordingDispatcher dispatcher = new();
+        TaskCompletionSource<CommandSubmissionResponse> pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.PendingSubmit = pending;
+        Task submit = effects.HandleConfirmedDecisionAsync(new(), dispatcher);
+
+        void Navigate(AssociationReviewModel review)
+        {
+            state.Value = AssociationReviewReducers.ReduceLoad(state.Value, new(review.AssociationId));
+            state.Value = AssociationReviewReducers.ReduceLoaded(state.Value, new(review) { OriginatingLoad = state.Value.CurrentLoad });
+        }
+
+        var other = first with { AssociationId = "other" };
+        Navigate(other);
+        if (returned) { Navigate(first); }
+        pending.SetException(new HexalithChatBotApiException<ProblemDetails>("blocked", code == "authorization_denied" ? 403 : 503,
+            null, new Dictionary<string, IEnumerable<string>>(),
+            new() { Code = code, Type = $"https://hexalith.dev/errors/chatbot/{type}", Category = ProblemDetailsCategory.Internal_error }, null));
+        await submit.ConfigureAwait(true);
+        var failure = dispatcher.Actions.OfType<AssociationDecisionSubmitFailedAction>().Single();
+        AssociationReviewReducers.ReduceSubmitFailed(state.Value, failure with { OriginatingLoad = new(first.AssociationId) })
+            .ShouldBeSameAs(state.Value);
+        state.Value = AssociationReviewReducers.ReduceSubmitFailed(state.Value, failure);
+        if (!returned) { state.Value.Review.ShouldBeSameAs(other); }
+        dispatcher.Actions.OfType<LoadAssociationReviewAction>().SingleOrDefault()?.AssociationId
+            .ShouldBe(returned && release ? first.AssociationId : null);
+        Navigate(first);
+        if (release) { state.Value.Review.ShouldBeSameAs(first); }
+        else { state.Value.Review.ShouldBeNull(); }
+    }
+
     [Fact]
     public async Task DecisionEffectShouldSubmitTheSelectedCandidateAndItsNoteInTheRightRoles()
     {

@@ -40,8 +40,7 @@ internal sealed class AssociationProjectionHandler
     internal AssociationProjectionHandler CreateReplay() => new(new InMemoryAssociationProjectionStore(), _clock);
 
     /// <summary>Advances the revision of an existing decision without producing another queue or Project item.</summary>
-    internal async Task<bool> ApplyAnnotationAsync(PublishedAssociationEvent note, CancellationToken cancellationToken,
-        AssociationProjectionHandler? fallback = null)
+    internal async Task<bool> ApplyAnnotationAsync(PublishedAssociationEvent note, CancellationToken cancellationToken)
     {
         if (note.EventTypeName != AssociationProjectionTranslator.AnnotationEventType ||
             note.Domain != ChatBotEventStore.DomainName || note.TenantId is not { } tenant ||
@@ -49,8 +48,9 @@ internal sealed class AssociationProjectionHandler
             note.SequenceNumber < 2 || note.PayloadSourceVersion != note.SequenceNumber ||
             note.DecisionAudit is not { ActorType: "human", Origin: "ui" } proof ||
             !AssociationDecisionAudit.Digest(proof.CaptureDigest) ||
-            !ChatBotOperationId.TryParse(proof.EnvelopeId, out _) ||
-            note.EnvelopeId is not { } target || !AuditMetadata.IsSafeStableIdentifier(note.NoteReference) ||
+            !ChatBotOperationId.TryParse(proof.EnvelopeId, out var delivery) || delivery.Value != proof.EnvelopeId ||
+            note.EnvelopeId is not { } target || !ChatBotOperationId.TryParse(target, out var link) || link.Value != target ||
+            !AuditMetadata.IsSafeStableIdentifier(note.NoteReference) ||
             proof.NoteReference != note.NoteReference || proof.ActorId != note.ActorId ||
             proof.CheckedAt != note.AnnotatedAt || proof.CheckedAt >= proof.ExpiresAt ||
             proof.CorrelationId != note.CorrelationId ||
@@ -67,19 +67,29 @@ internal sealed class AssociationProjectionHandler
         }
 
         var prior = await _store.GetAsync(tenant, association, cancellationToken).ConfigureAwait(false);
-        if (prior is null && fallback is not null)
+        if (prior is not null && (prior.IntakeId != note.IntakeId || prior.RetentionClass != note.RetentionClass ||
+            prior.RedactionState != note.RedactionState ||
+            prior.DecisionEvidenceFingerprint is { } digest && digest != proof.CaptureDigest))
         {
-            prior = await fallback._store.GetAsync(tenant, association, cancellationToken).ConfigureAwait(false);
+            return false;
         }
+        // A later disposition can arrive first. Its cursor alone does not establish that the
+        // earlier envelope has been folded. Leave coverage open and request redelivery.
         if (prior is null || note.SequenceNumber - 1 > prior.SourceVersion)
         {
             throw new InvalidOperationException("Association decision projection is pending.");
         }
-        if (prior.IntakeId != note.IntakeId || prior.RetentionClass != note.RetentionClass ||
-            prior.RedactionState != note.RedactionState || prior.DecisionEvidenceFingerprint != proof.CaptureDigest ||
-            prior.DecisionEnvelopeId != target && prior.DecisionEnvelopeIds?.Contains(target) != true ||
-            inline && prior.SourceVersion < note.SequenceNumber && (prior.DecisionEnvelopeId != target ||
-                prior.DecisionActorId != proof.ActorId || prior.DecidedAt != proof.CheckedAt || prior.CorrelationId != note.CorrelationId))
+
+        if (inline && prior.SourceVersion < note.SequenceNumber && (prior.DecisionEnvelopeId != target ||
+            prior.DecisionActorId != proof.ActorId || prior.DecidedAt != proof.CheckedAt || prior.CorrelationId != note.CorrelationId))
+        {
+            return false;
+        }
+        if (prior.DecisionEnvelopeId != target && prior.DecisionEnvelopeIds?.Contains(target) != true)
+        {
+            throw new InvalidOperationException("Association decision envelope is pending.");
+        }
+        if (prior.DecisionEvidenceFingerprint is null)
         {
             return false;
         }
@@ -99,7 +109,7 @@ internal sealed class AssociationProjectionHandler
     {
         if (published.EventTypeName == AssociationProjectionTranslator.AnnotationEventType)
         {
-            _ = await ApplyAnnotationAsync(published, cancellationToken, fallback).ConfigureAwait(false);
+            _ = await (fallback ?? this).ApplyAnnotationAsync(published, cancellationToken).ConfigureAwait(false);
             return null;
         }
 
@@ -187,18 +197,21 @@ internal sealed class AssociationProjectionHandler
         AssociationCandidateView? existing = await _store
             .GetAsync(notification.TenantId, notification.AssociationId, cancellationToken)
             .ConfigureAwait(false);
-        if (existing is not null && existing.SourceVersion == notification.SourceVersion && notification.PropagationStatus is null)
+        if (existing is not null && existing.SourceVersion == notification.SourceVersion &&
+            existing.ProjectSourceVersion is { } projectVersion && projectVersion != existing.SourceVersion)
+        {
+            // This revision belongs to an annotation and cannot also be a Project write.
+            return ProjectionOutcome.Ignored;
+        }
+        if (existing is not null && (existing.ProjectSourceVersion ?? existing.SourceVersion) == notification.SourceVersion &&
+            notification.PropagationStatus is null or CorrectionPropagationStatuses.Pending)
         {
             // A retry can follow a successful association save and a failed Project write. Repair only
             // from the stored view, never from a conflicting delivery at the same revision.
-            if (existing.CanProject && existing.ProjectId == notification.ProjectId && existing.IntakeId == notification.IntakeId &&
-                existing.LifecycleState == notification.LifecycleState &&
-                (existing.OperationId == notification.OperationId ||
-                    notification is { OperationId: null, DecisionKind: AssociationDecisionKind.Associate, DecisionActorType: "human" } &&
-                    existing.DecisionKind == notification.DecisionKind && existing.DecisionActorType == notification.DecisionActorType &&
-                    existing.DecisionActorId == notification.DecisionActorId && existing.DecidedAt == notification.DecidedAt))
+            if (MatchesProjectWrite(existing, notification))
             {
-                await ProjectConversationAsync(existing, runSideEffects, cancellationToken).ConfigureAwait(false);
+                await ProjectConversationAsync(existing with { SourceVersion = notification.SourceVersion },
+                    runSideEffects, cancellationToken).ConfigureAwait(false);
             }
 
             return ProjectionOutcome.Ignored;
@@ -324,7 +337,10 @@ internal sealed class AssociationProjectionHandler
             notification.ReviewOwnerId,
             notification.RevisitAt,
             notification.DecisionEnvelopeId is { } envelope
-                ? [.. previous?.DecisionEnvelopeIds ?? [], envelope] : previous?.DecisionEnvelopeIds);
+                ? [.. previous?.DecisionEnvelopeIds ?? [], envelope] : previous?.DecisionEnvelopeIds)
+        {
+            ProjectSourceVersion = notification.SourceVersion,
+        };
         if (!view.CanProject)
         {
             view = view with { ProjectId = null, ProjectDisplayName = null };
@@ -333,6 +349,31 @@ internal sealed class AssociationProjectionHandler
         await _store.SaveAsync(view, cancellationToken).ConfigureAwait(false);
         await ProjectConversationAsync(view, runSideEffects, cancellationToken).ConfigureAwait(false);
         return ProjectionOutcome.Applied;
+    }
+
+    private static bool MatchesProjectWrite(AssociationCandidateView view, AssociationNotification delivery)
+    {
+        if (!view.CanProject || view.ProjectId != delivery.ProjectId || view.IntakeId != delivery.IntakeId ||
+            view.LifecycleState != delivery.LifecycleState || view.CorrelationId != delivery.CorrelationId ||
+            delivery.OperationId is not null && view.OperationId != delivery.OperationId)
+        {
+            return false;
+        }
+
+        if (view.LifecycleState == LifecycleState.Corrected)
+        {
+            return view.CorrectionId == delivery.CorrectionId && view.WorkflowInstanceId == delivery.WorkflowInstanceId &&
+                view.CorrectionKind == delivery.CorrectionKind && view.PriorProjectId == delivery.PriorProjectId &&
+                view.CorrectedProjectId == delivery.CorrectedProjectId && view.CorrectedAt == delivery.CorrectedAt &&
+                view.CorrectionActorId == delivery.CorrectionActorId && view.CorrectionActorType == delivery.CorrectionActorType;
+        }
+
+        return view.DecisionEnvelopeId == delivery.DecisionEnvelopeId &&
+            view.DecisionEvidenceFingerprint == delivery.DecisionEvidenceFingerprint &&
+            view.DecisionKind == delivery.DecisionKind && view.DecisionActorType == delivery.DecisionActorType &&
+            view.DecisionActorId == delivery.DecisionActorId && view.DecidedAt == delivery.DecidedAt &&
+            (view.OperationId == delivery.OperationId ||
+                delivery is { DecisionKind: AssociationDecisionKind.Associate, DecisionActorType: "human" });
     }
 
     private async Task ProjectConversationAsync(AssociationCandidateView view, bool runSideEffects, CancellationToken cancellationToken)

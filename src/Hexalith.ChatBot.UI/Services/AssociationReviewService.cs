@@ -29,7 +29,7 @@ namespace Hexalith.ChatBot.UI.Services;
 public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTextLocalizer uiText)
 {
     /// <summary>Maximum length of a decision note or correction rationale, after normalization.</summary>
-    public const int MaximumNoteLength = 1024;
+    public const int MaximumNoteLength = AssociationNotePolicy.MaximumLength;
 
     private readonly IChatBotClient _client = client ?? throw new ArgumentNullException(nameof(client));
     private readonly ChatBotUiTextLocalizer _uiText = uiText ?? throw new ArgumentNullException(nameof(uiText));
@@ -185,7 +185,7 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
         {
             return await GetAssociationReviewAsync(review.AssociationId, cancellationToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
@@ -312,13 +312,18 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
 
         // Collapse runs of spaces/tabs within each line but keep the reviewer's line breaks: a deliberately
         // multi-line note is evidence, and silently reflowing it into one line changes what was recorded.
-        string[] lines = note.Trim().ReplaceLineEndings("\n").Split('\n');
+        string[] lines = note.Normalize().Trim().ReplaceLineEndings("\n").Split('\n');
         string normalized = string.Join(
             '\n',
             lines.Select(static line => string.Join(' ', line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))));
-        return normalized.Length <= MaximumNoteLength
+        if (normalized.Length > MaximumNoteLength)
+        {
+            throw new InvalidOperationException("association-review-note-too-long");
+        }
+
+        return AssociationNotePolicy.TryNormalize(normalized, out _)
             ? normalized
-            : throw new InvalidOperationException("association-review-note-too-long");
+            : throw new InvalidOperationException("association-review-note-invalid");
     }
 
     private AssociationCandidateModel MapCandidate(GeneratedAssociationCandidate candidate)
