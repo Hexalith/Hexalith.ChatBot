@@ -6,8 +6,15 @@ using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Server.Association;
 using Hexalith.ChatBot.Server.Association.Scoring;
+using Hexalith.ChatBot.Server.Lifecycle.Workflows;
 using Hexalith.ChatBot.Server.Operations;
+using Hexalith.ChatBot.Server.Projections;
+using Hexalith.ChatBot.Server.Queries;
+using Hexalith.ChatBot.Server.Tests.Gateway.Status;
+using Hexalith.ChatBot.Server.Tests.Projections;
+using Hexalith.ChatBot.Tests.TrustedAuthority;
 using Hexalith.EventStore.Contracts.Commands;
+using Hexalith.EventStore.Contracts.Projections;
 using Hexalith.EventStore.Contracts.Events;
 using Hexalith.EventStore.Contracts.Results;
 
@@ -253,9 +260,10 @@ public static class AssociationAggregateTests
     }
 
     [Fact]
-    public static void HandleAssociationCorrectionShouldSupersedePriorDecisionWithoutMutatingHistory()
+    public static async Task HandleAssociationCorrectionShouldSupersedePriorDecisionWithoutMutatingHistory()
     {
-        GovernedOperationState state = StateWithAssociatedDecision();
+        List<IEventPayload> history = [];
+        GovernedOperationState state = StateWithAssociatedDecision(history);
         CorrectEmailProjectAssociation command = new(
             AssociationId,
             IntakeId,
@@ -279,6 +287,12 @@ public static class AssociationAggregateTests
         corrected.CorrectionKind.ShouldBe(AssociationCorrectionKind.ProjectReassignment);
         corrected.PriorProjectId.ShouldBe("project-001");
         corrected.CorrectedProjectId.ShouldBe("project-002");
+        var target = state.AssociationDecisionSource!.Candidates.Single(candidate => candidate.ProjectId == corrected.CorrectedProjectId);
+        corrected.CandidateProjectIds.ShouldBe([command.PriorProjectId, command.TargetProjectId]);
+        corrected.ConfidenceInputs.ShouldBe(target.ConfidenceInputs);
+        corrected.EvidenceRefs.ShouldContain(target.EvidenceRefs.Single());
+        corrected.ConfidenceScore.ShouldBe(target.ConfidenceScore);
+        corrected.ReasonCodes.ShouldBe(target.ReasonCodes);
         corrected.PredecessorAssociationId.ShouldBe(AssociationId);
         corrected.SupersedesAssociationId.ShouldBe(AssociationId);
         corrected.CorrectionRationale.ShouldBe("Wrong project selected from safe metadata.");
@@ -288,6 +302,146 @@ public static class AssociationAggregateTests
         string serialized = System.Text.Json.JsonSerializer.Serialize(corrected);
         serialized.ShouldNotContain("sender@example.test", Case.Insensitive);
         serialized.ShouldNotContain("raw-body", Case.Insensitive);
+        corrected.Candidates.ShouldNotBeNull().Single().ShouldBe(target with { Rank = 1 });
+
+        history.Add(corrected);
+        ProjectionEventDto[] stream = [.. history.Select((item, index) => new ProjectionEventDto(
+            item.GetType().FullName!, JsonSerializer.SerializeToUtf8Bytes(item, item.GetType(), JsonSerializerOptions.Web),
+            "json", index + 1, _now, CorrelationId, $"event-{index + 1}"))];
+        var token = TestContext.Current.CancellationToken;
+        var source = new MailboxAssociationProjectionTestSource([]);
+        source.SetAssociationEvent(AssociationId, stream[0], stream[1], stream[2]);
+        var scope = await new MailboxAssociationSourceReader(source).ReadRoutingScopeAsync(Tenant, AssociationId, token);
+        scope.ShouldNotBeNull().ProjectIds.ShouldBe(["project-001", "project-002"], ignoreOrder: true);
+
+        var bytes = new AtomicOperationStatusReadModelStore();
+        var store = new ReadModelAssociationProjectionStore(bytes);
+        var handler = new ChatBotDomainProjectionHandler(null!, null!, new(store, new TrustedAuthorityClock()),
+            null!, null!, null!, null!, null!, new ReviewQueueStore(bytes));
+        _ = handler.Project(new(Tenant, "chatbot", AssociationId, stream));
+        var view = (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
+        view.SourceVersion.ShouldBe(3);
+        view.ProjectId.ShouldBe(target.ProjectId);
+        view.ConfidenceScore.ShouldBe(target.ConfidenceScore);
+        view.ReasonCodes.ShouldBe(target.ReasonCodes);
+        view.ThresholdBand.ShouldBe(corrected.ThresholdBand);
+        var projected = view.Candidates.Single();
+        projected.ProjectId.ShouldBe(target.ProjectId);
+        projected.ConfidenceInputs.ShouldBe(target.ConfidenceInputs);
+        projected.EvidenceRefs.ShouldBe(corrected.EvidenceRefs);
+        view.CorrectionActorId.ShouldBe(corrected.ActorId);
+        view.CorrectionActorType.ShouldBe(corrected.ActorType);
+
+        // Recover an interrupted Project write only for an exact retry of the serialized correction.
+        var projects = new ReadModelProjectConversationProjectionStore(bytes);
+        var retry = new ChatBotDomainProjectionHandler(null!, null!, new(store, new TrustedAuthorityClock(), projects),
+            null!, null!, null!, null!, null!, new ReviewQueueStore(bytes));
+        foreach (var other in new[] { corrected with { ActorId = "other" }, corrected with { ActorType = "service" } })
+        {
+            var mismatch = new ProjectionEventDto(other.GetType().FullName!, JsonSerializer.SerializeToUtf8Bytes(other, JsonSerializerOptions.Web),
+                "json", 3, _now, CorrelationId, "event-3");
+            _ = retry.Project(new(Tenant, "chatbot", AssociationId, [mismatch]));
+            foreach (string project in corrected.CandidateProjectIds)
+            {
+                (await projects.ReadPageAsync(Tenant, project, null, 10, token)).Items.ShouldBeEmpty();
+            }
+        }
+        _ = retry.Project(new(Tenant, "chatbot", AssociationId, [stream[2]]));
+        _ = retry.Project(new(Tenant, "chatbot", AssociationId, [stream[2]]));
+        foreach (string project in corrected.CandidateProjectIds)
+        {
+            var page = await projects.ReadPageAsync(Tenant, project, null, 10, token);
+            var items = page.Items;
+            items.Count.ShouldBe(2);
+            var reference = target.EvidenceRefs.Single().EvidenceReference;
+            bool prior = project == corrected.PriorProjectId;
+            foreach (var item in items)
+            {
+                item.ConfidenceScore.ShouldBe(prior ? 0 : target.ConfidenceScore);
+                item.ThresholdBand.ShouldBe(prior ? AssociationThresholdBand.FailClosed : corrected.ThresholdBand);
+                item.ProjectDisplayName.ShouldBe(prior ? null : target.DisplayName);
+                if (prior)
+                {
+                    item.CorrectedProjectId.ShouldBeNull();
+                    JsonSerializer.Serialize(item).ShouldNotContain(target.ProjectId);
+                    JsonSerializer.Serialize(item).ShouldNotContain(reference);
+                }
+            }
+            // The email and decision can both be off-page. Child rows own independent revisions.
+            var historical = items.Select(item => item with
+            {
+                ConfidenceScore = target.ConfidenceScore, ThresholdBand = corrected.ThresholdBand,
+                EvidenceReferenceSummary = [reference], ProjectDisplayName = target.DisplayName,
+            }).ToArray();
+            var email = historical.Single(item => item.Kind == ProjectConversationItemKind.EmailDerived);
+            var participant = email with { ItemId = "participant", Kind = ProjectConversationItemKind.Participant, SourceVersion = 11 };
+            var attachment = email with { ItemId = "attachment", Kind = ProjectConversationItemKind.Attachment, SourceVersion = 12 };
+            var unrelated = participant with { ItemId = "other", AssociationId = "other-association" };
+            ProjectConversationItemView[] all = [.. historical, participant, attachment, unrelated];
+            foreach (var visible in all)
+            {
+                var response = ChatBotReadQueryResultMapper.BuildProjectConversationResponse(project, Tenant,
+                    page with { Items = [visible], AuthoritativeItems = all }, null, CorrelationId, null);
+                var row = response.Items.Single();
+                bool hidden = prior && visible != unrelated;
+                row.ConfidenceScore.ShouldBe(hidden ? 0 : target.ConfidenceScore);
+                row.ThresholdBand.ShouldBe(hidden ? AssociationThresholdBand.FailClosed : corrected.ThresholdBand);
+                row.Classification.ShouldNotBeNull().ConfidenceScore.ShouldBe(row.ConfidenceScore);
+                if (hidden)
+                {
+                    JsonSerializer.Serialize(response).ShouldNotContain(reference);
+                    JsonSerializer.Serialize(response).ShouldNotContain(target.DisplayName.ShouldNotBeNull());
+                    JsonSerializer.Serialize(response).ShouldNotContain(target.ProjectId);
+                }
+            }
+            if (!prior)
+            {
+                items.Single(item => item.Kind == ProjectConversationItemKind.SystemDecision)
+                    .EvidenceReferenceSummary.ShouldBe(corrected.EvidenceRefs.Select(item => item.EvidenceReference).Order(StringComparer.Ordinal).ToArray());
+            }
+            var entry = items.Single(item => item.ItemId == ProjectConversationItemView.DecisionItemIdFor(AssociationId, 3))
+                .BuildReviewHistory().Single();
+            entry.ActionCode.ShouldBe("association-correction");
+            entry.ActorLabel.ShouldBe(corrected.ActorId);
+            entry.ActorKind.ShouldBe(corrected.ActorType);
+            entry.ReviewedAtUtc.ShouldBe(corrected.CorrectedAt);
+        }
+    }
+
+    [Fact]
+    public static void ReplayedCorrectionAllowsAnotherUnscoredDestinationWithoutRestoringAlternatives()
+    {
+        List<IEventPayload> history = [];
+        var initial = StateWithAssociatedDecision(history);
+        var envelope = DecisionEnvelope(nameof(CorrectEmailProjectAssociation));
+        var move = CorrectionCommand(evidenceFingerprint: "hash-project") with { TargetProjectId = "project-003" };
+        var first = GovernedOperationAggregate.Handle(move, initial, envelope).Events.Single().ShouldBeOfType<MailboxEmailAssociationCorrected>();
+        var replay = new GovernedOperationState();
+        replay.Apply((MailboxAssociationCandidatesGenerated)history[0]);
+        replay.Apply((MailboxEmailAssociationConfirmed)history[1]);
+        var snapshot = replay.AssociationDecisionSource;
+        replay.Apply(JsonSerializer.Deserialize<MailboxEmailAssociationCorrected>(JsonSerializer.Serialize(first))!);
+        var next = move with
+        {
+            PriorProjectId = first.CorrectedProjectId, TargetProjectId = "project-004", SourceVersion = first.SourceVersion,
+            CandidateEvidenceFingerprint = first.EvidenceRefs.Single().EvidenceFingerprint,
+        };
+        foreach (var stale in new[] { next with { CandidateEvidenceFingerprint = "hash-project-002" }, next with { SourceVersion = 2 } })
+        {
+            GovernedOperationAggregate.Handle(stale, replay, envelope).Events.Single()
+                .ShouldBeOfType<MailboxAssociationCorrectionInvalidRejection>().ReasonCode.ShouldBe("stale_evidence");
+        }
+        var second = GovernedOperationAggregate.Handle(next, replay, envelope).Events.Single().ShouldBeOfType<MailboxEmailAssociationCorrected>();
+        second.CandidateProjectIds.ShouldBe(["project-003", "project-004"]);
+        second.EvidenceRefs.Single().ShouldBe(first.EvidenceRefs.Single());
+        second.Candidates.ShouldNotBeNull().ShouldBeEmpty();
+        second.ConfidenceInputs.ShouldBeEmpty();
+        JsonSerializer.Serialize(second).ShouldNotContain("project-002");
+        replay.Apply(JsonSerializer.Deserialize<MailboxEmailAssociationCorrected>(JsonSerializer.Serialize(second))!);
+        replay.AssociationDecisionSource.ShouldBeSameAs(snapshot);
+        replay.LastDecision.ShouldBe(initial.LastDecision);
+        replay.CurrentAssociationProjectId.ShouldBe("project-004");
+        replay.LastAppliedSourceVersion.ShouldBe(4);
     }
 
     [Fact]
@@ -588,22 +742,39 @@ public static class AssociationAggregateTests
 
     private static CommandEnvelope Admitted(IChatBotCommand command, GovernedOperationState state,
         DateTimeOffset? checkedAt = null, string actor = "actor-alpha", bool worker = false,
-        AssociationDecisionSourceSnapshot? received = null, string? delivery = null)
+        AssociationDecisionSourceSnapshot? received = null, string? delivery = null, string correlation = CorrelationId)
     {
         var input = AssociationDecisionInput.From(command);
         var source = received ?? state.AssociationDecisionSource!;
         DateTimeOffset now = checkedAt ?? _now;
-        var proof = AssociationDecisionAudit.Create(input, source, delivery ?? input.Slot!, actor,
-            worker ? "service" : "human", worker ? "worker" : "ui", CorrelationId, new string('a', 64), new string('b', 64), now, now.AddMinutes(2));
+        delivery ??= ChatBotCommandId.New().Value;
+        var proof = AssociationDecisionAudit.Create(input, source, delivery, actor,
+            worker ? "service" : "human", worker ? "worker" : "ui", correlation, new string('a', 64), new string('b', 64), now, now.AddMinutes(2));
         return Envelope() with
         {
             UserId = actor,
             CommandType = command.GetType().Name,
-            MessageId = delivery ?? input.Slot!,
+            MessageId = delivery,
+            CorrelationId = correlation,
             Payload = JsonSerializer.SerializeToUtf8Bytes(proof.Bind(input, source)),
             Extensions = new() { ["surfaceOrigin"] = worker ? "worker" : "ui", ["actorType"] = worker ? "service" : "human",
                 ["decidedAt"] = now.ToString("O", System.Globalization.CultureInfo.InvariantCulture) },
         };
+    }
+
+    /// <summary>Emit the two canonical events consumed by the authorized routing status fixture.</summary>
+    internal static (MailboxAssociationCandidatesGenerated Review, MailboxEmailAssociationDeferred Deferred) DeferredHistory(
+        string owner, DateTimeOffset revisitAt)
+    {
+        var review = Score(Command(AssociationScoringOutcome.CandidatesGenerated, AssociationThresholdBand.Ambiguous, 0.75))
+            .Events.Single().ShouldBeOfType<MailboxAssociationCandidatesGenerated>();
+        var state = new GovernedOperationState();
+        state.Apply(review);
+        var command = new DeferEmailProjectAssociation(AssociationId, IntakeId, AssociationDecisionKind.Defer, null,
+            "hash-project", 1, Schema) { ExpectedRevision = 1, DecisionSlotId = Slot, Reason = "waiting",
+                OwnerId = owner, RevisitAt = revisitAt };
+        return (review, GovernedOperationAggregate.Handle(command, state, Admitted(command, state))
+            .Events.Single().ShouldBeOfType<MailboxEmailAssociationDeferred>());
     }
 
     [Fact]
@@ -636,8 +807,8 @@ public static class AssociationAggregateTests
         var rejected = GovernedOperationAggregate.Handle(reject, state, Admitted(reject, state, due));
         state.Apply(rejected.Events.Single().ShouldBeOfType<MailboxEmailAssociationRejected>());
         state.AssociationLifecycleState.ShouldBe(LifecycleState.Rejected);
-        state.DecisionHistory[Slot].OwnerId.ShouldBe("reviewer");
-        state.DecisionHistory[Third].Reason.ShouldBe("no-match");
+        state.DecisionHistory[deferred.DecisionAudit!.EnvelopeId].OwnerId.ShouldBe("reviewer");
+        state.DecisionHistory[state.LastDecision!.EnvelopeId].Reason.ShouldBe("no-match");
         state.CurrentAssociationProjectId.ShouldBeNull();
         GovernedOperationAggregate.Handle(defer, state, Admitted(defer, state)).IsSuccess.ShouldBeFalse();
     }
@@ -685,25 +856,113 @@ public static class AssociationAggregateTests
     public static void AnnotationCannotRepairAnAbsentDecisionOrChangeItsConsequence()
     {
         var state = StateWithAssociatedDecision();
-        var annotation = new AddWorkflowResolutionAnnotation(AssociationId, IntakeId, Slot, "note-123", Second, 2, Schema);
-        var missing = annotation with { EnvelopeId = Third };
-        GovernedOperationAggregate.Handle(missing, state, Admitted(missing, state)).IsSuccess.ShouldBeFalse();
-        var result = GovernedOperationAggregate.Handle(annotation, state, Admitted(annotation, state));
-        state.Apply(result.Events.Single().ShouldBeOfType<MailboxAssociationAnnotated>());
-        state.Annotations.Single().EnvelopeId.ShouldBe(Slot);
+        var original = state.LastDecision.ShouldNotBeNull();
+        original.DecisionSlotId.ShouldBe(Slot);
+        original.EnvelopeId.ShouldNotBe(Slot);
+        var annotation = new AddWorkflowResolutionAnnotation(AssociationId, IntakeId, original.EnvelopeId, "note-123", Second, 2, Schema);
+        foreach (string invalidTarget in new[] { Slot, ChatBotCommandId.New().Value })
+        {
+            var missing = annotation with { EnvelopeId = invalidTarget };
+            GovernedOperationAggregate.Handle(missing, state, Admitted(missing, state))
+                .Events.Single().ShouldBeOfType<MailboxAssociationDecisionInvalidRejection>().ReasonCode.ShouldBe("stale_evidence");
+        }
+
+        const string correlation = "01ARZ3NDEKTSV4RRFFQ69G5FAE";
+        DateTimeOffset later = _now.AddHours(1);
+        var delivery = Admitted(annotation, state, later, "reviewer-beta", correlation: correlation);
+        var note = GovernedOperationAggregate.Handle(annotation, state, delivery)
+            .Events.Single().ShouldBeOfType<MailboxAssociationAnnotated>();
+        state.Apply(JsonSerializer.Deserialize<MailboxAssociationAnnotated>(JsonSerializer.Serialize(note))!);
+        var recorded = state.Annotations.Single();
+        recorded.EnvelopeId.ShouldBe(original.EnvelopeId);
+        recorded.NoteReference.ShouldBe("note-123");
+        recorded.ActorId.ShouldBe("reviewer-beta");
+        recorded.AnnotatedAt.ShouldBe(later);
+        recorded.CorrelationId.ShouldBe(correlation);
+        recorded.RetentionClass.ShouldBe("collaboration_input");
+        recorded.RedactionState.ShouldBe("metadata_only");
+        recorded.DecisionAudit.EnvelopeId.ShouldBe(delivery.MessageId);
+        recorded.DecisionAudit.DecisionSlotId.ShouldBe(Second);
+        recorded.DecisionAudit.ActorId.ShouldBe(recorded.ActorId);
+        recorded.DecisionAudit.CorrelationId.ShouldBe(correlation);
+        state.DecisionHistory.Single().Value.ShouldBe(original);
+        state.LastDecision.ShouldBe(original);
+        original.ActorId.ShouldBe("actor-alpha");
+        original.CheckedAt.ShouldBe(_now);
+        original.CorrelationId.ShouldBe(CorrelationId);
+
         var next = annotation with { ExpectedRevision = 3, DecisionSlotId = Third };
-        var chained = next with { EnvelopeId = Second };
-        GovernedOperationAggregate.Handle(chained, state, Admitted(chained, state))
+        var chained = next with { EnvelopeId = delivery.MessageId };
+        GovernedOperationAggregate.Handle(chained, state, Admitted(chained, state, later))
             .Events.Single().ShouldBeOfType<MailboxAssociationDecisionInvalidRejection>().ReasonCode.ShouldBe("stale_evidence");
-        GovernedOperationAggregate.Handle(next, state, Admitted(next, state, delivery: Second))
+        GovernedOperationAggregate.Handle(next, state, Admitted(next, state, later, delivery: delivery.MessageId))
             .Events.Single().ShouldBeOfType<MailboxAssociationDecisionInvalidRejection>().ReasonCode.ShouldBe("association_already_decided");
-        GovernedOperationAggregate.Handle(next, state, Admitted(next, state)).IsSuccess.ShouldBeTrue();
-        state.LastDecision!.EnvelopeId.ShouldBe(Slot);
+        GovernedOperationAggregate.Handle(next, state, Admitted(next, state, later)).IsSuccess.ShouldBeTrue();
         state.CurrentAssociationProjectId.ShouldBe("project-001");
         state.LastAppliedSourceVersion.ShouldBe(3);
         GovernedOperationAggregate.Handle(CorrectionCommand(), state, DecisionEnvelope(nameof(CorrectEmailProjectAssociation))).IsRejection.ShouldBeTrue();
         GovernedOperationAggregate.Handle(CorrectionCommand(sourceVersion: 3), state,
             DecisionEnvelope(nameof(CorrectEmailProjectAssociation))).IsSuccess.ShouldBeTrue();
+    }
+
+    /// <summary>Emits a correction through the requested propagation transition, followed by a separate note.</summary>
+    internal static ProjectionEventDto[] CorrectionWithProgressAndNote(string transition)
+    {
+        List<IEventPayload> history = [];
+        var state = StateWithAssociatedDecision(history);
+        var correction = GovernedOperationAggregate.Handle(CorrectionCommand(), state, DecisionEnvelope(nameof(CorrectEmailProjectAssociation)))
+            .Events.Single().ShouldBeOfType<MailboxEmailAssociationCorrected>();
+        state.Apply(correction);
+        history.Add(correction);
+        var id = DaprCorrectionPropagationCoordinator.CorrectionIdFor(AssociationId, correction.SourceVersion);
+        var workflow = DaprCorrectionPropagationCoordinator.WorkflowInstanceIdFor(Tenant, AssociationId, id, correction.SourceVersion);
+        var start = new StartMailboxAssociationCorrectionPropagation(AssociationId, IntakeId, id, workflow,
+            correction.PriorProjectId, correction.CorrectedProjectId, CorrectionPropagationStoreKeys.RequiredM0,
+            correction.SourceVersion, _now, _now.AddMinutes(10), "operations", "monitor", Schema);
+        var started = GovernedOperationAggregate.Handle(start, state, DecisionEnvelope(nameof(StartMailboxAssociationCorrectionPropagation)))
+            .Events.Single().ShouldBeOfType<MailboxAssociationCorrectionPropagationStarted>();
+        state.Apply(started);
+        history.Add(started);
+        if (transition != "start")
+        {
+            foreach (string key in start.RequiredStoreKeys)
+            {
+                bool failed = transition == "failure";
+                var ack = new AcknowledgeMailboxAssociationCorrectionStoreInvalidated(AssociationId, id, workflow, key,
+                    correction.SourceVersion, start.PriorProjectId, start.CorrectedProjectId, _now, _now.AddSeconds(1),
+                    failed ? "failed" : "success", failed ? "retry" : null, "metadata_only", "collaboration_input", Schema);
+                var result = GovernedOperationAggregate.Handle(ack, state, DecisionEnvelope(nameof(AcknowledgeMailboxAssociationCorrectionStoreInvalidated)))
+                    .Events.Single().ShouldBeOfType<MailboxAssociationCorrectionStoreInvalidated>();
+                state.Apply(result);
+                history.Add(result);
+                if (transition != "completion") { break; }
+            }
+        }
+        if (transition == "completion")
+        {
+            var complete = new CompleteMailboxAssociationCorrectionPropagation(AssociationId, id, workflow, correction.SourceVersion,
+                _now.AddSeconds(2), CorrectionPropagationStatuses.Complete, Schema);
+            var completed = GovernedOperationAggregate.Handle(complete, state, DecisionEnvelope(nameof(CompleteMailboxAssociationCorrectionPropagation)))
+                .Events.Single().ShouldBeOfType<MailboxAssociationCorrectionPropagationCompleted>();
+            state.Apply(completed);
+            history.Add(completed);
+        }
+        if (transition == "delay")
+        {
+            var delay = new DelayMailboxAssociationCorrectionPropagation(AssociationId, id, workflow, correction.SourceVersion,
+                _now.AddMinutes(11), "operations", "escalate", "timeout", Schema);
+            var delayed = GovernedOperationAggregate.Handle(delay, state, DecisionEnvelope(nameof(DelayMailboxAssociationCorrectionPropagation)))
+                .Events.Single().ShouldBeOfType<MailboxAssociationCorrectionPropagationDelayed>();
+            state.Apply(delayed);
+            history.Add(delayed);
+        }
+        var annotation = new AddWorkflowResolutionAnnotation(AssociationId, IntakeId, state.LastDecision!.EnvelopeId, "note-123",
+            AssociationDecisionSlot.ForRound(AssociationId, history.Count), history.Count, Schema);
+        history.Add(GovernedOperationAggregate.Handle(annotation, state, Admitted(annotation, state))
+            .Events.Single().ShouldBeOfType<MailboxAssociationAnnotated>());
+        return [.. history.Select((item, index) => new ProjectionEventDto(item.GetType().FullName!,
+            JsonSerializer.SerializeToUtf8Bytes(item, item.GetType(), JsonSerializerOptions.Web),
+            "json", index + 1, _now, CorrelationId, $"event-{index + 1}"))];
     }
 
     [Fact]
@@ -714,7 +973,7 @@ public static class AssociationAggregateTests
         var correction = GovernedOperationAggregate.Handle(CorrectionCommand(), state, envelope)
             .Events.Single().ShouldBeOfType<MailboxEmailAssociationCorrected>();
         state.Apply(correction);
-        var annotation = new AddWorkflowResolutionAnnotation(AssociationId, IntakeId, Slot, "note-123", Third, 3, Schema);
+        var annotation = new AddWorkflowResolutionAnnotation(AssociationId, IntakeId, state.LastDecision!.EnvelopeId, "note-123", Third, 3, Schema);
         var note = GovernedOperationAggregate.Handle(annotation, state, Admitted(annotation, state))
             .Events.Single().ShouldBeOfType<MailboxAssociationAnnotated>();
         state.Apply(JsonSerializer.Deserialize<MailboxAssociationAnnotated>(JsonSerializer.Serialize(note))!);
@@ -779,7 +1038,7 @@ public static class AssociationAggregateTests
         Should.Throw<ArgumentNullException>(() => GovernedOperationAggregate.Handle((RejectEmailProjectAssociation)null!, null, Envelope()));
         var state = StateWithNeedsReviewCandidates();
         var admitted = Admitted(reject, state);
-        GovernedOperationAggregate.Handle(reject, state, admitted with { MessageId = Slot.ToLowerInvariant() }).IsRejection.ShouldBeTrue();
+        GovernedOperationAggregate.Handle(reject, state, admitted with { MessageId = admitted.MessageId.ToLowerInvariant() }).IsRejection.ShouldBeTrue();
         GovernedOperationAggregate.Handle(reject, state, admitted with { CorrelationId = CorrelationId.ToLowerInvariant() }).IsRejection.ShouldBeTrue();
     }
 
@@ -796,17 +1055,19 @@ public static class AssociationAggregateTests
             },
         };
 
-    private static GovernedOperationState StateWithNeedsReviewCandidates(bool includeCorrectionCandidate = false)
+    private static GovernedOperationState StateWithNeedsReviewCandidates(bool includeCorrectionCandidate = false, List<IEventPayload>? history = null)
     {
         DomainResult routed = Score(Command(AssociationScoringOutcome.CandidatesGenerated, AssociationThresholdBand.Ambiguous, 0.75, includeCorrectionCandidate));
         GovernedOperationState state = new();
-        state.Apply(routed.Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxAssociationCandidatesGenerated>());
+        var generated = routed.Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxAssociationCandidatesGenerated>();
+        state.Apply(generated);
+        history?.Add(generated);
         return state;
     }
 
-    private static GovernedOperationState StateWithAssociatedDecision()
+    private static GovernedOperationState StateWithAssociatedDecision(List<IEventPayload>? history = null)
     {
-        GovernedOperationState state = StateWithNeedsReviewCandidates(includeCorrectionCandidate: true);
+        GovernedOperationState state = StateWithNeedsReviewCandidates(includeCorrectionCandidate: true, history);
         AssociateEmailToProject decision = new(
             AssociationId,
             IntakeId,
@@ -822,6 +1083,7 @@ public static class AssociationAggregateTests
             .ShouldHaveSingleItem()
             .ShouldBeOfType<MailboxEmailAssociationConfirmed>();
         state.Apply(confirmed);
+        history?.Add(confirmed);
         return state;
     }
 

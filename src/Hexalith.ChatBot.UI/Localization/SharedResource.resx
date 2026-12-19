@@ -54,7 +54,7 @@
   <data name="AssociationReview_NoteReference" xml:space="preserve"><value>Protected note reference (required)</value></data>
   <data name="AssociationReview_InvalidNote" xml:space="preserve"><value>Remove sensitive details, file paths and control characters from the note.</value></data>
   <data name="AssociationReview_NoteTooLong" xml:space="preserve"><value>Shorten the decision note to 1,024 characters or fewer.</value></data>
-  <data name="AssociationReview_InvalidIdentifier" xml:space="preserve"><value>Use 1 to 200 characters. Enter letters A–Z or a–z, digits, or the symbols . - _ : |.</value></data>
+  <data name="AssociationReview_InvalidIdentifier" xml:space="preserve"><value>Use 1 to 200 characters. Enter letters A–Z or a–z, digits, or the symbols . - _ : |. Avoid the reserved terms secret, password, exception, .txt, .json and .xml anywhere in the identifier, in any letter case.</value></data>
   <data name="AssociationReview_InvalidRevisit" xml:space="preserve"><value>Enter a future UTC date and time in YYYY-MM-DD HH:mm format.</value></data>
   <data name="AssociationReview_InvalidSkipReason" xml:space="preserve"><value>Enter duplicate or declared-exclusion.</value></data>
   <data name="AssociationReview_ConflictPending" xml:space="preserve"><value>Another request conflicts with this decision. Refresh the review to check for a recorded outcome.</value></data>
@@ -123,6 +123,8 @@
   <data name="AssociationReview_Candidate_FallbackLabelTemplate" xml:space="preserve"><value>Project candidate {0}</value></data>
   <data name="AssociationReview_Confirm_BodyTemplate" xml:space="preserve"><value>You are about to record: {0}. This decision is recorded in the audit trail and cannot be undone from this screen.</value></data>
   <data name="AssociationReview_Confirm_Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="AssociationReview_DiscardDraft" xml:space="preserve"><value>Discard draft and submit reference</value></data>
+  <data name="AssociationReview_DiscardWarning" xml:space="preserve"><value>Only the protected note reference will be recorded. Cancel to keep your draft.</value></data>
   <data name="AssociationReview_Confirm_Submit" xml:space="preserve"><value>Record decision</value></data>
   <data name="AssociationReview_Confirm_Title" xml:space="preserve"><value>Confirm this decision</value></data>
   <data name="AssociationReview_Correction_PriorProject" xml:space="preserve"><value>Corrected from project</value></data>

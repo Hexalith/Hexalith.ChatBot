@@ -56,16 +56,27 @@ internal static class ChatBotReadQueryResultMapper
             safeNextAction = latest.SafeNextAction ?? (status == ProjectConversationReadStatus.Current ? "none" : "review-status");
         }
 
+        // Legacy source rows have no correction marker. Match their decision even across pages.
+        var authoritative = page.AuthoritativeItems ?? page.Items;
+        var priorCorrections = authoritative
+            .Where(item => item.PriorProjectId == projectId && item.CorrectedProjectId != projectId)
+            .Select(item => (item.AssociationId, item.SourceVersion)).ToHashSet();
+        // Participants and attachments have independent cursors but inherit the email's score.
+        var priorEmails = authoritative
+            .Where(item => item.Kind == ProjectConversationItemKind.EmailDerived &&
+                priorCorrections.Contains((item.AssociationId, item.SourceVersion)))
+            .Select(item => (item.AssociationId, item.IntakeId)).ToHashSet();
+        var visible = page.Items.Select(item => item.ForProjectRead(priorCorrections, priorEmails)).ToArray();
         return new ProjectConversationResponse(
             projectId,
-            page.Items.FirstOrDefault(static item => !string.IsNullOrWhiteSpace(item.ProjectDisplayName))?.ProjectDisplayName,
+            visible.FirstOrDefault(static item => !string.IsNullOrWhiteSpace(item.ProjectDisplayName))?.ProjectDisplayName,
             // Story 10.6b: surface the requester's own (kebab) tenant id so the UI can join the tenant-scoped
             // project-conversation projection-changed SignalR group for AI response streaming re-query. Same-tenant
             // metadata only — never another tenant's identifier.
             tenantId,
             status,
             state,
-            page.Items.Select(ToContractItem).ToArray(),
+            visible.Select(ToContractItem).ToArray(),
             new ProjectConversationCursorPage(nextCursor, page.HasMore, page.PageSize)
             {
                 AuthoritativeCoverage = BuildConversationCoverage(page),

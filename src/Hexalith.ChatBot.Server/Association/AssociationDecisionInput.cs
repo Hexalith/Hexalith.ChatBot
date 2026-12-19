@@ -67,6 +67,11 @@ internal sealed record AssociationDecisionInput(
             throw new JsonException("An association decision object is required.");
         }
 
+        if (!element.EnumerateObject().Any(p => p.Name.Equals("expectedRevision", StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new JsonException("An expected decision revision is required.");
+        }
+
         var input = From((IChatBotCommand)element.Deserialize(type, JsonSerializerOptions.Web)!);
         if (input.RequiresKind && !element.EnumerateObject().Any(p => p.Name.Equals("decisionKind", StringComparison.OrdinalIgnoreCase)))
         {

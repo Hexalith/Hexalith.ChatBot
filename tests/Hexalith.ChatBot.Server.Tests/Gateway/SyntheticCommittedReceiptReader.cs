@@ -12,7 +12,7 @@ internal sealed class SyntheticCommittedReceiptReader(ChatBotCommittedReceipt? r
         cancellationToken.ThrowIfCancellationRequested();
         Reads.Add((authority.Context.TenantId, authority.Context.SubjectId, operationId));
         return available
-            ? ValueTask.FromResult(receipt?.DecisionSlotId is { } slot && slot != operationId ? null : receipt)
+            ? ValueTask.FromResult(receipt)
             : ValueTask.FromException<ChatBotCommittedReceipt?>(new IOException("protected-receipt-sentinel"));
     }
 }

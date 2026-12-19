@@ -244,6 +244,15 @@ internal sealed class MailboxAssociationSourceReader(
                 continue;
             }
 
+            if (type == AssociationProjectionTranslator.CorrectionAcceptedEventType)
+            {
+                // A reassignment supersedes earlier endpoints and any flattened legacy alternatives.
+                projects.Clear();
+                if (!Add(Property(root, "PriorProjectId")?.GetString()) ||
+                    !Add(Property(root, "CorrectedProjectId")?.GetString()) || projects.Count != 2) { return null; }
+                continue;
+            }
+
             foreach (string field in new[] { "ProjectId", "PriorProjectId", "CorrectedProjectId" })
             {
                 if (Property(root, field) is { ValueKind: not JsonValueKind.Null } project && !Add(project.GetString())) { return null; }

@@ -490,15 +490,15 @@ public sealed partial class CommandGatewayTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task SpecializedDifferentCallerShouldReconcileLaterValidQueueItemAndAcknowledgeOnlyThatItem(bool productionQueue)
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task SpecializedDifferentCallerShouldReconcileLaterValidQueueItemAndAcknowledgeOnlyThatItem(bool productionQueue, bool decision = false)
     {
         FakeCoarseIdempotencyStateClient state = new();
         IAuditReplayIntentQueue queue = productionQueue ? new InMemoryAuditReplayIntentQueue() : new RecordingReplayIntentQueue();
         RecordingDispatcher originalDispatcher = new(onDispatch: () => state.ThrowOutcomeWrites = 100);
-        // Exercise the same association stream and durable SDK receipt without bypassing the
-        // live capture and Project checks now required for a review decision.
-        var correction = AssociationCorrectionCommand();
-        ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), correction, origin: Hexalith.ChatBot.Contracts.Enums.ChatBotSurfaceOrigin.Ui);
+        object command = decision ? AssociationDecisionCommand("Confirmed with a note") : AssociationCorrectionCommand();
+        ChatBotCommandSubmission submission = Submission(UiReviewer(), command, origin: Hexalith.ChatBot.Contracts.Enums.ChatBotSurfaceOrigin.Ui);
         ChatBotGatewayResult failed = await Gateway(originalDispatcher,
             idempotencyStore: new DaprCoarseIdempotencyStore(state, new FixedClock()), replayQueue: queue,
             auditWriter: new RecordingAuditWriter { PostCommitResult = AuditWriteResult.Unavailable() },
@@ -528,7 +528,7 @@ public sealed partial class CommandGatewayTests
         ChatBotGatewayResult replay = await Gateway(replacementDispatcher,
             idempotencyStore: new DaprCoarseIdempotencyStore(state, new FixedClock()), replayQueue: queue,
             commandAllowlist: new ChatBotSpineCommandAllowlist()).SubmitAsync(
-                Submission(Principal(BoundTenant), correction, origin: Hexalith.ChatBot.Contracts.Enums.ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FBB"),
+                Submission(UiReviewer(), command, origin: Hexalith.ChatBot.Contracts.Enums.ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FBB"),
                 TestContext.Current.CancellationToken);
 
         replay.IsAccepted.ShouldBeTrue();

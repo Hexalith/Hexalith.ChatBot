@@ -85,6 +85,27 @@ public sealed class AssociationReviewRenderingTests
         }
     }
 
+    /// <summary>An annotation target does not bypass access, policy or audit restrictions.</summary>
+    [Theory]
+    [InlineData("not-authorized")]
+    [InlineData("policy-blocked")]
+    [InlineData("audit-unavailable")]
+    public async Task TerminalAnnotationStaysDisabledOnDenial(string denial)
+    {
+        var review = Review with
+        {
+            LifecycleState = "Rejected",
+            DecisionEnvelopeId = "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+            DisabledActionReasonCodes = ["terminal-state", "already-decided", denial],
+        };
+        AssociationReviewActionPolicy.DisabledReason(review, "annotate", false, null).ShouldBe(denial);
+        string html = await RenderPairAsync<ChatBotAssociationReviewActions>(new()
+        {
+            [nameof(ChatBotAssociationReviewActions.Review)] = review,
+        });
+        Regex.Matches(html, "association-action-annotate\"[^>]*>\\s*<fluent-button[^>]*aria-disabled=\"true\"").Count.ShouldBe(2);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

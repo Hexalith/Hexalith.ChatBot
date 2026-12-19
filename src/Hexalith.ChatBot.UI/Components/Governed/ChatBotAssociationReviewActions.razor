@@ -15,7 +15,7 @@
                              StateFamily="@ChatBotFeedbackStateFamily.ValidationError" />
     }
 
-    @if (Review.AllowsDecision("choose-candidate"))
+    @if (Review.AllowsDecision("reject-all"))
     {
         <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem" Class="chatbot-field">
             <FluentLabel Class="chatbot-labelled-row" for="@Id("association-decision-note")">
@@ -24,7 +24,7 @@
             <FluentTextArea Id="@Id("association-decision-note")"
                             Value="@DecisionNote"
                             ValueChanged="UpdateNote"
-                            Immediate="true"
+                            Immediate="true" Disabled="@IsSubmitting"
                             Maxlength="@AssociationReviewService.MaximumNoteLength"
                             aria-label="@UiText[ChatBotUiTextKey.AssociationReviewDecisionNote]"
                             aria-describedby="@DecisionNoteDescribedBy"
@@ -92,7 +92,7 @@
                 <FluentTextArea Id="@Id("association-correction-rationale")"
                                 Value="@CorrectionRationale"
                                 ValueChanged="UpdateCorrectionRationale"
-                                Immediate="true"
+                                Immediate="true" Disabled="@IsSubmitting"
                                 aria-label="@UiText[ChatBotUiTextKey.AssociationReviewCorrectionRationale]"
                                 aria-describedby="@CorrectionRationaleDescribedBy"
                                 Maxlength="@AssociationReviewService.MaximumNoteLength"

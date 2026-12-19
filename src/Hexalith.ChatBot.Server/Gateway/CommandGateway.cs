@@ -259,6 +259,20 @@ internal sealed class CommandGateway(
 
         try
         {
+            // These payloads omit the Project scope. Persist only the grants refreshed by
+            // the dispatcher. A missing scope is distinct from a verified empty set.
+            if (submission.Request.CommandType is nameof(Contracts.Commands.RejectEmailProjectAssociation)
+                or nameof(Contracts.Commands.DeferEmailProjectAssociation) or nameof(Contracts.Commands.ResumeEmailAssociationReview)
+                or nameof(Contracts.Commands.AddWorkflowResolutionAnnotation) &&
+                context.Actor.Principal is ChatBotAuthorityPrincipal { ScoringReceiptScope: { } scope })
+            {
+                idempotency = idempotency with
+                {
+                    VerifiedDecisionProjects = [.. scope.Where(item => item is { Owner: "Projects", Authority: "project" })
+                        .Select(item => item.ResourceId).Distinct(StringComparer.Ordinal)],
+                };
+            }
+
             // Observe SDK success in the dispatcher, but persist it only at the existing post-dispatch receipt
             // boundary, after workflow startup. Failure here must not create an earlier scheduling-loss boundary.
             if (context.SdkSubmissionAccepted &&

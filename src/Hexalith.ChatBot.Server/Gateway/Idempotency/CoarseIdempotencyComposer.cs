@@ -350,8 +350,12 @@ internal static class CoarseIdempotencyComposer
         string coarseKeyHash = HashParts(context.TenantBinding.TenantId, command.AssociationId,
             "decision",
             (command.Revision ?? throw new JsonException("An expected decision revision is required.")).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        // Preserve the typed serializer's property order for existing NFC receipts. Normalize
+        // string values before JSON escaping, just as caller and committed receipt identity do.
+        string digest = CoarseIdempotencyCanonicalizer.HashCanonicalJson(
+            JsonSerializer.SerializeToElement((object)command.Command), preserveTypedEncoding: true);
         string equivalenceHash = HashParts(coarseKeyHash, commandName, context.Actor.ActorId,
-            context.Submission.Origin.ToString(), Association.AssociationRoutingAudit.Digest((object)command.Command));
+            context.Submission.Origin.ToString(), digest);
         DateTimeOffset expiresAt = operation.ReplayWindow is { } replayWindow
             ? now.Add(replayWindow)
             : DateTimeOffset.MaxValue;
@@ -383,11 +387,13 @@ internal static class CoarseIdempotencyComposer
         CoarseIdempotencyOperationClass operation = CoarseIdempotencyOperationClass.Correction;
         string commandName = AuditMetadata.SafeCommandName(context.Submission.Request.CommandType);
         string correctionKind = command.CorrectionKind.ToString();
-        string coarseKeyHash = HashParts(
+        string legacyKeyHash = HashParts(
             context.TenantBinding.TenantId,
             command.IntakeId,
             context.Actor.ActorId,
             correctionKind);
+        string revision = command.SourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string coarseKeyHash = HashParts(legacyKeyHash, command.AssociationId, revision);
         string equivalenceHash = HashParts(
             context.TenantBinding.TenantId,
             command.IntakeId,
@@ -398,7 +404,7 @@ internal static class CoarseIdempotencyComposer
             command.TargetProjectId,
             command.PredecessorAssociationId,
             command.CandidateEvidenceFingerprint,
-            command.SourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            revision,
             command.SchemaVersion);
 
         return new CoarseIdempotencyRecord(
@@ -413,7 +419,8 @@ internal static class CoarseIdempotencyComposer
             context.Actor.ActorId,
             now,
             DateTimeOffset.MaxValue,
-            PriorOutcome: null);
+            PriorOutcome: null,
+            LegacyKeyHash: legacyKeyHash);
     }
 
     private static bool IsAssociationCorrection(ChatBotGatewayContext context)
@@ -762,7 +769,8 @@ internal static class CoarseIdempotencyComposer
             ?? throw new InvalidOperationException("The association-threshold command payload could not be read.");
     }
 
-    private static CorrectEmailProjectAssociation ReadAssociationCorrection(ChatBotGatewayContext context)
+    /// <summary>Reads the requested round for comparison with pre-revision correction reservations.</summary>
+    internal static CorrectEmailProjectAssociation ReadAssociationCorrection(ChatBotGatewayContext context)
     {
         if (context.Submission.Request.Command is CorrectEmailProjectAssociation typed)
         {

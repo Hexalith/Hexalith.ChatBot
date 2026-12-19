@@ -137,8 +137,11 @@ internal sealed class AssociationProjectionHandler
             throw new InvalidOperationException("The association correction projection has not reached the preceding revision.");
         }
 
-        if (existing.IntakeId != published.IntakeId || existing.SourceMailboxId != published.SourceMailboxId
-            || existing.SourceConversationId != published.SourceConversationId
+        if (published.SourceMailboxId is null || published.SourceConversationId is null ||
+            published.RetentionClass is null || published.RedactionState is null ||
+            !existing.IsCompatibleSource(published.TenantId, published.AggregateId, published.IntakeId,
+                published.SourceMailboxId, published.SourceConversationId, published.SourceThreadId ?? existing.SourceThreadId,
+                published.RetentionClass, published.RedactionState, published.RoutingAudit?.CaptureDigest)
             || existing.PriorProjectId is null || existing.PriorProjectId != published.PriorProjectId
             || existing.CorrectedProjectId is null || existing.CorrectedProjectId != published.CorrectedProjectId
             || (existing.CorrectionId is not null && existing.CorrectionId != published.CorrectionId)
@@ -197,6 +200,14 @@ internal sealed class AssociationProjectionHandler
         AssociationCandidateView? existing = await _store
             .GetAsync(notification.TenantId, notification.AssociationId, cancellationToken)
             .ConfigureAwait(false);
+        if (existing is not null && !existing.IsCompatibleSource(notification.TenantId, notification.AssociationId,
+            notification.IntakeId, notification.SourceMailboxId, notification.SourceConversationId, notification.SourceThreadId,
+            notification.RetentionClass, notification.RedactionState, notification.DecisionEvidenceFingerprint))
+        {
+            // A newer self-contained delivery can replace the head, but cannot inherit its links or progress.
+            if (existing.SourceVersion >= notification.SourceVersion) { return ProjectionOutcome.Ignored; }
+            existing = null;
+        }
         if (existing is not null && existing.SourceVersion == notification.SourceVersion &&
             existing.ProjectSourceVersion is { } projectVersion && projectVersion != existing.SourceVersion)
         {
@@ -204,14 +215,24 @@ internal sealed class AssociationProjectionHandler
             return ProjectionOutcome.Ignored;
         }
         if (existing is not null && (existing.ProjectSourceVersion ?? existing.SourceVersion) == notification.SourceVersion &&
-            notification.PropagationStatus is null or CorrectionPropagationStatuses.Pending)
+            (existing.SourceVersion > notification.SourceVersion ||
+                existing.PropagationGeneration is not null || notification.PropagationGeneration is not null ||
+                notification.PropagationStatus is null or CorrectionPropagationStatuses.Pending))
         {
             // A retry can follow a successful association save and a failed Project write. Repair only
             // from the stored view, never from a conflicting delivery at the same revision.
             if (MatchesProjectWrite(existing, notification))
             {
-                await ProjectConversationAsync(existing with { SourceVersion = notification.SourceVersion },
-                    runSideEffects, cancellationToken).ConfigureAwait(false);
+                var repair = existing with { SourceVersion = notification.SourceVersion };
+                if (repair.LifecycleState == LifecycleState.Corrected)
+                {
+                    repair = repair with
+                    {
+                        CorrectionActorId = repair.CorrectionActorId ?? repair.DecisionActorId,
+                        CorrectionActorType = repair.CorrectionActorType ?? repair.DecisionActorType,
+                    };
+                }
+                await ProjectConversationAsync(repair, runSideEffects, cancellationToken).ConfigureAwait(false);
             }
 
             return ProjectionOutcome.Ignored;
@@ -221,32 +242,32 @@ internal sealed class AssociationProjectionHandler
         {
             // Backfill only missing identities. Earlier rounds remain valid annotation targets,
             // but never replace the latest decision, membership, or correction progress.
-            if (existing.IntakeId == notification.IntakeId)
+            AssociationCandidateView updated = existing;
+            if (existing.OperationId is null && notification.OperationId is not null)
             {
-                AssociationCandidateView updated = existing;
-                if (existing.OperationId is null && notification.OperationId is not null)
-                {
-                    updated = updated with { OperationId = notification.OperationId };
-                }
+                updated = updated with { OperationId = notification.OperationId };
+            }
 
-                if (notification.DecisionEnvelopeId is { } earlier &&
-                    AssociationDecisionAudit.Digest(notification.DecisionEvidenceFingerprint) &&
-                    (existing.DecisionEvidenceFingerprint is null || existing.DecisionEvidenceFingerprint == notification.DecisionEvidenceFingerprint) &&
-                    existing.DecisionEnvelopeIds?.Contains(earlier) != true)
+            if (notification.DecisionEnvelopeId is { } earlier &&
+                AssociationDecisionAudit.Digest(notification.DecisionEvidenceFingerprint) &&
+                (existing.DecisionEvidenceFingerprint is null || existing.DecisionEvidenceFingerprint == notification.DecisionEvidenceFingerprint) &&
+                existing.DecisionEnvelopeIds?.Contains(earlier) != true)
+            {
+                bool latestDecision = notification.DecisionKind == AssociationDecisionKind.Associate &&
+                    (existing.DecisionEnvelopeRevision ?? 0) < notification.SourceVersion;
+                updated = updated with
                 {
-                    bool confirmed = notification.DecisionKind == AssociationDecisionKind.Associate;
-                    updated = updated with
-                    {
-                        DecisionEnvelopeIds = [earlier, .. existing.DecisionEnvelopeIds ?? []],
-                        DecisionEnvelopeId = existing.DecisionEnvelopeId ?? (confirmed ? earlier : null),
-                        DecisionEvidenceFingerprint = existing.DecisionEvidenceFingerprint ?? notification.DecisionEvidenceFingerprint,
-                    };
-                }
+                    DecisionEnvelopeIds = latestDecision ? [.. existing.DecisionEnvelopeIds ?? [], earlier]
+                        : [earlier, .. existing.DecisionEnvelopeIds ?? []],
+                    DecisionEnvelopeId = latestDecision ? earlier : existing.DecisionEnvelopeId,
+                    DecisionEnvelopeRevision = latestDecision ? notification.SourceVersion : existing.DecisionEnvelopeRevision,
+                    DecisionEvidenceFingerprint = existing.DecisionEvidenceFingerprint ?? notification.DecisionEvidenceFingerprint,
+                };
+            }
 
-                if (updated != existing)
-                {
-                    await _store.SaveAsync(updated, cancellationToken).ConfigureAwait(false);
-                }
+            if (updated != existing)
+            {
+                await _store.SaveAsync(updated, cancellationToken).ConfigureAwait(false);
             }
 
             return ProjectionOutcome.Ignored;
@@ -265,7 +286,6 @@ internal sealed class AssociationProjectionHandler
         AssociationCandidateView? priorPropagation = startsNewCorrection ? null : existing;
         PropagationProjectionState propagation = PropagationProjectionState.Merge(priorPropagation, notification);
 
-        AssociationCandidateView? previous = existing?.IntakeId == notification.IntakeId ? existing : null;
         AssociationCandidateView view = new(
             notification.TenantId,
             notification.AssociationId,
@@ -327,19 +347,23 @@ internal sealed class AssociationProjectionHandler
             notification.SafeNextAction ?? (existing?.ScoringPending == true ? null : priorPropagation?.SafeNextAction),
             notification.ExternalSender ?? existing?.ExternalSender,
             notification.StrictnessPolicy ?? existing?.StrictnessPolicy,
-            notification.RoutingReason ?? (previous?.ScoringPending == true || notification.DecisionKind == AssociationDecisionKind.Associate
-                ? null : previous?.RoutingReason),
-            notification.ReasonCodes ?? (notification.DecisionKind == AssociationDecisionKind.Associate ? [] : previous?.ReasonCodes),
-            notification.OperationId ?? (existing?.IntakeId == notification.IntakeId ? existing.OperationId : null),
+            notification.RoutingReason ?? (existing?.ScoringPending == true || notification.DecisionKind == AssociationDecisionKind.Associate
+                ? null : existing?.RoutingReason),
+            notification.ReasonCodes ?? (notification.DecisionKind == AssociationDecisionKind.Associate ? [] : existing?.ReasonCodes),
+            notification.OperationId ?? existing?.OperationId,
             notification.ScoringPending,
-            notification.DecisionEnvelopeId ?? previous?.DecisionEnvelopeId,
-            notification.DecisionEvidenceFingerprint ?? previous?.DecisionEvidenceFingerprint,
+            notification.DecisionEnvelopeId ?? existing?.DecisionEnvelopeId,
+            notification.DecisionEvidenceFingerprint ?? existing?.DecisionEvidenceFingerprint,
             notification.ReviewOwnerId,
             notification.RevisitAt,
             notification.DecisionEnvelopeId is { } envelope
-                ? [.. previous?.DecisionEnvelopeIds ?? [], envelope] : previous?.DecisionEnvelopeIds)
+                ? [.. existing?.DecisionEnvelopeIds ?? [], envelope] : existing?.DecisionEnvelopeIds)
         {
             ProjectSourceVersion = notification.SourceVersion,
+            PropagationGeneration = notification.PropagationGeneration,
+            PropagationDeliveryDigest = ProgressDigest(notification),
+            DecisionEnvelopeRevision = notification.DecisionEnvelopeId is null
+                ? existing?.DecisionEnvelopeRevision : notification.SourceVersion,
         };
         if (!view.CanProject)
         {
@@ -351,6 +375,20 @@ internal sealed class AssociationProjectionHandler
         return ProjectionOutcome.Applied;
     }
 
+    // Sparse events are enriched from the current view. Bind the actual transition and
+    // endpoints independently of fields inherited from an earlier projection.
+    private static string? ProgressDigest(AssociationNotification delivery)
+        => delivery.PropagationStatus is null or CorrectionPropagationStatuses.Pending ? null : AssociationRoutingAudit.Digest(new
+        {
+            delivery.PropagationGeneration, delivery.PropagationEventDigest, delivery.PropagationStatus,
+            delivery.CorrectionId, delivery.WorkflowInstanceId, delivery.PriorProjectId, delivery.CorrectedProjectId,
+            delivery.CorrectionKind, delivery.CorrectionActorId, delivery.CorrectionActorType, delivery.CorrectedAt,
+            delivery.RequiredStoreKeys, delivery.CompletedStoreKeys, delivery.FailedStoreKeys,
+            delivery.PropagationProgressNumerator, delivery.PropagationProgressDenominator,
+            delivery.PropagationStartedAtUtc, delivery.PropagationCompletedAtUtc, delivery.PropagationEstimatedCompletionAtUtc,
+            delivery.DownstreamImpactStatus, delivery.IsCorrectedContextStale, delivery.ResponsibleOwnerRole, delivery.SafeNextAction,
+        });
+
     private static bool MatchesProjectWrite(AssociationCandidateView view, AssociationNotification delivery)
     {
         if (!view.CanProject || view.ProjectId != delivery.ProjectId || view.IntakeId != delivery.IntakeId ||
@@ -360,12 +398,21 @@ internal sealed class AssociationProjectionHandler
             return false;
         }
 
+        if (view.PropagationStatus != delivery.PropagationStatus) { return false; }
+        if (delivery.PropagationStatus is not (null or CorrectionPropagationStatuses.Pending))
+        {
+            // The merged sets cannot identify which store changed at this revision.
+            return view.PropagationDeliveryDigest == ProgressDigest(delivery);
+        }
+
         if (view.LifecycleState == LifecycleState.Corrected)
         {
             return view.CorrectionId == delivery.CorrectionId && view.WorkflowInstanceId == delivery.WorkflowInstanceId &&
                 view.CorrectionKind == delivery.CorrectionKind && view.PriorProjectId == delivery.PriorProjectId &&
                 view.CorrectedProjectId == delivery.CorrectedProjectId && view.CorrectedAt == delivery.CorrectedAt &&
-                view.CorrectionActorId == delivery.CorrectionActorId && view.CorrectionActorType == delivery.CorrectionActorType;
+                // Older views stored the correcting actor only in the generic actor fields.
+                (view.CorrectionActorId ?? view.DecisionActorId) == delivery.CorrectionActorId &&
+                (view.CorrectionActorType ?? view.DecisionActorType) == delivery.CorrectionActorType;
         }
 
         return view.DecisionEnvelopeId == delivery.DecisionEnvelopeId &&
@@ -401,6 +448,12 @@ internal sealed class AssociationProjectionHandler
                     ProjectId = view.PriorProjectId,
                     ProjectDisplayName = null,
                     CorrectedProjectId = null,
+                    Candidates = [],
+                    Exclusions = [],
+                    ConfidenceScore = 0,
+                    ThresholdBand = AssociationThresholdBand.FailClosed,
+                    ReasonCodes = [],
+                    RoutingReason = null,
                 };
                 if (ProjectConversationItemView.FromAssociationSourceContext(priorProjectView, source) is { } priorSourceItem)
                 {

@@ -24,7 +24,7 @@ public static class AssociationReviewReducers
             // reviewer returns before that response, without carrying its form or receipt.
             rounds = rounds.SetItem(submitted.AssociationId, new(submitted.AssociationId, submitted.IntakeId,
                 submitted.ExpectedRevision, CanDismissAfterRefresh: pending is "choose-candidate" or "defer",
-                OriginatingLoad: state.CurrentLoad));
+                OriginatingLoad: state.CurrentLoad, RejectOnly: submitted.RejectOnly));
             sameAssociation = false;
         }
         else if (!sameAssociation && state.CurrentRound is { } leaving)
@@ -68,16 +68,19 @@ public static class AssociationReviewReducers
             return state with { IsLoading = false };
         }
 
-        // A conflict can refer to an uncommitted reservation. Only a newer, authorized
-        // read of this intake can replace a refused round, even after a manual refresh.
-        if (state.RefusedDecision is { } refused && !HasAdvanced(action.Review, refused))
+        // An established conflict requires a successor. A reservation without a verified outcome
+        // can be retried after a fresh authorized read of the exact same round.
+        bool sameRoundRead = state.IsLoading && state.RefusedDecision is { } round &&
+            action.Review.AssociationId == round.AssociationId && action.Review.IntakeId == round.IntakeId &&
+            action.Review.ExpectedRevision == round.Revision &&
+            action.Review.MailboxAssociationContext?.State == Client.Generated.MailboxAssociationContextState.Current &&
+            !action.Review.ScoringPending && !action.Review.DisabledActionReasonCodes.Contains("not-authorized");
+        if (state.RefusedDecision is { } refused && !HasAdvanced(action.Review, refused) &&
+            !(sameRoundRead && refused.Code == ChatBotMessageCodes.CanonicalExecutionUnavailable))
         {
             // Rejecting all candidates does not rely on the stale selection. Keep the refusal
             // until a newer round arrives, including across repeated refreshes.
-            bool canReject = state.IsLoading && refused.CanDismissAfterRefresh && refused.Code == ChatBotMessageCodes.AssociationStaleEvidence &&
-                action.Review.AssociationId == refused.AssociationId && action.Review.IntakeId == refused.IntakeId &&
-                action.Review.ExpectedRevision == refused.Revision &&
-                action.Review.MailboxAssociationContext?.State == Client.Generated.MailboxAssociationContextState.Current &&
+            bool canReject = sameRoundRead && refused.CanDismissAfterRefresh && refused.Code == ChatBotMessageCodes.AssociationStaleEvidence &&
                 AssociationReviewActionPolicy.DisabledReason(action.Review, "reject-all", false, null).Length == 0;
             return state with
             {
@@ -91,15 +94,17 @@ public static class AssociationReviewReducers
             };
         }
 
+        bool keepDraft = action.Review.IntakeId == state.Review?.IntakeId &&
+            action.Review.DecisionSlotId == state.Review?.DecisionSlotId;
         return state with
         {
             IsLoading = false,
             Review = action.Review,
             CurrentRound = null,
             RefreshedAfterConflict = state.RefusedDecision?.Code == ChatBotMessageCodes.IdempotencyConflictAssociationDecision,
-            DecisionNote = action.Review.DecisionSlotId == state.Review?.DecisionSlotId ? state.DecisionNote : string.Empty,
+            DecisionNote = keepDraft ? state.DecisionNote : string.Empty,
             PendingDecisionCode = null,
-            SelectedCandidateId = ReconcileSelection(action.Review, state.SelectedCandidateId),
+            SelectedCandidateId = ReconcileSelection(action.Review, keepDraft ? state.SelectedCandidateId : null),
             ErrorCode = null,
             ErrorScope = AssociationReviewErrorScope.None,
             ValidationErrorCode = null,
@@ -139,7 +144,7 @@ public static class AssociationReviewReducers
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(action);
-        return state with
+        return state.IsSubmitting ? state : state with
         {
             DecisionNote = action.DecisionNote,
             ValidationErrorCode = state.ValidationErrorCode == "decision-input-required" ? state.ValidationErrorCode : null,
@@ -151,7 +156,7 @@ public static class AssociationReviewReducers
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(action);
-        return state with { CorrectionRationale = action.CorrectionRationale, ValidationErrorCode = null };
+        return state.IsSubmitting ? state : state with { CorrectionRationale = action.CorrectionRationale, ValidationErrorCode = null };
     }
 
     [ReducerMethod]
@@ -281,23 +286,38 @@ public static class AssociationReviewReducers
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(action);
-        bool refused = action.ErrorCode is ChatBotMessageCodes.AssociationStaleEvidence or ChatBotMessageCodes.IdempotencyConflictAssociationDecision;
+        bool refused = action.RequiresCurrentRead || action.ErrorCode is ChatBotMessageCodes.AssociationStaleEvidence or ChatBotMessageCodes.IdempotencyConflictAssociationDecision;
         if (action.OriginatingLoad is { } load && !ReferenceEquals(state.CurrentLoad, load))
         {
             // A late refusal can refine only its own pending guard. Never move a receipt,
             // error banner or actionable candidates to the new route.
             if (!refused && !action.IsDefinitiveRefusal) { return state; }
+            AssociationReviewRound? AfterRefusal(AssociationReviewRound pending)
+            {
+                if (pending.RejectOnly && action.ErrorCode != ChatBotMessageCodes.IdempotencyConflictAssociationDecision)
+                {
+                    return pending with
+                    {
+                        Code = ChatBotMessageCodes.AssociationStaleEvidence,
+                        CanDismissAfterRefresh = true,
+                        OriginatingLoad = null,
+                    };
+                }
+
+                return refused ? pending with { Code = action.ErrorCode, OriginatingLoad = null } : null;
+            }
+
             if (state.CurrentRound is { } active && ReferenceEquals(active.OriginatingLoad, load))
             {
-                return state with { CurrentRound = refused ? active with { Code = action.ErrorCode, OriginatingLoad = null } : null };
+                return state with { CurrentRound = AfterRefusal(active) };
             }
             if (!string.IsNullOrWhiteSpace(load.AssociationId) &&
                 state.OtherRounds.TryGetValue(load.AssociationId, out var other) && ReferenceEquals(other.OriginatingLoad, load))
             {
                 return state with
                 {
-                    OtherRounds = refused
-                        ? state.OtherRounds.SetItem(load.AssociationId, other with { Code = action.ErrorCode, OriginatingLoad = null })
+                    OtherRounds = AfterRefusal(other) is { } guard
+                        ? state.OtherRounds.SetItem(load.AssociationId, guard)
                         : state.OtherRounds.Remove(load.AssociationId),
                 };
             }
@@ -308,9 +328,12 @@ public static class AssociationReviewReducers
         {
             state = state with
             {
-                CurrentRound = new(review.AssociationId, review.IntakeId, review.ExpectedRevision, action.ErrorCode,
-                    state.PendingDecisionCode is "choose-candidate" or "defer"),
+                CurrentRound = review.RejectOnly && action.ErrorCode != ChatBotMessageCodes.IdempotencyConflictAssociationDecision
+                    ? state.CurrentRound
+                    : new(review.AssociationId, review.IntakeId, review.ExpectedRevision, action.ErrorCode,
+                        state.PendingDecisionCode is "choose-candidate" or "defer"),
                 Review = null,
+                SelectedCandidateId = null,
                 LastAcceptedOperation = null,
                 RefreshedAfterConflict = false,
             };

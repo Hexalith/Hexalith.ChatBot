@@ -53,8 +53,10 @@ public sealed class RealRenderAssociationEvidenceE2ETests
     }
 
     /// <summary>Removes an open panel when a refreshed association revokes access to its evidence.</summary>
-    [Fact]
-    public async Task RevokedEvidenceClosesThePanelAfterRefresh()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RevokedEvidenceClosesThePanelAfterRefresh(bool immediate)
     {
         long revision = 1;
         await using RealRenderFixture fixture = CreateFixture(
@@ -69,15 +71,19 @@ public sealed class RealRenderAssociationEvidenceE2ETests
         await Assertions.Expect(panel.GetByText(Fingerprint, new() { Exact = true })).ToBeVisibleAsync();
 
         await page.Locator("fluent-button[aria-label='Choose candidate']").ClickAsync();
+        if (immediate) { Volatile.Write(ref revision, 2); }
         await page.Locator("[data-chatbot-stable-id='association-review-confirm-submit'] fluent-button").ClickAsync();
         await Assertions.Expect(page.Locator("#association-review-accepted")).ToBeVisibleAsync();
-        await Assertions.Expect(page.Locator("[data-chatbot-association-candidate]")).ToHaveCountAsync(0);
-        await Assertions.Expect(page.Locator("fluent-button[aria-label='Choose candidate']")).ToHaveCountAsync(0);
-        await Assertions.Expect(panel).ToHaveCountAsync(0);
-        (await page.ContentAsync()).ShouldNotContain(Fingerprint);
+        if (!immediate)
+        {
+            await Assertions.Expect(page.Locator("[data-chatbot-association-candidate]")).ToHaveCountAsync(0);
+            await Assertions.Expect(page.Locator("fluent-button[aria-label='Choose candidate']")).ToHaveCountAsync(0);
+            await Assertions.Expect(panel).ToHaveCountAsync(0);
+            (await page.ContentAsync()).ShouldNotContain(Fingerprint);
 
-        Volatile.Write(ref revision, 2);
-        await page.Locator("#association-refresh").ClickAsync();
+            Volatile.Write(ref revision, 2);
+            await page.Locator("#association-refresh").ClickAsync();
+        }
         await Assertions.Expect(page.Locator("[data-chatbot-evidence-state='Redacted']")).ToHaveCountAsync(2);
         await Assertions.Expect(panel).ToHaveCountAsync(0);
         (await page.ContentAsync()).ShouldNotContain(Fingerprint);

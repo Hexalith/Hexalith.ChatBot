@@ -27,4 +27,5 @@ internal sealed record CoarseIdempotencyRecord(
     bool SdkSubmissionAccepted = false,
     string? ResourceProjectId = null,
     bool? IsHumanUi = null,
-    string? IntakeId = null);
+    string? IntakeId = null,
+    IReadOnlyList<string>? VerifiedDecisionProjects = null);

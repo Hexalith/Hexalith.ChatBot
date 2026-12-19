@@ -6860,7 +6860,7 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [Newtonsoft.Json.JsonProperty("decisionKind", Required = Newtonsoft.Json.Required.Always)]
         [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
-        public AssociationDecisionKind DecisionKind { get; set; } = default!;
+        public AssociateEmailToProjectDecisionKind DecisionKind { get; set; } = default!;
 
         [Newtonsoft.Json.JsonProperty("decisionNote", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string? DecisionNote { get; set; } = default!;
@@ -6874,9 +6874,6 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("schemaVersion", Required = Newtonsoft.Json.Required.Always)]
         public string SchemaVersion { get; set; } = default!;
 
-        /// <summary>
-        /// Stable operation ULID for this review round.
-        /// </summary>
         [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Always)]
         public string DecisionSlotId { get; set; } = default!;
 
@@ -6900,7 +6897,7 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [Newtonsoft.Json.JsonProperty("decisionKind", Required = Newtonsoft.Json.Required.Always)]
         [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
-        public AssociationDecisionKind DecisionKind { get; set; } = default!;
+        public RejectEmailProjectAssociationDecisionKind DecisionKind { get; set; } = default!;
 
         [Newtonsoft.Json.JsonProperty("decisionNote", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string? DecisionNote { get; set; } = default!;
@@ -6914,9 +6911,6 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("schemaVersion", Required = Newtonsoft.Json.Required.Always)]
         public string SchemaVersion { get; set; } = default!;
 
-        /// <summary>
-        /// Stable operation ULID for this review round.
-        /// </summary>
         [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Always)]
         public string DecisionSlotId { get; set; } = default!;
 
@@ -6943,7 +6937,7 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [Newtonsoft.Json.JsonProperty("decisionKind", Required = Newtonsoft.Json.Required.Always)]
         [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
-        public AssociationDecisionKind DecisionKind { get; set; } = default!;
+        public DeferEmailProjectAssociationDecisionKind DecisionKind { get; set; } = default!;
 
         [Newtonsoft.Json.JsonProperty("decisionNote", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string? DecisionNote { get; set; } = default!;
@@ -6957,9 +6951,6 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("schemaVersion", Required = Newtonsoft.Json.Required.Always)]
         public string SchemaVersion { get; set; } = default!;
 
-        /// <summary>
-        /// Stable operation ULID for this review round.
-        /// </summary>
         [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Always)]
         public string DecisionSlotId { get; set; } = default!;
 
@@ -6995,7 +6986,7 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [Newtonsoft.Json.JsonProperty("decisionKind", Required = Newtonsoft.Json.Required.Always)]
         [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
-        public AssociationDecisionKind DecisionKind { get; set; } = default!;
+        public MarkEmailAssociationNeedsReviewDecisionKind DecisionKind { get; set; } = default!;
 
         [Newtonsoft.Json.JsonProperty("candidateEvidenceFingerprint", Required = Newtonsoft.Json.Required.Always)]
         public string CandidateEvidenceFingerprint { get; set; } = default!;
@@ -7006,9 +6997,6 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("schemaVersion", Required = Newtonsoft.Json.Required.Always)]
         public string SchemaVersion { get; set; } = default!;
 
-        /// <summary>
-        /// Stable operation ULID for this review round.
-        /// </summary>
         [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Always)]
         public string DecisionSlotId { get; set; } = default!;
 
@@ -7039,9 +7027,6 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("schemaVersion", Required = Newtonsoft.Json.Required.Always)]
         public string SchemaVersion { get; set; } = default!;
 
-        /// <summary>
-        /// Stable operation ULID for this review round.
-        /// </summary>
         [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Always)]
         public string DecisionSlotId { get; set; } = default!;
 
@@ -7072,9 +7057,6 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("schemaVersion", Required = Newtonsoft.Json.Required.Always)]
         public string SchemaVersion { get; set; } = default!;
 
-        /// <summary>
-        /// Stable operation ULID for this review round.
-        /// </summary>
         [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Always)]
         public string DecisionSlotId { get; set; } = default!;
 
@@ -7109,9 +7091,6 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("noteReference", Required = Newtonsoft.Json.Required.Always)]
         public string NoteReference { get; set; } = default!;
 
-        /// <summary>
-        /// Stable operation ULID for this review round.
-        /// </summary>
         [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Always)]
         public string DecisionSlotId { get; set; } = default!;
 
@@ -11905,6 +11884,42 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [System.Runtime.Serialization.EnumMember(Value = @"recipient")]
         Recipient = 1,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum AssociateEmailToProjectDecisionKind
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"associate")]
+        Associate = 0,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum RejectEmailProjectAssociationDecisionKind
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"reject")]
+        Reject = 0,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum DeferEmailProjectAssociationDecisionKind
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"defer")]
+        Defer = 0,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum MarkEmailAssociationNeedsReviewDecisionKind
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"needs-review")]
+        NeedsReview = 0,
 
     }
 

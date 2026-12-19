@@ -2092,26 +2092,42 @@ public sealed class ServerBootstrapApiTests
     [InlineData("actor-other", -1, false)]
     public async Task AssociationRoutingStatusOnlyEnablesResumeForDueAssignedReviewer(string owner, int days, bool expected)
     {
-        var view = AssociationRoutingViewWithEvidence() with
-        {
-            LifecycleState = ContractLifecycleState.Deferred,
-            ProjectId = null,
-            ProjectDisplayName = null,
-            ReviewOwnerId = owner,
-            RevisitAt = DateTimeOffset.UtcNow.AddDays(days),
-        };
+        var token = TestContext.Current.CancellationToken;
+        var revisitAt = DateTimeOffset.UtcNow.AddDays(days);
+        var (review, deferred) = AssociationAggregateTests.DeferredHistory(owner, revisitAt);
+        var routed = new ProjectionEventDto(typeof(MailboxAssociationCandidatesGenerated).FullName!,
+            JsonSerializer.SerializeToUtf8Bytes(review), "json", 1, review.DetectedAt, review.CorrelationId, review.RoutingAudit!.DeliveryId);
+        var decision = new ProjectionEventDto(typeof(MailboxEmailAssociationDeferred).FullName!,
+            JsonSerializer.SerializeToUtf8Bytes(deferred), "json", 2, deferred.DecidedAt, deferred.CorrelationId, deferred.DecisionAudit!.EnvelopeId);
+        var replay = new ProjectionRequest(deferred.TenantId, "chatbot", deferred.AssociationId, [routed, decision]);
         var store = new InMemoryAssociationProjectionStore();
-        await store.SaveAsync(view, TestContext.Current.CancellationToken);
+        var handler = new AssociationProjectionHandler(store, new SystemClock());
+        foreach (var record in replay.Events)
+        {
+            var published = ChatBotProjectionPayload.TryCreatePublishedEvent<PublishedAssociationEvent>(replay, record).ShouldNotBeNull();
+            await handler.HandleAsync(AssociationProjectionTranslator.TryCreateNotification(published).ShouldNotBeNull(), token);
+        }
+        var view = (await store.GetAsync(deferred.TenantId, deferred.AssociationId, token)).ShouldNotBeNull();
+        view.LifecycleState.ShouldBe(ContractLifecycleState.Deferred);
+        view.ReviewOwnerId.ShouldBe(owner);
+        view.RevisitAt.ShouldBe(revisitAt);
+        view.SourceVersion.ShouldBe(2);
+
         using var factory = AuthenticatedFactory("tenant-alpha", services =>
         {
             services.AddSingleton<IAssociationProjectionStore>(store);
-            MailboxAssociationProjectionTestSource.RegisterCurrent(services, view);
+            MailboxAssociationProjectionTestSource.RegisterCurrent(services);
         });
+        var source = factory.Services.GetRequiredKeyedService<Hexalith.EventStore.Client.Streams.IAuthoritativeEventStreamReader>(
+            MailboxAssociationSourceReader.ReaderKey).ShouldBeOfType<MailboxAssociationProjectionTestSource>();
+        source.SetAssociationEvent(view.AssociationId, routed, decision);
         using var client = factory.CreateClient();
         using var response = await client.SendAsync(AssociationRoutingStatusRequest(view.AssociationId), TestContext.Current.CancellationToken);
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         using var status = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         status.RootElement.GetProperty("canResume").GetBoolean().ShouldBe(expected);
+        status.RootElement.GetProperty("decisionEnvelopeId").GetString().ShouldBe(deferred.DecisionAudit.EnvelopeId);
+        status.RootElement.GetProperty("sourceVersion").GetInt64().ShouldBe(2);
         status.RootElement.TryGetProperty("reviewOwnerId", out _).ShouldBeFalse();
     }
 

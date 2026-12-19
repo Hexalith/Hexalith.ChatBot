@@ -12,22 +12,34 @@ internal sealed record CoarseIdempotencyDecision(
     string? ResourceProjectId = null,
     bool? IsHumanUi = null,
     bool IdentityCollision = false,
-    string? IntakeId = null)
+    string? IntakeId = null,
+    IReadOnlyList<string>? VerifiedDecisionProjects = null,
+    bool Pending = false,
+    string? OriginalCommandType = null)
 {
+    /// <summary>Claims an authorized replay identity. Returns a competing result if the claim lost the race.</summary>
+    internal Func<CancellationToken, ValueTask<CoarseIdempotencyDecision?>>? ClaimReplayIdentityAsync { get; init; }
+
     public static CoarseIdempotencyDecision Proceed(CoarseIdempotencyMetadata metadata)
         => new(CoarseIdempotencyDecisionKind.Proceed, metadata, null);
 
     public static CoarseIdempotencyDecision ReplayPriorOutcome(
         CoarseIdempotencyMetadata metadata,
-        CommandSubmissionResponse priorOutcome)
-        => new(CoarseIdempotencyDecisionKind.ReplayPriorOutcome, metadata, priorOutcome);
+        CommandSubmissionResponse priorOutcome,
+        CoarseIdempotencyRecord? original = null)
+        => FromOriginal(CoarseIdempotencyDecisionKind.ReplayPriorOutcome, metadata, priorOutcome, original, false);
 
     public static CoarseIdempotencyDecision Conflict(CoarseIdempotencyMetadata metadata,
         CoarseIdempotencyRecord? original = null, bool identityCollision = false)
+        => FromOriginal(CoarseIdempotencyDecisionKind.Conflict, metadata, null, original, identityCollision);
+
+    private static CoarseIdempotencyDecision FromOriginal(CoarseIdempotencyDecisionKind kind,
+        CoarseIdempotencyMetadata metadata, CommandSubmissionResponse? outcome, CoarseIdempotencyRecord? original, bool identityCollision)
         => original is null || original.CoarseKeyHash != metadata.CoarseKeyHash || original.OperationClass != metadata.OperationClass
-            ? new(CoarseIdempotencyDecisionKind.Conflict, metadata, null)
-            : new(CoarseIdempotencyDecisionKind.Conflict, metadata, null, original.CommandId,
-                original.CanonicalEquivalenceHash, original.RequesterId, original.ResourceProjectId, original.IsHumanUi, identityCollision, original.IntakeId);
+            ? new(kind, metadata, outcome)
+            : new(kind, metadata, outcome, original.CommandId, original.CanonicalEquivalenceHash, original.RequesterId,
+                original.ResourceProjectId, original.IsHumanUi, identityCollision, original.IntakeId,
+                original.VerifiedDecisionProjects, original.PriorOutcome is null && outcome is null, original.CommandType);
 
     public static CoarseIdempotencyDecision RecoveryPending(CoarseIdempotencyMetadata metadata)
         => new(CoarseIdempotencyDecisionKind.RecoveryPending, metadata, null);

@@ -551,6 +551,28 @@ internal sealed class ChatBotCommandAdmissionPipeline(
                     daprStore, context, binding.TenantId, idempotencyDecision, cancellationToken).ConfigureAwait(false);
             }
 
+            if (decision is not null)
+            {
+                // A fresh delivery ID is a durable claim. Authorize the stored scope first. If another
+                // request wins that identity, check the actual owner's scope before disclosing anything.
+                while (idempotencyDecision.Kind is CoarseIdempotencyDecisionKind.ReplayPriorOutcome or CoarseIdempotencyDecisionKind.Conflict)
+                {
+                    if (!await CanDiscloseDecisionAsync(idempotencyDecision, decision, authority.Principal!,
+                            submission.Request.CommandId, cancellationToken).ConfigureAwait(false))
+                    {
+                        return ChatBotCommandAdmissionDecision.Rejected(ChatBotMessageCodes.CanonicalExecutionUnavailable,
+                            submission.CorrelationId, submission.TaskId);
+                    }
+
+                    if (idempotencyDecision.ClaimReplayIdentityAsync is not { } claim ||
+                        await claim(cancellationToken).ConfigureAwait(false) is not { } owner)
+                    {
+                        break;
+                    }
+                    idempotencyDecision = owner;
+                }
+            }
+
             if (idempotencyDecision.Kind == CoarseIdempotencyDecisionKind.ReplayPriorOutcome)
             {
                 RequireCurrentAuthority(context);
@@ -568,26 +590,9 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         {
             if (decision is not null)
             {
-                bool sameActor = idempotencyDecision.OriginalRequester == actor.ActorId;
-                if (idempotencyDecision.IntakeId != decision.IntakeId ||
-                    !ChatBotOperationId.TryParse(idempotencyDecision.OriginalCommandId, out var original) ||
-                    original.Value != idempotencyDecision.OriginalCommandId ||
-                    !Association.AssociationDecisionAudit.Digest(idempotencyDecision.OriginalDigest) ||
-                    !AuditMetadata.IsSafeStableIdentifier(idempotencyDecision.OriginalRequester) ||
-                    !sameActor && (idempotencyDecision.IdentityCollision || idempotencyDecision.IsHumanUi != true ||
-                        trusted.ActorClass != "human" || trusted.Origin != ChatBotSurfaceOrigin.Ui ||
-                        idempotencyDecision.ResourceProjectId is not { } project ||
-                        !await requestAuthorizer.HasProjectAuthoritiesAsync(trusted, [project], Queries.ChatBotReadQueryTypes.AssociationRoutingStatus,
-                            cancellationToken, authority.Principal).ConfigureAwait(false)) ||
-                    !requestAuthorizer.IsCurrent(authority.Principal!))
-                {
-                    return ChatBotCommandAdmissionDecision.Rejected(ChatBotMessageCodes.CanonicalExecutionUnavailable,
-                        submission.CorrelationId, submission.TaskId);
-                }
-
-                return await DecisionConflictAsync(context, decision, original.Value, idempotencyDecision.OriginalDigest!,
+                return await DecisionConflictAsync(context, decision, idempotencyDecision.OriginalCommandId!, idempotencyDecision.OriginalDigest!,
                     Association.AssociationRoutingAudit.VerifiedDecisionSlot(context, decision, context.AdmissionEvidence, clock.UtcNow),
-                    committed: false, cancellationToken).ConfigureAwait(false);
+                    committed: false, cancellationToken, idempotencyDecision.Pending).ConfigureAwait(false);
             }
 
             return ChatBotCommandAdmissionDecision.Rejected(
@@ -658,9 +663,42 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         }
     }
 
+    private async ValueTask<bool> CanDiscloseDecisionAsync(CoarseIdempotencyDecision stored,
+        Association.AssociationDecisionInput input, ChatBotAuthorityPrincipal principal, string? commandId, CancellationToken token)
+    {
+        bool sameActor = stored.OriginalRequester == principal.Context.SubjectId;
+        if (stored.IntakeId != input.IntakeId ||
+            !ChatBotOperationId.TryParse(stored.OriginalCommandId, out var original) || original.Value != stored.OriginalCommandId ||
+            !Association.AssociationDecisionAudit.Digest(stored.OriginalDigest) ||
+            !AuditMetadata.IsSafeStableIdentifier(stored.OriginalRequester) ||
+            !Association.AssociationDecisionInput.Supports(stored.OriginalCommandType) ||
+            !sameActor && (stored.IdentityCollision || commandId == stored.OriginalCommandId || stored.IsHumanUi != true ||
+                principal.Context.ActorClass != "human" || principal.Context.Origin != ChatBotSurfaceOrigin.Ui) ||
+            stored.Kind == CoarseIdempotencyDecisionKind.ReplayPriorOutcome &&
+                (!sameActor || stored.OriginalCommandType != input.Command.GetType().Name ||
+                 stored.PriorOutcome?.CommandId != original.Value || stored.OriginalDigest != stored.Metadata.CanonicalEquivalenceHash))
+        {
+            return false;
+        }
+
+        // Replays bypass dispatch. The caller's new payload cannot establish the scope of
+        // the original review. Only a verified empty set permits a project-free dismissal.
+        IReadOnlyList<string>? projects = stored.OriginalCommandType switch
+        {
+            nameof(Contracts.Commands.AssociateEmailToProject) => stored.ResourceProjectId is { } selected ? [selected] : null,
+            nameof(Contracts.Commands.MarkEmailAssociationNeedsReview) => sameActor ? [] : null,
+            nameof(Contracts.Commands.SkipEmailAssociation) => [],
+            _ => stored.VerifiedDecisionProjects,
+        };
+        return projects is not null && (projects.Count == 0 ||
+            await requestAuthorizer.HasDecisionProjectAuthoritiesAsync(principal, projects,
+                stored.OriginalCommandType!, token).ConfigureAwait(false)) &&
+            requestAuthorizer.IsCurrent(principal);
+    }
+
     private async ValueTask<ChatBotCommandAdmissionDecision> DecisionConflictAsync(
         ChatBotGatewayContext context, Association.AssociationDecisionInput input, string original, string digest,
-        string? authorizedSlot, bool committed, CancellationToken token)
+        string? authorizedSlot, bool committed, CancellationToken token, bool pending = false)
     {
         var request = context.Submission.Request;
         string reason = CoarseIdempotencyOperationClass.AssociationDecision.ConflictCode;
@@ -674,6 +712,12 @@ internal sealed class ChatBotCommandAdmissionPipeline(
             authorizedSlot).ConfigureAwait(false))
         {
             reason = AuditFailureReasonCodes.AuditUnavailable;
+        }
+        else if (pending)
+        {
+            // The attempt competed with a reservation that can still be released. A fresh
+            // authorized read may reopen the round, unlike a conflict with a stored outcome.
+            reason = ChatBotMessageCodes.CanonicalExecutionUnavailable;
         }
         return ChatBotCommandAdmissionDecision.Rejected(reason, context.Submission.CorrelationId, context.Submission.TaskId);
     }
@@ -725,6 +769,11 @@ internal sealed class ChatBotCommandAdmissionPipeline(
             }
 
             bool sameActor = receipt.ActorId == principal.Context.SubjectId;
+            if (decision is not null && !sameActor && receipt.Outcome?.CommandId == operationId)
+            {
+                return Refuse(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+            }
+
             bool equivalent = sameActor && receipt.CommandType == submission.Request.CommandType && receipt.Fingerprint == fingerprint;
             IReadOnlyList<ChatBotOwnerAuthorityRequest>? scope = decision is null
                 ? sameActor ? receipt.AuthorityScope : null

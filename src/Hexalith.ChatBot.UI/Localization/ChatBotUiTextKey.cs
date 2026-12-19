@@ -241,6 +241,10 @@ public static class ChatBotUiTextKey
     public const string AssociationReviewCandidateFallbackLabelTemplate = "AssociationReview_Candidate_FallbackLabelTemplate";
     public const string AssociationReviewConfirmTitle = "AssociationReview_Confirm_Title";
     public const string AssociationReviewConfirmBodyTemplate = "AssociationReview_Confirm_BodyTemplate";
+    /// <summary>Confirms submission of a protected reference without the unsent note.</summary>
+    public const string AssociationReviewDiscardDraft = "AssociationReview_DiscardDraft";
+    /// <summary>Explains the loss of the draft and the cancellation option.</summary>
+    public const string AssociationReviewDiscardWarning = "AssociationReview_DiscardWarning";
     public const string AssociationReviewConfirmSubmit = "AssociationReview_Confirm_Submit";
     public const string AssociationReviewConfirmCancel = "AssociationReview_Confirm_Cancel";
     public const string AssociationReviewLoadFailedBodyTemplate = "AssociationReview_LoadFailed_BodyTemplate";
@@ -1249,6 +1253,8 @@ public static class ChatBotUiTextKey
         AssociationReviewCandidateFallbackLabelTemplate,
         AssociationReviewConfirmTitle,
         AssociationReviewConfirmBodyTemplate,
+        AssociationReviewDiscardDraft,
+        AssociationReviewDiscardWarning,
         AssociationReviewConfirmSubmit,
         AssociationReviewConfirmCancel,
         AssociationReviewLoadFailedBodyTemplate,

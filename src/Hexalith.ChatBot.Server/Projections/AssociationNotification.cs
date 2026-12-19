@@ -68,4 +68,6 @@ internal sealed record AssociationNotification(
     string? DecisionEnvelopeId = null,
     string? DecisionEvidenceFingerprint = null,
     string? ReviewOwnerId = null,
-    DateTimeOffset? RevisitAt = null);
+    DateTimeOffset? RevisitAt = null,
+    long? PropagationGeneration = null,
+    string? PropagationEventDigest = null);

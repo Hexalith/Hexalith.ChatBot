@@ -18,7 +18,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
     private readonly IAuditHistoryReader? _auditHistory;
     private readonly IEventStoreGatewayClient? _eventStore;
     internal static readonly TimeSpan ReservationLease = TimeSpan.FromMinutes(2);
-    private readonly ConcurrentDictionary<string, CommandSubmissionResponse> _pendingOutcomes = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (CoarseIdempotencyMetadata Metadata, CommandSubmissionResponse Outcome)> _pendingOutcomes = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _unadmittedReservations = new(StringComparer.Ordinal);
 
     public DaprCoarseIdempotencyStore(DaprClient client, ISystemClock clock, IAuditHistoryReader auditHistory)
@@ -88,7 +88,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
 
         // Old generic records used a body-derived key and had no caller-ID index. Keep their unchanged-body replay
         // during the upgrade window; expiry never proves that an unresolved historical dispatch did not commit.
-        if (proposed.LegacyKeyHash is { } legacyKey)
+        if (proposed.OperationClass != CoarseIdempotencyOperationClass.Correction.Code && proposed.LegacyKeyHash is { } legacyKey)
         {
             (CoarseIdempotencyRecord? legacy, _) = await ReadDomainAsync(legacyKey, cancellationToken).ConfigureAwait(false);
             if (legacy is not null && (legacy.ExpiresAt > now ||
@@ -164,6 +164,26 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
         if (existing is not null)
         {
             return await DomainDecisionAsync(existing, proposed, metadata, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (proposed.OperationClass == CoarseIdempotencyOperationClass.Correction.Code &&
+            proposed.LegacyKeyHash is { } legacyCorrectionKey)
+        {
+            // Historical corrections used an indefinite, actor-wide domain. Check its
+            // independent receipt too, since the primary may already have been removed.
+            string legacyReceiptKey = DomainReceiptKey(proposed.OperationClass, legacyCorrectionKey)!;
+            if (!await TryReleaseUnadmittedDomainAsync(legacyReceiptKey, cancellationToken).ConfigureAwait(false) ||
+                !await TryReleaseUnadmittedDomainAsync(legacyCorrectionKey, cancellationToken).ConfigureAwait(false))
+            {
+                return CoarseIdempotencyDecision.RecoveryPending(metadata);
+            }
+            var (receipt, _) = await ReadDomainAsync(legacyReceiptKey, cancellationToken).ConfigureAwait(false);
+            var legacy = receipt ?? (await ReadDomainAsync(legacyCorrectionKey, cancellationToken).ConfigureAwait(false)).Record;
+            if (legacy is not null && (legacy.CanonicalEquivalenceHash == proposed.CanonicalEquivalenceHash ||
+                !IsEarlierCorrection(legacy, context)))
+            {
+                return await DomainDecisionAsync(legacy, proposed, metadata, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         try
@@ -378,7 +398,14 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
         // authorize receipt persistence after another owner replaces it. A committed write remains proof even when
         // its acknowledgement is lost; the gateway still returns its existing safe receipt-failure response.
         return await _state.TrySaveIdentityAsync(key,
-            identity! with { DomainReservation = reservation with { SdkSubmissionAccepted = true } },
+            identity! with
+            {
+                DomainReservation = reservation with
+                {
+                    SdkSubmissionAccepted = true,
+                    VerifiedDecisionProjects = metadata.VerifiedDecisionProjects,
+                },
+            },
             etag, cancellationToken).ConfigureAwait(false);
     }
 
@@ -391,7 +418,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
         ArgumentNullException.ThrowIfNull(outcome);
         CommandSubmissionResponse stored = Clone(outcome);
         string recoveryKey = metadata.IdentityKeyHash ?? metadata.CoarseKeyHash;
-        _pendingOutcomes[recoveryKey] = Clone(stored);
+        _pendingOutcomes[recoveryKey] = (metadata, Clone(stored));
         string? receiptKey = DomainReceiptKey(metadata.OperationClass, metadata.CoarseKeyHash);
         bool identityStored = false;
         bool domainStored = false;
@@ -704,6 +731,24 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
         return await ReconcileOutcomeAsync(intent, cancellationToken).ConfigureAwait(false);
     }
 
+    private bool IsEarlierCorrection(CoarseIdempotencyRecord legacy, ChatBotGatewayContext context)
+    {
+        // The old record only hashed the revision. A different payload may still be a
+        // competitor in that round, so require a linked committed generation to advance.
+        if (legacy.PriorOutcome is null || _auditHistory is null) { return false; }
+        var command = CoarseIdempotencyComposer.ReadAssociationCorrection(context);
+        var history = _auditHistory.GetPostCommitEnvelopes(legacy.TenantId, legacy.CommandId);
+        return history.Any(envelope => envelope.Phase == AuditCommitPhase.PostCommit &&
+            envelope.ReplayRunId is null && envelope.ReasonCode == "eventstore_dispatch_accepted" &&
+            envelope.IdempotencyKey == legacy.CoarseKeyHash && envelope.CorrelationId == legacy.CorrelationId &&
+            envelope.TenantId == legacy.TenantId && envelope.ActorId == legacy.RequesterId &&
+            SingleEvidenceValue(envelope, "command:") == legacy.CommandId &&
+            SingleEvidenceValue(envelope, "association:") == command.AssociationId &&
+            long.TryParse(SingleEvidenceValue(envelope, "correction-source-version:"), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out long generation) &&
+            generation > 0 && generation <= command.SourceVersion);
+    }
+
     private static string? SingleEvidenceValue(AuditEnvelope envelope, string prefix)
     {
         string[] matches = envelope.SourceEvidenceRefs
@@ -721,7 +766,8 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
     {
         if (!string.Equals(identity.CallerFingerprint, proposed.CallerFingerprint, StringComparison.Ordinal))
         {
-            return CoarseIdempotencyDecision.Conflict(metadata, identity.DomainReservation, identityCollision: true);
+            return CoarseIdempotencyDecision.Conflict(metadata, identity.DomainReservation is { } reservationOwner
+                ? reservationOwner with { PriorOutcome = identity.PriorOutcome } : null, identityCollision: true);
         }
 
         if (identity.PriorOutcome is not null)
@@ -738,7 +784,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
                 }
             }
 
-            return CoarseIdempotencyDecision.ReplayPriorOutcome(metadata, Clone(identity.PriorOutcome));
+            return CoarseIdempotencyDecision.ReplayPriorOutcome(metadata, Clone(identity.PriorOutcome), identity.DomainReservation);
         }
 
         // A domain outcome can commit before its identity update wins the ETag race.
@@ -758,7 +804,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
 
         if (identity.DomainReservation is { } committedReservation &&
             DomainReceiptKey(committedReservation.OperationClass, committedReservation.CoarseKeyHash) is { } committedReceiptKey &&
-            !await EnsureDomainReceiptAsync(committedReceiptKey, committedReservation, domain.PriorOutcome, cancellationToken).ConfigureAwait(false))
+            !await EnsureDomainReceiptAsync(committedReceiptKey, domain, domain.PriorOutcome, cancellationToken).ConfigureAwait(false))
         {
             return CoarseIdempotencyDecision.RecoveryPending(metadata);
         }
@@ -769,10 +815,10 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
             current.PriorOutcome is null)
         {
             _ = await _state.TrySaveIdentityAsync(proposed.IdentityKeyHash!,
-                current with { PriorOutcome = Clone(domain.PriorOutcome) }, etag, cancellationToken).ConfigureAwait(false);
+                WithOutcome(current, domain.PriorOutcome, domain.VerifiedDecisionProjects), etag, cancellationToken).ConfigureAwait(false);
         }
 
-        return CoarseIdempotencyDecision.ReplayPriorOutcome(metadata, Clone(domain.PriorOutcome));
+        return CoarseIdempotencyDecision.ReplayPriorOutcome(metadata, Clone(domain.PriorOutcome), domain);
     }
 
     private async ValueTask<CoarseIdempotencyDecision> DomainDecisionAsync(
@@ -787,11 +833,11 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
         }
 
         if (existing.PriorOutcome is null && existing.IdentityKeyHash is { } recoveringIdentityKey &&
-            _pendingOutcomes.TryGetValue(recoveringIdentityKey, out CommandSubmissionResponse? recoveryOutcome))
+            _pendingOutcomes.TryGetValue(recoveringIdentityKey, out var pending) && MatchesMetadata(existing, pending.Metadata))
         {
             try
             {
-                await RecordOutcomeAsync(Metadata(existing), recoveryOutcome, cancellationToken).ConfigureAwait(false);
+                await RecordOutcomeAsync(pending.Metadata, pending.Outcome, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -808,14 +854,16 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
                 identity = await ReadIdentityAsync(identityKey, cancellationToken).ConfigureAwait(false) ?? identity;
             }
             CommandSubmissionResponse? durableOutcome = identity?.PriorOutcome;
+            CoarseIdempotencyRecord? owner = identity?.DomainReservation;
             if (durableOutcome is null)
             {
-                (CoarseIdempotencyRecord? primary, _) = await ReadDomainAsync(existing.CoarseKeyHash, cancellationToken).ConfigureAwait(false);
-                durableOutcome = primary?.PriorOutcome;
+                (owner, _) = await ReadDomainAsync(existing.CoarseKeyHash, cancellationToken).ConfigureAwait(false);
+                durableOutcome = owner?.PriorOutcome;
             }
 
-            if (durableOutcome is not null)
+            if (durableOutcome is not null && owner is not null && SameReservation(owner, existing))
             {
+                existing = existing with { VerifiedDecisionProjects = owner.VerifiedDecisionProjects };
                 string? receiptKey = DomainReceiptKey(existing.OperationClass, existing.CoarseKeyHash);
                 if (receiptKey is not null &&
                     !await EnsureDomainReceiptAsync(receiptKey, existing, durableOutcome, cancellationToken).ConfigureAwait(false))
@@ -838,19 +886,36 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
         CoarseIdempotencyMetadata metadata,
         CancellationToken cancellationToken)
     {
-        CoarseCommandIdentityRecord identity = new(
-            proposed.TenantId, proposed.CommandId, proposed.CallerFingerprint!, existing.CoarseKeyHash,
-            clock.UtcNow, Clone(existing.PriorOutcome!), existing.OperationClass == CoarseIdempotencyOperationClass.AssociationDecision.Code ? existing : null);
-        (CoarseCommandIdentityRecord? claimOwner, string claimVersion) = await ReadIdentityWithEtagAsync(proposed.IdentityKeyHash!, cancellationToken).ConfigureAwait(false);
-        bool claimed = claimOwner is null && await _state.TrySaveIdentityAsync(proposed.IdentityKeyHash!, identity, claimVersion, cancellationToken).ConfigureAwait(false);
-        if (claimed)
+        // Read before authorization, then claim that exact version without another intervening read.
+        string key = proposed.IdentityKeyHash!;
+        var (owner, version) = await ReadIdentityWithEtagAsync(key, cancellationToken).ConfigureAwait(false);
+        if (owner is not null)
         {
-            return CoarseIdempotencyDecision.ReplayPriorOutcome(metadata, Clone(existing.PriorOutcome!));
+            return await IdentityDecisionAsync(owner, proposed, metadata, cancellationToken).ConfigureAwait(false);
         }
 
-        CoarseCommandIdentityRecord? owner = await ReadIdentityAsync(proposed.IdentityKeyHash!, cancellationToken).ConfigureAwait(false);
-        return owner is null ? CoarseIdempotencyDecision.RecoveryPending(metadata) :
-            await IdentityDecisionAsync(owner, proposed, metadata, cancellationToken).ConfigureAwait(false);
+        var result = CoarseIdempotencyDecision.ReplayPriorOutcome(metadata, Clone(existing.PriorOutcome!), existing);
+        if (proposed.OperationClass == CoarseIdempotencyOperationClass.AssociationDecision.Code)
+        {
+            return result with { ClaimReplayIdentityAsync = ClaimAsync };
+        }
+
+        return await ClaimAsync(cancellationToken).ConfigureAwait(false) ?? result;
+
+        async ValueTask<CoarseIdempotencyDecision?> ClaimAsync(CancellationToken token)
+        {
+            CoarseCommandIdentityRecord identity = new(
+                proposed.TenantId, proposed.CommandId, proposed.CallerFingerprint!, existing.CoarseKeyHash,
+                clock.UtcNow, Clone(existing.PriorOutcome!), existing.OperationClass == CoarseIdempotencyOperationClass.AssociationDecision.Code ? existing : null);
+            if (await _state.TrySaveIdentityAsync(key, identity, version, token).ConfigureAwait(false))
+            {
+                return null;
+            }
+
+            var winner = await ReadIdentityAsync(key, token).ConfigureAwait(false);
+            return winner is null ? CoarseIdempotencyDecision.RecoveryPending(metadata) :
+                await IdentityDecisionAsync(winner, proposed, metadata, token).ConfigureAwait(false);
+        }
     }
 
     private async ValueTask ReleasePendingDomainForMetadataAsync(
@@ -965,6 +1030,17 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
         throw new InvalidOperationException("Pending admission cleanup did not complete.");
     }
 
+    // A caller identity can outlive the domain receipt. Keep the scope of the exact
+    // reservation with its outcome, including when a partial write is reconciled.
+    private static CoarseCommandIdentityRecord WithOutcome(CoarseCommandIdentityRecord identity,
+        CommandSubmissionResponse outcome, IReadOnlyList<string>? projects)
+        => identity with
+        {
+            PriorOutcome = Clone(outcome),
+            DomainReservation = identity.DomainReservation is { } reservation && projects is not null
+                ? reservation with { VerifiedDecisionProjects = projects } : identity.DomainReservation,
+        };
+
     private async ValueTask<bool> EnsureIdentityOutcomeAsync(
         string? identityKey,
         CoarseIdempotencyMetadata metadata,
@@ -991,7 +1067,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
             }
 
             if (await _state.TrySaveIdentityAsync(identityKey,
-                identity with { PriorOutcome = Clone(outcome) }, etag, cancellationToken).ConfigureAwait(false))
+                WithOutcome(identity, outcome, metadata.VerifiedDecisionProjects), etag, cancellationToken).ConfigureAwait(false))
             {
                 return true;
             }
@@ -1014,7 +1090,8 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
             {
                 CoarseCommandIdentityRecord restored = new(
                     domain.TenantId, domain.CommandId, domain.CallerFingerprint!, domain.CoarseKeyHash,
-                    domain.CreatedAt, Clone(domain.PriorOutcome));
+                    domain.CreatedAt, Clone(domain.PriorOutcome),
+                    domain.OperationClass == CoarseIdempotencyOperationClass.AssociationDecision.Code ? domain : null);
                 if (await _state.TrySaveIdentityAsync(identityKey, restored, etag, cancellationToken).ConfigureAwait(false))
                 {
                     return true;
@@ -1030,7 +1107,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
             }
 
             if (identity.PriorOutcome is not null ||
-                await _state.TrySaveIdentityAsync(identityKey, identity with { PriorOutcome = Clone(domain.PriorOutcome) },
+                await _state.TrySaveIdentityAsync(identityKey, WithOutcome(identity, domain.PriorOutcome, domain.VerifiedDecisionProjects),
                     etag, cancellationToken).ConfigureAwait(false))
             {
                 return true;
@@ -1058,7 +1135,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
                 return string.Equals(record.PriorOutcome.CommandId, outcome.CommandId, StringComparison.Ordinal);
             }
 
-            if (await _state.TrySaveDomainAsync(metadata.CoarseKeyHash, record with { PriorOutcome = Clone(outcome) }, etag, cancellationToken).ConfigureAwait(false))
+            if (await _state.TrySaveDomainAsync(metadata.CoarseKeyHash, record with { PriorOutcome = Clone(outcome), VerifiedDecisionProjects = metadata.VerifiedDecisionProjects }, etag, cancellationToken).ConfigureAwait(false))
             {
                 return true;
             }
@@ -1083,7 +1160,10 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
         }
 
         return reservation is not null && MatchesMetadata(reservation, metadata) &&
-            await EnsureDomainReceiptAsync(receiptKey, reservation, outcome, cancellationToken).ConfigureAwait(false);
+            await EnsureDomainReceiptAsync(receiptKey, reservation with
+            {
+                VerifiedDecisionProjects = metadata.VerifiedDecisionProjects ?? reservation.VerifiedDecisionProjects,
+            }, outcome, cancellationToken).ConfigureAwait(false);
     }
 
     private async ValueTask<bool> EnsureDomainReceiptAsync(
@@ -1105,7 +1185,11 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
                 return string.Equals(current.PriorOutcome.CommandId, outcome.CommandId, StringComparison.Ordinal);
             }
 
-            CoarseIdempotencyRecord updated = (current ?? reservation) with { PriorOutcome = Clone(outcome) };
+            CoarseIdempotencyRecord updated = (current ?? reservation) with
+            {
+                PriorOutcome = Clone(outcome),
+                VerifiedDecisionProjects = reservation.VerifiedDecisionProjects,
+            };
             if (await _state.TrySaveDomainAsync(receiptKey, updated, etag, cancellationToken).ConfigureAwait(false))
             {
                 return true;
@@ -1180,11 +1264,11 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
             return;
         }
 
-        if (_pendingOutcomes.TryGetValue(identityKey, out CommandSubmissionResponse? outcome))
+        if (_pendingOutcomes.TryGetValue(identityKey, out var pending) && MatchesMetadata(reservation, pending.Metadata))
         {
             try
             {
-                await RecordOutcomeAsync(Metadata(reservation), outcome, cancellationToken).ConfigureAwait(false);
+                await RecordOutcomeAsync(pending.Metadata, pending.Outcome, cancellationToken).ConfigureAwait(false);
                 return;
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
@@ -1401,7 +1485,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
 
     private static CoarseIdempotencyMetadata Metadata(CoarseIdempotencyRecord record)
         => new(record.OperationClass, record.CoarseKeyHash, record.CanonicalEquivalenceHash, record.ExpiresAt,
-            record.IdentityKeyHash, record.CreatedAt, record.ReservationId);
+            record.IdentityKeyHash, record.CreatedAt, record.ReservationId, record.VerifiedDecisionProjects);
 
     private static CommandSubmissionResponse Clone(CommandSubmissionResponse outcome)
         => new()

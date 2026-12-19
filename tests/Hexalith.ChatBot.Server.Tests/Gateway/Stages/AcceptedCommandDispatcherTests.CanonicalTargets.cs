@@ -99,7 +99,6 @@ public sealed partial class AcceptedCommandDispatcherTests
     /// <summary>Expiry after an external effect does not prevent its receipt or workflow startup.</summary>
     [Theory]
     [InlineData("sdk-correction")]
-    [InlineData("sdk-ingestion")]
     [InlineData("conversation-writer")]
     public async Task AuthorityLapseAfterIrreversibleEffectStillCompletesSubmissionAndWorkflow(string effect)
     {
@@ -108,7 +107,6 @@ public sealed partial class AcceptedCommandDispatcherTests
         string operation = effect switch
         {
             "sdk-correction" => nameof(CorrectEmailProjectAssociation),
-            "sdk-ingestion" => nameof(AssociateEmailToProject),
             _ => nameof(ExecuteApprovedAIAction),
         };
         JsonElement payload = TargetPayload(operation);
@@ -121,16 +119,8 @@ public sealed partial class AcceptedCommandDispatcherTests
         RecordingEventStoreGatewayClient sdk = new() { OnSubmission = effect.StartsWith("sdk-", StringComparison.Ordinal) ? () => clock.UtcNow += TimeSpan.FromSeconds(2) : null };
         RecordingConversationWriter writer = new() { OnPrepared = effect == "conversation-writer" ? () => clock.UtcNow += TimeSpan.FromSeconds(2) : null };
         RecordingCorrectionPropagationCoordinator correction = new();
-        RecordingAuthorityIngestionCoordinator ingestion = new();
         AcceptedCommandDispatcher dispatcher = new(sdk, new NoOpParticipantResolutionOrchestrator(), new NoOpAssociationScoringOrchestrator(), clock,
-            correctionPropagation: correction, ingestionBinding: ingestion, conversationWriter: writer);
-        if (effect == "sdk-ingestion")
-        {
-            await Should.ThrowAsync<AssociationCommitRefusedException>(() => dispatcher.DispatchAsync(context, TestContext.Current.CancellationToken).AsTask());
-            sdk.Submitted.ShouldBeEmpty();
-            ingestion.Requests.ShouldBeEmpty();
-            return;
-        }
+            correctionPropagation: correction, conversationWriter: writer);
         await dispatcher.DispatchAsync(context, TestContext.Current.CancellationToken);
         decision.Principal!.IsCurrent(clock.UtcNow).ShouldBeFalse();
         context.ExternalEffectAttempted.ShouldBeTrue();

@@ -450,6 +450,8 @@ public sealed class AssociationProjectionTests
         await new AssociationProjectionHandler(store, new FixedClock()).HandleAsync(notification, token);
         var view = (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
         var status = ChatBotReadQueryResultMapper.BuildAssociationRoutingStatus(view, CorrelationId);
+        view.DecisionEvidenceFingerprint.ShouldBe(new string('e', 64));
+        status.DecisionEvidenceFingerprint.ShouldBe(new string('e', 64));
         status.SafeNextAction.ShouldBe(nextAction);
         view.ProjectId.ShouldBeNull();
         if (kind != AssociationDecisionKind.Resume) { status.Candidates.ShouldBeEmpty(); }
@@ -708,8 +710,13 @@ public sealed class AssociationProjectionTests
         }, token);
         var corrected = (await projects.ReadPageAsync(Tenant, "project-002", null, 10, token)).Items;
         corrected.ShouldNotBeEmpty();
+        var superseded = (await projects.ReadPageAsync(Tenant, "project-001", null, 10, token)).Items;
+        superseded.ShouldNotBeEmpty();
         await handler.HandleAsync(confirmation, token);
-        (await projects.ReadPageAsync(Tenant, "project-002", null, 10, token)).Items.ShouldBe(corrected);
+        JsonSerializer.Serialize((await projects.ReadPageAsync(Tenant, "project-001", null, 10, token)).Items)
+            .ShouldBe(JsonSerializer.Serialize(superseded));
+        JsonSerializer.Serialize((await projects.ReadPageAsync(Tenant, "project-002", null, 10, token)).Items)
+            .ShouldBe(JsonSerializer.Serialize(corrected));
         var final = (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
         final.SourceVersion.ShouldBe(3);
         final.ProjectId.ShouldBe("project-002");
@@ -768,6 +775,100 @@ public sealed class AssociationProjectionTests
         await new AssociationProjectionHandler(store, new FixedClock()).HandleAsync(successor, token);
         var empty = new InMemoryProjectConversationProjectionStore();
         await new AssociationProjectionHandler(store, new FixedClock(), empty).HandleAsync(correction, token);
+        (await empty.ReadPageAsync(Tenant, "project-001", null, 10, token)).Items.ShouldBeEmpty();
+        (await empty.ReadPageAsync(Tenant, "project-002", null, 10, token)).Items.ShouldBeEmpty();
+        (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull().CorrectionId.ShouldBe("next");
+    }
+
+    [Theory]
+    [InlineData("start", CorrectionPropagationStatuses.Correcting)]
+    [InlineData("success", CorrectionPropagationStatuses.Correcting)]
+    [InlineData("failure", CorrectionPropagationStatuses.Failed)]
+    [InlineData("delay", CorrectionPropagationStatuses.Delayed)]
+    [InlineData("completion", CorrectionPropagationStatuses.Complete)]
+    public async Task SparsePropagationRetryAfterNoteRepairsOnlyTheMatchingProjectTransition(string transition, string expectedStatus)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var stream = Operations.AssociationAggregateTests.CorrectionWithProgressAndNote(transition);
+        var progress = stream[^2];
+        long revision = progress.SequenceNumber;
+        var bytes = new AtomicOperationStatusReadModelStore();
+        var store = new ReadModelAssociationProjectionStore(bytes);
+        var projects = new ReadModelProjectConversationProjectionStore(bytes);
+        var handler = new AssociationProjectionHandler(store, new FixedClock(), projects);
+        var queues = new ReviewQueueStore(bytes);
+        var interrupted = new ChatBotDomainProjectionHandler(null!, null!, new(store, new FixedClock()),
+            null!, null!, null!, null!, null!, queues);
+        var retry = new ChatBotDomainProjectionHandler(null!, null!, handler, null!, null!, null!, null!, null!, queues);
+        _ = interrupted.Project(new(Tenant, "chatbot", AssociationId, stream[..^1]));
+        var before = (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
+        before.SourceVersion.ShouldBe(revision);
+        before.PropagationStatus.ShouldBe(expectedStatus);
+        before.PropagationGeneration.ShouldBe(3);
+        before.CorrectionId.ShouldNotBeNull();
+        before.WorkflowInstanceId.ShouldNotBeNull();
+
+        var body = JsonSerializer.Deserialize<PublishedAssociationEvent>(progress.Payload).ShouldNotBeNull() with
+        {
+            EventTypeName = progress.EventTypeName, Domain = "chatbot", AggregateId = AssociationId,
+            SequenceNumber = revision, Timestamp = progress.Timestamp,
+        };
+        AssociationProjectionTranslator.IsSparsePropagation(body).ShouldBeTrue();
+        foreach (var invalid in new[]
+        {
+            body with { CorrectionId = "other" }, body with { WorkflowInstanceId = "other" },
+            body with { SourceThreadId = "other" }, body with { RedactionState = "other" }, body with { RetentionClass = "other" },
+        })
+        {
+            (await handler.TranslateAsync(invalid, true, token)).ShouldBeNull();
+        }
+        var delivery = (await handler.TranslateAsync(body, true, token)).ShouldNotBeNull();
+        foreach (bool annotated in new[] { false, true })
+        {
+            if (annotated) { _ = retry.Project(new(Tenant, "chatbot", AssociationId, [stream[^1]])); }
+            foreach (var mismatch in new[]
+            {
+                delivery with { PropagationGeneration = 2 }, delivery with { WorkflowInstanceId = "other" },
+                delivery with { CorrectionId = "other" }, delivery with { PropagationStatus = CorrectionPropagationStatuses.Pending },
+                delivery with { CompletedStoreKeys = ["other"] }, delivery with { CorrectionActorId = "other" },
+                delivery with { CorrelationId = "other" }, delivery with { SafeNextAction = "other" },
+            })
+            {
+                await handler.HandleAsync(mismatch, token);
+            }
+            (await projects.ReadPageAsync(Tenant, "project-001", null, 10, token)).Items.ShouldBeEmpty();
+            (await projects.ReadPageAsync(Tenant, "project-002", null, 10, token)).Items.ShouldBeEmpty();
+            var saved = (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
+            saved.SourceVersion.ShouldBe(annotated ? revision + 1 : revision);
+            saved.ProjectSourceVersion.ShouldBe(revision);
+            saved.PropagationDeliveryDigest.ShouldBe(before.PropagationDeliveryDigest);
+        }
+
+        await projects.UpsertAsync(ProjectConversationItemView.FromAssociationSourceContext(before).ShouldNotBeNull(), token);
+        _ = retry.Project(new(Tenant, "chatbot", AssociationId, [progress]));
+        _ = retry.Project(new(Tenant, "chatbot", AssociationId, [progress]));
+        foreach (string project in new[] { "project-001", "project-002" })
+        {
+            var items = (await projects.ReadPageAsync(Tenant, project, null, 10, token)).Items;
+            items.Count.ShouldBe(2);
+            items.Single(item => item.ItemId == AssociationId).SourceVersion.ShouldBe(revision);
+            var row = items.Single(item => item.ItemId == ProjectConversationItemView.DecisionItemIdFor(AssociationId, revision));
+            row.SourceVersion.ShouldBe(revision);
+            row.PropagationStatus.ShouldBe(expectedStatus);
+            row.CompletedStoreKeys.ShouldBe(before.CompletedStoreKeys);
+            row.FailedStoreKeys.ShouldBe(before.FailedStoreKeys);
+            row.CorrectionId.ShouldBe(before.CorrectionId);
+            row.WorkflowInstanceId.ShouldBe(before.WorkflowInstanceId);
+            row.CorrectionActorId.ShouldBe(before.CorrectionActorId);
+        }
+        var final = (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
+        final.SourceVersion.ShouldBe(revision + 1);
+        final.ProjectSourceVersion.ShouldBe(revision);
+        final.DecisionEnvelopeId.ShouldBe(before.DecisionEnvelopeId);
+        await store.SaveAsync(final with { SourceVersion = revision + 2, ProjectSourceVersion = revision + 2, CorrectionId = "next" }, token);
+        var empty = new InMemoryProjectConversationProjectionStore();
+        (await handler.TranslateAsync(body, true, token)).ShouldBeNull();
+        await new AssociationProjectionHandler(store, new FixedClock(), empty).HandleAsync(delivery, token);
         (await empty.ReadPageAsync(Tenant, "project-001", null, 10, token)).Items.ShouldBeEmpty();
         (await empty.ReadPageAsync(Tenant, "project-002", null, 10, token)).Items.ShouldBeEmpty();
         (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull().CorrectionId.ShouldBe("next");
@@ -866,11 +967,222 @@ public sealed class AssociationProjectionTests
         await Should.ThrowAsync<InvalidOperationException>(() => handler.CreateReplay().TranslateAsync(note, true, token));
         (await handler.TranslateAsync(note, true, token)).ShouldBeNull();
         (await store.GetAsync(Tenant, AssociationId, token)).ShouldBe(view with { SourceVersion = 5 });
-        await store.SaveAsync(view with { DecisionEvidenceFingerprint = null }, token);
+        await store.SaveAsync(view, token);
         (await handler.ApplyAnnotationAsync(note with { DecisionAudit = proof with { CaptureDigest = null! } }, token)).ShouldBeFalse();
+        await store.SaveAsync(view with { DecisionEvidenceFingerprint = null }, token);
+        (await handler.ApplyAnnotationAsync(note, token)).ShouldBeFalse();
+        (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull().SourceVersion.ShouldBe(4);
         await store.SaveAsync(view with { SourceVersion = long.MaxValue }, token);
         (await handler.ApplyAnnotationAsync(note, token)).ShouldBeTrue();
         (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull().SourceVersion.ShouldBe(long.MaxValue);
+    }
+
+    [Theory]
+    [InlineData("matching")]
+    [InlineData("intake")]
+    [InlineData("mailbox")]
+    [InlineData("conversation")]
+    [InlineData("thread")]
+    [InlineData("retention")]
+    [InlineData("redaction")]
+    [InlineData("capture")]
+    [InlineData("invalid-capture")]
+    public async Task HandlerCarriesOnlyCompatibleDecisionAndScoringLinksInEitherOrder(string scope)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var confirmation = AssociationProjectionTranslator.TryCreateNotification(
+            Decision(AssociationDecisionKind.Associate, "view-project")).ShouldNotBeNull() with
+        {
+            OperationId = "01ARZ3NDEKTSV4RRFFQ69G5FAF",
+        };
+        var correction = AssociationProjectionTranslator.TryCreateNotification(Published(2) with
+        {
+            EventTypeName = AssociationProjectionTranslator.CorrectionAcceptedEventType,
+            PayloadSourceVersion = 2, CorrectionKind = AssociationCorrectionKind.ProjectReassignment,
+            PriorProjectId = "project-001", CorrectedProjectId = "project-002", CorrectionActorId = "reviewer",
+            CorrectionActorType = "human", CorrectedAt = DetectedAt, LifecycleState = LifecycleState.Corrected,
+        }).ShouldNotBeNull() with { DecisionEvidenceFingerprint = confirmation.DecisionEvidenceFingerprint };
+        confirmation = scope switch
+        {
+            "intake" => confirmation with { IntakeId = "other" },
+            "mailbox" => confirmation with { SourceMailboxId = "other" },
+            "conversation" => confirmation with { SourceConversationId = "other" },
+            "thread" => confirmation with { SourceThreadId = null },
+            "retention" => confirmation with { RetentionClass = "other" },
+            "redaction" => confirmation with { RedactionState = "other" },
+            "capture" => confirmation with { DecisionEvidenceFingerprint = new('a', 64) },
+            "invalid-capture" => confirmation with { DecisionEvidenceFingerprint = "bad" },
+            _ => confirmation,
+        };
+        foreach (bool late in new[] { false, true })
+        {
+            var store = new ReadModelAssociationProjectionStore(new AtomicOperationStatusReadModelStore());
+            var handler = new AssociationProjectionHandler(store, new FixedClock());
+            await handler.HandleAsync(late ? correction : confirmation, token);
+            await handler.HandleAsync(late ? confirmation : correction, token);
+            var saved = (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
+            saved.SourceVersion.ShouldBe(2);
+            saved.ProjectId.ShouldBe(correction.CorrectedProjectId);
+            saved.OperationId.ShouldBe(scope == "matching" ? confirmation.OperationId : null);
+            saved.DecisionEnvelopeId.ShouldBe(scope == "matching" ? confirmation.DecisionEnvelopeId : null);
+            saved.DecisionEnvelopeRevision.ShouldBe(scope == "matching" ? 1L : null);
+            saved.DecisionEvidenceFingerprint.ShouldBe(correction.DecisionEvidenceFingerprint);
+            (saved.DecisionEnvelopeIds ?? []).Count.ShouldBe(scope == "matching" ? 1 : 0);
+        }
+    }
+
+    [Theory]
+    [InlineData("score-first")]
+    [InlineData("confirmation-first")]
+    [InlineData("concurrent")]
+    [InlineData("foreign-intake")]
+    [InlineData("foreign-capture")]
+    [InlineData("foreign-retention")]
+    [InlineData("known-operation")]
+    public async Task ConcurrentFirstSavesPreserveOnlyCompatibleScoringOperation(string order)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var decision = Decision(AssociationDecisionKind.Associate, "view-project", 2);
+        var proof = decision.DecisionAudit!;
+        var isolated = new InMemoryAssociationProjectionStore();
+        await new AssociationProjectionHandler(isolated, new FixedClock()).HandleAsync(
+            AssociationProjectionTranslator.TryCreateNotification(decision).ShouldNotBeNull(), token);
+        var confirmation = (await isolated.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
+        confirmation.OperationId.ShouldBeNull();
+        if (order == "known-operation") { confirmation = confirmation with { OperationId = CorrelationId }; }
+        var scoring = NeedsReviewView() with
+        {
+            SourceVersion = 1, OperationId = "01ARZ3NDEKTSV4RRFFQ69G5FAF",
+            DecisionEvidenceFingerprint = order == "foreign-capture" ? new('a', 64) : proof.CaptureDigest,
+            IntakeId = order == "foreign-intake" ? CorrelationId : IntakeId,
+            RetentionClass = order == "foreign-retention" ? "other" : confirmation.RetentionClass,
+        };
+        var bytes = new AtomicOperationStatusReadModelStore();
+        var store = new ReadModelAssociationProjectionStore(bytes);
+        if (order == "concurrent")
+        {
+            bytes.RaceNextPair = true;
+            await Task.WhenAll(store.SaveAsync(scoring, token), store.SaveAsync(confirmation, token));
+            bytes.ConditionalConflicts.ShouldBeGreaterThan(0);
+        }
+        else
+        {
+            await store.SaveAsync(order == "score-first" ? scoring : confirmation, token);
+            await store.SaveAsync(order == "score-first" ? confirmation : scoring, token);
+        }
+
+        var view = (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
+        view.SourceVersion.ShouldBe(2);
+        view.ProjectSourceVersion.ShouldBe(2);
+        view.ProjectId.ShouldBe(confirmation.ProjectId);
+        view.DecisionEnvelopeId.ShouldBe(proof.EnvelopeId);
+        view.DecisionEnvelopeRevision.ShouldBe(2);
+        view.DecisionEnvelopeIds.ShouldBe([proof.EnvelopeId]);
+        view.DecisionEvidenceFingerprint.ShouldBe(proof.CaptureDigest);
+        view.OperationId.ShouldBe(order is "foreign-intake" or "foreign-capture" or "foreign-retention"
+            ? null : confirmation.OperationId ?? scoring.OperationId);
+    }
+
+    [Theory]
+    [InlineData("confirmation-first")]
+    [InlineData("correction-first")]
+    [InlineData("concurrent")]
+    public async Task ConcurrentFirstSavesKeepCorrectionAndConfirmationForLaterAnnotation(string order)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var decision = Decision(AssociationDecisionKind.Associate, "view-project");
+        var proof = decision.DecisionAudit!;
+        // Both handlers originally read an empty association.
+        async Task<AssociationCandidateView> IndependentView(AssociationNotification notification)
+        {
+            var isolated = new InMemoryAssociationProjectionStore();
+            await new AssociationProjectionHandler(isolated, new FixedClock()).HandleAsync(notification, token).ConfigureAwait(false);
+            return (await isolated.GetAsync(Tenant, AssociationId, token).ConfigureAwait(false)).ShouldNotBeNull();
+        }
+
+        var confirmation = await IndependentView(AssociationProjectionTranslator.TryCreateNotification(decision).ShouldNotBeNull());
+        var correction = await IndependentView(Notification(2) with
+        {
+            LifecycleState = LifecycleState.Corrected, PriorProjectId = "project-001",
+            CorrectedProjectId = "project-002", ProjectId = "project-002",
+        });
+        correction.DecisionEvidenceFingerprint.ShouldBeNull();
+        var bytes = new AtomicOperationStatusReadModelStore();
+        var store = new ReadModelAssociationProjectionStore(bytes);
+        if (order == "concurrent")
+        {
+            bytes.RaceNextPair = true;
+            await Task.WhenAll(store.SaveAsync(confirmation, token), store.SaveAsync(correction, token));
+            bytes.ConditionalConflicts.ShouldBeGreaterThan(0);
+        }
+        else
+        {
+            await store.SaveAsync(order == "confirmation-first" ? confirmation : correction, token);
+            await store.SaveAsync(order == "confirmation-first" ? correction : confirmation, token);
+        }
+
+        var annotation = proof with
+        {
+            ExpectedRevision = 2, DecisionSlotId = AssociationDecisionSlot.ForRound(AssociationId, 2),
+            EnvelopeId = "01ARZ3NDEKTSV4RRFFQ69G5FAH", NextAction = "view-history", NoteReference = "note-123",
+        };
+        var note = Published(3) with
+        {
+            EventTypeName = AssociationProjectionTranslator.AnnotationEventType, PayloadAssociationId = AssociationId, PayloadSourceVersion = 3,
+            EnvelopeId = proof.EnvelopeId, ActorId = annotation.ActorId, AnnotatedAt = annotation.CheckedAt,
+            DecisionAudit = annotation, NoteReference = annotation.NoteReference,
+        };
+        (await new AssociationProjectionHandler(store, new FixedClock()).ApplyAnnotationAsync(note, token)).ShouldBeTrue();
+        var view = (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
+        view.SourceVersion.ShouldBe(3);
+        view.ProjectSourceVersion.ShouldBe(2);
+        view.ProjectId.ShouldBe("project-002");
+        view.LifecycleState.ShouldBe(LifecycleState.Corrected);
+        view.DecisionEnvelopeId.ShouldBe(proof.EnvelopeId);
+        view.DecisionEnvelopeIds.ShouldBe([proof.EnvelopeId]);
+        view.DecisionEnvelopeRevision.ShouldBe(1);
+        view.DecisionEvidenceFingerprint.ShouldBe(proof.CaptureDigest);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConfirmationBackfillAfterResumePreservesTheCorrectionAndLatestAnnotationTarget(bool late)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var bytes = new AtomicOperationStatusReadModelStore();
+        var store = new ReadModelAssociationProjectionStore(bytes);
+        var projects = new ReadModelProjectConversationProjectionStore(bytes);
+        var handler = new AssociationProjectionHandler(store, new FixedClock(), projects);
+        var resumed = Decision(AssociationDecisionKind.Resume, "review", 2);
+        var confirmed = Decision(AssociationDecisionKind.Associate, "view-project", 3);
+        confirmed = confirmed with { DecisionAudit = confirmed.DecisionAudit! with { EnvelopeId = "01ARZ3NDEKTSV4RRFFQ69G5FAF" } };
+        var disposition = AssociationProjectionTranslator.TryCreateNotification(confirmed).ShouldNotBeNull();
+        await handler.HandleAsync(AssociationProjectionTranslator.TryCreateNotification(resumed).ShouldNotBeNull(), token);
+        if (!late) { await handler.HandleAsync(disposition, token); }
+        await handler.HandleAsync(Notification(4) with
+        {
+            LifecycleState = LifecycleState.Corrected, PriorProjectId = "project-001",
+            CorrectedProjectId = "project-002", ProjectId = "project-002",
+        }, token);
+        var prior = (await projects.ReadPageAsync(Tenant, "project-001", null, 10, token)).Items;
+        var destination = (await projects.ReadPageAsync(Tenant, "project-002", null, 10, token)).Items;
+        var before = (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
+        await handler.HandleAsync(disposition, token);
+        // Simulate a concurrent note that read the correction before the backfill.
+        await store.SaveAsync(before with { SourceVersion = 5 }, token);
+        await handler.HandleAsync(disposition, token);
+        var view = (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
+        view.SourceVersion.ShouldBe(5);
+        view.DecisionEnvelopeId.ShouldBe(confirmed.DecisionAudit.EnvelopeId);
+        view.DecisionEnvelopeRevision.ShouldBe(3);
+        view.DecisionEnvelopeIds.ShouldBe([resumed.DecisionAudit!.EnvelopeId, confirmed.DecisionAudit.EnvelopeId]);
+        view.ProjectId.ShouldBe("project-002");
+        view.LifecycleState.ShouldBe(LifecycleState.Corrected);
+        JsonSerializer.Serialize((await projects.ReadPageAsync(Tenant, "project-001", null, 10, token)).Items)
+            .ShouldBe(JsonSerializer.Serialize(prior));
+        JsonSerializer.Serialize((await projects.ReadPageAsync(Tenant, "project-002", null, 10, token)).Items)
+            .ShouldBe(JsonSerializer.Serialize(destination));
     }
 
     [Theory]
@@ -881,22 +1193,33 @@ public sealed class AssociationProjectionTests
         var token = TestContext.Current.CancellationToken;
         var source = new MailboxAssociationProjectionTestSource([]);
         var reader = new MailboxAssociationSourceReader(source);
-        var initial = Decision(AssociationDecisionKind.Skip, "linked-successor");
+        var initial = Decision(kind, kind == AssociationDecisionKind.Skip ? "linked-successor" : "review");
+        var proof = initial.DecisionAudit.ShouldNotBeNull();
         if (kind == AssociationDecisionKind.NeedsReview)
         {
-            initial = initial with
-            {
-                EventTypeName = AssociationProjectionTranslator.DecisionNeedsReviewEventType, DecisionKind = kind,
-                ActorType = "service", SurfaceOrigin = "worker",
-                DecisionAudit = initial.DecisionAudit! with { ActorType = "service", Origin = "worker", NextAction = "review", Reason = "MarkEmailAssociationNeedsReview" },
-            };
+            proof.SkipProof.ShouldBeNull();
+            proof.SuccessorAssociationId.ShouldBeNull();
+            proof.ActorType.ShouldBe("service");
         }
+        else
+        {
+            proof.SkipProof.ShouldBe("proof-001");
+            AssociationWorkflowId.TryParse(proof.SuccessorAssociationId, out var successor).ShouldBeTrue();
+            successor.Value.ShouldNotBe(AssociationId);
+        }
+        AssociationProjectionTranslator.TryCreateNotification(initial).ShouldNotBeNull();
         source.SetAssociationEvent(AssociationId, Delivery(1, initial.EventTypeName!, initial));
         (await reader.IsAssociationLinkedAsync(Tenant, AssociationId, IntakeId, token)).ShouldBeTrue();
         (await reader.IsAssociationLinkedAsync(Tenant, AssociationId, CorrelationId, token)).ShouldBeFalse();
         (await reader.ReadRoutingScopeAsync(Tenant, AssociationId, token)).ShouldNotBeNull().ProjectIds.ShouldBeEmpty();
         var state = (await reader.ReadDecisionStateAsync(Tenant, AssociationId, 1, token)).ShouldNotBeNull();
         state.LastDecision.ShouldBe(initial.DecisionAudit);
+        state.AssociationDecisionSource!.CaptureDigest.ShouldBe(new string('e', 64));
+        state.AssociationDecisionSource.PolicyDigest.ShouldBe(new string('f', 64));
+        state.LastDecision!.EnvelopeDigest.ShouldBe(new string('a', 64));
+        state.LastDecision.InputDigest.ShouldBe(new string('b', 64));
+        state.LastDecision.SourceDigest.ShouldBe(new string('c', 64));
+        state.LastDecision.AuthorityDigest.ShouldBe(new string('d', 64));
         state.AssociationLifecycleState.ShouldBe(kind == AssociationDecisionKind.Skip ? LifecycleState.Skipped : LifecycleState.NeedsReview);
     }
 
@@ -919,11 +1242,12 @@ public sealed class AssociationProjectionTests
         source.SetAssociationEvent(AssociationId, failed, resumed);
         var scope = (await reader.ReadRoutingScopeAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
         scope.ProjectIds.Order().ShouldBe(["excluded", "other", "project-001"]);
-        var decision = Decision(AssociationDecisionKind.Associate, "view-project");
-        source.SetAssociationEvent(AssociationId, failed, resumed, Delivery(3, decision.EventTypeName!, decision with
+        var decision = Decision(AssociationDecisionKind.Associate, "view-project", 3) with
         {
-            PayloadSourceVersion = 3, CandidateProjectIds = ["project-001", "other"],
-        }));
+            CandidateProjectIds = ["project-001", "other"],
+        };
+        var confirmed = Delivery(3, decision.EventTypeName!, decision);
+        source.SetAssociationEvent(AssociationId, failed, resumed, confirmed);
         (await reader.ReadRoutingScopeAsync(Tenant, AssociationId, token)).ShouldNotBeNull().ProjectIds.ShouldBe(["project-001"]);
 
         var store = new InMemoryAssociationProjectionStore();
@@ -938,9 +1262,40 @@ public sealed class AssociationProjectionTests
         result.Success.ShouldBeTrue();
         var status = JsonSerializer.Deserialize<AssociationRoutingStatus>(result.PayloadBytes!, JsonSerializerOptions.Web).ShouldNotBeNull();
         status.DecisionEnvelopeId.ShouldBe(decision.DecisionAudit!.EnvelopeId);
-        status.DecisionEvidenceFingerprint.ShouldBe(decision.DecisionAudit.CaptureDigest);
+        status.DecisionEvidenceFingerprint.ShouldBe(new string('e', 64));
+        status.SourceVersion.ShouldBe(3);
+        decision.DecisionAudit.ExpectedRevision.ShouldBe(2);
+        decision.DecisionAudit.DecisionSlotId.ShouldBe(AssociationDecisionSlot.ForRound(AssociationId, 2));
         status.MailboxAssociationContext.ShouldBeNull();
         status.CanResume.ShouldBeFalse();
+
+        var legacyCorrection = Published(4) with
+        {
+            PayloadAssociationId = AssociationId, PayloadSourceVersion = 4,
+            PriorProjectId = "project-001", CorrectedProjectId = "project-002",
+            CandidateProjectIds = ["project-001", "other", "project-002"],
+        };
+        source.SetAssociationEvent(AssociationId, failed, resumed, confirmed,
+            Delivery(4, AssociationProjectionTranslator.CorrectionAcceptedEventType, legacyCorrection));
+        (await reader.ReadRoutingScopeAsync(Tenant, AssociationId, token)).ShouldNotBeNull()
+            .ProjectIds.ShouldBe(["project-001", "project-002"], ignoreOrder: true);
+
+        var latest = legacyCorrection with
+        {
+            EventTypeName = AssociationProjectionTranslator.CorrectionAcceptedEventType, SequenceNumber = 5, PayloadSourceVersion = 5,
+            PriorProjectId = "project-002", CorrectedProjectId = "project-003",
+        };
+        source.SetAssociationEvent(AssociationId, failed, resumed, confirmed,
+            Delivery(4, latest.EventTypeName, legacyCorrection), Delivery(5, latest.EventTypeName, latest));
+        (await reader.ReadRoutingScopeAsync(Tenant, AssociationId, token)).ShouldNotBeNull()
+            .ProjectIds.ShouldBe(["project-002", "project-003"], ignoreOrder: true);
+        owner.Allows = request => request.Owner != "Projects" || request.ResourceId is "project-002" or "project-003";
+        await new AssociationProjectionHandler(store, clock).HandleAsync(AssociationProjectionTranslator.TryCreateNotification(latest).ShouldNotBeNull(), token);
+        var corrected = await query.ExecuteAsync(new(Tenant, "chatbot", AssociationId, query.QueryType,
+            JsonSerializer.SerializeToUtf8Bytes(new AssociationRoutingStatusQuery(AssociationId, null)), CorrelationId, "actor-alpha"), token);
+        corrected.Success.ShouldBeTrue();
+        JsonSerializer.Deserialize<AssociationRoutingStatus>(corrected.PayloadBytes!, JsonSerializerOptions.Web)
+            .ShouldNotBeNull().SourceVersion.ShouldBe(5);
     }
 
     [Theory]
@@ -995,26 +1350,30 @@ public sealed class AssociationProjectionTests
     private static ProjectionEventDto Delivery(long revision, string eventName, PublishedAssociationEvent body)
         => new(eventName, JsonSerializer.SerializeToUtf8Bytes(body), "json", revision, DetectedAt, CorrelationId, $"event-{revision}");
 
-    private static PublishedAssociationEvent Decision(AssociationDecisionKind kind, string next)
+    private static PublishedAssociationEvent Decision(AssociationDecisionKind kind, string next, long revision = 1)
     {
         const string delivery = "01ARZ3NDEKTSV4RRFFQ69G5FAE";
-        string digest = new('a', 64);
-        var proof = new AssociationDecisionAudit(delivery, "reviewer", "human", "ui", CorrelationId,
-            digest, AssociationDecisionSlot.ForRound(AssociationId, 0), 0, digest, digest, digest, digest, 1,
-            digest, DetectedAt, DetectedAt.AddMinutes(2), kind switch
+        bool worker = kind == AssociationDecisionKind.NeedsReview;
+        var proof = new AssociationDecisionAudit(delivery, "reviewer", worker ? "service" : "human", worker ? "worker" : "ui", CorrelationId,
+            new('a', 64), AssociationDecisionSlot.ForRound(AssociationId, revision - 1), revision - 1,
+            new('b', 64), new('c', 64), new('d', 64), new('e', 64), 1,
+            new('f', 64), DetectedAt, DetectedAt.AddMinutes(2), kind switch
             {
+                AssociationDecisionKind.NeedsReview => nameof(MarkEmailAssociationNeedsReview),
                 AssociationDecisionKind.Skip => "duplicate",
                 AssociationDecisionKind.Associate => nameof(AssociateEmailToProject),
                 AssociationDecisionKind.Resume => nameof(ResumeEmailAssociationReview),
                 _ => "reviewed",
             },
-            next, null, null, null, kind == AssociationDecisionKind.Skip ? "proof-001" : null);
+            next, null, null, null, kind == AssociationDecisionKind.Skip ? "proof-001" : null,
+            kind == AssociationDecisionKind.Skip ? "01ARZ3NDEKTSV4RRFFQ69G5FAG" : null);
         var candidate = Candidate();
         var reference = candidate.EvidenceRefs.Single() with { MatchedValueDisplayToken = "safe-value", RetentionClass = "collaboration_input" };
-        return Published(1) with
+        return Published(revision) with
         {
             EventTypeName = kind switch
             {
+                AssociationDecisionKind.NeedsReview => AssociationProjectionTranslator.DecisionNeedsReviewEventType,
                 AssociationDecisionKind.Associate => AssociationProjectionTranslator.DecisionConfirmedEventType,
                 AssociationDecisionKind.Reject => AssociationProjectionTranslator.DecisionRejectedEventType,
                 AssociationDecisionKind.Defer => AssociationProjectionTranslator.DecisionDeferredEventType,
@@ -1022,8 +1381,8 @@ public sealed class AssociationProjectionTests
                 _ => AssociationProjectionTranslator.DecisionResumedEventType,
             },
             ProjectId = kind == AssociationDecisionKind.Associate ? candidate.ProjectId : null,
-            Candidates = kind == AssociationDecisionKind.Skip ? [] : [candidate with { EvidenceRefs = [reference] }],
-            PayloadAssociationId = AssociationId, PayloadSourceVersion = 1,
+            Candidates = kind is AssociationDecisionKind.Skip or AssociationDecisionKind.NeedsReview ? [] : [candidate with { EvidenceRefs = [reference] }],
+            PayloadAssociationId = AssociationId, PayloadSourceVersion = revision,
             DecisionKind = kind, DecisionAudit = proof, DecidedAt = proof.CheckedAt,
             ActorId = proof.ActorId, ActorType = proof.ActorType, SurfaceOrigin = proof.Origin,
         };
@@ -1177,6 +1536,8 @@ public sealed class AssociationProjectionTests
         view.PredecessorAssociationId.ShouldBe(AssociationId);
         view.SupersedesAssociationId.ShouldBe(AssociationId);
         view.CorrectionRationale.ShouldBe("Wrong project selected from safe metadata.");
+        view.CorrectionActorId.ShouldBe("actor-alpha");
+        view.CorrectionActorType.ShouldBe("human");
         view.DownstreamImpactStatus.ShouldBe("preview-only");
         var status = ChatBotReadQueryResultMapper.BuildAssociationRoutingStatus(view, CorrelationId);
         notification.ConfidenceScore.ShouldBe(0);

@@ -7,7 +7,8 @@ internal sealed record CoarseIdempotencyMetadata(
     DateTimeOffset ExpiresAt,
     string? IdentityKeyHash = null,
     DateTimeOffset? CreatedAt = null,
-    string? ReservationId = null)
+    string? ReservationId = null,
+    IReadOnlyList<string>? VerifiedDecisionProjects = null)
 {
     public static CoarseIdempotencyMetadata UnsafeCreateForTesting(
         string operationClass,

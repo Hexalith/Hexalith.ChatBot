@@ -1235,20 +1235,29 @@ public sealed class CommandGatewayAdmissionApiE2ETests
     }
 
     [Theory]
-    [InlineData(true, "current")]
-    [InlineData(true, "missing")]
-    [InlineData(true, "changed")]
-    [InlineData(false, "current")]
-    [InlineData(false, "missing")]
-    [InlineData(false, "changed")]
-    [InlineData(true, "other-tenant")]
-    public async Task AssociationSkipRequiresIndependentProofForEitherTrigger(bool worker, string proof)
+    [InlineData(true, "duplicate", "current")]
+    [InlineData(true, "duplicate", "missing")]
+    [InlineData(true, "duplicate", "changed")]
+    [InlineData(true, "duplicate", "other-tenant")]
+    [InlineData(true, "declared-exclusion", "current")]
+    [InlineData(true, "declared-exclusion", "missing")]
+    [InlineData(true, "declared-exclusion", "changed")]
+    [InlineData(true, "declared-exclusion", "other-tenant")]
+    [InlineData(false, "duplicate", "current")]
+    [InlineData(false, "duplicate", "missing")]
+    [InlineData(false, "duplicate", "changed")]
+    [InlineData(false, "duplicate", "other-tenant")]
+    [InlineData(false, "declared-exclusion", "current")]
+    [InlineData(false, "declared-exclusion", "missing")]
+    [InlineData(false, "declared-exclusion", "changed")]
+    [InlineData(false, "declared-exclusion", "other-tenant")]
+    public async Task AssociationSkipRequiresIndependentProofForEitherTrigger(bool worker, string reason, string proof)
     {
         const string tenant = "tenant-alpha";
         var token = TestContext.Current.CancellationToken;
         var capture = MailboxAssociationContextFold.Normalize(tenant, ReviewIntake, MailboxAssociationProjectionTests.Events()[1]);
         var skip = new SkipEmailAssociation(ReviewId, ReviewIntake, capture.CaptureDigest, capture.SourceVersion,
-            DecisionSchema, AssociationDecisionSlot.ForRound(ReviewId, 0), 0, worker ? "duplicate" : "declared-exclusion", "proof-001");
+            DecisionSchema, AssociationDecisionSlot.ForRound(ReviewId, 0), 0, reason, "proof-001");
         var store = new RecordingEventStoreGatewayClient(true);
         var reservations = new InMemoryCoarseIdempotencyStore(new SystemClock());
         var validator = new SyntheticAssociationAdmissionValidator(() => 0)
@@ -1283,6 +1292,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         skipped.DecisionAudit.Reason.ShouldBe(skip.Reason);
         skipped.DecisionAudit.CaptureDigest.ShouldBe(capture.CaptureDigest);
         skipped.CandidateProjectIds.ShouldBeEmpty();
+        skipped.SuccessorAssociationId.ShouldNotBeNull().ShouldBe(skipped.DecisionAudit.SuccessorAssociationId);
         skipped.SuccessorAssociationId.ShouldNotBe(ReviewId);
     }
 
@@ -1384,6 +1394,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
     [InlineData("atomic-refusal")]
     [InlineData("profile-refusal")]
     [InlineData("inline-note")]
+    [InlineData("interrupted-note")]
     [InlineData("legacy")]
     [InlineData("legacy-changed-policy")]
     [InlineData("post-acceptance-expiry")]
@@ -1401,6 +1412,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
     [InlineData("sink-outage")]
     [InlineData("reject-drift")]
     [InlineData("defer-resume")]
+    [InlineData("resume-changed")]
     public async Task AssociationConfirmationRequiresCurrentOwnerEvidenceAndReplaysOnlyTheSelectedProject(string scenario)
     {
         const string tenant = "tenant-alpha";
@@ -1411,10 +1423,15 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         var clock = new TrustedAuthorityClock { UtcNow = DateTimeOffset.UtcNow };
         var owner = new SyntheticOwnerAuthorityProvider(clock);
         var ingestion = new RecordingDecisionIngestion();
+        var durable = new CommandGatewayTests.FakeCoarseIdempotencyStateClient();
         var store = new RecordingEventStoreGatewayClient(persistAssociation: true)
         {
             OnAccepted = request =>
             {
+                if (scenario == "interrupted-note" && request.CommandType == nameof(AssociateEmailToProject))
+                {
+                    durable.ThrowOutcomeWrites = 100;
+                }
                 if (scenario == "post-acceptance-expiry" && request.CommandType == nameof(AssociateEmailToProject))
                 {
                     clock.UtcNow += TimeSpan.FromMinutes(6);
@@ -1438,7 +1455,8 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         var audit = new RecordingAuditWriter();
         var directory = new RecordingProjectDirectory(request =>
             scenario == "directory-outage" && store.AssociationEvents.Count > 0 ? new(false, [], []) :
-            scenario is "changed" or "reject-drift" && store.AssociationEvents.Count > 0
+            scenario is "changed" or "reject-drift" && store.AssociationEvents.Count > 0 ||
+            scenario == "resume-changed" && store.AssociationEvents.Count == 2
                 ? new(true, [], [])
                 : new(true, [.. request.Signals.GroupBy(signal => signal.ProjectId).Select(group =>
                     new ProjectAssociationCandidateEvidence(group.Key, group.Key == project ? "Roadmap" : "Alternative", [.. group]))], [],
@@ -1446,7 +1464,8 @@ public sealed class CommandGatewayAdmissionApiE2ETests
                     OwnerConversationAmbiguous: scenario == "rule-thread-conflict" ? false : null));
         var reservations = new InMemoryCoarseIdempotencyStore(new SystemClock());
         var views = new InMemoryAssociationProjectionStore();
-        using var factory = AssociationScoringGatewayFactory(tenant, store, audit, directory, reservations,
+        using var factory = AssociationScoringGatewayFactory(tenant, store, audit, directory,
+            scenario == "interrupted-note" ? new DaprCoarseIdempotencyStore(durable, clock) : reservations,
             projections: views, owner: owner)
             .WithWebHostBuilder(builder => builder.ConfigureServices(services => services.AddSingleton<IChatBotAttemptSink>(attempts)
                 .AddSingleton<ISystemClock>(clock).AddSingleton<IIngestionBindingCoordinator>(ingestion)
@@ -1459,7 +1478,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         scored.Candidates.Count.ShouldBe(2);
         scored.Candidates[1].ProjectId.ShouldBe(project);
         int projectChecks = 0;
-        owner.Allows = request => scenario is "reject-drift" or "defer-resume" ||
+        owner.Allows = request => scenario is "reject-drift" or "defer-resume" or "resume-changed" ||
             request.ResourceId != alternative && (scenario != "revoked" || request.ResourceId != project || ++projectChecks == 1);
         if (scenario is "legacy" or "legacy-changed-policy")
         {
@@ -1474,13 +1493,17 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         var routed = new ProjectionEventDto(typeof(MailboxAssociationCandidatesGenerated).FullName!,
             JsonSerializer.SerializeToUtf8Bytes(scored), "json", 1, scored.DetectedAt, scored.CorrelationId, store.Submitted[0].MessageId);
         source.SetAssociationEvent(scored.AssociationId, routed);
+        if (scenario is "legacy" or "legacy-changed-policy")
+        {
+            store.ReplayHistoricalScore(routed);
+        }
 
         string slot = Hexalith.ChatBot.Contracts.Identities.AssociationDecisionSlot.ForRound(scored.AssociationId, 1);
         var command = new AssociateEmailToProject(scored.AssociationId, scored.IntakeId, project, AssociationDecisionKind.Associate,
-            scenario switch { "invalid-note" => "Bearer secret", "inline-note" => "Verified destination", _ => null },
+            scenario switch { "invalid-note" => "Bearer secret", "inline-note" or "interrupted-note" => "Verified destination", _ => null },
             scenario is "stale" or "sink-outage" ? "old-hash" : scored.Candidates[1].EvidenceRefs.Single().EvidenceFingerprint,
             1, "chatbot.association-decision-command.v1") { ExpectedRevision = 1, DecisionSlotId = scenario == "wrong-slot" ? delivery : slot };
-        if (scenario is "reject-drift" or "defer-resume")
+        if (scenario is "reject-drift" or "defer-resume" or "resume-changed")
         {
             IChatBotCommand disposition = scenario == "reject-drift"
                 ? new RejectEmailProjectAssociation(scored.AssociationId, scored.IntakeId, AssociationDecisionKind.Reject,
@@ -1509,7 +1532,18 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             clock.UtcNow += TimeSpan.FromSeconds(6);
             var resume = new ResumeEmailAssociationReview(scored.AssociationId, scored.IntakeId, command.CandidateEvidenceFingerprint,
                 2, DecisionSchema, AssociationDecisionSlot.ForRound(scored.AssociationId, 2), 2);
+            var prior = store.AssociationEvents.ToArray();
+            int reserved = reservations.RecordCount;
             using var resumed = await client.SendAsync(DecisionRequest(resume, "01ARZ3NDEKTSV4RRFFQ69G5FAE"), token);
+            if (scenario == "resume-changed")
+            {
+                resumed.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+                (await resumed.Content.ReadAsStringAsync(token)).ShouldContain(ChatBotMessageCodes.AssociationStaleEvidence);
+                reservations.RecordCount.ShouldBe(reserved);
+                store.AssociationEvents.ShouldBe(prior);
+                store.Submitted.Count.ShouldBe(2);
+                return;
+            }
             resumed.StatusCode.ShouldBe(HttpStatusCode.Accepted, await resumed.Content.ReadAsStringAsync(token));
             store.AssociationEvents.Last().ShouldBeOfType<MailboxEmailAssociationResumed>().Candidates!.Count.ShouldBe(2);
             audit.Envelopes.Last().SourceEvidenceRefs.ShouldContain("decision-kind:Resume");
@@ -1529,6 +1563,48 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         }
         using var response = await client.SendAsync(request, token);
         string body = await response.Content.ReadAsStringAsync(token);
+        if (scenario == "interrupted-note")
+        {
+            response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable, body);
+            var interrupted = durable.IdentityRecords.Single(item => item.CommandId == delivery);
+            interrupted.PriorOutcome.ShouldBeNull();
+            var prepared = interrupted.DomainReservation!.PreparedOutcome.ShouldNotBeNull();
+            interrupted.DomainReservation.SdkSubmissionAccepted.ShouldBeTrue();
+            store.AssociationEvents[1].ShouldBeOfType<MailboxEmailAssociationConfirmed>();
+            var note = store.AssociationEvents[2].ShouldBeOfType<MailboxAssociationAnnotated>();
+            note.EnvelopeId.ShouldBe(delivery);
+            durable.ThrowOutcomeWrites = 0;
+            var platform = new DurableRecoveryEventStoreClient
+            {
+                Evidence = new(prepared.CorrelationId, nameof(CommandStatus.Completed), (int)CommandStatus.Completed, MessageId: delivery)
+                {
+                    TenantId = tenant, Domain = "chatbot", AggregateId = scored.AssociationId,
+                    CommittedEventSequence = note.SourceVersion, EventCount = 2,
+                },
+            };
+            var replacementStore = new RecordingEventStoreGatewayClient();
+            using var replacement = AssociationScoringGatewayFactory(tenant, replacementStore, new RecordingAuditWriter(),
+                new RecordingProjectDirectory(_ => new(false, [], [])),
+                new DaprCoarseIdempotencyStore(durable, clock, eventStore: platform),
+                owner: new SyntheticOwnerAuthorityProvider(clock))
+                .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+                    services.AddSingleton<ISystemClock>(clock)
+                        .AddSingleton<IChatBotAdmissionEvidenceValidator>(new SyntheticLegacyAdmissionEvidenceValidator())));
+            using var restarted = replacement.CreateClient();
+            using var recovered = await restarted.SendAsync(DecisionRequest(command, delivery), token);
+            recovered.StatusCode.ShouldBe(HttpStatusCode.Accepted, await recovered.Content.ReadAsStringAsync(token));
+            using var replayed = JsonDocument.Parse(await recovered.Content.ReadAsStringAsync(token));
+            replayed.RootElement.GetProperty("priorOutcome").GetProperty("commandId").GetString().ShouldBe(delivery);
+            replayed.RootElement.GetProperty("acceptedAt").GetDateTimeOffset().ShouldBe(prepared.AcceptedAt);
+            replayed.RootElement.GetProperty("correlationId").GetString().ShouldBe(prepared.CorrelationId);
+            durable.IdentityRecords.Single(item => item.CommandId == delivery).PriorOutcome!.CommandId.ShouldBe(delivery);
+            durable.ReceiptRecords.Single(item => item.CommandId == delivery).PriorOutcome!.CommandId.ShouldBe(delivery);
+            replacementStore.Submitted.ShouldBeEmpty();
+            platform.SubmissionCount.ShouldBe(0);
+            store.Submitted.Count.ShouldBe(2);
+            return;
+        }
+
         if (scenario is "atomic-refusal" or "missing-kind" or "wrong-slot" or "invalid-note")
         {
             response.IsSuccessStatusCode.ShouldBeFalse(body);
@@ -1578,6 +1654,9 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         {
             response.StatusCode.ShouldBe(HttpStatusCode.Conflict, body);
             body.ShouldContain(ChatBotMessageCodes.AssociationStaleEvidence);
+            using var problem = JsonDocument.Parse(body);
+            problem.RootElement.GetProperty("clientAction").GetString().ShouldBe("correct-request");
+            problem.RootElement.GetProperty("retryable").GetBoolean().ShouldBeFalse();
             body.ShouldNotContain("mailboxAssociationContext", Case.Insensitive);
             body.ShouldNotContain(project);
             body.ShouldNotContain(scored.IntakeId);
@@ -1600,6 +1679,16 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         submitted.Extensions!["decidedAt"].ShouldBe(proof.CheckedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
         var state = new GovernedOperationState();
         state.Apply(scored);
+        if (scenario == "legacy")
+        {
+            state.AssociationDecisionSource!.Thresholds.ShouldBeNull();
+            var payload = JsonNode.Parse(submitted.Payload.GetRawText())!.AsObject();
+            payload.Remove("RestoredPolicy").ShouldBeTrue();
+            var unrestored = new CommandEnvelope(delivery, tenant, submitted.Domain, scored.AssociationId,
+                submitted.CommandType, JsonSerializer.SerializeToUtf8Bytes(payload), confirmed.CorrelationId, null,
+                confirmed.ActorId, submitted.Extensions);
+            GovernedOperationAggregate.Handle(command, state, unrestored).IsRejection.ShouldBeTrue();
+        }
         state.Apply(confirmed);
         state.CurrentAssociationProjectId.ShouldBe(project);
         state.DecisionHistory[delivery].ShouldBe(proof);
@@ -1612,12 +1701,23 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             var envelope = new CommandEnvelope("01ARZ3NDEKTSV4RRFFQ69G5FAE", tenant, submitted.Domain, scored.AssociationId,
                 nameof(CorrectEmailProjectAssociation), JsonSerializer.SerializeToUtf8Bytes(correction), confirmed.CorrelationId, null,
                 confirmed.ActorId, submitted.Extensions);
+            var suppressed = correction with { CandidateEvidenceFingerprint = scored.Candidates[0].EvidenceRefs.Single().EvidenceFingerprint };
+            GovernedOperationAggregate.Handle(suppressed, state, envelope).IsRejection.ShouldBeTrue();
             var corrected = GovernedOperationAggregate.Handle(correction, state, envelope)
                 .Events.Single().ShouldBeOfType<MailboxEmailAssociationCorrected>();
+            corrected.CandidateProjectIds.ShouldBe([project, correctedProject]);
+            corrected.ConfidenceInputs.ShouldBeEmpty();
+            corrected.EvidenceRefs.Single().EvidenceFingerprint.ShouldBe(command.CandidateEvidenceFingerprint);
+            JsonSerializer.Serialize(corrected).ShouldNotContain(alternative);
+            state.DecisionHistory[delivery].ShouldBe(proof);
             store.AssociationEvents.Add(corrected);
             var correctionRecord = new ProjectionEventDto(typeof(MailboxEmailAssociationCorrected).FullName!,
                 JsonSerializer.SerializeToUtf8Bytes(corrected), "json", 3, corrected.CorrectedAt, corrected.CorrelationId, envelope.MessageId);
             source.SetAssociationEvent(scored.AssociationId, routed, store.Stream[1], correctionRecord);
+            using var correctedServices = factory.Services.CreateScope();
+            var correctedScope = await correctedServices.ServiceProvider.GetRequiredService<MailboxAssociationSourceReader>()
+                .ReadRoutingScopeAsync(tenant, scored.AssociationId, token);
+            correctedScope.ShouldNotBeNull().ProjectIds.ShouldBe([project, correctedProject], ignoreOrder: true);
             owner.Allows = grant => grant.ResourceId != correctedProject;
             var annotation = new AddWorkflowResolutionAnnotation(scored.AssociationId, scored.IntakeId, delivery, "note-123",
                 AssociationDecisionSlot.ForRound(scored.AssociationId, 3), 3, DecisionSchema);
@@ -1633,6 +1733,8 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         if (scenario == "post-acceptance-expiry")
         {
             validator.Admitted!.Actor.Principal.ShouldBeOfType<ChatBotAuthorityPrincipal>().IsCurrent(clock.UtcNow).ShouldBeFalse();
+            validator.Admitted.ExternalEffectAttempted.ShouldBeTrue();
+            validator.Admitted.SdkSubmissionAccepted.ShouldBeTrue();
             return;
         }
 
@@ -1660,8 +1762,15 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             tenant, confirmed.AssociationId, scored.IntakeId, projected.SourceVersion));
         if (scenario == "inline-note")
         {
-            store.AssociationEvents[2].ShouldBeOfType<MailboxAssociationAnnotated>().SourceVersion.ShouldBe(binding.SourceVersion + 1);
-            return;
+            var note = store.AssociationEvents[2].ShouldBeOfType<MailboxAssociationAnnotated>();
+            note.SourceVersion.ShouldBe(binding.SourceVersion + 1);
+            var prior = (await membership.ReadPageAsync(tenant, project, null, 10, token)).Items;
+            var annotation = ChatBotProjectionPayload.TryCreatePublishedEvent<PublishedAssociationEvent>(replay, store.Stream[2]).ShouldNotBeNull();
+            (await handler.ApplyAnnotationAsync(annotation, token)).ShouldBeTrue();
+            (await views.GetAsync(tenant, confirmed.AssociationId, token)).ShouldNotBeNull().SourceVersion.ShouldBe(note.SourceVersion);
+            (await membership.ReadPageAsync(tenant, project, null, 10, token)).Items.ShouldBe(prior);
+            (await membership.GetIngestionSourceAsync(tenant, project, confirmed.AssociationId, scored.IntakeId, token))
+                .ShouldNotBeNull().SourceVersion.ShouldBe(binding.SourceVersion);
         }
         view.Candidates.Single().ProjectId.ShouldBe(project);
         view.DecisionEnvelopeId.ShouldBe(delivery);
@@ -1671,7 +1780,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         items.Select(item => item.Kind).ShouldBe([ProjectConversationItemKind.EmailDerived, ProjectConversationItemKind.SystemDecision], ignoreOrder: true);
         items.ShouldAllBe(item => item.IntakeId == scored.IntakeId && item.AssociationId == scored.AssociationId);
         (await membership.ReadPageAsync(tenant, alternative, null, 10, token)).Items.ShouldBeEmpty();
-        source.SetAssociationEvent(scored.AssociationId, routed, decided);
+        source.SetAssociationEvent(scored.AssociationId, routed, [.. store.Stream.Skip(1)]);
         using var services = factory.Services.CreateScope();
         var scope = await services.ServiceProvider.GetRequiredService<MailboxAssociationSourceReader>()
             .ReadRoutingScopeAsync(tenant, scored.AssociationId, token);
@@ -1713,7 +1822,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             ChatBotAuditPathMap.Resolve(post with { CommandName = operation }).ShouldNotBeNull().Code.ShouldBe("ambiguous-user-association");
         }
         var receipt = new ChatBotCommittedReceipt(tenant, confirmed.ActorId, nameof(AssociateEmailToProject),
-            principal.ScoringReceiptScope!, ChatBotReceiptFingerprint.Create(admitted), 2, new()
+            principal.ScoringReceiptScope!, ChatBotReceiptFingerprint.Create(admitted), store.Stream.Count, new()
             {
                 CommandId = delivery, OperationId = delivery, CorrelationId = confirmed.CorrelationId,
                 AcceptedAt = confirmed.DecidedAt, LifecycleState = Hexalith.ChatBot.Client.Generated.LifecycleState.Associated,
@@ -1740,8 +1849,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         attempts.Records.Last().EvidenceReferences.ShouldContain($"original:{delivery}");
         attempts.Records.Last().DecisionSlotReference.ShouldStartWith("decision-slot:");
         attempts.Records.Last().DecisionSlotReference.ShouldNotContain(slot);
-        store.AssociationEvents.Count.ShouldBe(2);
-
+        store.AssociationEvents.Count.ShouldBe(scenario == "inline-note" ? 3 : 2);
     }
 
     private sealed class RecordingDecisionIngestion : IIngestionBindingCoordinator
@@ -6178,7 +6286,17 @@ public sealed class CommandGatewayAdmissionApiE2ETests
 
         public IReadOnlyList<SubmitCommandRequest> Submitted => _submitted;
 
-        private readonly GovernedOperationState _state = new();
+        private GovernedOperationState _state = new();
+
+        internal void ReplayHistoricalScore(ProjectionEventDto record)
+        {
+            var scored = JsonSerializer.Deserialize<MailboxAssociationCandidatesGenerated>(record.Payload).ShouldNotBeNull();
+            scored.Thresholds.ShouldBeNull();
+            _state = new();
+            _state.Apply(scored);
+            Stream[0] = record;
+            AssociationEvents[0] = scored;
+        }
 
         public List<object> AssociationEvents { get; } = [];
         internal List<ProjectionEventDto> Stream { get; } = [];

@@ -136,7 +136,10 @@ internal static class AssociationProjectionTranslator
         PropagationSnapshot propagation = PropagationFor(published);
         string? correctionId = published.CorrectionId;
         string? workflowInstanceId = published.WorkflowInstanceId;
-        if (published.EventTypeName == CorrectionAcceptedEventType && published.PayloadSourceVersion is > 0)
+        // The domain correction carries actorId/actorType. Historical publications may
+        // supply a separate correction actor. Progress events can instead name a worker.
+        bool correction = published.EventTypeName == CorrectionAcceptedEventType;
+        if (correction && published.PayloadSourceVersion is > 0)
         {
             correctionId = DaprCorrectionPropagationCoordinator.CorrectionIdFor(published.AggregateId, published.PayloadSourceVersion.Value);
             workflowInstanceId = DaprCorrectionPropagationCoordinator.WorkflowInstanceIdFor(
@@ -181,8 +184,8 @@ internal static class AssociationProjectionTranslator
             published.SupersededByAssociationId,
             published.CorrectionRationale,
             published.CorrectionRationaleRedactionState,
-            published.CorrectionActorId,
-            published.CorrectionActorType,
+            published.CorrectionActorId ?? (correction ? published.ActorId : null),
+            published.CorrectionActorType ?? (correction ? published.ActorType : null),
             published.CorrectedAt,
             published.DownstreamImpactStatus ?? propagation.DownstreamImpactStatus,
             correctionId,
@@ -208,7 +211,14 @@ internal static class AssociationProjectionTranslator
             decision?.EnvelopeId,
             decision?.CaptureDigest ?? audit?.CaptureDigest,
             decision?.OwnerId,
-            decision?.RevisitAt);
+            decision?.RevisitAt,
+            IsPropagationEvent(published.EventTypeName) ? published.PayloadSourceVersion : null,
+            IsPropagationEvent(published.EventTypeName) ? AssociationRoutingAudit.Digest(new
+            {
+                published.EventTypeName, published.PayloadAssociationId, published.StoreKey, published.StoreOutcome,
+                published.FailureReasonCode, published.PropagationStartedAtUtc, published.PropagationCompletedAtUtc,
+                published.DelayedAtUtc, published.DelayReasonCode,
+            }) : null);
     }
 
     private static bool ValidDecision(AssociationDecisionKind kind, AssociationDecisionAudit decision)

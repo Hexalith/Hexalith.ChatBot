@@ -440,12 +440,17 @@ public sealed partial class AcceptedCommandDispatcherTests
     public async Task DispatchMustRefuseAssociationDecisionWithoutCurrentOwnerAndAtomicProof()
     {
         RecordingEventStoreGatewayClient gateway = new();
-        AcceptedCommandDispatcher dispatcher = new(gateway, new NoOpParticipantResolutionOrchestrator(), new NoOpAssociationScoringOrchestrator(), new FixedClock());
+        RecordingAuthorityIngestionCoordinator ingestion = new();
+        AcceptedCommandDispatcher dispatcher = new(gateway, new NoOpParticipantResolutionOrchestrator(),
+            new NoOpAssociationScoringOrchestrator(), new FixedClock(), ingestionBinding: ingestion);
         var context = Context(WireAssociationDecisionCommand(),
             commandType: nameof(Hexalith.ChatBot.Contracts.Commands.AssociateEmailToProject));
         await Should.ThrowAsync<AssociationCommitRefusedException>(() =>
             dispatcher.DispatchAsync(context, TestContext.Current.CancellationToken).AsTask());
         context.PreparedAggregateId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAV");
+        context.SdkSubmissionAccepted.ShouldBeFalse();
+        context.ExternalEffectAttempted.ShouldBeFalse();
+        ingestion.Requests.ShouldBeEmpty();
         var malformed = Context(JsonSerializer.SerializeToElement(new { decisionKind = "unknown" }),
             commandType: nameof(Hexalith.ChatBot.Contracts.Commands.AssociateEmailToProject));
         await Should.ThrowAsync<CommandDispatchValidationException>(() =>
@@ -2390,32 +2395,35 @@ public sealed partial class AcceptedCommandDispatcherTests
     {
         const string association = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
         const string intake = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
-        bool initial = operation is "MarkEmailAssociationNeedsReview" or "SkipEmailAssociation";
-        long revision = initial ? 0 : 1;
-        return JsonSerializer.SerializeToElement(new
+        const string schema = "chatbot.association-decision-command.v1";
+        long revision = operation is "MarkEmailAssociationNeedsReview" or "SkipEmailAssociation" ? 0 : 1;
+        string slot = Contracts.Identities.AssociationDecisionSlot.ForRound(association, revision);
+        IChatBotCommand command = operation switch
         {
-            associationId = association,
-            intakeId = intake,
-            projectId = "project-001",
-            decisionKind = operation switch
-            {
-                "RejectEmailProjectAssociation" => "reject",
-                "DeferEmailProjectAssociation" => "defer",
-                "MarkEmailAssociationNeedsReview" => "needs-review",
-                _ => "associate",
-            },
-            candidateEvidenceFingerprint = "hash-project",
-            sourceVersion = 1,
-            expectedRevision = revision,
-            decisionSlotId = Contracts.Identities.AssociationDecisionSlot.ForRound(association, revision),
-            schemaVersion = "chatbot.association-decision-command.v1",
-            reason = "duplicate",
-            evidenceReference = "duplicate-proof",
-            ownerId = "actor-alpha",
-            revisitAt = FixedClock.FixedUtcNow.AddDays(1),
-            envelopeId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
-            noteReference = "note-123",
-        });
+            nameof(Contracts.Commands.AssociateEmailToProject) => new Contracts.Commands.AssociateEmailToProject(
+                association, intake, "project-001", Contracts.Enums.AssociationDecisionKind.Associate, "reviewed", "hash-project", 1, schema)
+                { DecisionSlotId = slot, ExpectedRevision = revision },
+            nameof(Contracts.Commands.RejectEmailProjectAssociation) => new Contracts.Commands.RejectEmailProjectAssociation(
+                association, intake, Contracts.Enums.AssociationDecisionKind.Reject, "reviewed", "hash-project", 1, schema)
+                { DecisionSlotId = slot, ExpectedRevision = revision, Reason = "no-match" },
+            nameof(Contracts.Commands.DeferEmailProjectAssociation) => new Contracts.Commands.DeferEmailProjectAssociation(
+                association, intake, Contracts.Enums.AssociationDecisionKind.Defer, "reviewed", "hash-project", 1, schema)
+                {
+                    DecisionSlotId = slot, ExpectedRevision = revision, Reason = "waiting",
+                    OwnerId = "actor-alpha", RevisitAt = FixedClock.FixedUtcNow.AddDays(1),
+                },
+            nameof(Contracts.Commands.MarkEmailAssociationNeedsReview) => new Contracts.Commands.MarkEmailAssociationNeedsReview(
+                association, intake, Contracts.Enums.AssociationDecisionKind.NeedsReview, null, "hash-project", 1, schema)
+                { DecisionSlotId = slot, ExpectedRevision = revision },
+            nameof(Contracts.Commands.ResumeEmailAssociationReview) => new Contracts.Commands.ResumeEmailAssociationReview(
+                association, intake, "hash-project", 1, schema, slot, revision),
+            nameof(Contracts.Commands.SkipEmailAssociation) => new Contracts.Commands.SkipEmailAssociation(
+                association, intake, "hash-project", 1, schema, slot, revision, "duplicate", "duplicate-proof"),
+            nameof(Contracts.Commands.AddWorkflowResolutionAnnotation) => new Contracts.Commands.AddWorkflowResolutionAnnotation(
+                association, intake, "01ARZ3NDEKTSV4RRFFQ69G5FAZ", "note-123", slot, revision, schema),
+            _ => throw new ArgumentOutOfRangeException(nameof(operation)),
+        };
+        return JsonSerializer.SerializeToElement(command, command.GetType(), JsonSerializerOptions.Web);
     }
 
     private static JsonElement WireAssociationCorrectionCommand()

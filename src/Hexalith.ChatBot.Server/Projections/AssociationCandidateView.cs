@@ -77,8 +77,27 @@ public sealed record AssociationCandidateView(
     public const string CurrentSchemaVersion = "chatbot.association-candidate-view.v1";
     public const string MailboxSourceProvenance = "m365-mailbox-intake";
 
+    /// <summary>Revision of the latest linked disposition, independent of later corrections and notes.</summary>
+    public long? DecisionEnvelopeRevision { get; init; }
+
     /// <summary>Revision that produced the current Project items. Annotations only advance SourceVersion.</summary>
     public long? ProjectSourceVersion { get; init; }
+
+    /// <summary>Correction generation supplied by versioned propagation events.</summary>
+    public long? PropagationGeneration { get; init; }
+
+    /// <summary>Identifies the individual propagation transition before its store results are merged.</summary>
+    public string? PropagationDeliveryDigest { get; init; }
+
+    /// <summary>Checks immutable source metadata before carrying evidence between revisions.</summary>
+    internal bool IsCompatibleSource(string tenantId, string associationId, string intakeId,
+        string mailboxId, string conversationId, string? threadId, string retention, string redaction, string? capture)
+        => TenantId == tenantId && AssociationId == associationId && IntakeId == intakeId &&
+            SourceMailboxId == mailboxId && SourceConversationId == conversationId && SourceThreadId == threadId &&
+            RetentionClass == retention && RedactionState == redaction &&
+            (capture is null || Association.AssociationDecisionAudit.Digest(capture)) &&
+            (DecisionEvidenceFingerprint is null || Association.AssociationDecisionAudit.Digest(DecisionEvidenceFingerprint) &&
+                (capture is null || DecisionEvidenceFingerprint == capture));
 
     /// <summary>Only a committed attachment or its correction can feed Project read models.</summary>
     internal bool CanProject => !ScoringPending && !string.IsNullOrWhiteSpace(ProjectId) &&

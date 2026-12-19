@@ -27,6 +27,7 @@ public sealed class AssociationReviewStateTests
         failed.Review.ShouldBeNull();
         failed.PendingDecisionCode.ShouldBeNull();
         failed.SelectedCandidate.ShouldBeNull();
+        failed.SelectedCandidateId.ShouldBeNull();
         failed.LastAcceptedOperation.ShouldBeNull();
         AssociationReviewReducers.ReduceDecisionRequested(failed, new("choose-candidate")).ShouldBeSameAs(failed);
         AssociationReviewReducers.ReduceSubmitStarted(failed).ShouldBeSameAs(failed);
@@ -83,6 +84,9 @@ public sealed class AssociationReviewStateTests
         }
 
         refreshing = AssociationReviewReducers.ReduceLoad(reread, new("association-A"));
+        AssociationReviewState advanced = AssociationReviewReducers.ReduceLoaded(
+            refreshing, new(Review("NeedsReview", Candidate("project-a"), Candidate("project-b")) with { SourceVersion = 3 }));
+        advanced.SelectedCandidateId.ShouldBeNull();
         AssociationReviewState resolved = AssociationReviewReducers.ReduceLoaded(
             refreshing, new(Review("Rejected") with { SourceVersion = 3 }));
         resolved.Review!.LifecycleState.ShouldBe("Rejected");
@@ -227,6 +231,96 @@ public sealed class AssociationReviewStateTests
         advanced.Review.ShouldBe(next);
         advanced.AwaitingProjection.ShouldBeNull();
         advanced.LastAcceptedOperation.ShouldBe(pending.LastAcceptedOperation);
+    }
+
+    /// <summary>A capture version is not a decision revision on a Received item.</summary>
+    [Fact]
+    public void SkipRemainsConsumedUntilProjected()
+    {
+        var received = Review("Received") with { SourceVersion = 12 };
+        var state = Loaded() with { Review = received, PendingDecisionCode = "skip" };
+        state = AssociationReviewReducers.ReduceSubmitted(state,
+            new(new AssociationDecisionSubmitResult("command", "correlation", null, "Proposed", received)));
+        state.AwaitingProjection.ShouldNotBeNull().Revision.ShouldBe(0);
+        state = AssociationReviewReducers.ReduceLoaded(AssociationReviewReducers.ReduceLoad(state, new(received.AssociationId)), new(received));
+        state.Review.ShouldBeNull();
+        state = AssociationReviewReducers.ReduceLoaded(AssociationReviewReducers.ReduceLoad(state, new(received.AssociationId)), new(Review("Skipped")));
+        state.AwaitingProjection.ShouldBeNull();
+        state.Review.ShouldNotBeNull().LifecycleState.ShouldBe("Skipped");
+    }
+
+    /// <summary>Pending competition requires a new read, even when the current snapshot was authorized.</summary>
+    [Fact]
+    public void PendingCompetitionRequiresFreshAuthorityBeforeRetry()
+    {
+        var review = Review("NeedsReview", Candidate("project-a"), Candidate("project-b")) with
+        {
+            MailboxAssociationContext = new() { State = Client.Generated.MailboxAssociationContextState.Current },
+        };
+        var current = AssociationReviewReducers.ReduceLoaded(AssociationReviewReducers.ReduceLoad(Empty(), new(review.AssociationId)), new(review));
+        current = AssociationReviewReducers.ReduceSelected(current, new("project-b"));
+        current = AssociationReviewReducers.ReduceSubmitStarted(AssociationReviewReducers.ReduceDecisionRequested(current, new("choose-candidate")));
+        current = AssociationReviewReducers.ReduceSubmitFailed(current, new("canonical_execution_unavailable") { OriginatingLoad = current.CurrentLoad });
+        current.Review.ShouldBeNull();
+        current.SelectedCandidateId.ShouldBeNull();
+        AssociationReviewReducers.ReduceLoaded(current, new(review)).Review.ShouldBeNull();
+        var loading = AssociationReviewReducers.ReduceLoad(current, new(review.AssociationId));
+        AssociationReviewReducers.ReduceLoaded(loading, new(review with { IntakeId = "other" })).Review.ShouldBeNull();
+        var retry = AssociationReviewReducers.ReduceLoaded(loading, new(review) { OriginatingLoad = loading.CurrentLoad });
+        retry.RefusedDecision.ShouldBeNull();
+        retry.SelectedCandidateId.ShouldBeNull();
+        retry.Review.ShouldBeSameAs(review);
+        AssociationReviewReducers.ReduceDecisionRequested(retry, new("defer")).PendingDecisionCode.ShouldBe("defer");
+    }
+
+    /// <summary>A released reservation can be retried after a fresh read without losing a stale restriction.</summary>
+    [Theory]
+    [InlineData("canonical_execution_unavailable", true, true)]
+    [InlineData("canonical_execution_unavailable", true, false)]
+    [InlineData("canonical_execution_unavailable", false, true)]
+    [InlineData("canonical_execution_unavailable", false, false)]
+    [InlineData("authorization_denied", true, true)]
+    [InlineData("audit_unavailable", true, false)]
+    public void LateRefusalRequiresFreshMatchingRead(string code, bool rejectOnly, bool returned)
+    {
+        var first = Review("NeedsReview", Candidate("project-a")) with
+        {
+            MailboxAssociationContext = new() { State = Client.Generated.MailboxAssociationContextState.Current },
+            SourceVersion = 2,
+        };
+        var state = AssociationReviewReducers.ReduceLoaded(AssociationReviewReducers.ReduceLoad(Empty(), new(first.AssociationId)), new(first));
+        if (rejectOnly)
+        {
+            state = AssociationReviewReducers.ReduceSubmitFailed(state with { PendingDecisionCode = "defer" }, new("association_stale_evidence"));
+            state = AssociationReviewReducers.ReduceLoaded(AssociationReviewReducers.ReduceLoad(state, new(first.AssociationId)), new(first));
+            state.Review.ShouldNotBeNull().RejectOnly.ShouldBeTrue();
+        }
+
+        var load = state.CurrentLoad;
+        state = AssociationReviewReducers.ReduceSubmitStarted(AssociationReviewReducers.ReduceDecisionRequested(state, new("reject-all")));
+        state = AssociationReviewReducers.ReduceLoad(state, new("association-B"));
+        if (returned)
+        {
+            state = AssociationReviewReducers.ReduceLoaded(AssociationReviewReducers.ReduceLoad(state, new(first.AssociationId)), new(first));
+        }
+
+        state = AssociationReviewReducers.ReduceSubmitFailed(state, new(code) { OriginatingLoad = load });
+        state.Review.ShouldBeNull();
+        state = AssociationReviewReducers.ReduceLoad(state, new(first.AssociationId));
+        foreach (var invalid in new[]
+        {
+            first with { AssociationId = "other" }, first with { IntakeId = "other" }, first with { SourceVersion = 1 },
+            first with { MailboxAssociationContext = null }, first with { DisabledActionReasonCodes = ["not-authorized"] },
+        })
+        {
+            AssociationReviewReducers.ReduceLoaded(state, new(invalid)).Review.ShouldBeNull();
+        }
+
+        state = AssociationReviewReducers.ReduceLoaded(state, new(first));
+        state.Review.ShouldNotBeNull().RejectOnly.ShouldBe(rejectOnly);
+        state.Review.AllowsDecision("reject-all").ShouldBeTrue();
+        state.Review.AllowsDecision("choose-candidate").ShouldBe(!rejectOnly);
+        AssociationReviewReducers.ReduceDecisionRequested(state, new("reject-all")).PendingDecisionCode.ShouldBe("reject-all");
     }
 
     [Fact]

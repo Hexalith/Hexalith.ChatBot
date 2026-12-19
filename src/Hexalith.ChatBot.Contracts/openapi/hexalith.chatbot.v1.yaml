@@ -4983,6 +4983,19 @@ components:
           $ref: "#/components/schemas/MailboxAuthenticityStrictnessPolicySnapshot"
         authenticity:
           $ref: "#/components/schemas/MailboxAuthenticityMetadata"
+    AssociationDecisionSlotId:
+      type: string
+      description: >-
+        Derive the v1 slot for all decisions on the same association revision. Hash the UTF-8 bytes
+        of chatbot.association-decision.v1|{associationId}|{expectedRevision} with SHA-256, replacing
+        the placeholders (including braces) with the canonical uppercase association ULID and the
+        unsigned decimal revision without leading zeros. Include no whitespace or newline.
+        Encode the first 16 digest bytes in network order as a 26-character uppercase Crockford
+        Base32 ULID. For association 01ARZ3NDEKTSV4RRFFQ69G5FAV, revision 0 yields
+        6Z1PMGEPB0D0GDP8389V6QYDTX and revision 3 yields 7FZZYHG250VEE92F97014DMBTD.
+      minLength: 26
+      maxLength: 26
+      pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
     AssociateEmailToProject:
       type: object
       additionalProperties: false
@@ -5007,7 +5020,8 @@ components:
           maxLength: 200
           pattern: "^[A-Za-z0-9._:|-]+$"
         decisionKind:
-          $ref: "#/components/schemas/AssociationDecisionKind"
+          type: string
+          enum: [associate]
         decisionNote:
           type: string
           minLength: 1
@@ -5025,11 +5039,7 @@ components:
           minLength: 1
           maxLength: 120
         decisionSlotId:
-          type: string
-          description: Stable operation ULID for this review round.
-          minLength: 26
-          maxLength: 26
-          pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
+          $ref: "#/components/schemas/AssociationDecisionSlotId"
         expectedRevision:
           type: integer
           format: int64
@@ -5054,7 +5064,8 @@ components:
         intakeId:
           $ref: "#/components/schemas/MailboxMessageIntakeId"
         decisionKind:
-          $ref: "#/components/schemas/AssociationDecisionKind"
+          type: string
+          enum: [reject]
         decisionNote:
           type: string
           minLength: 1
@@ -5072,11 +5083,7 @@ components:
           minLength: 1
           maxLength: 120
         decisionSlotId:
-          type: string
-          description: Stable operation ULID for this review round.
-          minLength: 26
-          maxLength: 26
-          pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
+          $ref: "#/components/schemas/AssociationDecisionSlotId"
         expectedRevision:
           type: integer
           format: int64
@@ -5108,7 +5115,8 @@ components:
         intakeId:
           $ref: "#/components/schemas/MailboxMessageIntakeId"
         decisionKind:
-          $ref: "#/components/schemas/AssociationDecisionKind"
+          type: string
+          enum: [defer]
         decisionNote:
           type: string
           minLength: 1
@@ -5126,11 +5134,7 @@ components:
           minLength: 1
           maxLength: 120
         decisionSlotId:
-          type: string
-          description: Stable operation ULID for this review round.
-          minLength: 26
-          maxLength: 26
-          pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
+          $ref: "#/components/schemas/AssociationDecisionSlotId"
         expectedRevision:
           type: integer
           format: int64
@@ -5168,7 +5172,8 @@ components:
         intakeId:
           $ref: "#/components/schemas/MailboxMessageIntakeId"
         decisionKind:
-          $ref: "#/components/schemas/AssociationDecisionKind"
+          type: string
+          enum: [needs-review]
         candidateEvidenceFingerprint:
           type: string
           minLength: 1
@@ -5182,11 +5187,7 @@ components:
           minLength: 1
           maxLength: 120
         decisionSlotId:
-          type: string
-          description: Stable operation ULID for this review round.
-          minLength: 26
-          maxLength: 26
-          pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
+          $ref: "#/components/schemas/AssociationDecisionSlotId"
         expectedRevision:
           type: integer
           format: int64
@@ -5222,11 +5223,7 @@ components:
           minLength: 1
           maxLength: 120
         decisionSlotId:
-          type: string
-          description: Stable operation ULID for this review round.
-          minLength: 26
-          maxLength: 26
-          pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
+          $ref: "#/components/schemas/AssociationDecisionSlotId"
         expectedRevision:
           type: integer
           format: int64
@@ -5263,11 +5260,7 @@ components:
           minLength: 1
           maxLength: 120
         decisionSlotId:
-          type: string
-          description: Stable operation ULID for this review round.
-          minLength: 26
-          maxLength: 26
-          pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
+          $ref: "#/components/schemas/AssociationDecisionSlotId"
         expectedRevision:
           type: integer
           format: int64
@@ -5309,11 +5302,7 @@ components:
           maxLength: 200
           pattern: "^[A-Za-z0-9._:|-]+$"
         decisionSlotId:
-          type: string
-          description: Stable operation ULID for this review round.
-          minLength: 26
-          maxLength: 26
-          pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
+          $ref: "#/components/schemas/AssociationDecisionSlotId"
         expectedRevision:
           type: integer
           format: int64

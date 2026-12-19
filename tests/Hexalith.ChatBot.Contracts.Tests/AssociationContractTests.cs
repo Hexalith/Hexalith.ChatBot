@@ -22,7 +22,12 @@ public static class AssociationContractTests
     [Fact]
     public static void UnsetRetentionKeepsHistoricalEvidenceDigestInput()
     {
-        var reference = new AssociationEvidenceReference("source", "fingerprint", "conversation-thread-identifier");
+        var reference = new AssociationEvidenceReference("source", "fingerprint", "conversation-thread-identifier",
+            "conversation-thread-identifier", "token", "available", "metadata_only", "fresh", 0.6);
+        var (source, fingerprint, kind, signal, token, visibility, redaction, freshness, contribution) = reference;
+        (source, fingerprint, kind, signal, token, visibility, redaction, freshness, contribution)
+            .ShouldBe(("source", "fingerprint", "conversation-thread-identifier", "conversation-thread-identifier",
+                "token", "available", "metadata_only", "fresh", (double?)0.6));
         var historical = new
         {
             reference.EvidenceReference, reference.EvidenceFingerprint, reference.EvidenceKind, reference.SignalClass,
@@ -30,6 +35,7 @@ public static class AssociationContractTests
             reference.ConfidenceContribution,
         };
         JsonSerializer.SerializeToUtf8Bytes(reference).ShouldBe(JsonSerializer.SerializeToUtf8Bytes(historical));
+        JsonSerializer.Deserialize<AssociationEvidenceReference>(JsonSerializer.Serialize(historical)).ShouldBe(reference);
         JsonSerializer.SerializeToElement(reference with { RetentionClass = "collaboration_input" }, JsonSerializerOptions.Web)
             .GetProperty("retentionClass").GetString().ShouldBe("collaboration_input");
     }
@@ -381,35 +387,75 @@ public static class AssociationContractTests
         json.ShouldNotContain("raw-body", Case.Insensitive);
     }
 
+    /// <summary>Independent SHA-256 and Crockford Base32 vectors for the published round algorithm.</summary>
+    [Theory]
+    [InlineData(0, "6Z1PMGEPB0D0GDP8389V6QYDTX")]
+    [InlineData(3, "7FZZYHG250VEE92F97014DMBTD")]
+    public static void DecisionSlotMatchesPublishedExamples(long revision, string slot)
+    {
+        AssociationDecisionSlot.ForRound("01ARZ3NDEKTSV4RRFFQ69G5FAV", revision).ShouldBe(slot);
+        YamlMappingNode schemas = Mapping(Mapping(LoadContract(), "components"), "schemas");
+        Mapping(schemas, "AssociationDecisionSlotId")["description"].ToString().ShouldContain(slot);
+    }
+
     /// <summary>Decision, disposition and annotation commands carry explicit revision and slot bindings.</summary>
     [Theory]
-    [InlineData(typeof(AssociateEmailToProject), "projectId")]
-    [InlineData(typeof(RejectEmailProjectAssociation), "reason")]
-    [InlineData(typeof(DeferEmailProjectAssociation), "reason,ownerId,revisitAt")]
-    [InlineData(typeof(MarkEmailAssociationNeedsReview), "decisionKind")]
-    [InlineData(typeof(ResumeEmailAssociationReview), "candidateEvidenceFingerprint")]
-    [InlineData(typeof(SkipEmailAssociation), "reason,evidenceReference")]
-    [InlineData(typeof(AddWorkflowResolutionAnnotation), "envelopeId,noteReference")]
-    public static void DecisionInputsRequireRoundAndDispositionFields(Type contract, string disposition)
+    [InlineData(nameof(AssociateEmailToProject), "projectId,decisionKind", "associate")]
+    [InlineData(nameof(RejectEmailProjectAssociation), "reason,decisionKind", "reject")]
+    [InlineData(nameof(DeferEmailProjectAssociation), "reason,ownerId,revisitAt,decisionKind", "defer")]
+    [InlineData(nameof(MarkEmailAssociationNeedsReview), "decisionKind", "needs-review")]
+    [InlineData(nameof(ResumeEmailAssociationReview), "", null)]
+    [InlineData(nameof(SkipEmailAssociation), "reason,evidenceReference", null)]
+    [InlineData(nameof(AddWorkflowResolutionAnnotation), "envelopeId,noteReference", null)]
+    public static void DecisionInputsRequireRoundAndDispositionFields(string operation, string disposition, string? kind)
     {
-        ArgumentNullException.ThrowIfNull(contract);
         ArgumentNullException.ThrowIfNull(disposition);
-        YamlMappingNode schemas = Mapping(Mapping(LoadContract(), "components"), "schemas");
-        YamlMappingNode schema = Mapping(schemas, contract.Name);
-        string[] required = Sequence(schema, "required").Children.OfType<YamlScalarNode>()
-            .Select(static node => node.Value.ShouldNotBeNull()).ToArray();
-        string[] expected = ["associationId", "intakeId", "schemaVersion", "decisionSlotId", "expectedRevision", .. disposition.Split(',')];
-        string[] fields = contract.GetProperties().Select(property => JsonNamingPolicy.CamelCase.ConvertName(property.Name)).ToArray();
-        foreach (string field in expected)
+        const string association = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        const string intake = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        const string version = "chatbot.association-decision-command.v1";
+        long revision = operation is nameof(MarkEmailAssociationNeedsReview) or nameof(SkipEmailAssociation) ? 0 : 3;
+        string slot = AssociationDecisionSlot.ForRound(association, revision);
+        IChatBotCommand command = operation switch
         {
-            required.ShouldContain(field);
-            fields.ShouldContain(field);
-            Mapping(Mapping(schema, "properties"), field).ShouldNotBeNull();
-        }
+            nameof(AssociateEmailToProject) => new AssociateEmailToProject(association, intake, "project", AssociationDecisionKind.Associate,
+                "note", "hash", 3, version) { DecisionSlotId = slot, ExpectedRevision = revision },
+            nameof(RejectEmailProjectAssociation) => new RejectEmailProjectAssociation(association, intake, AssociationDecisionKind.Reject,
+                "note", "hash", 3, version) { DecisionSlotId = slot, ExpectedRevision = revision, Reason = "other" },
+            nameof(DeferEmailProjectAssociation) => new DeferEmailProjectAssociation(association, intake, AssociationDecisionKind.Defer,
+                "note", "hash", 3, version) { DecisionSlotId = slot, ExpectedRevision = revision, Reason = "other", OwnerId = "reviewer", RevisitAt = DateTimeOffset.MaxValue },
+            nameof(MarkEmailAssociationNeedsReview) => new MarkEmailAssociationNeedsReview(association, intake, AssociationDecisionKind.NeedsReview,
+                null, "hash", 3, version) { DecisionSlotId = slot, ExpectedRevision = revision },
+            nameof(ResumeEmailAssociationReview) => new ResumeEmailAssociationReview(association, intake, "hash", 3, version, slot, revision),
+            nameof(SkipEmailAssociation) => new SkipEmailAssociation(association, intake, "hash", 3, version, slot, revision, "duplicate", "proof"),
+            nameof(AddWorkflowResolutionAnnotation) => new AddWorkflowResolutionAnnotation(association, intake, "01ARZ3NDEKTSV4RRFFQ69G5FAW", "note", slot, revision, version),
+            _ => throw new ArgumentOutOfRangeException(nameof(operation)),
+        };
 
-        fields.ShouldNotContain("actorId");
-        fields.ShouldNotContain("tenantId");
-        fields.ShouldNotContain("surfaceOrigin");
+        YamlMappingNode schemas = Mapping(Mapping(LoadContract(), "components"), "schemas");
+        YamlMappingNode schema = Mapping(schemas, operation);
+        schema["additionalProperties"].ToString().ShouldBe("false");
+        YamlMappingNode properties = Mapping(schema, "properties");
+        Mapping(properties, "decisionSlotId")["$ref"].ToString().ShouldBe("#/components/schemas/AssociationDecisionSlotId");
+        string[] required = Sequence(schema, "required").Children.Select(node => node.ToString()).ToArray();
+        string[] evidence = command is AddWorkflowResolutionAnnotation ? [] : ["candidateEvidenceFingerprint", "sourceVersion"];
+        string[] expected = ["associationId", "intakeId", "schemaVersion", "decisionSlotId", "expectedRevision",
+            .. evidence, .. disposition.Split(',', StringSplitOptions.RemoveEmptyEntries)];
+        required.ShouldBe(expected, ignoreOrder: true);
+
+        JsonElement payload = JsonSerializer.SerializeToElement(command, command.GetType(), JsonSerializerOptions.Web);
+        string[] wireFields = payload.EnumerateObject().Select(field => field.Name).ToArray();
+        string[] schemaFields = properties.Children.Keys.Select(node => node.ToString()).ToArray();
+        string[] clrFields = command.GetType().GetProperties().Select(property => JsonNamingPolicy.CamelCase.ConvertName(property.Name)).ToArray();
+        string[] optional = kind is "associate" or "reject" or "defer" ? ["decisionNote"] : [];
+        string[] permitted = [.. expected, .. optional];
+        schemaFields.ShouldBe(permitted, ignoreOrder: true);
+        wireFields.ShouldBe(permitted, ignoreOrder: true);
+        clrFields.ShouldBe(command is MarkEmailAssociationNeedsReview ? [.. permitted, "decisionNote"] : permitted, ignoreOrder: true);
+        if (kind is not null)
+        {
+            Sequence(Mapping(properties, "decisionKind"), "enum").Children.ShouldHaveSingleItem().ToString().ShouldBe(kind);
+            payload.GetProperty("decisionKind").GetString().ShouldBe(kind);
+        }
     }
 
     [Fact]

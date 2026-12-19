@@ -180,6 +180,8 @@
 
                 @if (State.Value.PendingDecisionCode is { } pending)
                 {
+                    bool discarding = pending == "annotate" && !string.IsNullOrWhiteSpace(State.Value.DecisionNote);
+                    string submitLabel = UiText[discarding ? ChatBotUiTextKey.AssociationReviewDiscardDraft : ChatBotUiTextKey.AssociationReviewConfirmSubmit];
                     <ChatBotStatusBanner Kind="@ChatBotFeedbackKind.Warning"
                                          Message="@UiText[ChatBotUiTextKey.AssociationReviewConfirmTitle]"
                                          AccessibleLabel="@UiText[ChatBotUiTextKey.AssociationReviewConfirmTitle]"
@@ -187,6 +189,10 @@
                                          StateFamily="@ChatBotFeedbackStateFamily.ValidationError"
                                          LiveRegionPoliteness="@ChatBotLiveRegionPoliteness.Assertive">
                         @UiText.Get(ChatBotUiTextKey.AssociationReviewConfirmBodyTemplate, PendingDecisionLabel(pending))
+                        @if (discarding)
+                        {
+                            <FluentText Id="association-discard-warning">@UiText[ChatBotUiTextKey.AssociationReviewDiscardWarning]</FluentText>
+                        }
                         @if (pending == "choose-candidate" && State.Value.SelectedCandidate is { } selected)
                         {
                             @AssociationReviewRendering.CodeRow(selected.DisplayLabel, selected.ProjectId)
@@ -219,7 +225,7 @@
                     {
                         string id = $"association-decision-{field.Name}";
                         bool hasError = invalid.Contains(field.Name);
-                        <FluentTextInput @key="field.Name" @ref="_controls[field.Name]" Id="@id" Immediate="true" Required="true"
+                        <FluentTextInput @key="field.Name" @ref="_controls[field.Name]" Id="@id" Immediate="true" Required="true" Disabled="@State.Value.IsSubmitting"
                                          Label="@UiText[field.Label]" Value="@field.Value" ValueChanged="@field.Change"
                                          aria-invalid="@(hasError ? "true" : null)"
                                          aria-describedby="@(hasError ? $"{id}-error association-input-help" : null)" />
@@ -229,8 +235,8 @@
                         }
                     }
                     <FluentStack Orientation="Orientation.Horizontal" HorizontalGap="0.75rem" Class="chatbot-association-confirm">
-                        <ChatBotGovernedAction Label="@UiText[ChatBotUiTextKey.AssociationReviewConfirmSubmit]"
-                                               AccessibleLabel="@UiText[ChatBotUiTextKey.AssociationReviewConfirmSubmit]"
+                        <ChatBotGovernedAction Label="@submitLabel"
+                                               AccessibleLabel="@submitLabel"
                                                StableId="association-review-confirm-submit"
                                                State="@(State.Value.IsSubmitting || !_inputs.IsComplete(pending) ? ChatBotGovernedActionState.DisabledWithReason : ChatBotGovernedActionState.Enabled)"
                                                DisabledReason="@UiText[State.Value.IsSubmitting ? ChatBotUiTextKey.AssociationReviewDisabledReasonSubmitInFlight : ChatBotUiTextKey.AssociationReviewRequiredInputs]"
@@ -247,7 +253,7 @@
                     </FluentStack>
                 }
 
-                <ChatBotAssociationReviewActions Review="@review"
+                <ChatBotAssociationReviewActions @key="@((review.DecisionSlotId, review.IntakeId))" Review="@review"
                                                  SelectedCandidate="@State.Value.SelectedCandidate"
                                                  IsSubmitting="@State.Value.IsSubmitting"
                                                  CanCorrect="@CanCorrect(review)"
@@ -337,6 +343,7 @@
     private (AssociationReviewModel Review, string? SelectedCandidateId, AssociationCandidateModel Candidate, AssociationEvidenceModel Evidence, string ChipId)? _openEvidence;
     private bool _focusEvidenceClose;
     private AssociationDecisionInputs _inputs = new();
+    private (string Slot, string Intake, string Action)? _inputScope;
     private readonly Dictionary<string, FluentTextInput> _controls = [];
     private ElementReference? _validationSummary;
     private bool _noteWasInvalid;
@@ -372,7 +379,7 @@
         base.OnParametersSet();
         if (string.IsNullOrWhiteSpace(AssociationId) || Review?.AssociationId != AssociationId)
         {
-            _inputs = new();
+            ResetInputs();
             _controls.Clear();
             _openEvidence = null;
             Dispatcher.Dispatch(new LoadAssociationReviewAction(AssociationId));
@@ -391,6 +398,10 @@
         }
 
         RefreshAssociationIfPending();
+        if (_inputScope is { } scope && (Review is null || scope.Slot != Review.DecisionSlotId || scope.Intake != Review.IntakeId))
+        {
+            ResetInputs();
+        }
 
         if (ActiveEvidence is null)
         {
@@ -643,9 +654,14 @@
     // Opens the confirmation only. Nothing durable is written until ConfirmDecision.
     private void RequestDecision(string decisionCode)
     {
-        if (State.Value.PendingDecisionCode != decisionCode)
+        if (!State.Value.IsSubmitting && CurrentReview is { } review && State.Value.PendingDecisionCode != decisionCode)
         {
-            _inputs = new();
+            var scope = (review.DecisionSlotId, review.IntakeId, decisionCode);
+            if (_inputScope != scope)
+            {
+                _inputs = new();
+                _inputScope = scope;
+            }
             Dispatcher.Dispatch(new RequestAssociationDecisionAction(decisionCode));
         }
     }
@@ -692,8 +708,18 @@
     private void ConfirmDecision()
         => Dispatcher.Dispatch(new ConfirmAssociationDecisionAction { Inputs = _inputs });
 
+    private void ResetInputs()
+    {
+        _inputScope = null;
+        _inputs = new();
+    }
+
     private void CancelDecision()
-        => Dispatcher.Dispatch(new CancelAssociationDecisionAction());
+    {
+        if (State.Value.IsSubmitting) { return; }
+        ResetInputs();
+        Dispatcher.Dispatch(new CancelAssociationDecisionAction());
+    }
 
     private void SubmitCorrection()
         => Dispatcher.Dispatch(new SubmitAssociationCorrectionAction());

@@ -36,9 +36,41 @@ public sealed class AssociationRoutingStatusTransportTests
         status.Outcome.ShouldBe(AssociationScoringOutcome.CandidatesGenerated);
         status.ThresholdBand.ShouldBe(AssociationThresholdBand.Ambiguous);
         status.Candidates.ShouldHaveSingleItem().ProjectId.ShouldBe("project-001");
-        status.EvidenceRefs.ShouldHaveSingleItem().RedactionState.ShouldBe(AssociationEvidenceReferenceRedactionState.Metadata_only);
+        status.CanResume.ShouldBe(false);
+        status.DecisionEnvelopeId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAZ");
+        status.DecisionEvidenceFingerprint.ShouldBe("source-digest");
+        AssociationEvidenceReference evidence = status.EvidenceRefs.ShouldHaveSingleItem();
+        evidence.RedactionState.ShouldBe(AssociationEvidenceReferenceRedactionState.Metadata_only);
+        evidence.EvidenceFingerprint.ShouldBe("hash-project");
+        evidence.SignalClass.ShouldBe(AssociationEvidenceReferenceSignalClass.ExplicitProjectIdentifier);
+        evidence.MatchedValueDisplayToken.ShouldBe("safe-project-token");
+        evidence.FreshnessState.ShouldBe(AssociationEvidenceReferenceFreshnessState.Fresh);
+        evidence.RetentionClass.ShouldBe("collaboration_input");
+        evidence.ConfidenceContribution.ShouldBe(0.72);
         status.DisabledActionReasonCodes.ShouldContain("projection-pending");
         status.NextActionReasonCodes.ShouldContain(ChatBotMessageCode.Association_ambiguous_routed);
+    }
+
+    /// <summary>A deferred response carries the authorized resume flag and its evidence binding.</summary>
+    [Fact]
+    public async Task RoutingStatusReadsDeferredReviewEligibility()
+    {
+        var body = System.Text.Json.Nodes.JsonNode.Parse(SuccessBody())!.AsObject();
+        body["lifecycleState"] = "Deferred";
+        body["canResume"] = true;
+        body["candidates"] = new System.Text.Json.Nodes.JsonArray();
+        body["disabledActionReasonCodes"] = new System.Text.Json.Nodes.JsonArray();
+        body["nextActionReasonCodes"] = new System.Text.Json.Nodes.JsonArray();
+        var client = NewClient(new CapturingHandler(HttpStatusCode.OK, body.ToJsonString()));
+
+        var status = await client.GetAssociationRoutingStatusAsync(
+            AssociationId, CorrelationId, TaskId, TestContext.Current.CancellationToken);
+
+        status.LifecycleState.ShouldBe(LifecycleState.Deferred);
+        status.CanResume.ShouldBe(true);
+        status.DecisionEnvelopeId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAZ");
+        status.DecisionEvidenceFingerprint.ShouldBe("source-digest");
+        status.EvidenceRefs.ShouldHaveSingleItem().RetentionClass.ShouldBe("collaboration_input");
     }
 
     [Theory]
@@ -114,7 +146,11 @@ public sealed class AssociationRoutingStatusTransportTests
                   "evidenceKind": "ExplicitProjectIdentifier",
                   "redactionState": "metadata_only",
                   "visibilityState": "available",
-                  "freshnessState": "fresh"
+                  "freshnessState": "fresh",
+                  "retentionClass": "collaboration_input",
+                  "signalClass": "explicit-project-identifier",
+                  "matchedValueDisplayToken": "safe-project-token",
+                  "confidenceContribution": 0.72
                 }
               ],
               "kernelVersion": "association-deterministic.kernel.m0.v1",
@@ -124,6 +160,9 @@ public sealed class AssociationRoutingStatusTransportTests
               "retentionClass": "collaboration_input",
               "schemaVersion": "chatbot.association-routing-status.v1",
               "sourceVersion": 7,
+              "canResume": false,
+              "decisionEnvelopeId": "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+              "decisionEvidenceFingerprint": "source-digest",
               "correlationId": "{{CorrelationId}}",
               "disabledActionReasonCodes": ["projection-pending"],
               "nextActionReasonCodes": ["association_ambiguous_routed"]

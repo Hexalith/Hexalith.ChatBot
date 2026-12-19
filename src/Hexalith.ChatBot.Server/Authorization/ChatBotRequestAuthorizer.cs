@@ -162,6 +162,11 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
         CancellationToken cancellationToken, ChatBotAuthorityPrincipal? principal = null)
         => HasProjectAuthoritiesCoreAsync(context, projects, operation, isQuery: true, cancellationToken, principal);
 
+    /// <summary>Revalidates the original decision command's Project grants before replay or conflict disclosure.</summary>
+    internal ValueTask<bool> HasDecisionProjectAuthoritiesAsync(ChatBotAuthorityPrincipal principal,
+        IEnumerable<string> projects, string operation, CancellationToken cancellationToken)
+        => HasProjectAuthoritiesCoreAsync(principal.Context, projects, operation, isQuery: false, cancellationToken, principal);
+
     /// <summary>Refreshes all admitted grants plus intake and policy-derived Project scopes at submission.</summary>
     internal async ValueTask<bool> RefreshAssociationAsync(ChatBotAuthorityPrincipal principal, string associationId,
         string intakeId, IEnumerable<string> projects, CancellationToken token, string operation = nameof(ScoreMailboxMessageAssociation))

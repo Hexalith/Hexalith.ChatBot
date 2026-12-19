@@ -1509,6 +1509,22 @@ internal sealed record ProjectConversationItemView(
     public static bool IsAssociationContextKind(ProjectConversationItemKind kind)
         => kind is ProjectConversationItemKind.EmailDerived;
 
+    /// <summary>Hides destination evidence on historical prior-Project rows, including paired source rows.</summary>
+    internal ProjectConversationItemView ForProjectRead(IReadOnlySet<(string Association, long Revision)> priorCorrections,
+        IReadOnlySet<(string Association, string Intake)> priorEmails)
+        => IsSourceEmailEnrichableKind(Kind) && priorCorrections.Contains((AssociationId, SourceVersion)) ||
+            Kind is ProjectConversationItemKind.Participant or ProjectConversationItemKind.Attachment &&
+            priorEmails.Contains((AssociationId, IntakeId))
+            ? this with
+            {
+                CorrectedProjectId = null,
+                ProjectDisplayName = null,
+                ConfidenceScore = 0,
+                ThresholdBand = AssociationThresholdBand.FailClosed,
+                EvidenceReferenceSummary = [],
+            }
+            : this;
+
     private static IReadOnlyList<string> EvidenceReferenceSummaryFor(AssociationCandidateView view)
         => view.Candidates
             .SelectMany(static candidate => candidate.EvidenceRefs)

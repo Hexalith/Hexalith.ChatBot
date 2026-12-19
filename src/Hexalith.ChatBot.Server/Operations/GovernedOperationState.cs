@@ -272,6 +272,9 @@ public sealed class GovernedOperationState
     /// <summary>Revision of the last disposition or correction, stable across notes and propagation progress.</summary>
     public long? LastAssociationDecisionSourceVersion { get; private set; }
 
+    /// <summary>Proof carried by the latest correction, separate from the immutable scoring snapshot.</summary>
+    internal string? CurrentCorrectionFingerprint { get; private set; }
+
     public LifecycleState? AssociationLifecycleState { get; private set; }
 
     public string? CurrentAssociationProjectId { get; private set; }
@@ -1089,6 +1092,8 @@ public sealed class GovernedOperationState
         _ = _associationCorrectionIds.Add($"{e.AssociationId}:{e.CorrectionKind}:{e.SourceVersion}");
         LastAssociationDecisionSourceVersion = e.SourceVersion;
         AssociationLifecycleState = LifecycleState.Corrected;
+        CurrentCorrectionFingerprint = e.EvidenceRefs?.FirstOrDefault(reference =>
+            reference is { EvidenceReference: "association:correction", EvidenceKind: "association-correction" })?.EvidenceFingerprint;
         PriorAssociationProjectId = e.PriorProjectId;
         CurrentAssociationProjectId = e.CorrectedProjectId;
         CurrentAssociationProjectDisplayName = e.CorrectedProjectDisplayName;

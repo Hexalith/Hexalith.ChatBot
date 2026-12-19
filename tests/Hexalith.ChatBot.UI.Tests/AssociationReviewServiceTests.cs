@@ -67,6 +67,8 @@ public sealed class AssociationReviewServiceTests
         var accepted = AssociationReviewReducers.ReduceSubmitted(state, new(result));
         accepted.LastAcceptedOperation.ShouldNotBeNull().CommandId.ShouldBe(result.CommandId);
         accepted.Review.ShouldBeNull();
+        accepted.AwaitingProjection.ShouldNotBeNull().Revision.ShouldBe(review.ExpectedRevision);
+        client.RoutingReadCount.ShouldBe(2);
         client.SubmitCount.ShouldBe(1);
     }
 
@@ -88,10 +90,11 @@ public sealed class AssociationReviewServiceTests
         AssociationReviewService service = new(client, AssociationReviewTestText.Create());
         var token = TestContext.Current.CancellationToken;
         AssociationReviewModel review = await service.GetAssociationReviewAsync("01ARZ3NDEKTSV4RRFFQ69G5FAZ", token);
-        review = review with { LifecycleState = lifecycle };
-
-        await Should.ThrowAsync<InvalidOperationException>(() =>
-            service.SubmitDecisionAsync(review, code, review.Candidates.Single().ProjectId, null, token));
+        review = review with { LifecycleState = lifecycle, DecisionEvidenceFingerprint = "source" };
+        var inputs = new AssociationDecisionInputs("duplicate", "reviewer", "2099-12-24 13:15", "proof");
+        var refusal = await Should.ThrowAsync<InvalidOperationException>(() =>
+            service.SubmitDecisionAsync(review, code, review.Candidates.Single().ProjectId, null, inputs, token));
+        refusal.Message.ShouldBe("terminal-state");
         client.SubmitCount.ShouldBe(0);
     }
 
@@ -103,16 +106,67 @@ public sealed class AssociationReviewServiceTests
         AssociationReviewService service = new(client, AssociationReviewTestText.Create());
         var token = TestContext.Current.CancellationToken;
         AssociationReviewModel review = await service.GetAssociationReviewAsync("01ARZ3NDEKTSV4RRFFQ69G5FAZ", token);
-        review = review with { DecisionEvidenceFingerprint = "source" };
-        string project = review.Candidates.Single().ProjectId;
+        const string project = "01ARZ3NDEKTSV4RRFFQ69G5FBC";
+        var first = review.Candidates.Single();
+        var second = first with
+        {
+            Rank = 2,
+            ProjectId = project,
+            DisplayLabel = "Second project",
+            Evidence = [first.Evidence.Single() with { Fingerprint = "fingerprint-2" }],
+        };
+        review = review with { DecisionEvidenceFingerprint = "source", Candidates = [first, second] };
         await service.SubmitDecisionAsync(review, "choose-candidate", project, null, token);
-        var first = client.SubmittedCommand.ShouldBeOfType<Commands.AssociateEmailToProject>();
-        first.CandidateEvidenceFingerprint.ShouldBe("fingerprint-1");
-        first.ExpectedRevision.ShouldBe(review.SourceVersion);
-        first.DecisionSlotId.ShouldNotBeNullOrEmpty();
+        await service.SubmitDecisionAsync(review, "choose-candidate", project, null, token);
+        client.SubmitCount.ShouldBe(2);
+        client.Submissions.Count.ShouldBe(2);
+        foreach (var submission in client.Submissions)
+        {
+            var command = submission.ShouldBeOfType<Commands.AssociateEmailToProject>();
+            command.ProjectId.ShouldBe(project);
+            command.CandidateEvidenceFingerprint.ShouldBe("fingerprint-2");
+            command.ExpectedRevision.ShouldBe(review.SourceVersion);
+            command.DecisionSlotId.ShouldBe(AssociationDecisionSlot.ForRound(review.AssociationId, review.SourceVersion));
+        }
+        client.Submissions[1].ShouldBe(client.Submissions[0]);
+    }
 
-        await service.SubmitDecisionAsync(review, "choose-candidate", project, null, token);
-        client.SubmittedCommand.ShouldBe(first);
+    /// <summary>A fresh signal cannot compensate for missing or stale required evidence.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SelectedIncompleteOrMixedEvidenceIsRefused(bool mixed)
+    {
+        FakeChatBotClient client = new()
+        {
+            ConfigureAssociationRead = status =>
+            {
+                status.DecisionEvidenceFingerprint = "source";
+                var selected = status.Candidates.Single();
+                selected.RequiredEvidenceComplete = mixed;
+                selected.EvidenceRefs.Single().FreshnessState = AssociationEvidenceReferenceFreshnessState.Fresh;
+                if (mixed)
+                {
+                    selected.EvidenceRefs.Add(new()
+                    {
+                        EvidenceReference = "another-signal",
+                        EvidenceFingerprint = "fingerprint-2",
+                        EvidenceKind = "thread",
+                        FreshnessState = AssociationEvidenceReferenceFreshnessState.Stale,
+                    });
+                }
+            },
+        };
+        AssociationReviewService service = new(client, AssociationReviewTestText.Create());
+        var token = TestContext.Current.CancellationToken;
+        var review = await service.GetAssociationReviewAsync("01ARZ3NDEKTSV4RRFFQ69G5FAZ", token);
+        var candidate = review.Candidates.Single();
+        candidate.Evidence.First().State.ShouldBe(ChatBotEvidenceState.Available);
+        if (mixed) { candidate.Evidence.Last().State.ShouldBe(ChatBotEvidenceState.Unavailable); }
+        var failure = await Should.ThrowAsync<InvalidOperationException>(() =>
+            service.SubmitDecisionAsync(review, "choose-candidate", candidate.ProjectId, null, token));
+        failure.Message.ShouldBe("stale-evidence");
+        client.SubmitCount.ShouldBe(0);
     }
 
     /// <summary>Independent sessions contend for one slot even when they submit different decisions.</summary>
@@ -418,9 +472,13 @@ public sealed class AssociationReviewServiceTests
 
         public int SubmitCount { get; private set; }
 
-        public IChatBotCommand? SubmittedCommand { get; private set; }
+        public List<IChatBotCommand> Submissions { get; } = [];
+
+        public IChatBotCommand? SubmittedCommand => Submissions.LastOrDefault();
 
         public ChatBotSurfaceOrigin SubmittedOrigin { get; private set; }
+
+        public Action<AssociationRoutingStatus>? ConfigureAssociationRead { get; init; }
 
         public bool ReturnEmptyCandidates { get; init; }
 
@@ -444,7 +502,7 @@ public sealed class AssociationReviewServiceTests
             CancellationToken cancellationToken = default)
         {
             SubmitCount++;
-            SubmittedCommand = command;
+            Submissions.Add(command);
             SubmittedOrigin = origin;
             ReturnCorrectedAssociation = true;
             return Task.FromResult(new CommandSubmissionResponse
@@ -483,7 +541,10 @@ public sealed class AssociationReviewServiceTests
                 throw new TaskCanceledException("refresh timeout", new TimeoutException());
             }
 
-            return Task.FromResult(CreateStatus(associationId, ReturnEmptyCandidates, ReturnRestrictedEvidence, ReturnStructurallyRedactedEvidence, ReturnCorrectedAssociation, OmitPriorProjectId, EvidenceOverride));
+            var status = CreateStatus(associationId, ReturnEmptyCandidates, ReturnRestrictedEvidence, ReturnStructurallyRedactedEvidence,
+                ReturnCorrectedAssociation, OmitPriorProjectId, EvidenceOverride);
+            ConfigureAssociationRead?.Invoke(status);
+            return Task.FromResult(status);
         }
 
         public Task<ProjectConversationResponse> GetProjectConversationAsync(

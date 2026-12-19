@@ -274,12 +274,19 @@ public sealed class AssociationReviewEffectsTests
     [InlineData("audit_unavailable", "dispatch-unavailable", false, false)]
     [InlineData("audit_unavailable", "dispatch-unavailable", true, false)]
     [InlineData("dependency_degraded", "dependency-unavailable", false, false)]
+    [InlineData("canonical_execution_unavailable", "canonical-execution-unavailable", false, true)]
+    [InlineData("canonical_execution_unavailable", "canonical-execution-unavailable", true, true)]
     [InlineData("idempotency_conflict_association_decision", "conflict", true, false)]
+    [InlineData("idempotency_conflict_association_decision", "conflict", false, false)]
     public async Task OnlyDefinitiveLateRefusalsReleaseTheSubmittedRound(string code, string type, bool returned, bool release)
     {
         RecordingClient client = new();
         var initial = StateOf(client, "choose-candidate");
-        var first = initial.Review.ShouldNotBeNull();
+        var first = initial.Review.ShouldNotBeNull() with
+        {
+            MailboxAssociationContext = new() { State = Client.Generated.MailboxAssociationContextState.Current },
+        };
+        initial = initial with { Review = first };
         var load = new LoadAssociationReviewAction(first.AssociationId);
         FakeState state = new(initial with { CurrentLoad = load, IsSubmitting = true });
         AssociationReviewEffects effects = new(new AssociationReviewService(client, AssociationReviewTestText.Create()), state);
@@ -297,14 +304,25 @@ public sealed class AssociationReviewEffectsTests
         var other = first with { AssociationId = "other" };
         Navigate(other);
         if (returned) { Navigate(first); }
-        pending.SetException(new HexalithChatBotApiException<ProblemDetails>("blocked", code == "authorization_denied" ? 403 : 503,
+        bool conflict = type == "conflict";
+        pending.SetException(new HexalithChatBotApiException<ProblemDetails>("blocked", conflict ? 409 : code == "authorization_denied" ? 403 : 503,
             null, new Dictionary<string, IEnumerable<string>>(),
-            new() { Code = code, Type = $"https://hexalith.dev/errors/chatbot/{type}", Category = ProblemDetailsCategory.Internal_error }, null));
+            new()
+            {
+                Code = code,
+                Type = $"https://hexalith.dev/errors/chatbot/{type}",
+                Category = conflict ? ProblemDetailsCategory.Conflict : ProblemDetailsCategory.Internal_error,
+            }, null));
         await submit.ConfigureAwait(true);
         var failure = dispatcher.Actions.OfType<AssociationDecisionSubmitFailedAction>().Single();
         AssociationReviewReducers.ReduceSubmitFailed(state.Value, failure with { OriginatingLoad = new(first.AssociationId) })
             .ShouldBeSameAs(state.Value);
         state.Value = AssociationReviewReducers.ReduceSubmitFailed(state.Value, failure);
+        if (code == "canonical_execution_unavailable" && returned)
+        {
+            state.Value.RefusedDecision.ShouldNotBeNull().Code.ShouldBe(code);
+            state.Value.Review.ShouldBeNull();
+        }
         if (!returned) { state.Value.Review.ShouldBeSameAs(other); }
         dispatcher.Actions.OfType<LoadAssociationReviewAction>().SingleOrDefault()?.AssociationId
             .ShouldBe(returned && release ? first.AssociationId : null);

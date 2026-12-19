@@ -16,6 +16,12 @@ internal sealed class InMemoryCoarseIdempotencyStore(ISystemClock clock) : IIdem
         get { lock (_sync) { return _records.Count; } }
     }
 
+    /// <summary>Number of tenant command IDs bound to reservations and accepted outcomes.</summary>
+    internal int IdentityCount
+    {
+        get { lock (_sync) { return _identities.Count; } }
+    }
+
     public IReadOnlyCollection<CoarseIdempotencyRecord> Records
     {
         get { lock (_sync) { return _records.Values.Select(static pending => pending.Record).ToArray(); } }
@@ -94,32 +100,41 @@ internal sealed class InMemoryCoarseIdempotencyStore(ISystemClock clock) : IIdem
         {
             return CoarseIdempotencyDecision.RecoveryPending(metadata);
         }
-        if (proposed.IdentityKeyHash is { } replayIdentityKey)
+        var result = CoarseIdempotencyDecision.ReplayPriorOutcome(metadata, Clone(outcome), replay.Record);
+        if (proposed.IdentityKeyHash is not { } replayIdentityKey) { return result; }
+        bool deferClaim = proposed.OperationClass == CoarseIdempotencyOperationClass.AssociationDecision.Code;
+        return await ClaimAsync(deferClaim, cancellationToken).ConfigureAwait(false) ?? result;
+
+        async ValueTask<CoarseIdempotencyDecision?> ClaimAsync(bool defer, CancellationToken token)
         {
+            PendingRecord winner;
             lock (_sync)
             {
-                if (_identities.TryGetValue(replayIdentityKey, out IdentityReservation? owner))
+                token.ThrowIfCancellationRequested();
+                if (!_identities.TryGetValue(replayIdentityKey, out IdentityReservation? owner))
                 {
-                    if (!string.Equals(owner.CallerFingerprint, proposed.CallerFingerprint, StringComparison.Ordinal))
+                    if (defer)
                     {
-                        return CoarseIdempotencyDecision.Conflict(metadata, owner.Domain.Record, identityCollision: true);
+                        return result with { ClaimReplayIdentityAsync = ct => ClaimAsync(false, ct) };
                     }
-
-                    // A concurrent claim may bind this caller to a newer domain after expiry.
-                    // Its canonical outcome wins even if this request already captured an old one.
-                    replay = owner.Domain;
-                }
-                else
-                {
                     _identities.Add(replayIdentityKey, new IdentityReservation(proposed.CallerFingerprint!, replay));
+                    return null;
                 }
-            }
-        }
+                if (!string.Equals(owner.CallerFingerprint, proposed.CallerFingerprint, StringComparison.Ordinal))
+                {
+                    return CoarseIdempotencyDecision.Conflict(metadata, owner.Domain.Record, identityCollision: true);
+                }
 
-        outcome = await ReadReplayOutcomeAsync(replay, cancellationToken).ConfigureAwait(false);
-        return outcome is null
-            ? CoarseIdempotencyDecision.RecoveryPending(metadata)
-            : CoarseIdempotencyDecision.ReplayPriorOutcome(metadata, Clone(outcome));
+                // A concurrent claim may bind this caller to a newer domain after expiry.
+                winner = owner.Domain;
+                if (winner == replay) { return null; }
+            }
+
+            var winningOutcome = await ReadReplayOutcomeAsync(winner, token).ConfigureAwait(false);
+            return winningOutcome is null
+                ? CoarseIdempotencyDecision.RecoveryPending(metadata)
+                : CoarseIdempotencyDecision.ReplayPriorOutcome(metadata, Clone(winningOutcome), winner.Record);
+        }
     }
 
     private static async ValueTask<CommandSubmissionResponse?> ReadReplayOutcomeAsync(PendingRecord replay, CancellationToken cancellationToken)
@@ -208,7 +223,7 @@ internal sealed class InMemoryCoarseIdempotencyStore(ISystemClock clock) : IIdem
             if (_records.TryGetValue(metadata.CoarseKeyHash, out PendingRecord? pending) && pending.Record.ReservationId == metadata.ReservationId)
             {
                 CommandSubmissionResponse stored = Clone(outcome);
-                pending.Record = pending.Record with { PriorOutcome = stored };
+                pending.Record = pending.Record with { PriorOutcome = stored, VerifiedDecisionProjects = metadata.VerifiedDecisionProjects };
                 pending.PriorOutcome.TrySetResult(Clone(stored));
             }
         }

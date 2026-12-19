@@ -54,7 +54,7 @@
   <data name="AssociationReview_NoteReference" xml:space="preserve"><value>Référence de la note protégée (obligatoire)</value></data>
   <data name="AssociationReview_InvalidNote" xml:space="preserve"><value>Retirez de la note les informations sensibles, les chemins de fichiers et les caractères de contrôle.</value></data>
   <data name="AssociationReview_NoteTooLong" xml:space="preserve"><value>Limitez la note de décision à 1 024 caractères.</value></data>
-  <data name="AssociationReview_InvalidIdentifier" xml:space="preserve"><value>Saisissez entre 1 et 200 caractères. Utilisez les lettres A–Z ou a–z, les chiffres ou les symboles . - _ : |.</value></data>
+  <data name="AssociationReview_InvalidIdentifier" xml:space="preserve"><value>Saisissez entre 1 et 200 caractères. Utilisez les lettres A–Z ou a–z, les chiffres ou les symboles . - _ : |. Évitez les termes réservés secret, password, exception, .txt, .json et .xml dans tout l’identifiant, en majuscules comme en minuscules.</value></data>
   <data name="AssociationReview_InvalidRevisit" xml:space="preserve"><value>Saisissez une date et une heure futures en UTC au format AAAA-MM-JJ HH:mm.</value></data>
   <data name="AssociationReview_InvalidSkipReason" xml:space="preserve"><value>Saisissez duplicate ou declared-exclusion.</value></data>
   <data name="AssociationReview_ConflictPending" xml:space="preserve"><value>Une autre demande est en conflit avec cette décision. Actualisez la revue pour vérifier si une décision a été enregistrée.</value></data>
@@ -123,6 +123,8 @@
   <data name="AssociationReview_Candidate_FallbackLabelTemplate" xml:space="preserve"><value>Projet candidat {0}</value></data>
   <data name="AssociationReview_Confirm_BodyTemplate" xml:space="preserve"><value>Vous allez enregistrer : {0}. Cette décision est inscrite dans la piste d'audit et ne peut pas être annulée depuis cet écran.</value></data>
   <data name="AssociationReview_Confirm_Cancel" xml:space="preserve"><value>Annuler</value></data>
+  <data name="AssociationReview_DiscardDraft" xml:space="preserve"><value>Supprimer le brouillon et envoyer la référence</value></data>
+  <data name="AssociationReview_DiscardWarning" xml:space="preserve"><value>Seule la référence de la note protégée sera enregistrée. Annulez pour conserver votre brouillon.</value></data>
   <data name="AssociationReview_Confirm_Submit" xml:space="preserve"><value>Enregistrer la décision</value></data>
   <data name="AssociationReview_Confirm_Title" xml:space="preserve"><value>Confirmer cette décision</value></data>
   <data name="AssociationReview_Correction_PriorProject" xml:space="preserve"><value>Corrigé depuis le projet</value></data>

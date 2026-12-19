@@ -75,4 +75,6 @@ internal sealed record PublishedAssociationEvent(
     [property: JsonPropertyName("envelopeId")] string? EnvelopeId = null,
     [property: JsonPropertyName("associationId")] string? PayloadAssociationId = null,
     [property: JsonPropertyName("noteReference")] string? NoteReference = null,
-    [property: JsonPropertyName("annotatedAt")] DateTimeOffset? AnnotatedAt = null);
+    [property: JsonPropertyName("annotatedAt")] DateTimeOffset? AnnotatedAt = null,
+    [property: JsonPropertyName("delayedAtUtc"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? DelayedAtUtc = null,
+    [property: JsonPropertyName("reasonCode"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DelayReasonCode = null);

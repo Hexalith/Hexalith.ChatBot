@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 3
+review_loop_iteration: 7
 context:
   - AGENTS.md
   - docs/adrs/audit-two-phase.md
@@ -102,6 +102,50 @@ The follow-up Quick review found annotation ordering and navigation cases omitte
 - [x] Q19–Q20. In Server Projections/AssociationProjectionHandler.cs request redelivery for valid pending annotation targets when an earlier decision is missing, while ignoring malformed links and keeping queue coverage closed until verified. Restore the matching confirmation repair after notes (Q13) and cover the equivalent interrupted correction writes to prior and destination Projects. Never reapply a superseded generation or advance a cursor from an unverified note. Verify out-of-order redelivery, coverage, persisted membership, idempotency and supersession in Server.Tests/Projections/AssociationProjectionTests.cs.
 - [x] Q21–Q22. In UI State/AssociationReview/AssociationReviewState.cs and AssociationReviewReducers.cs retain only minimal pending or refused round identity across A to B to A navigation within the same circuit. Never retain evidence, receipts or drafts across routes. Keep a lagging read blocked, preserve reject-only recovery on a current authorized read and release each guard on a newer authorized revision. In Components/Pages/AssociationReview.razor and reducers prevent selection or cancellation changing an in-flight decision. Test the actual navigation chain and stale response while submitting in UI.Tests/AssociationReviewStateTests.cs and verify live browser behavior.
 
+### Review iteration 4
+
+Resume from the committed implementation. KEEP the entire prior product baseline, all previous review constraints, existing review records and both maintainer choices in Groups 2 and 3. No uncommitted product changes preceded this iteration. Preserve production refusals, authorized conflict checks, stale reject-only recovery, historical replay and immutable evidence.
+
+- [x] Resolve all 51 open Group 2 and 3 review patches including F3 and F5, marking each only with verification. For the UI include localized draft confirmation with cancellation, retention on same-round transient failure, and browser coverage. For the schema check the generated client and checksum. Use the existing test fixtures and verify actual emitted and persisted outcomes.
+- [x] Q28, Q29, Q35. In Server Gateway/Idempotency and ChatBotCommandAdmissionPipeline.cs distinguish pending competition from an established outcome. Allow a fresh authorized retry after release without treating a pending reservation as a committed winner or relaxing the guard for actual conflicts. Preserve the typed conflict and attempt audit. For reject and defer winners verify the original Project authority scope before an authorized competing human receives conflict. Keep missing proof, foreign receipts and identity collisions neutral. Exercise both stores in CommandGatewayTests.cs, including overlap, abort and competing dispositions. Cover UI recovery in AssociationReviewStateTests.cs.
+- [x] Q30. In Server Association/AssociationDecisionInput.cs reject omitted expectedRevision before receipt lookup. Verify omitted and explicit zero Skip in Server.Tests/Gateway.
+- [x] Q31, Q32. In Server Projections/AssociationProjectionHandler.cs and its store ensure confirmation backfill after Resume and correction yields the ordered replay annotation target without undoing correction. In Operations/GovernedOperationAggregate.cs and Projections/MailboxAssociationSourceReader.cs keep suppressed alternatives out of corrections after human confirmation. Retain prior and corrected Project authority, original audit and authorized destination evidence. Verify in AssociationProjectionTests.cs and routing scope tests.
+
+### Review iteration 5
+
+The follow-up review exposed missing coverage of actual correction serialization, concurrent first saves, replay after permission changes and receipt identity collisions. KEEP all iteration 4 changes except the insufficient merge and conflict checks to re-derive below. Preserve verified empty scope as distinct from missing proof, authorized retries after pending competition, earlier fixtures and tests, backwards-compatible events and selected-only evidence. The working tree includes all previous rounds and user records. Preserve those edits.
+
+- [x] Q36. In Server Operations/GovernedOperationAggregate.cs and Association/MailboxEmailAssociationCorrected.cs carry the matching destination candidate only, when present, for Projections/AssociationProjectionTranslator.cs. Verify the actual emitted JSON through projection and routing in Server.Tests. Keep fallback for historical flattened and unmatched corrections.
+- [x] Q37. In Server Projections/ReadModelAssociationProjectionStore.cs re-derive the revision-aware merge for both save orders. Retain the newest valid decision target, revision, fingerprint and history when a later correction lacks links after a concurrent first read. Do not mix different known fingerprints, scopes or roll back membership. Test both orders with no existing view in AssociationProjectionTests.cs, including a later annotation and the existing Q31 race.
+- [x] Q38. In Server Gateway/Idempotency and ChatBotCommandAdmissionPipeline.cs recheck the original verified Project scope for coarse replay and same-reviewer conflict as well as different reviewers. Cover both stores, recovery and stored identity paths. Require verified scope for reject and defer. Preserve selected-only confirmation scope, worker and valid empty-set behavior. In CommandGatewayTests.cs exercise grant loss, neutral refusal without disclosure or dispatch, and valid replay.
+- [x] Q39. In Server Gateway/ChatBotCommandAdmissionPipeline.cs refuse a committed cross-reviewer command ID collision neutrally before recording competition. In CommandGatewayTests.cs prove a distinct command ID still yields an authorized conflict.
+
+Run focused affected Server checks for these amendments. All earlier evidence stays attributed to its original run. The full independent repeat covers all matrix rows after these edits.
+
+### Review iteration 6
+
+The maintainer authorized another pass for Q40–Q45. KEEP the working implementation and all tests from iterations 1–5, including the concurrent decision link merge, operation scope metadata, selected-only evidence, production refusals, controlled fixtures and neutral handling of missing proof and identity collisions. Preserve all prior uncommitted changes. Re-derive the insufficient checks identified below. Earlier runs remain historical evidence.
+
+- [x] Q40–Q41. In Server Gateway/ChatBotCommandAdmissionPipeline.cs, Authorization/ChatBotRequestAuthorizer.cs and Gateway/Idempotency, authorize the original Project command scope before exposing stored results or claiming a fresh replay identity. Both stores must preserve existing identity and recovery behavior. Test in Server.Tests/Gateway/CommandGatewayTests.cs with read permission retained, original command permission revoked, and restored authority. Assert persisted identities, outcomes and dispatch count.
+- [x] Q42. In the same gateway and tests, permit authorized cross-reviewer human Skip competition for a proven same round with distinct IDs. Assert audited conflict and retain neutral worker and collision refusals.
+- [x] Q43. In Server Projections/ReadModelAssociationProjectionStore.cs merge a compatible scoring operation ID on concurrent first saves in either order. Verify persisted links, operation, cursor and isolation in Server.Tests/Projections/AssociationProjectionTests.cs.
+- [x] Q44. In Server Projections/AssociationProjectionTranslator.cs and AssociationProjectionHandler.cs map the correcting actor from actual emitted correction JSON, preserve historical forms, and check retry identity. Test Project review history, matching and mismatched redelivery.
+- [x] Q45. In Server Operations/GovernedOperationState.cs and GovernedOperationAggregate.cs preserve the latest authorized correction evidence through replay without enlarging the original scope. In Server.Tests/Operations/AssociationAggregateTests.cs verify two successive moves to unscored Projects, stale proof refusal, and absence of suppressed alternatives.
+
+Run the affected Server suites in disposable workspaces and record the targeted evidence. The independent verification pass reruns the full verification selection and checks each matrix row.
+
+### Review iteration 7
+
+The maintainer approved continued implementation and review until the remaining findings are resolved. KEEP previous changes and checks, especially the authorized current destination, projected actor, retry identity, historical reads, evidence isolation, durable first winner and A6/A13 refusals. Preserve the existing working tree and frozen intent. Re-derive the insufficient portions below. Use actual emitted events and the gateway on public paths.
+
+- [x] Q46. In Server Projections/AssociationProjectionHandler.cs and ProjectConversationItemView.cs remove destination candidates, references, score, band and identifying metadata from both prior Project item types. Preserve permitted history and full destination proof. Check the persisted items, prior-only contract response and redelivery in Server.Tests/Operations/AssociationAggregateTests.cs or Projections/AssociationProjectionTests.cs. Account for historical rows on read where identifiable.
+- [x] Q47. In Server Projections/AssociationProjectionHandler.cs and ReadModelAssociationProjectionStore.cs apply consistent source, retention, redaction and capture compatibility rules for forward delivery, older backfill and concurrent saves. Cover both handler orders with compatible and incompatible metadata in AssociationProjectionTests.cs. Keep valid sparse progress and annotation recovery.
+- [x] Q48. In Server Gateway/Idempotency/CoarseIdempotencyComposer.cs align decision equivalence with canonical Unicode used by caller identity and committed receipts. Test composed and decomposed rationale in both orders with original and fresh delivery IDs in CommandGatewayTests.cs. Preserve genuine conflicts and existing normal-form receipt compatibility.
+- [x] Q49. The maintainer included this previously deferred limitation. In the correction composer distinguish successive authorized correction revisions for a reviewer. Keep indefinite idempotency per round, same-round conflicts and original replay. Check both stores through CommandGatewayTests.cs with distinct IDs, two revisions, retry of the first and no duplicate dispatch. Consider historical persisted keys and avoid breaking existing identities.
+- [x] Q50. In Server Projections/AssociationProjectionHandler.cs restore interrupted Project writes for current propagation progress, delay and completion after an annotation. Repair only a matching delivery from the stored view, at the Project revision. Never regress an advanced correction or replay a different transition. Verify both Projects, cursor, identities, mismatch rejection and retry in AssociationProjectionTests.cs.
+
+Run focused affected Server checks in a disposable workspace. The independent verification pass covers the full matrix. Record only verified results for these rows.
+
 ## Review Triage Log
 
 The initial Quick review identified Q1–Q6. The follow-up review identified Q7–Q11.
@@ -135,6 +179,57 @@ The initial Quick review identified Q1–Q6. The follow-up review identified Q7�
 |Q25|false|reject|An inline annotation for a note-free decision cannot be emitted. Decide constructs both from the same immutable audit in one event batch only when sanitized rationale is present. A standalone command cannot reuse the target envelope.|
 |Q26|medium|patch|A late definitive authorization or audit refusal leaves the originating pending guard waiting for an impossible successor. Release only that matching guard for known pre-commit failures.|
 |Q27|medium|patch|The final operation and profile checks discard their finite reasons, misreporting an owner outage as stale evidence. Preserve the existing failure mapping and reserve stale for actual drift.|
+
+|Finding|Verdict|Route|Evidence|
+|---|---|---|---|
+|Q28|high|bad_plan|Both coarse stores signal conflict while dispatch is pending. AbortUndispatchedIndependentlyAsync can then release the round, while ReduceLoaded waits indefinitely for an advance.|
+|Q29|high|bad_plan|The composer only supplies a Project for Associate. Coarse competition after reject or defer lacks verified scope even for an authorized second human and exits before attempt audit.|
+|Q30|medium|patch|Skip deserializes a missing long as zero. Parse only checks kind presence and receipt comparison uses normalized input before the fresh revision check.|
+|Q31|high|bad_plan|A correction inherits Resume's envelope. Confirmation backfill only fills a null current envelope, so the annotation target differs from ordered replay.|
+|Q32|high|bad_plan|Apply confirmation preserves the original scoring set. Correction emits all its candidates and confidence inputs, widening routing scope after selected-only confirmation.|
+|Q33|high|bad_plan|The choose-candidate guard hides the note for reject-only reads. Annotation uses only the reference and ReduceSubmitted clears an unrelated draft. Address with F3 and F9.|
+|Q34|medium|bad_plan|ReduceSubmitFailed clears the action. RequestDecision then resets valid deferral fields on reopening. Address with F15.|
+|Q35|medium|bad_plan|The competition test awaits the first submission before the second. F24 needs overlap and the abort path in Q28.|
+
+|Finding|Verdict|Route|Evidence|
+|---|---|---|---|
+|Q36|medium|bad_plan|The correction event lacks Candidates. The translator replaces even a known destination score and reasons with missing evidence.|
+|Q37|high|bad_plan|MergeDecisionLinks returns a later correction without links on a null fingerprint. Simultaneous reads of an empty view can lose a valid confirmation in either save order.|
+|Q38|high|bad_plan|Replay returns before BindDecisionAsync and conflict skips Project checks for the same actor. Reject and defer lack a Project in the inbound command, so the original review grants can lapse without detection.|
+|Q39|high|patch|DecisionReceiptScope reauthorizes cross-reviewer competition but the caller checks only stored ID consistency. A reused command ID escapes the neutral collision treatment of coarse admission.|
+
+### Quick review after iteration 5
+
+The maintainer approved a sixth implementation and review iteration for these findings after the five-iteration limit.
+
+|Finding|Verdict|Route|Evidence|
+|---|---|---|---|
+|Q40|high|bad_plan|ChatBotCommandAdmissionPipeline.CanDiscloseDecisionAsync checks AssociationRoutingStatus. RefreshAssociationAsync binds the original command operation, so a retained query grant can allow replay after command permission is revoked. Test an operation-specific revocation.|
+|Q41|high|bad_plan|InMemoryCoarseIdempotencyStore adds the replay identity and DaprCoarseIdempotencyStore.ClaimReplayIdentityAsync persists it before CanDiscloseDecisionAsync. A refusal leaves a fresh tenant command ID bound. Verify absence of a new identity on denial in both stores.|
+|Q42|medium|patch|CanDiscloseDecisionAsync groups Skip with worker-only Mark. It rejects a second authorized human even after checking UI origin and identity, contrary to DecisionReceiptScope. Verify the conflict attempt for human Skip while keeping worker refusals.|
+|Q43|medium|bad_plan|ReadModelAssociationProjectionStore.MergeDecisionLinks drops the scoring OperationId when concurrent initial saves contain disjoint scoring and confirmation metadata. The sequential backfill in AssociationProjectionHandler never observes the other save. Test both orders.|
+|Q44|high|bad_plan|AssociationProjectionTranslator receives ActorId and ActorType from MailboxEmailAssociationCorrected but reads absent correction-specific fields. ProjectConversationItemView uses the latter and MatchesProjectWrite compares null actor fields. Verify history and retry against emitted JSON.|
+|Q45|high|bad_plan|GovernedOperationAggregate.Handle filters the original snapshot to correction endpoints and clears exclusions. After a move to an unscored Project, a second move to another unscored Project has no matching evidence. Preserve the authorized correction proof without restoring unrelated candidates.|
+
+### Quick review after iteration 6
+
+Q40–Q45 have targeted regression evidence below. Four additional gaps require a new implementation pass. Q49 predates this change and limits the scope of the Q45 aggregate result. The maintainer subsequently approved continuation through resolution, including Q49. Production writes remain refused.
+
+|Finding|Verdict|Route|Evidence|
+|---|---|---|---|
+|Q46|high|bad_plan|AssociationProjectionHandler.ProjectConversationAsync clears the destination identity on the prior Project copy but keeps its candidates, score and band. ProjectConversationItemView.EvidenceReferenceSummaryFor and ChatBotReadQueryResultMapper.ToContractItem expose the destination references to the prior Project. Check both persisted copies and the prior-only read.|
+|Q47|medium|bad_plan|AssociationProjectionHandler.HandleAsync backfills OperationId before comparing capture digests and inherits prior links on intake alone in forward delivery. MergeDecisionLinks sees the copied metadata as belonging to the new view. Exercise both handler orders with incompatible scope.|
+|Q48|medium|bad_plan|ComposeAssociationDecisionRecord hashes serialized input before Unicode normalization. AssociationNotePolicy, caller identity and committed receipt comparison normalize to NFC. Equivalent composed and decomposed rationale can therefore produce an unavailable response or conflict on coarse replay. Verify same and fresh IDs.|
+|Q49|medium|defer|The baseline ComposeAssociationCorrectionRecord already keys indefinitely by tenant, intake, actor and correction kind. A later source revision changes equivalence but shares that key. Q45 proves successive moves only in the aggregate. Correction maintainers need a gateway test of two distinct authorized revisions and a retry of the first.|
+|Q50|high|bad_plan|ApplyAnnotationAsync advances SourceVersion after a saved progress view. Redelivery of that progress revision after an interrupted Project write misses the null or Pending repair branch, then the older delivery branch returns without rebuilding Project items. Test correction progress, delayed and completed events after a note.|
+
+### Quick review after iteration 7
+
+|Finding|Verdict|Route|Evidence|
+|---|---|---|---|
+|Q51|high|patch|FromParticipant and FromAttachment copy the email’s confidence and band but have their own revisions. ForProjectRead missed both historical row types. Match them through the authoritative email row for their association.|
+|Q52|medium|patch|ReadRoutingScopeAsync adds each correction’s endpoints to the existing set. After A to B to C, AssociationRoutingStatusQueryHandler still requires A and eventually exceeds the 32-Project limit. Reset the set at each correction.|
+|Q53|medium|patch|The durable store saves the reservation before its caller identity. A crash in that interval leaves a legacy correction key that DomainDecisionAsync cannot recover after the lease expires. Reuse the current receipt and primary key cleanup before reading historical reservations.|
 
 Round 1. 27 high, 14 medium, 1 low, 0 false, 0 maybe-false. B, E, V and I identify blind, edge, verification and intent review in reporting order.
 
@@ -272,6 +367,79 @@ The focused verification and independent repeat both passed 2,320 cases, zero fa
 Q23 and Q27 passed `CommandGatewayAdmissionApiE2ETests.AssociationConfirmationRequiresCurrentOwnerEvidenceAndReplaysOnlyTheSelectedProject` including inline-note and profile-refusal. The ingestion request and workflow ID use the projected confirmation revision. Unavailable proof returns 503. Q24 passed `AssociationProjectionTests.DecisionBackfillAndNoteKeepBothLinksInEitherSaveOrder`. Q26 passed all eight `AssociationReviewEffectsTests.OnlyDefinitiveLateRefusalsReleaseTheSubmittedRound` cases. Q25 was rejected on the event producer evidence above.
 
 The December 19 post-patch run passed **2,330 tests, zero failed or skipped**. Debug Server passed 616 class-filtered and 133 gateway and eligibility cases, Contracts 640 and Client 154. Release package-mode UI passed 724, Kestrel/Chromium 21, Architecture 40 and Integration two (owner refusal and native projection isolation). All ten matrix rows were checked against the passing test logs in `.artifacts/story28-check-sjQmBtIZ/`. `git diff --check` passed. The FrontComposer qualification blocker remains. No production writes or release qualification are claimed.
+
+### Review iteration 4 verification
+
+The following checks cover the 51 Group 2 and 3 patches and Q28–Q35. The earlier matrix still applies.
+
+| Findings | Evidence |
+|---|---|
+| F3, F5–6, F8–9, F15, F17–19, F40–44, F48–56, Q28, Q33–34 | UI state, effects, service and rendering tests and live Kestrel/Chromium. `AnnotationConfirmsDiscardOfAnUnsentDecisionNote` exercised cancellation and submission in both languages. `DeferralFieldsSurviveTransientFailureOnlyOnTheOriginalRound`, `SecondCandidateUsesItsOwnIdentityAndEvidenceOnRetry`, `LateRefusalRequiresFreshMatchingRead` and `PendingCompetitionRequiresFreshAuthorityBeforeRetry` checked retry, navigation and stale restrictions. |
+| F11–14, F16, F45–47 | Contract schema, serialized requests, historical evidence and published slot vectors. Client `MarkNeedsReviewPostsOnlyTheClosedWorkerCommand` and `RoutingStatusReadsDeferredReviewEligibility` exercised the wire format. NSwag regeneration matched the checked-in client and SHA-256 fixture. The four decision request types now use command-specific enums. |
+| F20–23, F26–29, F33–34, F36, F38 | The API and aggregate checks above include threshold restoration, stale refusal, changed resume evidence, both skip actors and reasons, post-acceptance expiry and separate annotation replay. `AssociationSdkSubmissionCannotSkipGatewayProofBinding` checked denial with and without forged fields. The interrupted inline decision and `SpecializedDifferentCallerShouldReconcileLaterValidQueueItemAndAcknowledgeOnlyThatItem` exercised durable recovery. |
+| F24–25, F37, Q28–30, Q35 | `AssociationPendingCompetitionAllowsRetryOnlyAfterRelease`, `AssociationCompetitionReauthorizesTheWinningReviewSet` and `AssociationRationaleChangeConflictsWithoutReplacingOriginalOutcome` checked both stores. Reservation competition records the conflict attempt and allows retry following a fresh authorized read. An established conflict still requires an advanced round. Receipt checks covered returned slots and omitted versus explicit zero revision. |
+| F30–32, F35, F39, Q31–32 | `ConfirmationBackfillAfterResumePreservesTheCorrectionAndLatestAnnotationTarget` covered both delivery orders and a concurrent note. `ConfirmationRetryAfterNoteRepairsOnlyTheOriginalMembership` compared both Projects. The routing scope, corrected annotation, initial decision and machine query cases checked suppressed alternatives, destination evidence, immutable audit links, digest bindings and the revision-three slot. |
+
+The final focused Release package-mode run passed **3,191 tests with zero failures and zero skips**. Server passed 1,505 class-filtered tests and 79 separate API tests, Contracts 642, Client 156, UI 740, live Kestrel/Chromium 27, Architecture 40, A13 owner refusal one and native projection isolation one. The browser checks included the grid layout. After correcting two membership assertions to compare persisted values, the source-mapped Debug association rerun passed all 237 cases. Debug Contracts and Client also passed. Logs and commands are in `.artifacts/story28-iv/`, including `association-final.log`, `api-final.log` and `Server.Tests-check-debug.log`. `git diff --check` passed.
+
+The independent repeat passed 2,383 focused checks with zero failures and skips. All ten matrix rows were matched to completed tests in both sets of logs. See `.artifacts/story28-validation-FOTO9PPf/iteration4/` for the individual commands and summaries.
+
+The same FrontComposer qualification guard at `Directory.Build.targets(95,5)` blocked `aspire run --non-interactive` and the four source-mapped Debug builds for UI, UI E2E, Architecture and Integration listed above. The selected EventStore version is 7.0.1. No dependency pins or production gates changed. The story remains in review pending CI and release qualification.
+
+### Review iteration 5 verification
+
+The Release package-mode Server run passed 222 focused cases. The overlapping source-mapped Debug repeat passed 288 cases, including 66 association API cases. Both runs had zero failures and skips. The Debug repeat included all ten cases that had failed in the first wider Debug selection because their synthetic submissions defaulted to API origin. The fixtures now explicitly submit confidential human actions from the UI. Logs are in `.artifacts/story28-q36-q39/` as `updated-release.log`, `updated-tests.log`, `amended-build.log` and `amended.log`. `git diff --check` passed. `aspire run --non-interactive` remains blocked at FrontComposer `Directory.Build.targets(95,5)` because EventStore 7.0.1 lacks qualification. Success paths used controlled commits. A6 and A13 remain closed.
+
+| Findings | Passing checks |
+|---|---|
+| Q36 | `HandleAssociationCorrectionShouldSupersedePriorDecisionWithoutMutatingHistory` passed the emitted JSON through the domain projection and routing scope reader. The corrected view retained only the destination candidate and its confidence, reasons and evidence. |
+| Q37 | `ConcurrentFirstSavesKeepCorrectionAndConfirmationForLaterAnnotation` exercised both save orders and a conditional write collision. A subsequent note retained the correction and linked confirmation. `ConfirmationBackfillAfterResumePreservesTheCorrectionAndLatestAnnotationTarget` covered the earlier resume and note race. |
+| Q38 | `AssociationCompetitionReauthorizesTheWinningReviewSet`, `AssociationReplayRequiresVerifiedScopeEvenForAnEmptyReview` and `AssociationRecoveredReceiptAndStoredIdentityRetainTheReviewScope` checked both stores, permission loss and restoration, missing and empty scope, queued recovery and identity repair. Coverage includes reject, defer, resume and standalone annotation. |
+| Q39 | `AssociationReceiptValidatesCommittedDispositionAndAuthorizesCompetition` verified a neutral refusal without a conflict attempt for a reused command ID and an audited conflict for a distinct ID. |
+
+The independent repeat passed 2,403 focused checks with zero failures and skips across all ten matrix rows. Debug covered 796 Server, 642 Contracts and 156 Client cases. Release package mode covered 740 UI, 27 Kestrel/Chromium, 40 Architecture and two integration cases. Logs and commands are in `.artifacts/story28-validation-FOTO9PPf/`. The same four source-mapped Debug projects hit the FrontComposer qualification guard.
+
+### Review iteration 6 verification
+
+The final source-mapped Debug Server build passed with zero warnings or errors. The affected selection passed 1,766 cases with zero failures or skips, including all 19 Q40–Q45 cases. The disposable workspace used the Debug build command above with `/nr:false`, then `dotnet tests/Hexalith.ChatBot.Server.Tests/bin/Debug/net11.0/Hexalith.ChatBot.Server.Tests.dll -reporter verbose -class '*CommandGatewayTests' -class '*Association*' -class '*TrustedAuthority*' -class '*LifecycleStateModelTests' -class '*Admission*'`. Logs are in `.artifacts/story28-q40-q45/final-build.log` and `.artifacts/story28-q40-q45/final.log`. `git diff --check` passed.
+
+The Release package-mode Server checks passed 354 cases with zero failures or skips in disposable `run-with-temp` workspaces. The build used `dotnet build tests/Hexalith.ChatBot.Server.Tests/Hexalith.ChatBot.Server.Tests.csproj --configuration Release -p:UseHexalithProjectReferences=false -m:1 /nr:false`. The built test assembly ran 248 cases with `-class '*Association*'` and 106 with `-method '*CommandGatewayTests.Association*' -method '*InMemoryConcurrentIdenticalCallerClaimAfterExpiryMustReplayWinningDomainOutcome'`. The logs are in `.artifacts/story28-q40-q45/` as `release-final-build.log`, `release-association.log` and `release-gateway.log`.
+
+| Findings | Passing checks |
+|---|---|
+| Q40–Q41 | `AssociationReplayChecksOriginalCommandBeforeClaimingDelivery` verified both stores with read access retained, the winning Project command grant revoked and then restored. Rejected requests left one identity, one outcome and one dispatch. A failed Dapr identity write also preserved the winner and allowed a later retry. The recovery and concurrent identity tests passed. |
+| Q42 | `AssociationSkipCompetitionRequiresDistinctHumanDeliveries` verified an audited conflict for a second human reviewer and neutral refusals for a worker winner and a reused command ID in both stores. |
+| Q43 | `ConcurrentFirstSavesPreserveOnlyCompatibleScoringOperation` verified both save orders, a conditional write collision, incompatible intake, capture and retention, and preservation of an existing operation, decision links and cursor. |
+| Q44 | `HandleAssociationCorrectionShouldSupersedePriorDecisionWithoutMutatingHistory` used emitted correction JSON to check both Projects’ review history and exact actor matching on redelivery. `HandlerShouldProjectCorrectionSupersessionLinksAndCorrectedStatus` covered historical actor fields. |
+| Q45 | `ReplayedCorrectionAllowsAnotherUnscoredDestinationWithoutRestoringAlternatives` verified two unscored moves after replay, stale cursor and unrelated fingerprint refusal, immutable scoring and suppression of the other candidate. |
+
+`aspire run --non-interactive` failed at FrontComposer `Directory.Build.targets(95,5)` because EventStore 7.0.1 lacks qualification. `aspire describe` found no running AppHost. A6 and A13 remain closed. Successful decisions used controlled fixtures.
+
+The independent verification passed 2,421 checks with no failures or skips. All ten matrix rows matched completed test cases. Debug covered 814 Server, 642 Contracts and 156 Client cases. Release package mode covered 740 UI, 27 Kestrel/Chromium, 40 Architecture and two integration cases. The FrontComposer guard also blocked source-mapped Debug builds of UI, UI E2E, Architecture and Integration. Commands and results are in `.artifacts/story28-validation-0VlpCLgQ/`.
+
+### Review iteration 7 verification
+
+The source-mapped Debug Server build passed with zero warnings and errors. The affected selection passed 1,883 cases with no failures or skips after restoring omission of absent delay fields on historical publications. The disposable workspace used the Debug build command above with `/nr:false` and `MinVerVersionOverride=1.0.0`, then `dotnet tests/Hexalith.ChatBot.Server.Tests/bin/Debug/net11.0/Hexalith.ChatBot.Server.Tests.dll -reporter verbose -class '*CommandGatewayTests' -class '*Association*' -class '*TrustedAuthority*' -class '*LifecycleStateModelTests' -class '*Admission*' -class '*ProjectConversation*' -class '*CoarseIdempotency*'`. Logs are in `.artifacts/story28-q46-q50/verified-build.log` and `verified.log`. `git diff --check` passed.
+
+The Release package-mode Server build passed with zero warnings and errors. The affected selection passed 229 cases with no failures or skips, including the 22 cases below and both historical correction replay cases in `CanonicalFoldPreservesDecisionHistoryAcrossCorrectionAndProgress`. The disposable workspace used `run-with-temp`, `MinVerVersionOverride=1.0.0 dotnet build tests/Hexalith.ChatBot.Server.Tests/Hexalith.ChatBot.Server.Tests.csproj --configuration Release -p:UseHexalithProjectReferences=false -m:1 /nr:false` and `dotnet tests/Hexalith.ChatBot.Server.Tests/bin/Release/net11.0/Hexalith.ChatBot.Server.Tests.dll -reporter verbose -method '*CommandGatewayTests.Association*' -method '*AssociationProjectionTests.*' -method '*AssociationAggregateTests.*'`. Logs are in `.artifacts/story28-q46-q50/release-build.log` and `release.log`.
+
+| Findings | Passing checks |
+|---|---|
+| Q46 | `HandleAssociationCorrectionShouldSupersedePriorDecisionWithoutMutatingHistory` verified both stored Project item types after repeated delivery of the emitted correction, the destination references and confidence, prior-only historical responses split across pages and retained review history. |
+| Q47 | `HandlerCarriesOnlyCompatibleDecisionAndScoringLinksInEitherOrder` checked both orders for nine source and capture combinations. The concurrent first-save and annotation tests also passed. |
+| Q48 | `AssociationRationaleReplaysCanonicalUnicodeAcrossDeliveryIds` verified composed and decomposed text in either order with original and fresh command IDs on both stores. It compared the stored digest with the historical NFC encoding. The changed-rationale conflict tests passed. |
+| Q49 | `AssociationCorrectionReservesEachRevisionAndReplaysEarlierWinner` checked two revisions, same-round competition and earlier retries on both stores. `AssociationCorrectionKeepsHistoricalActorReservationAndUsesItsAuditedRevision` verified original replay, older generation proof and modern replay after audit history expiry. A differing command under a legacy key remains blocked when the prior generation cannot be established. |
+| Q50 | `SparsePropagationRetryAfterNoteRepairsOnlyTheMatchingProjectTransition` verified emitted start, successful and failed store acknowledgements, delay and completion. Both Projects retained the transition revision and identities while the annotation advanced only the cursor. Mismatches and superseded deliveries did not repair Project rows. |
+
+`aspire run --non-interactive` failed at FrontComposer `Directory.Build.targets(95,5)` because EventStore 7.0.1 lacks qualification. `aspire describe` found no running AppHost. A6 and A13 remain closed. Success paths used controlled fixtures.
+
+Before the final Quick review, the independent run passed 2,442 checks with zero failures or skips. All ten matrix rows matched completed test cases. Debug covered 835 Server, 642 Contracts and 156 Client cases. Release package mode covered 740 UI, 27 Kestrel/Chromium, 40 Architecture and two integration cases. The FrontComposer qualification guard blocked Debug builds of UI, UI E2E, Architecture and Integration. Commands and results are in `.artifacts/story28-validation-k4GrjzUR/earlier-7WU3/`. The tested source and test files matched the working tree and `git diff --check` passed.
+
+### Final verification after Q51–Q53
+
+The three Quick review patches passed all 16 focused Release checks in `.artifacts/story28-q46-q50/review1.log`. The expanded correction history test checks off-page participant and attachment redaction, unrelated rows and authorized destination data. The routing query test verifies access after A to B to C using only B and C grants. Three legacy reservation tests cover the interrupted primary, interrupted primary plus receipt and an active dispatch that must remain blocked.
+
+The independent repeat passed 2,445 checks with zero failures or skips. All ten matrix rows had passing tests. Debug covered 838 Server, 642 Contracts and 156 Client cases. Release package mode covered 740 UI, 27 Kestrel/Chromium, 40 Architecture and two integration cases. The qualification blocker above still applies. The tested files matched the working tree and `git diff --check` passed. Commands and results are in `.artifacts/story28-validation-k4GrjzUR/`. A6 and A13 remain closed. The story stays in review pending CI and release evidence.
 
 ## Code Review
 

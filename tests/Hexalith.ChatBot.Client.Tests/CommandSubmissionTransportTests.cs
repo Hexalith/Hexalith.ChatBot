@@ -18,6 +18,35 @@ public sealed class CommandSubmissionTransportTests
     private const string CorrelationId = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
     private const string TaskId = "01ARZ3NDEKTSV4RRFFQ69G5FAX";
 
+    /// <summary>Exercise the generated Newtonsoft client with the worker's typed Contracts command.</summary>
+    [Fact]
+    public async Task MarkNeedsReviewPostsOnlyTheClosedWorkerCommand()
+    {
+        CapturingHandler handler = new(HttpStatusCode.Accepted,
+            """
+            {"commandId":"01ARZ3NDEKTSV4RRFFQ69G5FAV","correlationId":"01ARZ3NDEKTSV4RRFFQ69G5FAW","operationId":"01ARZ3NDEKTSV4RRFFQ69G5FAV","lifecycleState":"Proposed","acceptedAt":"2026-10-15T12:00:00Z","reasonCode":"command_accepted","retryEligible":false}
+            """);
+        CommandSubmissionRequest request = Request();
+        request.Origin = SurfaceOrigin.Worker;
+        request.CommandType = nameof(Contracts.Commands.MarkEmailAssociationNeedsReview);
+        request.Command = new Contracts.Commands.MarkEmailAssociationNeedsReview("01ARZ3NDEKTSV4RRFFQ69G5FAZ", "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+            Contracts.Enums.AssociationDecisionKind.NeedsReview, null, "hash-project", 3, "chatbot.association-decision-command.v1")
+        {
+            DecisionSlotId = Contracts.Identities.AssociationDecisionSlot.ForRound("01ARZ3NDEKTSV4RRFFQ69G5FAZ", 0),
+            ExpectedRevision = 0,
+        };
+
+        _ = await NewClient(handler).SubmitCommandAsync(CorrelationId, TaskId, request, TestContext.Current.CancellationToken);
+
+        var body = Newtonsoft.Json.Linq.JObject.Parse(handler.LastRequestBody.ShouldNotBeNull());
+        var command = body["command"].ShouldBeOfType<Newtonsoft.Json.Linq.JObject>();
+        command.Properties().Select(property => property.Name).ShouldBe(
+            ["associationId", "intakeId", "candidateEvidenceFingerprint", "decisionKind", "decisionSlotId", "sourceVersion", "expectedRevision", "schemaVersion"],
+            ignoreOrder: true);
+        command["decisionKind"]!.ToString().ShouldBe("needs-review");
+        command["expectedRevision"]!.ToObject<long>().ShouldBe(0);
+    }
+
     [Fact]
     public async Task CanonicalConcurrencyShouldSerializeWithoutChangingLegacyCommandIdentity()
     {

@@ -1,3 +1,4 @@
+using Hexalith.ChatBot.Server.Association;
 using Hexalith.EventStore.Client.Projections;
 
 namespace Hexalith.ChatBot.Server.Projections;
@@ -39,16 +40,39 @@ internal sealed class ReadModelAssociationProjectionStore(IReadModelStore store)
         // A backfill and a note can both have read the same predecessor. Merge inside the
         // conditional write so every retry uses the latest persisted decision history.
         var (earlier, latest) = current.SourceVersion > incoming.SourceVersion ? (incoming, current) : (current, incoming);
-        if (earlier.TenantId != latest.TenantId || earlier.AssociationId != latest.AssociationId ||
-            earlier.IntakeId != latest.IntakeId || earlier.DecisionEvidenceFingerprint is null ||
-            earlier.DecisionEvidenceFingerprint != latest.DecisionEvidenceFingerprint ||
+        if (!earlier.IsCompatibleSource(latest.TenantId, latest.AssociationId, latest.IntakeId, latest.SourceMailboxId,
+            latest.SourceConversationId, latest.SourceThreadId, latest.RetentionClass, latest.RedactionState, latest.DecisionEvidenceFingerprint))
+        {
+            return latest;
+        }
+
+        // Scoring establishes the operation before there is any decision envelope to merge.
+        if (latest.OperationId is null && earlier.OperationId is not null)
+        {
+            latest = latest with { OperationId = earlier.OperationId };
+        }
+
+        if (!AssociationDecisionAudit.Digest(earlier.DecisionEvidenceFingerprint) ||
+            latest.DecisionEvidenceFingerprint is null && (latest.DecisionEnvelopeId is not null || latest.DecisionEnvelopeIds is { Count: > 0 }) ||
             earlier.DecisionEnvelopeIds is not { Count: > 0 } links)
         {
             return latest;
         }
 
-        var known = latest.DecisionEnvelopeIds ?? [];
-        string[] missing = [.. links.Except(known, StringComparer.Ordinal)];
-        return missing.Length == 0 ? latest : latest with { DecisionEnvelopeIds = [.. missing, .. known] };
+        // A later cursor may belong to a correction or note that never saw the confirmation.
+        // Select the annotation target by decision revision, keeping all other state at the head.
+        bool newerDecision = earlier.DecisionEnvelopeRevision is > 0 &&
+            earlier.DecisionEnvelopeRevision <= earlier.SourceVersion &&
+            earlier.DecisionEnvelopeRevision > (latest.DecisionEnvelopeRevision ?? 0) &&
+            earlier.DecisionEnvelopeId is { } target && links.Contains(target, StringComparer.Ordinal);
+        var (older, newer) = newerDecision ? (latest, earlier) : (earlier, latest);
+        var known = newer.DecisionEnvelopeIds ?? [];
+        return latest with
+        {
+            DecisionEnvelopeId = newer.DecisionEnvelopeId,
+            DecisionEnvelopeRevision = newer.DecisionEnvelopeRevision,
+            DecisionEvidenceFingerprint = earlier.DecisionEvidenceFingerprint,
+            DecisionEnvelopeIds = [.. (older.DecisionEnvelopeIds ?? []).Except(known, StringComparer.Ordinal), .. known],
+        };
     }
 }

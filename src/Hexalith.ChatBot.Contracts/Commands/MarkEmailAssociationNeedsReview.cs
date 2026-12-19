@@ -16,6 +16,9 @@ public sealed record MarkEmailAssociationNeedsReview(
     long SourceVersion,
     string SchemaVersion) : IChatBotCommand
 {
+    /// <summary>Omit the absent worker note with the client's Newtonsoft serializer as well.</summary>
+    public bool ShouldSerializeDecisionNote() => DecisionNote is not null;
+
     /// <summary>Stable identity for the decision in this review round.</summary>
     public string? DecisionSlotId { get; init; }
 

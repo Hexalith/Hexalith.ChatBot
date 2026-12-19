@@ -39,4 +39,9 @@ public sealed record MailboxEmailAssociationCorrected(
     string? CorrectionRationale,
     string CorrectionRationaleRedactionState,
     string PolicySnapshotVersion,
-    string DownstreamImpactStatus) : IEventPayload;
+    string DownstreamImpactStatus) : IEventPayload
+{
+    /// <summary>Destination evidence only. Historical flattened corrections lack this proof.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<AssociationCandidate>? Candidates { get; init; }
+}

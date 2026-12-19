@@ -3331,8 +3331,10 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                 string signal = DeterministicAssociationScorer.SignalClassWireToken(item.SignalClass);
                 return new AssociationEvidenceReference(item.EvidenceReference, item.EvidenceFingerprint, signal,
                     signal, candidate.EvidenceRefs.Single(reference => reference.EvidenceReference == item.EvidenceReference)
-                        .MatchedValueDisplayToken ?? item.EvidenceFingerprint, "available", source.RedactionState, freshness, item.Weight,
-                    source.RetentionClass);
+                        .MatchedValueDisplayToken ?? item.EvidenceFingerprint, "available", source.RedactionState, freshness, item.Weight)
+                {
+                    RetentionClass = source.RetentionClass,
+                };
             })],
         })];
         IReadOnlyList<AssociationCandidate> candidates = selected is not null ? [snapshot.Single() with { Rank = 1 }] :
@@ -3514,7 +3516,20 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             return InvalidAssociationCorrection(command.AssociationId, "association_already_corrected");
         }
 
-        if (!EvidenceFingerprintMatches(AllEvidenceRefs(source), command.CandidateEvidenceFingerprint))
+        // The scoring snapshot is immutable, but a confirmed review no longer grants
+        // access to every original candidate. Only the two correction endpoints apply.
+        AssociationCandidate? target = source.Candidates.FirstOrDefault(candidate => candidate.ProjectId == command.TargetProjectId);
+        var endpoints = source with
+        {
+            Candidates = [.. source.Candidates.Where(candidate =>
+                candidate.ProjectId == command.PriorProjectId || candidate.ProjectId == command.TargetProjectId)],
+            Exclusions = [],
+        };
+        // An unscored destination has no candidate in the original snapshot. Its committed
+        // correction proof is valid only while it is the current Project at the checked cursor.
+        bool matchesCorrection = state.AssociationLifecycleState == LifecycleState.Corrected &&
+            state.CurrentCorrectionFingerprint == command.CandidateEvidenceFingerprint;
+        if (!matchesCorrection && !EvidenceFingerprintMatches(AllEvidenceRefs(endpoints), command.CandidateEvidenceFingerprint))
         {
             return InvalidAssociationCorrection(command.AssociationId, "stale_evidence");
         }
@@ -3546,12 +3561,14 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                 null,
                 command.PredecessorAssociationId,
                 command.PredecessorAssociationId,
-                source.Candidates.Select(static candidate => candidate.ProjectId).Append(command.TargetProjectId).Distinct(StringComparer.Ordinal).ToArray(),
-                [correctionEvidence],
-                source.Candidates.SelectMany(static candidate => candidate.ConfidenceInputs).ToArray(),
-                source.ConfidenceScore,
-                source.ThresholdBand,
-                source.ReasonCodes,
+                [command.PriorProjectId, command.TargetProjectId],
+                [correctionEvidence, .. target?.EvidenceRefs ?? []],
+                target?.ConfidenceInputs ?? [],
+                target?.ConfidenceScore ?? 0,
+                target is not null && source.Thresholds is not null
+                    ? DeterministicAssociationScorer.BandFor(target.ConfidenceScore, source.Thresholds)
+                    : AssociationThresholdBand.FailClosed,
+                target?.ReasonCodes ?? [AssociationReasonCode.MissingRequiredEvidence],
                 source.ThresholdPolicyVersion,
                 source.DerivationKernelVersion,
                 source.DetectedAt,
@@ -3566,7 +3583,10 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                 sanitizedRationale,
                 "metadata_only",
                 source.ThresholdPolicyVersion,
-                CorrectionPropagationStatuses.Pending),
+                CorrectionPropagationStatuses.Pending)
+            {
+                Candidates = target is null ? [] : [target with { Rank = 1 }],
+            },
         });
     }
 

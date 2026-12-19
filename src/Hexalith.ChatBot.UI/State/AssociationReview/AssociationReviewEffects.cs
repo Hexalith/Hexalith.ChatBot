@@ -150,7 +150,7 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
         void DispatchDecisionFailure(string code)
         {
             var failure = new AssociationDecisionSubmitFailedAction(code) { OriginatingLoad = current.CurrentLoad };
-            bool returned = failure.IsDefinitiveRefusal && current.CurrentLoad is not null &&
+            bool returned = (failure.IsDefinitiveRefusal || failure.RequiresCurrentRead) && current.CurrentLoad is not null &&
                 ReferenceEquals(current.CurrentLoad, _state.Value.CurrentRound?.OriginatingLoad);
             dispatcher.Dispatch(failure);
             if (returned)
