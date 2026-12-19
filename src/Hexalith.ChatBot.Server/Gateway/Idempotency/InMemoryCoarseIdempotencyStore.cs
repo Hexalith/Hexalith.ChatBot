@@ -95,6 +95,56 @@ internal sealed class InMemoryCoarseIdempotencyStore(ISystemClock clock) : IIdem
             }
         }
 
+        return await ResolveReplayAsync(replay, proposed, metadata, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async ValueTask<CoarseIdempotencyDecision?> TryResolveExistingAsync(
+        ChatBotGatewayContext context,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        CoarseIdempotencyRecord proposed = CoarseIdempotencyComposer.ComposeCommandExecutionRecord(context, clock.UtcNow);
+        CoarseIdempotencyMetadata metadata = Metadata(proposed);
+        PendingRecord? replay = null;
+        lock (_sync)
+        {
+            if (proposed.IdentityKeyHash is { } identityKey &&
+                _identities.TryGetValue(identityKey, out IdentityReservation? owner) &&
+                !IsExpiredReservation(owner.Domain))
+            {
+                if (!string.Equals(owner.CallerFingerprint, proposed.CallerFingerprint, StringComparison.Ordinal))
+                {
+                    return CoarseIdempotencyDecision.Conflict(metadata, owner.Domain.Record, identityCollision: true);
+                }
+
+                replay = owner.Domain;
+            }
+            else if (_records.TryGetValue(proposed.CoarseKeyHash, out PendingRecord? domain) &&
+                !IsExpiredReservation(domain) &&
+                (domain.Record.PriorOutcome is null || domain.Record.ExpiresAt > clock.UtcNow))
+            {
+                if (!string.Equals(domain.Record.CanonicalEquivalenceHash, proposed.CanonicalEquivalenceHash, StringComparison.Ordinal))
+                {
+                    return CoarseIdempotencyDecision.Conflict(metadata, domain.Record);
+                }
+
+                replay = domain;
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        return await ResolveReplayAsync(replay, proposed, metadata, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async ValueTask<CoarseIdempotencyDecision> ResolveReplayAsync(
+        PendingRecord replay,
+        CoarseIdempotencyRecord proposed,
+        CoarseIdempotencyMetadata metadata,
+        CancellationToken cancellationToken)
+    {
         CommandSubmissionResponse? outcome = await ReadReplayOutcomeAsync(replay, cancellationToken).ConfigureAwait(false);
         if (outcome is null)
         {
@@ -103,19 +153,24 @@ internal sealed class InMemoryCoarseIdempotencyStore(ISystemClock clock) : IIdem
         var result = CoarseIdempotencyDecision.ReplayPriorOutcome(metadata, Clone(outcome), replay.Record);
         if (proposed.IdentityKeyHash is not { } replayIdentityKey) { return result; }
         bool deferClaim = proposed.OperationClass == CoarseIdempotencyOperationClass.AssociationDecision.Code;
-        return await ClaimAsync(deferClaim, cancellationToken).ConfigureAwait(false) ?? result;
+        return await ClaimAsync(deferClaim, null, cancellationToken).ConfigureAwait(false) ?? result;
 
-        async ValueTask<CoarseIdempotencyDecision?> ClaimAsync(bool defer, CancellationToken token)
+        async ValueTask<CoarseIdempotencyDecision?> ClaimAsync(bool defer, Func<bool>? authorityIsCurrent, CancellationToken token)
         {
             PendingRecord winner;
             lock (_sync)
             {
                 token.ThrowIfCancellationRequested();
+                if (authorityIsCurrent is not null && !authorityIsCurrent())
+                {
+                    throw new ChatBotAuthorityLapsedException();
+                }
+
                 if (!_identities.TryGetValue(replayIdentityKey, out IdentityReservation? owner))
                 {
                     if (defer)
                     {
-                        return result with { ClaimReplayIdentityAsync = ct => ClaimAsync(false, ct) };
+                        return result with { ClaimReplayIdentityAsync = (isCurrent, ct) => ClaimAsync(false, isCurrent, ct) };
                     }
                     _identities.Add(replayIdentityKey, new IdentityReservation(proposed.CallerFingerprint!, replay));
                     return null;
@@ -260,10 +315,13 @@ internal sealed class InMemoryCoarseIdempotencyStore(ISystemClock clock) : IIdem
         return ValueTask.CompletedTask;
     }
 
+    private bool IsExpiredReservation(PendingRecord pending)
+        => pending.Record.PriorOutcome is null && pending.Record.DispatchState == CoarseDispatchState.Reserved &&
+            pending.Record.ReservationLeaseExpiresAt is { } lease && lease <= clock.UtcNow;
+
     private void ReleaseExpiredReservation(PendingRecord pending)
     {
-        if (pending.Record.PriorOutcome is null && pending.Record.DispatchState == CoarseDispatchState.Reserved &&
-            pending.Record.ReservationLeaseExpiresAt is { } lease && lease <= clock.UtcNow)
+        if (IsExpiredReservation(pending))
         {
             ReleaseReservation(pending);
         }

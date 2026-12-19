@@ -353,6 +353,14 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             return null;
         }
 
+        ProjectConversationItemView? pairedDecision = await GetAsync<ProjectConversationItemView>(
+            ProjectConversationItemView.KeyFor(tenantId, projectId, ProjectConversationItemView.DecisionItemIdFor(associationId, association.SourceVersion)),
+            cancellationToken).ConfigureAwait(false);
+        if (ProjectConversationItemView.IsSupersededPriorProject(association, projectId, pairedDecision))
+        {
+            return null;
+        }
+
         ProjectConversationIngestionAttachment[] attachments =
         [.. attachmentSet.Attachments
             .OrderBy(static attachment => attachment.Ordinal)

@@ -250,6 +250,37 @@ public static class LifecycleStateModelTests
         result.Transition.To.ShouldBe(result.Transition.From);
     }
 
+    /// <summary>An annotation over a corrected or propagating association preserves its exact lifecycle state.</summary>
+    [Theory]
+    [InlineData("Corrected")]
+    [InlineData("Correcting")]
+    [InlineData("Correction-delayed")]
+    [InlineData("CorrectionDelayed")]
+    public static void AnnotationsPreserveCorrectedLifecycleStates(string state)
+    {
+        ChatBotGatewayContext context = Context("AddWorkflowResolutionAnnotation");
+        context.SelectAdmissionProfile(Hexalith.ChatBot.Server.Gateway.Admission.ChatBotAdmissionProfile.HumanEffect);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        context.SetAdmissionEvidence(new Hexalith.ChatBot.Server.Gateway.Admission.ChatBotProfileAdmissionEvidence(
+            context.TenantBinding.TenantId,
+            context.Actor.ActorId,
+            context.Submission.Request.CommandType!,
+            context.Submission.Request.CommandId!,
+            Hexalith.ChatBot.Server.Gateway.Admission.ChatBotAdmissionProfile.HumanEffect,
+            2,
+            null,
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["association-state"] = state },
+            now.AddSeconds(-5),
+            now.AddMinutes(5)));
+
+        LifecycleTransitionValidation result = new CommandSubmissionLifecycleTransitionGuard()
+            .ValidateCommandSubmission(context);
+
+        result.IsValid.ShouldBeTrue();
+        result.Transition.From.ShouldBe(state);
+        result.Transition.To.ShouldBe(state);
+    }
+
     [Theory]
     [InlineData("AssociateEmailToProject", "NeedsReview", "Associated")]
     [InlineData("RejectEmailProjectAssociation", "NeedsReview", "Rejected")]

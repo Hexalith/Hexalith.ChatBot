@@ -652,4 +652,148 @@ public sealed class MailboxAssociationProjectionBrowserTests
         await Assertions.Expect(view).ToHaveCountAsync(0).ConfigureAwait(true);
         await Assertions.Expect(page.Locator("body")).Not.ToContainTextAsync(poison).ConfigureAwait(true);
     }
+
+    /// <summary>Verifies Q56, Q57, and Q58 end-to-end in real Kestrel + Chromium with grid layout.</summary>
+    [Fact]
+    public async Task PendingCompetitionPreservesDraftStaleResumeRecoversAndCorrectionRequiresDistinctDestination()
+    {
+        const string firstRoute = "01ARZ3NDEKTSV4RRFFQ69G5FAX";
+        const string secondRoute = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        string lifecycle = "NeedsReview";
+        int version = 1;
+        string? priorProject = null;
+        string? correctedProject = null;
+        bool canResume = false;
+        int deferAttempts = 0;
+        int resumeAttempts = 0;
+
+        RealRenderFixture fixture = new(() => new FakeChatBotClient
+        {
+            ConfigureAssociationRead = status =>
+            {
+                status.SourceVersion = version;
+                status.LifecycleState = Enum.Parse<Generated.LifecycleState>(lifecycle);
+                status.CanResume = canResume;
+                status.PriorProjectId = priorProject;
+                status.CorrectedProjectId = correctedProject;
+                status.DecisionEvidenceFingerprint = $"capture-{version}";
+                status.Candidates = lifecycle == "Deferred" ? [] : [new Generated.AssociationCandidate
+                {
+                    ProjectId = "project-alpha",
+                    DisplayName = "Project Alpha",
+                    ConfidenceScore = 0.85,
+                    Rank = 1,
+                    ReasonCodes = [Generated.AssociationReasonCode.MailboxRoutingRuleMatched],
+                    EvidenceRefs = [new Generated.AssociationEvidenceReference
+                    {
+                        EvidenceReference = "rule-alpha",
+                        EvidenceFingerprint = "fp-alpha",
+                        EvidenceKind = "rule",
+                        VisibilityState = Generated.AssociationEvidenceReferenceVisibilityState.Available,
+                        RedactionState = Generated.AssociationEvidenceReferenceRedactionState.Metadata_only,
+                        FreshnessState = Generated.AssociationEvidenceReferenceFreshnessState.Fresh,
+                    }],
+                    ConfidenceInputs = [],
+                    RequiredEvidenceComplete = true,
+                }];
+                status.MailboxAssociationContext = new()
+                {
+                    State = GatewayContextState.Current,
+                    SourceVersion = version,
+                    CorrelationId = status.CorrelationId,
+                    NextSafeAction = GatewayContextAction.None,
+                };
+            },
+            SubmissionObserved = (command, _, _) =>
+            {
+                if (command is Commands.DeferEmailProjectAssociation && ++deferAttempts == 1)
+                {
+                    throw new Generated.HexalithChatBotApiException<Generated.ProblemDetails>(
+                        "Pending competition", 503, null, new Dictionary<string, IEnumerable<string>>(),
+                        new Generated.ProblemDetails { Code = "canonical_execution_unavailable", Status = 503 }, null);
+                }
+
+                if (command is Commands.DeferEmailProjectAssociation)
+                {
+                    lifecycle = "Deferred";
+                    canResume = true;
+                    version = 2;
+                    return;
+                }
+
+                if (command is Commands.ResumeEmailAssociationReview && ++resumeAttempts == 1)
+                {
+                    throw new Generated.HexalithChatBotApiException<Generated.ProblemDetails>(
+                        "Transient stale evidence", 409, null, new Dictionary<string, IEnumerable<string>>(),
+                        new Generated.ProblemDetails { Code = "association_stale_evidence", Status = 409 }, null);
+                }
+
+                if (command is Commands.ResumeEmailAssociationReview)
+                {
+                    lifecycle = "Associated";
+                    priorProject = "project-alpha";
+                    correctedProject = null;
+                    canResume = false;
+                    version = 3;
+                    return;
+                }
+
+                throw new InvalidOperationException("Unexpected command.");
+            },
+        });
+
+        await using var lifetime = fixture.ConfigureAwait(true);
+        await fixture.InitializeAsync().ConfigureAwait(true);
+        fixture.BrowserAvailable.ShouldBeTrue();
+        IBrowserContext context = await fixture.NewContextAsync().ConfigureAwait(true);
+        await using var contextLifetime = context.ConfigureAwait(true);
+        IPage page = await context.NewPageAsync().ConfigureAwait(true);
+        page.SetDefaultTimeout(10_000);
+        _ = await page.GotoAsync($"{fixture.BaseUri}/association-review/{firstRoute}").ConfigureAwait(true);
+
+        (await page.Locator(".fluent-layout").First.EvaluateAsync<string>("el => getComputedStyle(el).display").ConfigureAwait(true))
+            .ShouldBe("grid");
+
+        ILocator Action(string code) => page.Locator($"[data-chatbot-stable-id$='association-action-{code}'] fluent-button");
+        ILocator submit = page.Locator("[data-chatbot-stable-id='association-review-confirm-submit'] fluent-button");
+        ILocator note = page.Locator("fluent-textarea[id$='association-decision-note'] textarea");
+
+        // Q57: Fill note + deferral supplementary inputs, hit pending competition (503), refresh same round, verify draft survived!
+        await note.FillAsync("Pending competition rationale").ConfigureAwait(true);
+        await Action("defer").ClickAsync().ConfigureAwait(true);
+        await page.Locator("#association-decision-reason input").FillAsync("needs-owner").ConfigureAwait(true);
+        await page.Locator("#association-decision-owner input").FillAsync("reviewer").ConfigureAwait(true);
+        await page.Locator("#association-decision-revisit input").FillAsync("2099-12-24 13:15").ConfigureAwait(true);
+        await submit.ClickAsync().ConfigureAwait(true);
+
+        await Assertions.Expect(page.Locator("#association-review-failed")).ToBeVisibleAsync().ConfigureAwait(true);
+        await page.Locator("#association-refresh").ClickAsync().ConfigureAwait(true);
+        await Assertions.Expect(note).ToHaveValueAsync("Pending competition rationale").ConfigureAwait(true);
+        await Action("defer").ClickAsync().ConfigureAwait(true);
+        await Assertions.Expect(page.Locator("#association-decision-reason input")).ToHaveValueAsync("needs-owner").ConfigureAwait(true);
+        await Assertions.Expect(page.Locator("#association-decision-owner input")).ToHaveValueAsync("reviewer").ConfigureAwait(true);
+        await Assertions.Expect(page.Locator("#association-decision-revisit input")).ToHaveValueAsync("2099-12-24 13:15").ConfigureAwait(true);
+
+        // Retry defer succeeds and transitions to Deferred.
+        await submit.ClickAsync().ConfigureAwait(true);
+        await Assertions.Expect(Action("resume")).ToBeVisibleAsync().ConfigureAwait(true);
+
+        // Q56: Stale-evidence refusal on resume recovers on fresh authorized reload of the same Deferred round.
+        await Action("resume").ClickAsync().ConfigureAwait(true);
+        await submit.ClickAsync().ConfigureAwait(true);
+        await Assertions.Expect(page.Locator("#association-review-failed")).ToBeVisibleAsync().ConfigureAwait(true);
+        await page.Locator("#association-refresh").ClickAsync().ConfigureAwait(true);
+        await Assertions.Expect(Action("resume")).ToBeVisibleAsync().ConfigureAwait(true);
+        await Action("resume").ClickAsync().ConfigureAwait(true);
+        await submit.ClickAsync().ConfigureAwait(true);
+
+        // Q58: On Associated with single current candidate matching PriorProjectId, correction submit is disabled with distinct-destination reason.
+        ILocator correctionSubmit = page.Locator("[data-chatbot-stable-id$='association-correction-submit'] fluent-button");
+        await Assertions.Expect(correctionSubmit).ToBeVisibleAsync().ConfigureAwait(true);
+        await Assertions.Expect(correctionSubmit).ToHaveAttributeAsync("aria-disabled", "true").ConfigureAwait(true);
+
+        // Route change clears state cleanly.
+        _ = await page.GotoAsync($"{fixture.BaseUri}/association-review/{secondRoute}").ConfigureAwait(true);
+        await Assertions.Expect(page.Locator("#association-review-status")).ToBeVisibleAsync().ConfigureAwait(true);
+    }
 }

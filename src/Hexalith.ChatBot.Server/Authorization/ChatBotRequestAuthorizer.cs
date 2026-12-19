@@ -264,6 +264,35 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
     internal Task<bool> HasQueueResourceAuthoritiesAsync(ChatBotAuthorityPrincipal principal, string[] resources, string operation, CancellationToken token)
         => HasOperationResourceAuthoritiesAsync(principal, resources, operation, token);
 
+    /// <summary>Revalidates ChatBot operation authority (and machine service grant) for a differing original decision command.</summary>
+    internal async ValueTask<bool> HasDecisionOperationAuthoritiesAsync(
+        ChatBotAuthorityPrincipal principal, string[] resources, string operation, CancellationToken token)
+    {
+        if (catalog.Find(operation, false) is not { } row || (row.RequiresHuman && principal.Context.ActorClass != "human"))
+        {
+            return false;
+        }
+
+        if (!await HasOperationResourceAuthoritiesAsync(principal, resources, operation, token).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        if (principal.Context.IsMachine)
+        {
+            List<(ChatBotOwnerAuthorityEvidence Evidence, DateTimeOffset Started)> grantEvidence = [];
+            if (!(await ResolveServiceGrantResolutionCoreAsync(
+                principal.Context, operation, false, true, token, grantEvidence).ConfigureAwait(false)).IsResolved)
+            {
+                return false;
+            }
+
+            principal.RetainValidatedEvidence(grantEvidence);
+        }
+
+        return IsCurrent(principal);
+    }
+
     /// <summary>Collects exact ChatBot operation-resource evidence and retains its authority windows.</summary>
     internal async Task<bool> HasOperationResourceAuthoritiesAsync(ChatBotAuthorityPrincipal principal, string[] resources, string operation, CancellationToken token)
     {
@@ -426,6 +455,7 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
         // Resolution workers use their separate machine grant and exact intake scope, not a fictional machine Party.
         // Preserve the established Parties requirements on other identity-bearing operations.
         bool projectBoundary = row.RequiresProject || operation == ChatBotReadQueryTypes.AssociationRoutingStatus ||
+            !Association.AssociationDecisionInput.Supports(operation) &&
             json.EnumerateObject().Any(static property => property.Name.Equals("ProjectId", StringComparison.OrdinalIgnoreCase));
         if (!context.IsMachine || row.RequiresParties)
         {
@@ -434,11 +464,22 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
 
         // Scoring replaces the caller's result. It cannot confer resource authority.
         string? ignoredOwnerReferenceProperty = operation == nameof(ScoreMailboxMessageAssociation) ? "Result" : null;
-        CollectReferences(json, ["ProjectId", "ProjectRef", "TargetProjectId", "PriorProjectId", "ProjectScopeRef", "ProjectIds", "ProjectRefs", "ProjectScopeRefs"], projects, ignoredRootProperty: ignoredOwnerReferenceProperty);
-        List<string> affectedResources = [];
-        CollectReferences(json, ["AffectedResourceReferences"], affectedResources, ignoredRootProperty: ignoredOwnerReferenceProperty);
-        projects.AddRange(affectedResources.Where(static reference => reference.StartsWith("project:", StringComparison.Ordinal))
-            .Select(static reference => reference["project:".Length..]));
+        if (operation == nameof(AssociateEmailToProject))
+        {
+            // Confirmation declares only a single selected ProjectId; ignore unmapped project-reference properties.
+            if (ReadString(json, "ProjectId") is { } selectedProject)
+            {
+                projects.Add(selectedProject);
+            }
+        }
+        else if (!Association.AssociationDecisionInput.Supports(operation))
+        {
+            CollectReferences(json, ["ProjectId", "ProjectRef", "TargetProjectId", "PriorProjectId", "ProjectScopeRef", "ProjectIds", "ProjectRefs", "ProjectScopeRefs"], projects, ignoredRootProperty: ignoredOwnerReferenceProperty);
+            List<string> affectedResources = [];
+            CollectReferences(json, ["AffectedResourceReferences"], affectedResources, ignoredRootProperty: ignoredOwnerReferenceProperty);
+            projects.AddRange(affectedResources.Where(static reference => reference.StartsWith("project:", StringComparison.Ordinal))
+                .Select(static reference => reference["project:".Length..]));
+        }
         if (RequiresCallerProjectScope(row, operation) && projects.Count == 0)
         {
             return Denied(operation);

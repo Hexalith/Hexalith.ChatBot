@@ -270,6 +270,27 @@ internal sealed class AssociationProjectionHandler
                 await _store.SaveAsync(updated, cancellationToken).ConfigureAwait(false);
             }
 
+            // If an earlier correction (e.g. A -> B) missed writing its superseded prior-Project copy
+            // before a later correction (B -> C) advanced the association head, repair only the missed
+            // prior-Project copy with stripped destination metadata and zero repeated side effects.
+            if (_conversationStore is not null &&
+                notification.LifecycleState is LifecycleState.Corrected or LifecycleState.Correcting or LifecycleState.CorrectionDelayed &&
+                notification.CorrectionKind is not null &&
+                !string.IsNullOrWhiteSpace(notification.PriorProjectId) &&
+                !string.Equals(notification.PriorProjectId, notification.ProjectId, StringComparison.Ordinal) &&
+                !string.Equals(notification.PriorProjectId, existing.ProjectId, StringComparison.Ordinal) &&
+                !string.Equals(notification.PriorProjectId, existing.PriorProjectId, StringComparison.Ordinal))
+            {
+                AssociationCandidateView priorProjectView = BuildStrippedPriorProjectView(notification);
+                if (priorProjectView.CanProject)
+                {
+                    ProjectConversationSourceEmailView? source = await _conversationStore
+                        .GetSourceEmailAsync(priorProjectView.TenantId, priorProjectView.IntakeId, cancellationToken)
+                        .ConfigureAwait(false);
+                    await ProjectPriorProjectAsync(priorProjectView, source, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
             return ProjectionOutcome.Ignored;
         }
 
@@ -455,15 +476,7 @@ internal sealed class AssociationProjectionHandler
                     ReasonCodes = [],
                     RoutingReason = null,
                 };
-                if (ProjectConversationItemView.FromAssociationSourceContext(priorProjectView, source) is { } priorSourceItem)
-                {
-                    await _conversationStore.UpsertAsync(priorSourceItem, cancellationToken).ConfigureAwait(false);
-                }
-
-                if (ProjectConversationItemView.FromAssociationDecision(priorProjectView, source) is { } priorDecisionItem)
-                {
-                    await _conversationStore.UpsertAsync(priorDecisionItem, cancellationToken).ConfigureAwait(false);
-                }
+                await ProjectPriorProjectAsync(priorProjectView, source, cancellationToken).ConfigureAwait(false);
             }
 
             if (runSideEffects)
@@ -482,6 +495,98 @@ internal sealed class AssociationProjectionHandler
             await _aiActionProposalInvalidationCoordinator
                 .InvalidateAsync(view, cancellationToken)
                 .ConfigureAwait(false);
+        }
+    }
+
+    private AssociationCandidateView BuildStrippedPriorProjectView(AssociationNotification notification)
+        => new(
+            notification.TenantId,
+            notification.AssociationId,
+            notification.IntakeId,
+            notification.SourceMailboxId,
+            notification.SourceConversationId,
+            notification.SourceThreadId,
+            notification.PriorProjectId,
+            null,
+            notification.LifecycleState,
+            notification.Outcome,
+            AssociationThresholdBand.FailClosed,
+            0,
+            [],
+            [],
+            notification.ThresholdPolicyVersion,
+            AssociationCandidateView.CurrentSchemaVersion,
+            AssociationCandidateView.MailboxSourceProvenance,
+            notification.DerivationKernelVersion,
+            notification.RedactionState,
+            notification.RetentionClass,
+            notification.SourceVersion,
+            notification.CorrelationId,
+            notification.DetectedAt,
+            _clock.UtcNow,
+            notification.DecisionKind,
+            notification.DecisionActorId,
+            notification.DecisionActorType,
+            notification.DecidedAt,
+            notification.DecisionNote,
+            notification.DecisionNoteRedactionState,
+            notification.SurfaceOrigin,
+            notification.PolicySnapshotVersion,
+            notification.CorrectionKind,
+            notification.PriorProjectId,
+            null,
+            notification.PredecessorAssociationId,
+            notification.SupersedesAssociationId,
+            notification.SupersededByAssociationId,
+            notification.CorrectionRationale,
+            notification.CorrectionRationaleRedactionState,
+            notification.CorrectionActorId ?? notification.DecisionActorId,
+            notification.CorrectionActorType ?? notification.DecisionActorType,
+            notification.CorrectedAt,
+            notification.DownstreamImpactStatus,
+            notification.CorrectionId,
+            notification.WorkflowInstanceId,
+            notification.RequiredStoreKeys,
+            notification.CompletedStoreKeys,
+            notification.FailedStoreKeys,
+            notification.PropagationProgressNumerator,
+            notification.PropagationProgressDenominator,
+            notification.PropagationStartedAtUtc,
+            notification.PropagationCompletedAtUtc,
+            notification.PropagationEstimatedCompletionAtUtc,
+            notification.PropagationStatus,
+            notification.IsCorrectedContextStale,
+            notification.ResponsibleOwnerRole,
+            notification.SafeNextAction,
+            notification.ExternalSender,
+            notification.StrictnessPolicy,
+            null,
+            [],
+            notification.OperationId,
+            notification.ScoringPending,
+            notification.DecisionEnvelopeId,
+            notification.DecisionEvidenceFingerprint,
+            notification.ReviewOwnerId,
+            notification.RevisitAt);
+
+    private async Task ProjectPriorProjectAsync(
+        AssociationCandidateView priorProjectView,
+        ProjectConversationSourceEmailView? source,
+        CancellationToken cancellationToken)
+    {
+        if (_conversationStore is null)
+        {
+            return;
+        }
+
+        if (ProjectConversationItemView.FromAssociationSourceContext(priorProjectView, source) is { } priorSourceItem)
+        {
+            await _conversationStore.UpsertAsync(priorSourceItem, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (ProjectConversationItemView.FromAssociationDecision(priorProjectView, source) is { } priorDecisionItem)
+        {
+            await _conversationStore.UpsertAsync(priorDecisionItem, cancellationToken).ConfigureAwait(false);
         }
     }
 

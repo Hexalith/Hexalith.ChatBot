@@ -48,11 +48,15 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         }
 
         string key = ProjectConversationItemView.KeyFor(item.TenantId, item.ProjectId, item.ItemId);
-        _items.AddOrUpdate(
+        ProjectConversationItemView effective = _items.AddOrUpdate(
             key,
             static (_, incoming) => incoming,
             static (_, existing, incoming) => ProjectConversationItemView.ShouldReplace(existing, incoming) ? incoming : existing,
             item);
+        if (!ReferenceEquals(effective, item))
+        {
+            return Task.CompletedTask;
+        }
         _ = _itemsByIntake
             .GetOrAdd(IntakeIndexKeyFor(item.TenantId, item.IntakeId), static _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal))
             .TryAdd(key, 0);
@@ -283,7 +287,15 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
                     && string.Equals(item.ProjectId, projectId, StringComparison.Ordinal)
                     && string.Equals(item.AssociationId, associationId, StringComparison.Ordinal))
             : null;
-        if (association is null
+        if (association is null)
+        {
+            return Task.FromResult<ProjectConversationIngestionSource?>(null);
+        }
+
+        _items.TryGetValue(
+            ProjectConversationItemView.KeyFor(tenantId, projectId, ProjectConversationItemView.DecisionItemIdFor(associationId, association.SourceVersion)),
+            out ProjectConversationItemView? pairedDecision);
+        if (ProjectConversationItemView.IsSupersededPriorProject(association, projectId, pairedDecision)
             || !_sourceEmails.TryGetValue(ProjectConversationSourceEmailView.KeyFor(tenantId, intakeId), out ProjectConversationSourceEmailView? source)
             || !_attachments.TryGetValue(ProjectConversationAttachmentSetView.KeyFor(tenantId, intakeId), out ProjectConversationAttachmentSetView? attachmentSet))
         {

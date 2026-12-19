@@ -614,6 +614,57 @@ public sealed class TrustedAuthorityTests
         JsonSerializer.Serialize(audit.AuthorizationFailures).ShouldNotContain("owner-email@example.test");
     }
 
+    [Theory]
+    [InlineData(nameof(AssociateEmailToProject), ChatBotSurfaceOrigin.Ui)]
+    [InlineData(nameof(AssociateEmailToProject), ChatBotSurfaceOrigin.Worker)]
+    [InlineData(nameof(RejectEmailProjectAssociation), ChatBotSurfaceOrigin.Ui)]
+    [InlineData(nameof(RejectEmailProjectAssociation), ChatBotSurfaceOrigin.Worker)]
+    [InlineData(nameof(DeferEmailProjectAssociation), ChatBotSurfaceOrigin.Ui)]
+    [InlineData(nameof(DeferEmailProjectAssociation), ChatBotSurfaceOrigin.Worker)]
+    [InlineData(nameof(ResumeEmailAssociationReview), ChatBotSurfaceOrigin.Ui)]
+    [InlineData(nameof(ResumeEmailAssociationReview), ChatBotSurfaceOrigin.Worker)]
+    [InlineData(nameof(AddWorkflowResolutionAnnotation), ChatBotSurfaceOrigin.Ui)]
+    [InlineData(nameof(AddWorkflowResolutionAnnotation), ChatBotSurfaceOrigin.Worker)]
+    public async Task HumanOnlyAssociationCommandsRejectOverScopedServiceClientGrants(string operation, ChatBotSurfaceOrigin origin)
+    {
+        const string assoc = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        const string intake = "01ARZ3NDEKTSV4RRFFQ69G5FAZ";
+        const string envelopeId = "01ARZ3NDEKTSV4RRFFQ69G5FB1";
+        string slot = Hexalith.ChatBot.Contracts.Identities.AssociationDecisionSlot.ForRound(assoc, 1);
+        TrustedAuthorityClock clock = new();
+        SyntheticOwnerAuthorityProvider owner = new(clock)
+        {
+            Transform = evidence => evidence.ServiceGrant is { } grant
+                ? evidence with
+                {
+                    ServiceGrant = grant with
+                    {
+                        AllowedCommandNames = [operation],
+                        SurfaceOrigin = origin,
+                        Scopes = ["association-decisions"],
+                    },
+                }
+                : evidence,
+        };
+        ChatBotRequestAuthorizer authorizer = new(new(), owner, clock, new ServiceClientGrantProjectionCache(clock));
+        ClaimsPrincipal servicePrincipal = TrustedAuthorityFixture.Principal(actorClass: "service");
+        ((ClaimsIdentity)servicePrincipal.Identity!).AddClaim(new Claim("eventstore:surface", "ui"));
+        ChatBotRequestContextResolver.TryResolve(servicePrincipal, origin, out ChatBotRequestContext? requestContext, out _).ShouldBeTrue();
+        object payload = operation switch
+        {
+            nameof(AssociateEmailToProject) => new AssociateEmailToProject(assoc, intake, "project-001", AssociationDecisionKind.Associate, null, "hash-1", 1, "chatbot.association-decision-command.v1") { ExpectedRevision = 1, DecisionSlotId = slot },
+            nameof(RejectEmailProjectAssociation) => new RejectEmailProjectAssociation(assoc, intake, AssociationDecisionKind.Reject, null, "hash-1", 1, "chatbot.association-decision-command.v1") { ExpectedRevision = 1, DecisionSlotId = slot, Reason = "no-match" },
+            nameof(DeferEmailProjectAssociation) => new DeferEmailProjectAssociation(assoc, intake, AssociationDecisionKind.Defer, null, "hash-1", 1, "chatbot.association-decision-command.v1") { ExpectedRevision = 1, DecisionSlotId = slot, Reason = "waiting", OwnerId = "actor-alpha", RevisitAt = clock.UtcNow.AddHours(1) },
+            nameof(ResumeEmailAssociationReview) => new ResumeEmailAssociationReview(assoc, intake, "hash-1", 1, "chatbot.association-decision-command.v1", slot, 1),
+            _ => new AddWorkflowResolutionAnnotation(assoc, intake, envelopeId, "note-ref-1", slot, 1, "chatbot.association-decision-command.v1"),
+        };
+
+        ChatBotAuthorityDecision decision = await authorizer.AuthorizeAsync(requestContext!, operation, false, payload, TestContext.Current.CancellationToken);
+
+        decision.IsAllowed.ShouldBeFalse();
+        decision.ReasonCode.ShouldBe(ChatBotAuthorizationReasonCodes.AuthorizationDenied);
+    }
+
     private static async Task AssertAdmissionDeniedWithoutProtectedEffectsAsync(string operation, object payload, string deniedOwner, string deniedResource)
     {
         TrustedAuthorityClock clock = new();

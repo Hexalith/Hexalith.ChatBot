@@ -3,6 +3,7 @@
 @inherits FluxorComponent
 @implements IAsyncDisposable
 @using Microsoft.JSInterop
+@using Hexalith.ChatBot.Contracts.Identities
 @using Hexalith.ChatBot.Contracts.Messages
 @inject IJSRuntime JSRuntime
 @inject IState<AssociationReviewState> State
@@ -344,6 +345,7 @@
     private bool _focusEvidenceClose;
     private AssociationDecisionInputs _inputs = new();
     private (string Slot, string Intake, string Action)? _inputScope;
+    private string? _lastRouteAssociationId;
     private readonly Dictionary<string, FluentTextInput> _controls = [];
     private ElementReference? _validationSummary;
     private bool _noteWasInvalid;
@@ -377,14 +379,24 @@
     protected override void OnParametersSet()
     {
         base.OnParametersSet();
-        if (string.IsNullOrWhiteSpace(AssociationId) || Review?.AssociationId != AssociationId)
+        bool routeChanged = !string.Equals(_lastRouteAssociationId, AssociationId, StringComparison.Ordinal);
+        bool sameRouteActive = !routeChanged &&
+            (Review?.AssociationId == AssociationId || State.Value.CurrentRound?.AssociationId == AssociationId);
+        if (string.IsNullOrWhiteSpace(AssociationId) || !sameRouteActive)
         {
+            _lastRouteAssociationId = AssociationId;
             ResetInputs();
             _controls.Clear();
             _openEvidence = null;
             Dispatcher.Dispatch(new LoadAssociationReviewAction(AssociationId));
         }
     }
+
+    private bool MatchesPendingCompetitionDraft((string Slot, string Intake, string Action) scope)
+        => State.Value.RefusedDecision is { Code: ChatBotMessageCodes.CanonicalExecutionUnavailable } refused &&
+            refused.AssociationId == AssociationId &&
+            refused.IntakeId == scope.Intake &&
+            AssociationDecisionSlot.ForRound(refused.AssociationId, refused.Revision) == scope.Slot;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -398,7 +410,9 @@
         }
 
         RefreshAssociationIfPending();
-        if (_inputScope is { } scope && (Review is null || scope.Slot != Review.DecisionSlotId || scope.Intake != Review.IntakeId))
+        if (_inputScope is { } scope && (Review is null
+            ? !MatchesPendingCompetitionDraft(scope)
+            : Review.AssociationId != AssociationId || scope.Slot != Review.DecisionSlotId || scope.Intake != Review.IntakeId))
         {
             ResetInputs();
         }

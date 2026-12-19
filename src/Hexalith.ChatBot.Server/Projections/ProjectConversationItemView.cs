@@ -956,7 +956,8 @@ internal sealed record ProjectConversationItemView(
             CurrentSchemaVersion,
             view.SourceVersion,
             view.CorrelationId,
-            SafeNextAction: view.SafeNextAction);
+            SafeNextAction: view.SafeNextAction,
+            PriorProjectId: string.Equals(view.PriorProjectId, view.ProjectId, StringComparison.Ordinal) ? view.PriorProjectId : null);
     }
 
     public static ProjectConversationItemView? FromAssociationDecision(
@@ -1508,6 +1509,17 @@ internal sealed record ProjectConversationItemView(
 
     public static bool IsAssociationContextKind(ProjectConversationItemKind kind)
         => kind is ProjectConversationItemKind.EmailDerived;
+
+    /// <summary>Identifies a prior-Project row superseded by a correction to another Project.</summary>
+    internal static bool IsSupersededPriorProject(
+        ProjectConversationItemView association,
+        string projectId,
+        ProjectConversationItemView? pairedDecision)
+        => string.Equals(association.PriorProjectId, projectId, StringComparison.Ordinal) &&
+               !string.Equals(association.CorrectedProjectId, projectId, StringComparison.Ordinal) ||
+           pairedDecision is not null &&
+               string.Equals(pairedDecision.PriorProjectId, projectId, StringComparison.Ordinal) &&
+               !string.Equals(pairedDecision.CorrectedProjectId, projectId, StringComparison.Ordinal);
 
     /// <summary>Hides destination evidence on historical prior-Project rows, including paired source rows.</summary>
     internal ProjectConversationItemView ForProjectRead(IReadOnlySet<(string Association, long Revision)> priorCorrections,

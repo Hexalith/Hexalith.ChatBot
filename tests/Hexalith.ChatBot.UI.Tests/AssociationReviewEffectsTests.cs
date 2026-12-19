@@ -508,6 +508,36 @@ public sealed class AssociationReviewEffectsTests
             .ValidationErrorCode.ShouldBe("correction-target-required");
     }
 
+    [Theory]
+    [InlineData(null, null, "correction-source-required")]
+    [InlineData("01ARZ3NDEKTSV4RRFFQ69G5FBB", null, "correction-target-unchanged")]
+    [InlineData("01ARZ3NDEKTSV4RRFFQ69G5FB9", "01ARZ3NDEKTSV4RRFFQ69G5FBB", "correction-target-unchanged")]
+    public async Task CorrectionEffectRejectsMissingSourceAndUnchangedTargetBeforeSubmission(
+        string? priorProjectId,
+        string? correctedProjectId,
+        string expectedCode)
+    {
+        RecordingClient client = new() { LifecycleState = LifecycleState.Associated };
+        AssociationReviewState initial = StateOf(client, selectedCandidateId: "01ARZ3NDEKTSV4RRFFQ69G5FBB");
+        AssociationReviewState state = initial with
+        {
+            Review = initial.Review! with
+            {
+                PriorProjectId = priorProjectId,
+                CorrectedProjectId = correctedProjectId,
+            },
+        };
+        RecordingDispatcher dispatcher = new();
+        AssociationReviewEffects effects = EffectsFor(client, state);
+
+        await effects.HandleCorrectionAsync(new SubmitAssociationCorrectionAction(), dispatcher);
+
+        client.SubmitCount.ShouldBe(0);
+        dispatcher.Actions.OfType<AssociationCorrectionValidationRejectedAction>()
+            .Single()
+            .ValidationErrorCode.ShouldBe(expectedCode);
+    }
+
     /// <summary>
     /// A code the surface has no text for must never reach the page. The catalog replaces it with the generic
     /// code rather than rendering server-controlled text.

@@ -77,6 +77,24 @@ internal static class AuditEnvelopeFactory
             receiptRefs.Add($"identity-key:{identityKey}");
         }
 
+        if (context.Idempotency?.VerifiedDecisionProjects is { } verifiedProjects)
+        {
+            if (verifiedProjects.Count == 0)
+            {
+                receiptRefs.Add("verified-decision-projects:empty");
+            }
+            else
+            {
+                foreach (string project in verifiedProjects)
+                {
+                    if (AuditMetadata.SafeOptionalToken(project) is { } safeProject)
+                    {
+                        receiptRefs.Add($"verified-decision-project:{safeProject}");
+                    }
+                }
+            }
+        }
+
         return envelope with { SourceEvidenceRefs = receiptRefs };
     }
 
@@ -1220,26 +1238,52 @@ internal static class AuditEnvelopeFactory
         }
         else if (commandType == nameof(AddWorkflowResolutionAnnotation))
         {
-            if (TryReadString(element, "envelopeId", out string? target) && TryReadString(element, "noteReference", out string? note))
+            if (TryReadSafeStringIgnoreCase(element, "envelopeId", out string target))
             {
-                yield return $"annotation-target:{AuditMetadata.SafeOptionalToken(target)}";
-                yield return $"note-reference:{AuditMetadata.SafeOptionalToken(note)}";
+                yield return $"annotation-target:{target}";
+            }
+
+            if (TryReadSafeStringIgnoreCase(element, "noteReference", out string note))
+            {
+                yield return $"note-reference:{note}";
             }
         }
-        else if (TryReadString(element, "decisionKind", out string? decisionKind))
+        else if (TryReadSafeStringIgnoreCase(element, "decisionKind", out string decisionKind))
         {
-            yield return $"decision-kind:{AuditMetadata.SafeOptionalToken(decisionKind)}";
+            yield return $"decision-kind:{decisionKind}";
         }
 
-        if (TryReadString(element, "candidateEvidenceFingerprint", out string? fingerprint))
+        if (TryReadSafeStringIgnoreCase(element, "candidateEvidenceFingerprint", out string fingerprint))
         {
-            yield return $"evidence-fingerprint:{AuditMetadata.SafeOptionalToken(fingerprint)}";
+            yield return $"evidence-fingerprint:{fingerprint}";
         }
 
-        if (TryReadString(element, "associationId", out string? associationId))
+        if (TryReadSafeStringIgnoreCase(element, "associationId", out string associationId))
         {
-            yield return $"association:{AuditMetadata.SafeOptionalToken(associationId)}";
+            yield return $"association:{associationId}";
         }
+    }
+
+    private static bool TryReadSafeStringIgnoreCase(JsonElement element, string propertyName, out string safeValue)
+    {
+        safeValue = string.Empty;
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        foreach (JsonProperty property in element.EnumerateObject())
+        {
+            if (property.Name.Equals(propertyName, StringComparison.OrdinalIgnoreCase) &&
+                property.Value.ValueKind == JsonValueKind.String &&
+                SafeNoAtToken(property.Value.GetString()) is { } token)
+            {
+                safeValue = token;
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static IEnumerable<string> AssociationCorrectionEvidenceRefs(ChatBotGatewayContext context)

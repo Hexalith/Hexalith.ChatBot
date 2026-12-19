@@ -1338,10 +1338,12 @@ internal sealed class AcceptedCommandDispatcher(
                 source.PolicyDigest == policyDigest && source.ThresholdPolicyVersion == policy.Thresholds.PolicyVersion;
             if (restoreThresholds) { source = source! with { Thresholds = policy.Thresholds }; }
 
+            bool requiresCurrentPolicy = input.Command is not AddWorkflowResolutionAnnotation;
             if (source is null || source.CaptureDigest != original.CaptureDigest || source.CaptureVersion != original.SourceVersion ||
                 source.SourceMailboxId != original.MailboxId || source.SourceConversationId != original.ConversationId ||
-                source.SourceThreadId != original.ThreadId || source.PolicyDigest != policyDigest ||
-                source.ThresholdPolicyVersion != policy.Thresholds.PolicyVersion ||
+                source.SourceThreadId != original.ThreadId ||
+                requiresCurrentPolicy && (source.PolicyDigest != policyDigest ||
+                    source.ThresholdPolicyVersion != policy.Thresholds.PolicyVersion) ||
                 !GovernedOperationAggregate.MatchesDecision(input, state, source, tenant, context.Actor.ActorId, clock.UtcNow))
             {
                 throw new AssociationCommitRefusedException(reason);
@@ -1385,14 +1387,16 @@ internal sealed class AcceptedCommandDispatcher(
                 }
 
                 // Selecting the linked Project removes any disagreement with other nominations.
-                // Keep the full comparison for rule-only checks, resume, and historical scores.
+                // Keep owner-ambiguity detection even on zero-candidate resume while limiting the
+                // legacy ConversationAmbiguous comparison to candidate-bearing sets.
                 bool narrowedToThread = input.Command is AssociateEmailToProject && source.Candidates.Count > 1 &&
                     source.OwnerConversationAmbiguous is not null &&
                     signals.Any(signal => signal.SignalClass == AssociationSignalClass.ConversationThreadIdentifier);
-                bool ambiguityChanged = source.OwnerConversationAmbiguous is { } ownerAmbiguous &&
-                    ownerAmbiguous != result.OwnerConversationAmbiguous ||
-                    !narrowedToThread && result.ConversationAmbiguous != source.ReasonCodes.Contains(AssociationReasonCode.ConflictingDeterministicEvidence);
-                if (result.Exclusions.Count != 0 || candidates.Length > 0 && ambiguityChanged ||
+                bool ownerAmbiguityChanged = source.OwnerConversationAmbiguous is { } ownerAmbiguous &&
+                    ownerAmbiguous != result.OwnerConversationAmbiguous;
+                bool legacyAmbiguityChanged = !narrowedToThread &&
+                    result.ConversationAmbiguous != source.ReasonCodes.Contains(AssociationReasonCode.ConflictingDeterministicEvidence);
+                if (result.Exclusions.Count != 0 || ownerAmbiguityChanged || candidates.Length > 0 && legacyAmbiguityChanged ||
                     result.Candidates.Count != candidates.Length || candidates.Any(candidate =>
                         result.Candidates.SingleOrDefault(current => current.ProjectId == candidate.ProjectId) is not { } verified ||
                         verified.DisplayName != candidate.DisplayName ||
@@ -1403,8 +1407,16 @@ internal sealed class AcceptedCommandDispatcher(
                 }
             }
 
-            string? refusal = await admissionEvidence.ValidateOperationAsync(context, token).ConfigureAwait(false)
-                ?? await admissionEvidence.ValidateProfileAsync(context, token).ConfigureAwait(false);
+            ChatBotProfileAdmissionEvidence? previousProof = context.AdmissionEvidence;
+            string? opRefusal = await admissionEvidence.ValidateOperationAsync(context, token).ConfigureAwait(false);
+            if (opRefusal is null or ChatBotMessageCodes.AssociationStaleEvidence &&
+                context.AdmissionEvidence is { } fetchedProof &&
+                (opRefusal is null || !ReferenceEquals(fetchedProof, previousProof) || fetchedProof.CurrentRevision != input.Revision))
+            {
+                verifiedProof = fetchedProof;
+            }
+
+            string? refusal = opRefusal ?? await admissionEvidence.ValidateProfileAsync(context, token).ConfigureAwait(false);
             if (refusal is not null || context.AdmissionEvidence is not { } proof)
             {
                 throw new AssociationCommitRefusedException(refusal switch
@@ -1419,6 +1431,7 @@ internal sealed class AcceptedCommandDispatcher(
                     _ => ChatBotMessageCodes.DependencyDegraded,
                 });
             }
+            verifiedProof = proof;
             if (proof.CurrentRevision != input.Revision ||
                 proof.TenantId != tenant || proof.ActorId != context.Actor.ActorId || proof.OperationId != delivery ||
                 proof.CommandType != operation || proof.Profile != context.AdmissionProfile || proof.ObservedAt > clock.UtcNow ||
@@ -1435,7 +1448,6 @@ internal sealed class AcceptedCommandDispatcher(
                 throw new AssociationCommitRefusedException(reason);
             }
 
-            verifiedProof = proof;
             var refreshed = await associationPolicy.ResolveAsync(tenant, token).ConfigureAwait(false)
                 ?? throw new AssociationCommitRefusedException(ChatBotMessageCodes.DependencyDegraded);
             if (AssociationRoutingAudit.PolicyFingerprint(refreshed) != policyDigest)
@@ -1462,7 +1474,7 @@ internal sealed class AcceptedCommandDispatcher(
                 SourceEvidenceRefs = [
                     .. envelope.SourceEvidenceRefs, .. principal.ScoringAuthorityReferences,
                     $"decision-envelope:{delivery}", $"decision-slot:{input.Slot}", $"revision:{input.Revision}",
-                    $"capture:{source.CaptureDigest}", $"policy:{policyDigest}", $"kernel:{source.DerivationKernelVersion}",
+                    $"capture:{source.CaptureDigest}", $"policy:{source.PolicyDigest}", $"kernel:{source.DerivationKernelVersion}",
                     $"decision:{AssociationRoutingAudit.Digest((object)input.Command)}",
                 ],
             };

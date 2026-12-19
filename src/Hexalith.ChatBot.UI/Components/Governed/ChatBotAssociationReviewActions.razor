@@ -195,12 +195,12 @@
             "decision-input-required" => UiText[ChatBotUiTextKey.AssociationReviewRequiredInputs],
             "correction-invalid-lifecycle" => UiText[ChatBotUiTextKey.AssociationReviewCorrectionValidationInvalidLifecycle],
             "correction-target-required" => UiText[ChatBotUiTextKey.AssociationReviewCorrectionValidationTargetRequired],
+            "correction-source-required" => UiText[ChatBotUiTextKey.AssociationReviewValidationCorrectionSourceRequired],
+            "correction-target-unchanged" => UiText[ChatBotUiTextKey.AssociationReviewValidationCorrectionTargetUnchanged],
             "stale-evidence" => UiText[CanCorrect ? ChatBotUiTextKey.AssociationReviewCorrectionValidationStaleEvidence : ChatBotUiTextKey.AssociationReviewDisabledReasonEvidenceExpired],
             "association-review-note-invalid" => UiText[ChatBotUiTextKey.AssociationReviewInvalidNote],
             "association-review-note-too-long" => UiText[CanCorrect ? ChatBotUiTextKey.AssociationReviewCorrectionValidationRationaleTooLong
                 : ChatBotUiTextKey.AssociationReviewNoteTooLong],
-            "correction-source-required" => UiText[ChatBotUiTextKey.AssociationReviewValidationCorrectionSourceRequired],
-            "correction-target-unchanged" => UiText[ChatBotUiTextKey.AssociationReviewValidationCorrectionTargetUnchanged],
             "unsupported-wire-value" => UiText[ChatBotUiTextKey.AssociationReviewValidationUnsupportedWireValue],
             "terminal-state" => UiText[ChatBotUiTextKey.AssociationReviewDisabledReasonTerminalState],
             "not-authorized" or "target-unauthorized" => UiText[ChatBotUiTextKey.AssociationReviewDisabledReasonNotAuthorized],
@@ -270,7 +270,9 @@
             CanCorrect,
             IsSubmitting,
             SelectedCandidate is not null,
-            DisabledReasons);
+            DisabledReasons,
+            string.IsNullOrWhiteSpace(CorrectedProjectId) ? PriorProjectId : CorrectedProjectId,
+            SelectedCandidate?.ProjectId);
 
     private string CorrectionDisabledReason
         => CorrectionDisabledReasonCode is { Length: > 0 } code ? DisabledReasonText(code) : string.Empty;
@@ -337,6 +339,8 @@
     private bool IsCorrectionValidationError
         => ValidationErrorCode is "correction-invalid-lifecycle"
             or "correction-target-required"
+            or "correction-source-required"
+            or "correction-target-unchanged"
             or "stale-evidence"
             || CanCorrect && ValidationErrorCode is "association-review-note-invalid" or "association-review-note-too-long";
 
@@ -381,6 +385,8 @@
             "correction-delayed" => UiText[ChatBotUiTextKey.AssociationReviewCorrectionStatusDelayed],
             "correction-invalid-lifecycle" => UiText[ChatBotUiTextKey.AssociationReviewCorrectionValidationInvalidLifecycle],
             "correction-target-required" => UiText[ChatBotUiTextKey.AssociationReviewCorrectionValidationTargetRequired],
+            "correction-source-required" => UiText[ChatBotUiTextKey.AssociationReviewValidationCorrectionSourceRequired],
+            "correction-target-unchanged" => UiText[ChatBotUiTextKey.AssociationReviewValidationCorrectionTargetUnchanged],
             "policy-blocked" => UiText[ChatBotUiTextKey.AssociationReviewCorrectionPolicyBlocked],
             "projection-invalidation-unavailable" => UiText[ChatBotUiTextKey.AssociationReviewCorrectionProjectionUnavailable],
             "stale-evidence" => UiText[CanCorrect ? ChatBotUiTextKey.AssociationReviewCorrectionValidationStaleEvidence : ChatBotUiTextKey.AssociationReviewDisabledReasonEvidenceExpired],

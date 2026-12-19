@@ -375,7 +375,8 @@ internal static class CoarseIdempotencyComposer
             PriorOutcome: null,
             IntakeId: command.IntakeId,
             ResourceProjectId: (command.Command as AssociateEmailToProject)?.ProjectId,
-            IsHumanUi: context.Actor.RequestContext is { ActorClass: "human", Origin: Contracts.Enums.ChatBotSurfaceOrigin.Ui });
+            IsHumanUi: context.Actor.RequestContext is { ActorClass: "human", Origin: Contracts.Enums.ChatBotSurfaceOrigin.Ui },
+            AssociationId: command.AssociationId);
     }
 
     private static bool IsAssociationDecision(ChatBotGatewayContext context)

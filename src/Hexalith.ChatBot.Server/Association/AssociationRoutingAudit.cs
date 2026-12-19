@@ -66,7 +66,8 @@ public sealed record AssociationRoutingAudit(
         string state = !verified ? "unavailable" : proof!.CurrentRevision == 0 ? "Received" :
             pendingVerified ? "NeedsReview" : proof.StageReferences.GetValueOrDefault("association-state") switch
             {
-                "NeedsReview" or "Associated" or "Rejected" or "Deferred" or "Failed" or "Skipped" or "Corrected" =>
+                "NeedsReview" or "Associated" or "Rejected" or "Deferred" or "Failed" or "Skipped" or
+                "Corrected" or "Correcting" or "CorrectionDelayed" or "Correction-delayed" =>
                     proof.StageReferences["association-state"],
                 _ => "unavailable",
             };

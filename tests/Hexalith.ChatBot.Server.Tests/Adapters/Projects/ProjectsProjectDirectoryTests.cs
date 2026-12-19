@@ -384,6 +384,43 @@ public sealed class ProjectsProjectDirectoryTests
         result.Exclusions.ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData("empty")]
+    [InlineData("null-list")]
+    [InlineData("multiple")]
+    [InlineData("blank-project")]
+    public async Task MalformedSingleCandidateSetsOwnerConversationAmbiguous(string shape)
+    {
+        Generated.ProjectResolution resolution = shape switch
+        {
+            "empty" => new() { Result = Generated.ResolutionResult.SingleCandidate, Candidates = [] },
+            "null-list" => new() { Result = Generated.ResolutionResult.SingleCandidate, Candidates = null! },
+            "multiple" => new()
+            {
+                Result = Generated.ResolutionResult.SingleCandidate,
+                Candidates = [Candidate("project-1", "One"), Candidate("project-2", "Two")],
+            },
+            _ => new()
+            {
+                Result = Generated.ResolutionResult.SingleCandidate,
+                Candidates = [Candidate("   ", "Blank")],
+            },
+        };
+        var directory = new ProjectsProjectDirectory(new FakeProjectsClient(
+            getProject: key => ActiveProject(key, "Roadmap"),
+            resolve: _ => resolution));
+        var request = Request([Signal(AssociationSignalClass.MailboxRoutingRule, "project-1")]) with
+        {
+            CheckConversationAmbiguity = true,
+        };
+
+        ProjectDirectoryAssociationResult result = await directory.FindAuthorizedCandidatesAsync(request, TestContext.Current.CancellationToken);
+
+        result.IsAvailable.ShouldBeTrue();
+        result.OwnerConversationAmbiguous.ShouldBe(true);
+        result.ConversationAmbiguous.ShouldBeTrue();
+    }
+
     private static ProjectDirectoryAssociationRequest Request(
         IReadOnlyList<AssociationDeterministicSignal> signals,
         string conversationId = "conversation-default")

@@ -118,12 +118,16 @@ internal sealed class ProjectsProjectDirectory(Generated.IClient projects) : IPr
 
             cancellationToken.ThrowIfCancellationRequested();
             // The owner disposition remains authoritative even when only one of its rows is in the caller's scope.
-            bool ownerAmbiguous = conversation?.Result == Generated.ResolutionResult.MultipleCandidates;
+            // A malformed SingleCandidate response (missing/multiple candidates or blank ProjectId) is owner-ambiguous.
+            bool malformedSingleCandidate = conversation?.Result == Generated.ResolutionResult.SingleCandidate &&
+                (conversation.Candidates is not { Count: 1 } ||
+                 conversation.Candidates.Single() is not { ProjectId: { } linked } ||
+                 string.IsNullOrWhiteSpace(linked));
+            bool ownerAmbiguous = conversation?.Result == Generated.ResolutionResult.MultipleCandidates || malformedSingleCandidate;
             return new ProjectDirectoryAssociationResult(true, candidates, exclusions, ownerAmbiguous ||
                 request.CheckConversationAmbiguity && conversation?.Result == Generated.ResolutionResult.SingleCandidate &&
-                    (conversation.Candidates is not { Count: 1 } ||
-                     conversation.Candidates.Single() is not { ProjectId: { } linked } ||
-                     candidates.Any(candidate => candidate.ProjectId != linked)), ownerAmbiguous);
+                    !malformedSingleCandidate &&
+                    candidates.Any(candidate => candidate.ProjectId != conversation.Candidates!.Single().ProjectId), ownerAmbiguous);
         }
         catch (Exception ex) when (ex is Generated.HexalithProjectsApiException or HttpRequestException or
             OperationCanceledException or InvalidOperationException)

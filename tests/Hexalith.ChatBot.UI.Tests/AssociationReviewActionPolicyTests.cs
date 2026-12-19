@@ -96,6 +96,38 @@ public sealed class AssociationReviewActionPolicyTests
             .ShouldBe("correction-target-required");
 
     [Theory]
+    [InlineData(null, "project-a", "correction-source-required")]
+    [InlineData("", "project-a", "correction-source-required")]
+    [InlineData("project-a", "project-a", "correction-target-unchanged")]
+    [InlineData("project-a", "project-b", "")]
+    public void CorrectionRequiresAuthoritativeSourceAndDistinctTarget(
+        string? authoritativeSource,
+        string selectedTarget,
+        string expected)
+        => AssociationReviewActionPolicy.ResolveCorrectionDisabledReasonCode(
+            canCorrect: true,
+            isSubmitting: false,
+            hasSelectedCandidate: true,
+            [],
+            authoritativeSource,
+            selectedTarget)
+            .ShouldBe(expected);
+
+    [Theory]
+    [InlineData("not-authorized")]
+    [InlineData("policy-blocked")]
+    [InlineData("already-corrected")]
+    public void ServerDisabledReasonsOutrankCorrectionSourceAndTargetChecks(string serverReason)
+        => AssociationReviewActionPolicy.ResolveCorrectionDisabledReasonCode(
+            canCorrect: true,
+            isSubmitting: false,
+            hasSelectedCandidate: true,
+            [serverReason],
+            authoritativeSourceProjectId: "project-a",
+            selectedTargetProjectId: "project-a")
+            .ShouldBe(serverReason);
+
+    [Theory]
     [InlineData("delayed", null, AssociationCorrectionStatus.Delayed)]
     [InlineData("DELAYED", null, AssociationCorrectionStatus.Delayed)]
     [InlineData(null, "pending", AssociationCorrectionStatus.Pending)]
