@@ -54,6 +54,10 @@
     [Parameter]
     public EventCallback OnActivate { get; set; }
 
+    /// <summary>Optional space-separated DOM IDs appended to <c>aria-describedby</c> on the action control.</summary>
+    [Parameter]
+    public string? AdditionalDescribedBy { get; set; }
+
     /// <summary>Provides validation feedback without activating an unavailable action.</summary>
     [Parameter]
     public EventCallback OnDisabledAttempt { get; set; }
@@ -73,7 +77,18 @@
             : $"{StableId}-disabled-reason";
 
     private string? ReasonReferenceId
-        => State is ChatBotGovernedActionState.DisabledWithReason ? ReasonElementId : null;
+    {
+        get
+        {
+            string? reason = State is ChatBotGovernedActionState.DisabledWithReason ? ReasonElementId : null;
+            if (string.IsNullOrWhiteSpace(AdditionalDescribedBy))
+            {
+                return reason;
+            }
+
+            return reason is null ? AdditionalDescribedBy : $"{reason} {AdditionalDescribedBy}";
+        }
+    }
 
     private string ResolvedAccessibleLabel
         => string.IsNullOrWhiteSpace(AccessibleLabel) ? ResolvedLabel : AccessibleLabel;

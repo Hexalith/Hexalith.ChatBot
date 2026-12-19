@@ -1045,6 +1045,39 @@ public static class ChatBotUiTextKey
     public const string OperationDetailLegacyFailed = "OperationDetail_LegacyFailed";
     public const string OperationDetailLegacyAnnouncement = "OperationDetail_LegacyAnnouncement";
 
+    public const string ConfidenceBandAuto = "ConfidenceBand_Auto";
+    public const string ConfidenceBandAmbiguous = "ConfidenceBand_Ambiguous";
+    public const string ConfidenceBandFailClosed = "ConfidenceBand_FailClosed";
+    public const string AssociationReviewCandidateSelectedCue = "AssociationReview_Candidate_SelectedCue";
+    public const string AssociationReviewCandidateNotSelectedCue = "AssociationReview_Candidate_NotSelectedCue";
+    public const string AssociationReviewCandidateSelectionConsequence = "AssociationReview_Candidate_SelectionConsequence";
+    public const string AssociationReviewCandidateCountTemplate = "AssociationReview_Candidate_CountTemplate";
+    public const string AssociationReviewCandidateSelectionAnnouncedTemplate = "AssociationReview_Candidate_SelectionAnnouncedTemplate";
+    public const string AssociationReviewSelectedProjectDescriptionTemplate = "AssociationReview_SelectedProject_DescriptionTemplate";
+    public const string AssociationReviewNoProjectSelectedDescription = "AssociationReview_SelectedProject_NoneDescription";
+    public const string AssociationReviewSourceMailboxLabel = "AssociationReview_SourceMailbox_Label";
+    public const string AssociationReviewSourceThreadLabel = "AssociationReview_SourceThread_Label";
+    public const string AssociationReviewDetectedAtLabel = "AssociationReview_DetectedAt_Label";
+    public const string AssociationReviewIntakeIdLabel = "AssociationReview_IntakeId_Label";
+    public const string AssociationReviewPolicyVersionLabel = "AssociationReview_PolicyVersion_Label";
+    public const string AssociationReviewKernelVersionLabel = "AssociationReview_KernelVersion_Label";
+    public const string AssociationReviewReceivedGuidance = "AssociationReview_Received_Guidance";
+    public const string AssociationReviewDeferredEscalationGuidance = "AssociationReview_Deferred_EscalationGuidance";
+    public const string AssociationReviewDisabledReasonAwaitingOtherActor = "AssociationReview_DisabledReason_AwaitingOtherActor";
+    public const string AssociationReviewFreshnessChangedTemplate = "AssociationReview_Freshness_ChangedTemplate";
+    public const string AssociationReviewFreshnessTimestampTemplate = "AssociationReview_Freshness_TimestampTemplate";
+    public const string AssociationReviewOutcomeCommandLabel = "AssociationReview_Outcome_CommandLabel";
+    public const string AssociationReviewOutcomeCorrelationLabel = "AssociationReview_Outcome_CorrelationLabel";
+    public const string AssociationReviewOutcomeTaskLabel = "AssociationReview_Outcome_TaskLabel";
+    public const string AssociationReviewOutcomeStateLabel = "AssociationReview_Outcome_StateLabel";
+    public const string AssociationReviewFixCandidate = "AssociationReview_Fix_Candidate";
+    public const string AssociationReviewFixDecisionNote = "AssociationReview_Fix_DecisionNote";
+    public const string AssociationReviewFixCorrectionRationale = "AssociationReview_Fix_CorrectionRationale";
+    public const string AssociationReviewReconciliationRequired = "AssociationReview_ReconciliationRequired";
+    public const string AssociationReviewComparisonSelectedLabel = "AssociationReview_Comparison_SelectedLabel";
+    public const string AssociationReviewComparisonRequiredEvidenceComplete = "AssociationReview_Comparison_RequiredEvidenceComplete";
+    public const string AssociationReviewComparisonRequiredEvidenceIncomplete = "AssociationReview_Comparison_RequiredEvidenceIncomplete";
+
     public static IReadOnlyList<string> All { get; } =
     [
         ActorCategoryAiActor,
@@ -2039,5 +2072,37 @@ public static class ChatBotUiTextKey
         OperationDetailRejected,
         OperationDetailFailed,
         OperationDetailExecutionUnavailable,
+        ConfidenceBandAuto,
+        ConfidenceBandAmbiguous,
+        ConfidenceBandFailClosed,
+        AssociationReviewCandidateSelectedCue,
+        AssociationReviewCandidateNotSelectedCue,
+        AssociationReviewCandidateSelectionConsequence,
+        AssociationReviewCandidateCountTemplate,
+        AssociationReviewCandidateSelectionAnnouncedTemplate,
+        AssociationReviewSelectedProjectDescriptionTemplate,
+        AssociationReviewNoProjectSelectedDescription,
+        AssociationReviewSourceMailboxLabel,
+        AssociationReviewSourceThreadLabel,
+        AssociationReviewDetectedAtLabel,
+        AssociationReviewIntakeIdLabel,
+        AssociationReviewPolicyVersionLabel,
+        AssociationReviewKernelVersionLabel,
+        AssociationReviewReceivedGuidance,
+        AssociationReviewDeferredEscalationGuidance,
+        AssociationReviewDisabledReasonAwaitingOtherActor,
+        AssociationReviewFreshnessChangedTemplate,
+        AssociationReviewFreshnessTimestampTemplate,
+        AssociationReviewOutcomeCommandLabel,
+        AssociationReviewOutcomeCorrelationLabel,
+        AssociationReviewOutcomeTaskLabel,
+        AssociationReviewOutcomeStateLabel,
+        AssociationReviewFixCandidate,
+        AssociationReviewFixDecisionNote,
+        AssociationReviewFixCorrectionRationale,
+        AssociationReviewReconciliationRequired,
+        AssociationReviewComparisonSelectedLabel,
+        AssociationReviewComparisonRequiredEvidenceComplete,
+        AssociationReviewComparisonRequiredEvidenceIncomplete,
     ];
 }

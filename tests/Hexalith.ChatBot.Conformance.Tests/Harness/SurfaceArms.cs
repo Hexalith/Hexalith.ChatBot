@@ -268,7 +268,7 @@ internal static class SurfaceIntentCatalog
     [
         new(
             "association.status",
-            (client, cancellationToken) => client.GetAssociationRoutingStatusAsync(AssociationId, CorrelationId, TaskId, cancellationToken),
+            (client, cancellationToken) => client.GetAssociationRoutingStatusAsync(AssociationId, CorrelationId, TaskId, cancellationToken: cancellationToken),
             ["association", "status", "--association-id", AssociationId],
             "chatbot.association.status",
             Args(("associationId", AssociationId))),
@@ -387,6 +387,7 @@ internal sealed class RecordingChatBotClient : IChatBotClient
         string associationId,
         string? correlationId = null,
         string? taskId = null,
+        string? intakeId = null,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();

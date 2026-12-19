@@ -1,6 +1,7 @@
 using Hexalith.ChatBot.UI.Design;
 using Hexalith.ChatBot.UI.Localization;
 using Hexalith.ChatBot.UI.State.AssociationReview;
+using Hexalith.FrontComposer.Contracts.Attributes;
 
 using Microsoft.AspNetCore.Components;
 
@@ -28,12 +29,22 @@ internal static class AssociationReviewRendering
                 || !string.IsNullOrWhiteSpace(evidence.Fingerprint)
                 || !string.IsNullOrWhiteSpace(evidence.Kind));
 
-    /// <summary>Withholds both kind and reference unless evidence is available.</summary>
+    /// <summary>Withholds both kind and reference when evidence is access-restricted or redacted.</summary>
     /// <param name="evidence">The server-authorized evidence metadata.</param>
     /// <param name="text">The active phrase localizer.</param>
     /// <returns>Available metadata or the localized restricted-evidence placeholder.</returns>
     internal static string EvidenceText(AssociationEvidenceModel evidence, ChatBotUiTextLocalizer text)
-        => evidence.State is ChatBotEvidenceState.Available
-            ? string.Concat(evidence.Kind, " ", evidence.Reference)
+        => !evidence.IsRestricted && (!string.IsNullOrWhiteSpace(evidence.Kind) || !string.IsNullOrWhiteSpace(evidence.Reference))
+            ? string.Concat(evidence.Kind, " ", evidence.Reference).Trim()
             : text[ChatBotUiTextKey.AssociationReviewEvidenceRestricted];
+
+    /// <summary>Maps a canonical evidence freshness token to a semantic FrontComposer badge slot.</summary>
+    internal static BadgeSlot FreshnessBadgeSlot(string? freshnessState)
+        => freshnessState switch
+        {
+            "fresh" => BadgeSlot.Success,
+            "stale" => BadgeSlot.Warning,
+            "expired" => BadgeSlot.Danger,
+            _ => BadgeSlot.Neutral,
+        };
 }

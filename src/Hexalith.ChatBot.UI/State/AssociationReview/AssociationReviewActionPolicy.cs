@@ -33,24 +33,57 @@ public static class AssociationReviewActionPolicy
         AssociationReviewModel review, string code, bool isSubmitting, AssociationCandidateModel? selected)
     {
         ArgumentNullException.ThrowIfNull(review);
-        if (!review.AllowsDecision(code))
+        bool deferredIneligibleResume = code == "resume" && review.ShowsResumeAction && !review.CanResume;
+        if (!deferredIneligibleResume && !review.AllowsDecision(code))
         {
             return "terminal-state";
         }
 
-        if (code == "choose-candidate" && selected is not null &&
-            (!selected.RequiredEvidenceComplete || selected.Evidence.Count == 0 ||
-            selected.Evidence.Any(static item => item.State != Design.ChatBotEvidenceState.Available || string.IsNullOrWhiteSpace(item.Fingerprint))))
+        if (deferredIneligibleResume)
         {
-            return "stale-evidence";
+            string priorityBlock = ResolveDecisionDisabledReasonCode(
+                review.IsTerminal, isSubmitting, requiresCandidate: false, hasSelectedCandidate: false,
+                review.DisabledActionReasonCodes);
+            if (priorityBlock.Length > 0)
+            {
+                return priorityBlock;
+            }
+        }
+
+        if (code == "choose-candidate" && selected is not null)
+        {
+            if (selected.Evidence.Any(static item => string.Equals(item.FreshnessState, "expired", StringComparison.OrdinalIgnoreCase)))
+            {
+                return "evidence-expired";
+            }
+
+            if (!selected.RequiredEvidenceComplete || selected.Evidence.Count == 0 ||
+                selected.Evidence.Any(static item => item.State != Design.ChatBotEvidenceState.Available || string.IsNullOrWhiteSpace(item.Fingerprint)))
+            {
+                return "stale-evidence";
+            }
         }
 
         if (code is "reject-all" or "defer" or "skip" or "resume" &&
-            string.IsNullOrWhiteSpace(review.DecisionEvidenceFingerprint) &&
-            (code == "skip" || !review.Evidence.Any(static item =>
-                item.State == Design.ChatBotEvidenceState.Available && !string.IsNullOrWhiteSpace(item.Fingerprint))))
+            string.IsNullOrWhiteSpace(review.DecisionEvidenceFingerprint))
         {
-            return "stale-evidence";
+            if (code != "skip" &&
+                review.Evidence.Any(static item => string.Equals(item.FreshnessState, "expired", StringComparison.OrdinalIgnoreCase)) &&
+                !review.Evidence.Any(static item => item.State == Design.ChatBotEvidenceState.Available && !string.IsNullOrWhiteSpace(item.Fingerprint)))
+            {
+                return "evidence-expired";
+            }
+
+            if (code == "skip" || !review.Evidence.Any(static item =>
+                item.State == Design.ChatBotEvidenceState.Available && !string.IsNullOrWhiteSpace(item.Fingerprint)))
+            {
+                return "stale-evidence";
+            }
+        }
+
+        if (deferredIneligibleResume)
+        {
+            return "awaiting-other-actor";
         }
 
         // Terminal decisions remain immutable. Only a separate linked annotation may be submitted.

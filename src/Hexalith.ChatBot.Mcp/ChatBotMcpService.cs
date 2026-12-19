@@ -59,7 +59,7 @@ public sealed class ChatBotMcpService
                     arguments.RequiredString("associationId"),
                     arguments.OptionalString("correlationId"),
                     arguments.OptionalString("taskId"),
-                    cancellationToken).ConfigureAwait(false)),
+                    cancellationToken: cancellationToken).ConfigureAwait(false)),
                 "chatbot.association.associate" => await SubmitAsync(
                     new AssociateEmailToProjectCommand(
                         arguments.RequiredString("associationId"),

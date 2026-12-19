@@ -109,7 +109,17 @@ public sealed class MailboxAssociationProjectionBrowserTests
         RealRenderFixture fixture = new(() => new FakeChatBotClient
         {
             PendingSubmission = pending.Task,
-            ConfigureAssociationRead = status => status.SourceVersion = Volatile.Read(ref revision),
+            ConfigureAssociationRead = status =>
+            {
+                status.SourceVersion = Volatile.Read(ref revision);
+                status.MailboxAssociationContext = new()
+                {
+                    State = GatewayContextState.Current,
+                    SourceVersion = status.SourceVersion,
+                    CorrelationId = status.CorrelationId,
+                    NextSafeAction = GatewayContextAction.None,
+                };
+            },
         });
         await using var lifetime = fixture.ConfigureAwait(true);
         await fixture.InitializeAsync().ConfigureAwait(true);
@@ -131,6 +141,10 @@ public sealed class MailboxAssociationProjectionBrowserTests
         foreach (var (field, _) in fields) { await Assertions.Expect(field).ToBeDisabledAsync().ConfigureAwait(true); }
         pending.SetException(new HttpRequestException("Temporary failure"));
         await Assertions.Expect(page.Locator("#association-review-failed")).ToBeVisibleAsync().ConfigureAwait(true);
+        // F4: uncertain transport failure locks the active round until Refresh confirms the round is still open.
+        await Assertions.Expect(defer).ToHaveCountAsync(0).ConfigureAwait(true);
+        await page.Locator("#association-refresh").ClickAsync().ConfigureAwait(true);
+        await Assertions.Expect(page.Locator("#association-review-failed")).ToHaveCountAsync(0).ConfigureAwait(true);
         await defer.ClickAsync().ConfigureAwait(true);
         foreach (var (field, value) in fields) { await Assertions.Expect(field).ToHaveValueAsync(value).ConfigureAwait(true); }
         await page.Locator(SubmitSelector).ClickAsync().ConfigureAwait(true);
@@ -154,6 +168,13 @@ public sealed class MailboxAssociationProjectionBrowserTests
             ConfigureAssociationRead = status =>
             {
                 status.DecisionEvidenceFingerprint = "source";
+                status.MailboxAssociationContext = new()
+                {
+                    State = GatewayContextState.Current,
+                    SourceVersion = status.SourceVersion,
+                    CorrelationId = status.CorrelationId,
+                    NextSafeAction = GatewayContextAction.None,
+                };
                 status.Candidates.Add(new Generated.AssociationCandidate
                 {
                     ProjectId = project,
@@ -176,9 +197,16 @@ public sealed class MailboxAssociationProjectionBrowserTests
         await using var contextLifetime = context.ConfigureAwait(true);
         var page = await OpenReviewAsync(context, fixture.BaseUri).ConfigureAwait(true);
         var second = page.Locator($"[data-chatbot-association-candidate='{project}']");
-        await second.ClickAsync().ConfigureAwait(true);
         for (int attempt = 1; attempt <= 2; attempt++)
         {
+            if (attempt == 2)
+            {
+                await Assertions.Expect(page.Locator("[data-chatbot-stable-id$='association-action-choose-candidate']")).ToHaveCountAsync(0).ConfigureAwait(true);
+                await page.Locator("#association-refresh").ClickAsync().ConfigureAwait(true);
+                await Assertions.Expect(second).ToBeVisibleAsync().ConfigureAwait(true);
+            }
+
+            await second.ClickAsync().ConfigureAwait(true);
             await Assertions.Expect(second).ToHaveAttributeAsync("aria-checked", "true").ConfigureAwait(true);
             await page.Locator("[data-chatbot-stable-id$='association-action-choose-candidate'] fluent-button").ClickAsync().ConfigureAwait(true);
             var confirmation = page.Locator("#association-review-confirm");
@@ -274,9 +302,11 @@ public sealed class MailboxAssociationProjectionBrowserTests
         ILocator note = page.Locator("fluent-textarea[id$='association-decision-note'] textarea");
         await note.FillAsync("provider  payload").ConfigureAwait(true);
         await submit.ClickAsync().ConfigureAwait(true);
-        await Assertions.Expect(note).ToBeFocusedAsync().ConfigureAwait(true);
+        await Assertions.Expect(page.Locator("[data-chatbot-validation-summary]")).ToBeFocusedAsync().ConfigureAwait(true);
         await Assertions.Expect(note).ToHaveAttributeAsync("aria-invalid", "true").ConfigureAwait(true);
         await Assertions.Expect(note).ToHaveAccessibleDescriptionAsync(new System.Text.RegularExpressions.Regex("Remove sensitive details")).ConfigureAwait(true);
+        await page.Locator("fluent-button[id$='association-fix-validation']").ClickAsync().ConfigureAwait(true);
+        await Assertions.Expect(note).ToBeFocusedAsync().ConfigureAwait(true);
         await Assertions.Expect(note).ToHaveValueAsync("provider  payload").ConfigureAwait(true);
         await Assertions.Expect(page.Locator("#association-decision-reason input")).ToHaveValueAsync("needs-information").ConfigureAwait(true);
         await Assertions.Expect(page.Locator("#association-decision-owner input")).ToHaveValueAsync("reviewer").ConfigureAwait(true);

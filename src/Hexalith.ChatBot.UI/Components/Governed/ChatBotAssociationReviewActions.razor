@@ -3,19 +3,41 @@
 @inject ChatBotCultureFormatter Formatter
 @using Hexalith.ChatBot.UI.Services
 
-<section class="chatbot-association-actions" aria-labelledby="@Id("association-actions-title")">
+<section class="chatbot-association-actions" aria-labelledby="@Id("association-actions-title")" aria-describedby="@Id("association-actions-selection-summary")">
     <h2 id="@Id("association-actions-title")" class="chatbot-section-title">@UiText[ChatBotUiTextKey.SafeNextActionsLabel]</h2>
     @* The validation summary precedes the panel it describes, per the error-recovery contract. *@
     @if (!string.IsNullOrWhiteSpace(ValidationErrorCode))
     {
-        <ChatBotStatusBanner Kind="@ChatBotFeedbackKind.Warning"
-                             Message="@ValidationText"
-                             AccessibleLabel="@ValidationText"
-                             StableId="@Id("association-review-validation")"
-                             StateFamily="@ChatBotFeedbackStateFamily.ValidationError" />
+        <div id="@Id("association-validation-summary")"
+             data-chatbot-validation-summary="true"
+             tabindex="-1"
+             role="group"
+             aria-label="@ValidationText"
+             class="chatbot-association-review__summary">
+            <ChatBotStatusBanner Kind="@ChatBotFeedbackKind.Warning"
+                                 Message="@ValidationText"
+                                 AccessibleLabel="@ValidationText"
+                                 StableId="@Id("association-review-validation")"
+                                 StateFamily="@ChatBotFeedbackStateFamily.ValidationError" />
+            @if (ValidationFixTargetId is { Length: > 0 } && ValidationFixLabel is { Length: > 0 })
+            {
+                <FluentButton Id="@Id("association-fix-validation")"
+                              Type="ButtonType.Button"
+                              Appearance="ButtonAppearance.Subtle"
+                              OnClick="@FocusValidationTargetAsync">
+                    @ValidationFixLabel
+                </FluentButton>
+            }
+        </div>
     }
 
-    @if (Review.AllowsDecision("reject-all"))
+    <FluentText Id="@Id("association-actions-selection-summary")"
+                Class="chatbot-association-actions__selection"
+                data-chatbot-selected-project-summary="true">
+        @SelectedProjectDescription
+    </FluentText>
+
+    @if (Review?.AllowsDecision("reject-all") == true)
     {
         <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem" Class="chatbot-field">
             <FluentLabel Class="chatbot-labelled-row" for="@Id("association-decision-note")">
@@ -38,7 +60,12 @@
         </FluentStack>
     }
 
-    <FluentStack Orientation="Orientation.Horizontal" HorizontalGap="0.75rem" Class="chatbot-association-actions__bar">
+    <FluentStack Orientation="Orientation.Horizontal"
+                 HorizontalGap="0.75rem"
+                 Class="chatbot-association-actions__bar"
+                 role="group"
+                 aria-label="@UiText[ChatBotUiTextKey.SafeNextActionsLabel]"
+                 aria-describedby="@Id("association-actions-selection-summary")">
         @foreach (AssociationReviewActionModel action in Actions)
         {
             <span class="chatbot-association-action-wrap">
@@ -47,12 +74,30 @@
                                         StableId="@Id($"association-action-{action.Code}")"
                                         State="@action.State"
                                         DisabledReason="@action.DisabledReason"
+                                        AdditionalDescribedBy="@(action.Code == "choose-candidate" ? Id("association-actions-selection-summary") : null)"
                                         Appearance="ButtonAppearance.Outline"
+                                        OnDisabledAttempt="@(() => HandleDisabledActionAttemptAsync(action.Code))"
                                         OnActivate="@(() => RequestDecisionAsync(action.Code))" />
                 <span class="chatbot-action-consequence">@action.Consequence</span>
             </span>
         }
     </FluentStack>
+
+    @if (Review?.IsDeferred == true)
+    {
+        <FluentCard Class="chatbot-association-escalation" data-chatbot-deferred-escalation="true">
+            <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
+                @AssociationReviewRendering.TextRow(
+                    UiText[ChatBotUiTextKey.AssociationReviewCorrectionResponsibleOwner],
+                    string.IsNullOrWhiteSpace(ResponsibleOwnerRole) ? "association-reviewer" : ResponsibleOwnerRole)
+                @if (!string.IsNullOrWhiteSpace(SafeNextAction))
+                {
+                    @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.NextActionLabel], SafeNextAction)
+                }
+                <FluentText>@UiText[ChatBotUiTextKey.AssociationReviewDeferredEscalationGuidance]</FluentText>
+            </FluentStack>
+        </FluentCard>
+    }
 
     @if (CanCorrect)
     {
@@ -134,7 +179,7 @@
     [Parameter]
     public bool IsSubmitting { get; set; }
 
-    private IReadOnlyList<string> DisabledReasons => Review.DisabledActionReasonCodes;
+    private IReadOnlyList<string> DisabledReasons => Review?.DisabledActionReasonCodes ?? [];
 
     [Parameter]
     public string DecisionNote { get; set; } = string.Empty;
@@ -185,8 +230,43 @@
     [Parameter]
     public EventCallback<string> OnRequestDecision { get; set; }
 
+    /// <summary>Raised when the reviewer attempts an unavailable action that carries a linked validation target.</summary>
+    [Parameter]
+    public EventCallback<string> OnInvalidActionAttempt { get; set; }
+
+    /// <summary>Raised when a linked validation-summary trigger requests browser focus on the affected control.</summary>
+    [Parameter]
+    public EventCallback<string> OnFocusErrorTarget { get; set; }
+
+    /// <summary>Gets or sets the DOM identifier of the candidate radiogroup for linked validation focus.</summary>
+    [Parameter]
+    public string? CandidateGroupId { get; set; }
+
     [Parameter]
     public EventCallback OnSubmitCorrection { get; set; }
+
+    private string SelectedProjectDescription
+        => SelectedCandidate is { } selected
+            ? UiText.Get(ChatBotUiTextKey.AssociationReviewSelectedProjectDescriptionTemplate, selected.DisplayLabel, selected.ProjectId)
+            : UiText[ChatBotUiTextKey.AssociationReviewNoProjectSelectedDescription];
+
+    private string? ValidationFixTargetId
+        => ValidationErrorCode switch
+        {
+            "candidate-required" => CandidateGroupId,
+            "association-review-note-invalid" or "association-review-note-too-long" when !CanCorrect => Id("association-decision-note"),
+            "association-review-note-invalid" or "association-review-note-too-long" when CanCorrect => Id("association-correction-rationale"),
+            _ => null,
+        };
+
+    private string? ValidationFixLabel
+        => ValidationErrorCode switch
+        {
+            "candidate-required" => UiText[ChatBotUiTextKey.AssociationReviewFixCandidate],
+            "association-review-note-invalid" or "association-review-note-too-long" when !CanCorrect => UiText[ChatBotUiTextKey.AssociationReviewFixDecisionNote],
+            "association-review-note-invalid" or "association-review-note-too-long" when CanCorrect => UiText[ChatBotUiTextKey.AssociationReviewFixCorrectionRationale],
+            _ => null,
+        };
 
     private string ValidationText
         => ValidationErrorCode switch
@@ -197,7 +277,8 @@
             "correction-target-required" => UiText[ChatBotUiTextKey.AssociationReviewCorrectionValidationTargetRequired],
             "correction-source-required" => UiText[ChatBotUiTextKey.AssociationReviewValidationCorrectionSourceRequired],
             "correction-target-unchanged" => UiText[ChatBotUiTextKey.AssociationReviewValidationCorrectionTargetUnchanged],
-            "stale-evidence" => UiText[CanCorrect ? ChatBotUiTextKey.AssociationReviewCorrectionValidationStaleEvidence : ChatBotUiTextKey.AssociationReviewDisabledReasonEvidenceExpired],
+            "stale-evidence" or "evidence-expired" => UiText[CanCorrect ? ChatBotUiTextKey.AssociationReviewCorrectionValidationStaleEvidence : ChatBotUiTextKey.AssociationReviewDisabledReasonEvidenceExpired],
+            "awaiting-other-actor" => UiText[ChatBotUiTextKey.AssociationReviewDisabledReasonAwaitingOtherActor],
             "association-review-note-invalid" => UiText[ChatBotUiTextKey.AssociationReviewInvalidNote],
             "association-review-note-too-long" => UiText[CanCorrect ? ChatBotUiTextKey.AssociationReviewCorrectionValidationRationaleTooLong
                 : ChatBotUiTextKey.AssociationReviewNoteTooLong],
@@ -206,6 +287,13 @@
             "not-authorized" or "target-unauthorized" => UiText[ChatBotUiTextKey.AssociationReviewDisabledReasonNotAuthorized],
             "policy-blocked" => UiText[ChatBotUiTextKey.AssociationReviewCorrectionPolicyBlocked],
             "already-decided" => UiText[ChatBotUiTextKey.AssociationReviewDisabledReasonTerminalState],
+            "projection-pending" => UiText[ChatBotUiTextKey.AssociationReviewDisabledReasonProjectionPending],
+            "audit-unavailable" => UiText[ChatBotUiTextKey.AssociationReviewCorrectionAuditUnavailable],
+            "already-corrected" => UiText[ChatBotUiTextKey.AssociationReviewCorrectionAlreadyCorrected],
+            "corrected-context-stale" => UiText[ChatBotUiTextKey.AssociationReviewCorrectionContextBlocked],
+            "correction-delayed" => UiText[ChatBotUiTextKey.AssociationReviewCorrectionStatusDelayed],
+            "projection-invalidation-unavailable" => UiText[ChatBotUiTextKey.AssociationReviewCorrectionProjectionUnavailable],
+            "submit-in-flight" => UiText[ChatBotUiTextKey.AssociationReviewDisabledReasonSubmitInFlight],
             _ => UiText[ChatBotUiTextKey.AssociationReviewValidationDecisionUnavailable],
         };
 
@@ -213,6 +301,11 @@
     {
         get
         {
+            if (Review is null)
+            {
+                yield break;
+            }
+
             if (Review.AllowsDecision("choose-candidate"))
             {
                 yield return Build("choose-candidate", ChatBotUiTextKey.AssociationReviewActionChooseCandidate, ChatBotUiTextKey.AssociationReviewActionChooseCandidateConsequence);
@@ -228,7 +321,7 @@
                 yield return Build("defer", ChatBotUiTextKey.AssociationReviewActionDefer, ChatBotUiTextKey.AssociationReviewActionDeferConsequence);
             }
 
-            if (Review.AllowsDecision("resume"))
+            if (Review.ShowsResumeAction)
             {
                 yield return Build("resume", ChatBotUiTextKey.AssociationReviewActionResume, ChatBotUiTextKey.AssociationReviewActionResumeConsequence);
             }
@@ -279,15 +372,15 @@
 
     /// <summary>
     /// The decision-note field is only invalid for errors that field can cause. Marking it aria-invalid for a
-    /// correction-only error told the reviewer the wrong control was at fault.
+    /// candidate-selection or correction-only error told the reviewer the wrong control was at fault.
     /// </summary>
     private string DecisionNoteDescribedBy
-        => string.IsNullOrWhiteSpace(ValidationErrorCode) || IsCorrectionValidationError
-            ? Id("association-decision-note-counter")
-            : $"{Id("association-review-validation")} {Id("association-decision-note-counter")}";
+        => IsDecisionNoteValidationError
+            ? $"{Id("association-review-validation")} {Id("association-decision-note-counter")}"
+            : Id("association-decision-note-counter");
 
     private string CorrectionRationaleDescribedBy
-        => IsCorrectionValidationError
+        => IsCorrectionRationaleValidationError
             ? $"{Id("association-review-validation")} {Id("association-correction-status")} {Id("association-correction-rationale-counter")}"
             : $"{Id("association-correction-status")} {Id("association-correction-rationale-counter")}";
 
@@ -336,7 +429,10 @@
 
     private string CorrectionStatusText => UiText[CorrectionStatusTextKey];
 
-    private bool IsCorrectionValidationError
+    private bool IsDecisionNoteValidationError
+        => !CanCorrect && ValidationErrorCode is "association-review-note-invalid" or "association-review-note-too-long";
+
+    private bool IsCorrectionRationaleValidationError
         => ValidationErrorCode is "correction-invalid-lifecycle"
             or "correction-target-required"
             or "correction-source-required"
@@ -347,10 +443,10 @@
     // ARIA state attributes require an explicit "true"/"false" string. A .NET bool would make Blazor drop the
     // attribute entirely when false instead of rendering aria-invalid="false", matching the aria-checked convention.
     private string DecisionNoteInvalidText
-        => !string.IsNullOrWhiteSpace(ValidationErrorCode) && !IsCorrectionValidationError ? "true" : "false";
+        => IsDecisionNoteValidationError ? "true" : "false";
 
     private string CorrectionRationaleInvalidText
-        => IsCorrectionValidationError ? "true" : "false";
+        => IsCorrectionRationaleValidationError ? "true" : "false";
 
     private AssociationCorrectionStatus CorrectionStatus
         => AssociationReviewActionPolicy.ResolveCorrectionStatus(
@@ -375,6 +471,7 @@
         => code switch
         {
             "candidate-required" => UiText[ChatBotUiTextKey.AssociationReviewDisabledReasonCandidateRequired],
+            "awaiting-other-actor" => UiText[ChatBotUiTextKey.AssociationReviewDisabledReasonAwaitingOtherActor],
             "evidence-expired" => UiText[ChatBotUiTextKey.AssociationReviewDisabledReasonEvidenceExpired],
             "not-authorized" => UiText[ChatBotUiTextKey.AssociationReviewDisabledReasonNotAuthorized],
             "projection-pending" => UiText[ChatBotUiTextKey.AssociationReviewDisabledReasonProjectionPending],
@@ -398,6 +495,28 @@
 
     private async Task RequestDecisionAsync(string code)
         => await OnRequestDecision.InvokeAsync(code).ConfigureAwait(true);
+
+    private async Task HandleDisabledActionAttemptAsync(string code)
+    {
+        if (IsSubmitting || !OnInvalidActionAttempt.HasDelegate || Review is null)
+        {
+            return;
+        }
+
+        string disabledReasonCode = AssociationReviewActionPolicy.DisabledReason(Review, code, IsSubmitting, SelectedCandidate);
+        if (!string.IsNullOrWhiteSpace(disabledReasonCode))
+        {
+            await OnInvalidActionAttempt.InvokeAsync(disabledReasonCode).ConfigureAwait(true);
+        }
+    }
+
+    private async Task FocusValidationTargetAsync()
+    {
+        if (ValidationFixTargetId is { Length: > 0 } target && OnFocusErrorTarget.HasDelegate)
+        {
+            await OnFocusErrorTarget.InvokeAsync(target).ConfigureAwait(true);
+        }
+    }
 
     private async Task UpdateNote(string? value)
         => await OnDecisionNoteChanged.InvokeAsync(value ?? string.Empty).ConfigureAwait(true);

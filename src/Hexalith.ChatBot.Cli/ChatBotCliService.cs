@@ -59,7 +59,7 @@ public sealed class ChatBotCliService
         try
         {
             AssociationRoutingStatus status = await _client
-                .GetAssociationRoutingStatusAsync(associationId, options.CorrelationId, options.TaskId, cancellationToken)
+                .GetAssociationRoutingStatusAsync(associationId, options.CorrelationId, options.TaskId, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
             await _output.WriteAsync(ChatBotCliOutputFormatter.FormatAssociationStatus(status, options.Json)).ConfigureAwait(false);
             return 0;

@@ -778,7 +778,7 @@ public sealed class ProjectConversationEffectsTests
         public Task<OperationAuditHistory> GetOperationAuditHistoryAsync(string operationId, string? correlationId = null, string? taskId = null, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
-        public Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? correlationId = null, string? taskId = null, CancellationToken cancellationToken = default)
+        public Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? correlationId = null, string? taskId = null, string? intakeId = null, CancellationToken cancellationToken = default)
             => throw ReadException ?? new NotSupportedException();
 
         public Task<TaskIntentReview> GetTaskIntentReviewAsync(string projectId, string taskIntentId, string? correlationId = null, string? taskId = null, CancellationToken cancellationToken = default)

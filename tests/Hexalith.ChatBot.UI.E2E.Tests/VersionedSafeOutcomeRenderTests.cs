@@ -632,7 +632,9 @@ public sealed class VersionedSafeOutcomeRenderTests
             AssociationReviewModel review = JsonSerializer.Deserialize<AssociationReviewModel>(
                 """{"associationId":"association","lifecycleState":"NeedsReview","outcome":"ambiguous","thresholdBand":"review","reasonCodes":[],"candidates":[],"evidence":[],"disabledActionReasonCodes":[],"nextActionReasonCodes":[],"detectedAt":"2026-01-01T00:00:00Z"}""",
                 new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
-            html = await RenderParentAsync<AssociationReview>([], association: new(false, false, review, null, "", "", null, null));
+            html = await RenderParentAsync<AssociationReview>(
+                new() { [nameof(AssociationReview.AssociationId)] = "association" },
+                association: new(false, false, review, null, "", "", null, null));
             html.ShouldContain("data-chatbot-stable-id=\"association-review-empty\"");
             WebUtility.HtmlDecode(html).ShouldContain("No authorized candidates");
         }

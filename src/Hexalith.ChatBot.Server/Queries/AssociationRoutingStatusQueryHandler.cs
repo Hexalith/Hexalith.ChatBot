@@ -33,24 +33,50 @@ internal sealed class AssociationRoutingStatusQueryHandler(
             return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
         }
 
+        string? requestedIntakeId = null;
+        if (request.IntakeId is not null)
+        {
+            if (!MailboxAssociationProjectionBinding.IsIntakeId(request.IntakeId) ||
+                string.Equals(request.IntakeId, parsedAssociationId.Value, StringComparison.Ordinal))
+            {
+                return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
+            }
+
+            requestedIntakeId = request.IntakeId;
+        }
+
         RequireCurrentAuthority(principal);
         if (mailboxSource is null)
         {
             return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
         }
 
+        AssociationRoutingScopeLookupStatus scopeStatus;
         AssociationRoutingScope? scope;
         try
         {
-            scope = await mailboxSource.ReadRoutingScopeAsync(query.TenantId, parsedAssociationId.Value, cancellationToken)
+            (scopeStatus, scope) = await mailboxSource.ReadRoutingScopeStateAsync(query.TenantId, parsedAssociationId.Value, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            scope = null;
+            return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
         }
 
-        if (scope is null)
+        if (scopeStatus == AssociationRoutingScopeLookupStatus.VerifiedEmpty)
+        {
+            return requestedIntakeId is null
+                ? QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound)
+                : await ExecuteReceivedFallbackAsync(query, parsedAssociationId.Value, requestedIntakeId, principal, cancellationToken)
+                    .ConfigureAwait(false);
+        }
+
+        if (scopeStatus != AssociationRoutingScopeLookupStatus.Scope || scope is null)
+        {
+            return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
+        }
+
+        if (requestedIntakeId is not null && !string.Equals(requestedIntakeId, scope.IntakeId, StringComparison.Ordinal))
         {
             return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
         }
@@ -122,6 +148,140 @@ internal sealed class AssociationRoutingStatusQueryHandler(
                 }, ResponseSchemaVersion)
             : QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
     }
+
+    private async Task<QueryResult> ExecuteReceivedFallbackAsync(
+        QueryEnvelope query,
+        string associationId,
+        string intakeId,
+        ChatBotAuthorityPrincipal principal,
+        CancellationToken cancellationToken)
+    {
+        if (principal.Context.IsMachine || principal.Context.ActorClass != "human" || mailboxContext is null)
+        {
+            return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
+        }
+
+        ChatBotAuthorityDecision intake = await RequestAuthorizer.AuthorizeAsync(
+            principal.Context,
+            ChatBotReadQueryTypes.MailboxAssociationContext,
+            true,
+            new MailboxAssociationContextQuery(intakeId),
+            cancellationToken).ConfigureAwait(false);
+        if (intake.Principal is not { } exactIntake)
+        {
+            return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
+        }
+
+        principal.RetainValidatedPrincipal(exactIntake);
+        RequireCurrentAuthority(principal);
+
+        AssociationCandidateView? orphanView = await projectionStore
+            .GetAsync(query.TenantId, associationId, cancellationToken)
+            .ConfigureAwait(false);
+        if (orphanView is not null)
+        {
+            return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
+        }
+
+        var (status, scoring) = await mailboxContext.ReadScoringAsync(query.TenantId, intakeId, query.CorrelationId, cancellationToken)
+            .ConfigureAwait(false);
+        if (status is null)
+        {
+            return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
+        }
+
+        RequireCurrentAuthority(exactIntake);
+        MailboxAssociationContextView? current = scoring?.Context;
+        if (status.State != MailboxAssociationContextState.Current ||
+            scoring is null ||
+            current is null ||
+            current.TenantId != query.TenantId ||
+            current.IntakeId != intakeId ||
+            current.Status != "current" ||
+            current.SourceVersion <= 0 ||
+            string.IsNullOrWhiteSpace(current.CaptureDigest) ||
+            string.IsNullOrWhiteSpace(current.MailboxId) ||
+            string.IsNullOrWhiteSpace(current.ConversationId))
+        {
+            return Payload(SafeDegradedReceived(associationId, intakeId, query.CorrelationId, status), ResponseSchemaVersion);
+        }
+
+        return Payload(BuildReceivedRoutingStatus(associationId, current, scoring.CapturedAtUtc, query.CorrelationId, status), ResponseSchemaVersion);
+    }
+
+    private static AssociationRoutingStatus BuildReceivedRoutingStatus(
+        string associationId,
+        MailboxAssociationContextView current,
+        DateTimeOffset? capturedAtUtc,
+        string correlationId,
+        MailboxAssociationContextStatus status)
+        => new(
+            associationId,
+            current.IntakeId,
+            current.MailboxId,
+            current.ConversationId,
+            current.ThreadId,
+            LifecycleState.Received,
+            AssociationScoringOutcome.FailedClosed,
+            AssociationThresholdBand.FailClosed,
+            0,
+            [AssociationReasonCode.NoAuthorizedCandidate],
+            [],
+            [],
+            "unscored",
+            [],
+            Association.Scoring.DeterministicAssociationScorer.CurrentKernelVersion,
+            capturedAtUtc ?? DateTimeOffset.UnixEpoch,
+            AssociationCandidateView.MailboxSourceProvenance,
+            "metadata_only",
+            "collaboration_input",
+            ResponseSchemaVersion,
+            current.SourceVersion,
+            correlationId,
+            [],
+            [],
+            ResponsibleOwnerRole: "association-reviewer",
+            SafeNextAction: "review-evidence")
+        {
+            DecisionEvidenceFingerprint = current.CaptureDigest,
+            MailboxAssociationContext = status,
+            CanResume = false,
+            ScoringPending = false,
+        };
+
+    private static object SafeDegradedReceived(
+        string associationId,
+        string intakeId,
+        string correlationId,
+        MailboxAssociationContextStatus status)
+        => new
+        {
+            AssociationId = associationId,
+            IntakeId = intakeId,
+            SourceMailboxId = "redacted",
+            SourceConversationId = "redacted",
+            LifecycleState = LifecycleState.Received,
+            Outcome = AssociationScoringOutcome.FailedClosed,
+            ThresholdBand = AssociationThresholdBand.FailClosed,
+            ConfidenceScore = 0,
+            ReasonCodes = new[] { AssociationReasonCode.AuthorizationEvidenceUnavailable },
+            Candidates = Array.Empty<object>(),
+            Exclusions = Array.Empty<object>(),
+            ThresholdPolicyVersion = "unavailable",
+            EvidenceRefs = Array.Empty<object>(),
+            KernelVersion = "unavailable",
+            DetectedAt = DateTimeOffset.UnixEpoch,
+            SourceProvenance = AssociationCandidateView.MailboxSourceProvenance,
+            RedactionState = "metadata_only",
+            RetentionClass = "collaboration_input",
+            SchemaVersion = ResponseSchemaVersion,
+            SourceVersion = status.SourceVersion is > 0 ? status.SourceVersion.Value : 1L,
+            CorrelationId = correlationId,
+            DisabledActionReasonCodes = new[] { "projection-pending", MailboxAssociationContextStatus.UnavailableRoutingReason },
+            NextActionReasonCodes = Array.Empty<string>(),
+            RoutingReason = MailboxAssociationContextStatus.UnavailableRoutingReason,
+            MailboxAssociationContext = status,
+        };
 
     private static bool ViewMatchesAuthorizedScope(AssociationCandidateView view, IReadOnlySet<string> authorized)
         => view.Candidates is not null && view.Exclusions is not null &&

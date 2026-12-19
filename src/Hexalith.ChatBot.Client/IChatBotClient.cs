@@ -38,6 +38,7 @@ public interface IChatBotClient
         string associationId,
         string? correlationId = null,
         string? taskId = null,
+        string? intakeId = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>Reads the metadata-only tenant summary for a review queue family.</summary>

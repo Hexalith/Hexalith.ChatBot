@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Hexalith.ChatBot.UI.Components.Governed;
 using Hexalith.ChatBot.UI.Localization;
 using Hexalith.ChatBot.UI.Services;
+using Hexalith.ChatBot.UI.State.AssociationReview;
 
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
@@ -132,11 +133,13 @@ public sealed class Story12CssRetirementE2ETests
     }
 
     [Theory]
-    [InlineData(null, "false", "false")]
-    [InlineData("candidate-required", "true", "false")]
-    [InlineData("correction-target-required", "false", "true")]
+    [InlineData(null, false, "false", null)]
+    [InlineData("candidate-required", false, "false", null)]
+    [InlineData("association-review-note-invalid", false, "true", null)]
+    [InlineData("correction-target-required", true, "false", "true")]
+    [InlineData(null, true, "false", "false")]
     public async Task AssociationValidationShouldDescribeOnlyTheRenderedFieldThatCanCauseTheError(
-        string? validationCode, string decisionInvalid, string correctionInvalid)
+        string? validationCode, bool canCorrect, string decisionInvalid, string? correctionInvalid)
     {
         ServiceCollection services = new();
         services.AddLogging();
@@ -148,24 +151,37 @@ public sealed class Story12CssRetirementE2ETests
         services.AddSingleton<ChatBotAnnouncementDeduplicationState>();
         await using ServiceProvider provider = services.BuildServiceProvider();
         using HtmlRenderer renderer = new(provider, provider.GetRequiredService<ILoggerFactory>());
+        AssociationReviewModel review = new(
+            "association-validation-001", "intake-validation-001", "mailbox-001", "conversation-001", null,
+            "NeedsReview", "CandidatesGenerated", "Ambiguous", 0.5, [], [], [], [], [],
+            "policy-v1", "kernel-v1", DateTimeOffset.UnixEpoch, "mailbox", "metadata_only",
+            "collaboration_input", "v1", 1, "correlation-001");
         string html = await renderer.Dispatcher.InvokeAsync(async () =>
         {
             var component = await renderer.RenderComponentAsync<ChatBotAssociationReviewActions>(
                 ParameterView.FromDictionary(new Dictionary<string, object?>
                 {
-                    [nameof(ChatBotAssociationReviewActions.CanCorrect)] = true,
+                    [nameof(ChatBotAssociationReviewActions.Review)] = review,
+                    [nameof(ChatBotAssociationReviewActions.CanCorrect)] = canCorrect,
                     [nameof(ChatBotAssociationReviewActions.ValidationErrorCode)] = validationCode,
                 })).ConfigureAwait(true);
             return component.ToHtmlString();
         }).ConfigureAwait(true);
 
         string decision = Regex.Match(html, "<fluent-textarea[^>]*id=\"[^\"]*association-decision-note\"[^>]*>").Value;
-        string correction = Regex.Match(html, "<fluent-textarea[^>]*id=\"[^\"]*association-correction-rationale\"[^>]*>").Value;
         decision.ShouldNotBeEmpty(html);
-        correction.ShouldNotBeEmpty();
         decision.ShouldContain($"aria-invalid=\"{decisionInvalid}\"");
-        correction.ShouldContain($"aria-invalid=\"{correctionInvalid}\"");
-        foreach ((string field, string invalid) in new[] { (decision, decisionInvalid), (correction, correctionInvalid) })
+
+        List<(string Field, string Invalid)> renderedFields = [(decision, decisionInvalid)];
+        if (correctionInvalid is not null)
+        {
+            string correction = Regex.Match(html, "<fluent-textarea[^>]*id=\"[^\"]*association-correction-rationale\"[^>]*>").Value;
+            correction.ShouldNotBeEmpty(html);
+            correction.ShouldContain($"aria-invalid=\"{correctionInvalid}\"");
+            renderedFields.Add((correction, correctionInvalid));
+        }
+
+        foreach ((string field, string invalid) in renderedFields)
         {
             string description = Regex.Match(field, "aria-describedby=\"([^\"]+)\"").Groups[1].Value;
             description.ShouldNotBeEmpty();

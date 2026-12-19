@@ -195,13 +195,17 @@ internal static class ChatBotCompatibilityEndpointExtensions
             "/api/v1/associations/{associationId}/routing-status",
             async (
                 string associationId,
+                string? intakeId,
                 HttpContext httpContext,
                 IServiceProvider serviceProvider,
                 IChatBotProblemDetailsFactory problemDetailsFactory,
                 CancellationToken cancellationToken) =>
             {
                 ChatBotCorrelationContext correlationContext = httpContext.GetCorrelationContext();
-                if (!AssociationWorkflowId.TryParse(associationId, out AssociationWorkflowId parsedAssociationId))
+                if (!AssociationWorkflowId.TryParse(associationId, out AssociationWorkflowId parsedAssociationId) ||
+                    (intakeId is not null && (!MailboxMessageIntakeId.TryParse(intakeId, out MailboxMessageIntakeId parsedIntakeId) ||
+                        !string.Equals(parsedIntakeId.Value, intakeId, StringComparison.Ordinal) ||
+                        string.Equals(parsedIntakeId.Value, parsedAssociationId.Value, StringComparison.Ordinal))))
                 {
                     return CommandGatewayHttpResults.ToHttpResult(ChatBotGatewayResult.Denied(
                         problemDetailsFactory.CreateAuthorizationProblem(
@@ -213,7 +217,7 @@ internal static class ChatBotCompatibilityEndpointExtensions
                 return await ExecuteReadQueryAsync(
                     parsedAssociationId.Value,
                     ChatBotReadQueryTypes.AssociationRoutingStatus,
-                    new AssociationRoutingStatusQuery(associationId, correlationContext.TaskId),
+                    new AssociationRoutingStatusQuery(associationId, correlationContext.TaskId, intakeId),
                     httpContext,
                     serviceProvider,
                     problemDetailsFactory,

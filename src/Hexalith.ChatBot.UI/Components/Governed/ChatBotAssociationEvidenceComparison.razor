@@ -1,4 +1,6 @@
 @namespace Hexalith.ChatBot.UI.Components.Governed
+@using Hexalith.FrontComposer.Contracts.Attributes
+@using Hexalith.FrontComposer.Shell.Components.Badges
 @inject ChatBotUiTextLocalizer UiText
 @inject ChatBotCultureFormatter Formatter
 
@@ -16,7 +18,7 @@
         </h2>
     }
 
-    @if (Candidate is null)
+    @if (ComparedCandidates.Count == 0)
     {
         <ChatBotStatusBanner Kind="@ChatBotFeedbackKind.Info"
                              Message="@UiText[ChatBotUiTextKey.AssociationReviewSafeNextAction]"
@@ -26,38 +28,62 @@
     }
     else
     {
-        <article class="chatbot-association-comparison__panel" aria-label="@Candidate.DisplayLabel">
-            <FluentCard Class="chatbot-association-comparison__surface">
-                <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.75rem">
-                    <h3 class="chatbot-card-title">
-                        <FluentText As="TextTag.Span">@Candidate.DisplayLabel</FluentText>
-                    </h3>
-                    <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
-                        @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.ProjectLabel], Candidate.ProjectId)
-                        @AssociationReviewRendering.TextRow(UiText.ConfidenceBandLabel(ThresholdBand), Formatter.FormatConfidence(Candidate.ConfidenceScore))
-                        @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.ReasonCodesLabel], string.Join(", ", Candidate.ReasonCodes))
-                    </FluentStack>
+        <div class="chatbot-association-comparison__grid" data-chatbot-comparison-count="@ComparedCandidates.Count">
+            @for (int candidateIndex = 0; candidateIndex < ComparedCandidates.Count; candidateIndex++)
+            {
+                int currentCandidateIndex = candidateIndex;
+                AssociationCandidateModel item = ComparedCandidates[currentCandidateIndex];
+                bool isSelected = string.Equals(item.ProjectId, EffectiveSelectedId, StringComparison.Ordinal);
+                <article class="chatbot-association-comparison__panel"
+                         aria-label="@item.DisplayLabel"
+                         data-chatbot-comparison-candidate="@item.ProjectId"
+                         data-chatbot-selected="@(isSelected ? "true" : "false")">
+                    <FluentCard Class="chatbot-association-comparison__surface">
+                        <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.75rem">
+                            <FluentStack Orientation="Orientation.Horizontal" HorizontalGap="0.5rem" VerticalAlignment="VerticalAlignment.Center">
+                                <h3 class="chatbot-card-title">
+                                    <FluentText As="TextTag.Span">@item.DisplayLabel</FluentText>
+                                </h3>
+                                @if (isSelected)
+                                {
+                                    <FcStatusBadge Slot="BadgeSlot.Info"
+                                                   Label="@UiText[ChatBotUiTextKey.AssociationReviewComparisonSelectedLabel]" />
+                                }
+                            </FluentStack>
+                            <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
+                                @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.ProjectLabel], item.ProjectId)
+                                @AssociationReviewRendering.TextRow(UiText.ConfidenceBandLabel(ThresholdBand), Formatter.FormatConfidence(item.ConfidenceScore))
+                                @AssociationReviewRendering.TextRow(
+                                    UiText[ChatBotUiTextKey.AssociationReviewEvidenceTitle],
+                                    UiText[item.RequiredEvidenceComplete
+                                        ? ChatBotUiTextKey.AssociationReviewComparisonRequiredEvidenceComplete
+                                        : ChatBotUiTextKey.AssociationReviewComparisonRequiredEvidenceIncomplete])
+                                @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.ReasonCodesLabel], string.Join(", ", item.ReasonCodes))
+                            </FluentStack>
 
-                    <FluentStack Orientation="Orientation.Horizontal" HorizontalGap="0.5rem" Class="chatbot-association-evidence-grid">
-                        @for (int index = 0; index < Candidate.Evidence.Count; index++)
-                        {
-                            AssociationEvidenceModel evidence = Candidate.Evidence[index];
-                            string chipId = EvidenceStableId(index);
-                            bool canOpen = OnEvidenceSelected.HasDelegate && AssociationReviewRendering.CanOpenEvidence(evidence);
-                            <ChatBotEvidenceChip Text="@AssociationReviewRendering.EvidenceText(evidence, UiText)"
-                                                 State="@evidence.State"
-                                                 CanOpenEvidence="@canOpen"
-                                                 UnavailableReason="@evidence.UnavailableReason"
-                                                 StableId="@chipId"
-                                                 ActivationId="@chipId"
-                                                 IsExpanded="@(canOpen ? string.Equals(ExpandedChipId, chipId, StringComparison.Ordinal) : null)"
-                                                 PanelId="@EvidencePanelId"
-                                                 OnActivate="@(() => OnEvidenceSelected.InvokeAsync((Candidate, evidence, chipId)))" />
-                        }
-                    </FluentStack>
-                </FluentStack>
-            </FluentCard>
-        </article>
+                            <FluentStack Orientation="Orientation.Horizontal" HorizontalGap="0.5rem" Class="chatbot-association-evidence-grid">
+                                @for (int index = 0; index < item.Evidence.Count; index++)
+                                {
+                                    AssociationEvidenceModel evidence = item.Evidence[index];
+                                    string chipId = EvidenceStableId(currentCandidateIndex, index);
+                                    bool canOpen = OnEvidenceSelected.HasDelegate && AssociationReviewRendering.CanOpenEvidence(evidence);
+                                    <ChatBotEvidenceChip Text="@AssociationReviewRendering.EvidenceText(evidence, UiText)"
+                                                         State="@evidence.State"
+                                                         CanOpenEvidence="@canOpen"
+                                                         UnavailableReason="@evidence.UnavailableReason"
+                                                         ShowFreshnessIndicator="false"
+                                                         StableId="@chipId"
+                                                         ActivationId="@chipId"
+                                                         IsExpanded="@(canOpen ? string.Equals(ExpandedChipId, chipId, StringComparison.Ordinal) : null)"
+                                                         PanelId="@EvidencePanelId"
+                                                         OnActivate="@(() => OnEvidenceSelected.InvokeAsync((item, evidence, chipId)))" />
+                                }
+                            </FluentStack>
+                        </FluentStack>
+                    </FluentCard>
+                </article>
+            }
+        </div>
     }
 </section>
 
@@ -68,6 +94,14 @@
 
     [Parameter]
     public AssociationCandidateModel? Candidate { get; set; }
+
+    /// <summary>Gets or sets all authorized candidates for desktop side-by-side comparison.</summary>
+    [Parameter]
+    public IReadOnlyList<AssociationCandidateModel>? Candidates { get; set; }
+
+    /// <summary>Gets or sets the currently selected candidate project identifier.</summary>
+    [Parameter]
+    public string? SelectedCandidateId { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether the component renders its own titled heading. Set to
@@ -93,6 +127,17 @@
     [Parameter]
     public EventCallback<(AssociationCandidateModel Candidate, AssociationEvidenceModel Evidence, string ChipId)> OnEvidenceSelected { get; set; }
 
-    private string EvidenceStableId(int position) => $"{_instanceId}-evidence-{position}";
+    private IReadOnlyList<AssociationCandidateModel> ComparedCandidates
+        => Candidates is { Count: >= 2 } list
+            ? list
+            : Candidate is { } single
+                ? [single]
+                : [];
 
+    private string? EffectiveSelectedId => SelectedCandidateId ?? Candidate?.ProjectId;
+
+    private string EvidenceStableId(int candidateIndex, int position)
+        => ComparedCandidates.Count > 1
+            ? $"{_instanceId}-candidate-{candidateIndex}-evidence-{position}"
+            : $"{_instanceId}-evidence-{position}";
 }

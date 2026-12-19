@@ -166,7 +166,7 @@ public static class ChatBotCliCommandTests
     public static async Task ReadCommandsUseClientFacadeReadMethodsOnly()
     {
         IChatBotClient client = Substitute.For<IChatBotClient>();
-        _ = client.GetAssociationRoutingStatusAsync(AssociationId, CorrelationId, TaskId, Arg.Any<CancellationToken>())
+        _ = client.GetAssociationRoutingStatusAsync(AssociationId, CorrelationId, TaskId, cancellationToken: Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(AssociationStatus()));
         _ = client.GetProjectConversationAsync(ProjectId, null, 25, CorrelationId, TaskId, Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(ProjectConversation()));
@@ -183,7 +183,7 @@ public static class ChatBotCliCommandTests
         await InvokeReadAsync(["operation", "status", "--operation-id", AssociationId]);
         await InvokeReadAsync(["operation", "audit", "--operation-id", AssociationId]);
 
-        await client.Received(1).GetAssociationRoutingStatusAsync(AssociationId, CorrelationId, TaskId, Arg.Any<CancellationToken>());
+        await client.Received(1).GetAssociationRoutingStatusAsync(AssociationId, CorrelationId, TaskId, cancellationToken: Arg.Any<CancellationToken>());
         await client.Received(1).GetProjectConversationAsync(ProjectId, null, 25, CorrelationId, TaskId, Arg.Any<CancellationToken>());
         await client.Received(1).GetTaskIntentReviewAsync(ProjectId, "task-intent-1", CorrelationId, TaskId, Arg.Any<CancellationToken>());
         await client.Received(1).GetOperationStatusAsync(AssociationId, CorrelationId, TaskId, Arg.Any<CancellationToken>());

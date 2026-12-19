@@ -74,19 +74,32 @@ public sealed class ChatBotUiTextLocalizer(IStringLocalizer<SharedResource> loca
         });
 
     /// <summary>
-    /// Resolves a localized band label from the wire token. The surface receives threshold bands as wire
-    /// strings, so the typed <see cref="ConfidenceBandLabel(ThresholdBand)"/> overload cannot be reached from
-    /// a view model without this hop - which is why every candidate previously rendered the hardcoded
-    /// "within threshold" label regardless of its real band.
+    /// Resolves a localized band label from the wire token. Supports both threshold-band wire values
+    /// (<c>auto</c>, <c>ambiguous</c>, <c>fail-closed</c>) and legacy threshold labels.
     /// </summary>
     public string ConfidenceBandLabel(string? wireBand)
         => Get(wireBand switch
         {
+            "auto" or "Auto" => ChatBotUiTextKey.ConfidenceBandAuto,
+            "ambiguous" or "Ambiguous" => ChatBotUiTextKey.ConfidenceBandAmbiguous,
+            "fail-closed" or "FailClosed" => ChatBotUiTextKey.ConfidenceBandFailClosed,
             "below" or "Below" => ChatBotUiTextKey.ConfidenceBandBelow,
             "within" or "Within" => ChatBotUiTextKey.ConfidenceBandWithin,
             "above" or "Above" => ChatBotUiTextKey.ConfidenceBandAbove,
             "critical" or "Critical" => ChatBotUiTextKey.ConfidenceBandCritical,
-            _ => ChatBotUiTextKey.ConfidenceBandWithin,
+            _ => ChatBotUiTextKey.ConfidenceBandAmbiguous,
+        });
+
+    /// <summary>Resolves a localized freshness state label from the canonical wire freshness token.</summary>
+    /// <param name="freshnessState">The canonical wire token (<c>fresh</c>, <c>stale</c>, <c>expired</c>, or <c>unavailable</c>).</param>
+    /// <returns>The localized freshness label.</returns>
+    public string EvidenceFreshnessLabel(string? freshnessState)
+        => Get(freshnessState switch
+        {
+            "fresh" or "Fresh" => ChatBotUiTextKey.ApprovalEvidenceFreshnessFresh,
+            "stale" or "Stale" => ChatBotUiTextKey.ApprovalEvidenceFreshnessStale,
+            "expired" or "Expired" => ChatBotUiTextKey.ApprovalEvidenceFreshnessExpired,
+            _ => ChatBotUiTextKey.DecisionUnavailableValue,
         });
 
     public string AssociationLifecycleStateLabel(string? lifecycleState)
@@ -102,7 +115,7 @@ public sealed class ChatBotUiTextLocalizer(IStringLocalizer<SharedResource> loca
             "Skipped" => ChatBotUiTextKey.AssociationLifecycleSkipped,
             "Corrected" => ChatBotUiTextKey.AssociationLifecycleCorrected,
             "Correcting" => ChatBotUiTextKey.AssociationLifecycleCorrecting,
-            "Correction-delayed" => ChatBotUiTextKey.AssociationLifecycleCorrectionDelayed,
+            "CorrectionDelayed" or "Correction-delayed" => ChatBotUiTextKey.AssociationLifecycleCorrectionDelayed,
             _ => ChatBotUiTextKey.AssociationLifecycleUnknown,
         });
 

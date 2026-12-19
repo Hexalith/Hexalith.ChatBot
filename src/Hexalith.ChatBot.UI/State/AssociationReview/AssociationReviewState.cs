@@ -15,6 +15,9 @@ public sealed record AssociationReviewState(
     string? PendingDecisionCode = null,
     AssociationOperationIdentity? LastAcceptedOperation = null)
 {
+    /// <summary>Gets a value indicating whether a background refresh is in flight while keeping the current review mounted.</summary>
+    public bool IsRefreshing { get; init; }
+
     /// <summary>Guards on other routes in this circuit. Never retain review data, drafts or operation identities here.</summary>
     internal ImmutableDictionary<string, AssociationReviewRound> OtherRounds { get; init; } =
         ImmutableDictionary<string, AssociationReviewRound>.Empty;
