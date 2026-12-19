@@ -28,4 +28,5 @@ internal sealed record CoarseIdempotencyRecord(
     string? ResourceProjectId = null,
     bool? IsHumanUi = null,
     string? IntakeId = null,
-    IReadOnlyList<string>? VerifiedDecisionProjects = null);
+    IReadOnlyList<string>? VerifiedDecisionProjects = null,
+    string? AssociationId = null);

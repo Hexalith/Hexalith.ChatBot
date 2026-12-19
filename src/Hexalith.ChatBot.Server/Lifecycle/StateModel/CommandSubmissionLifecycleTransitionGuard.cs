@@ -39,10 +39,16 @@ internal sealed class CommandSubmissionLifecycleTransitionGuard : ILifecycleTran
 
         if (commandType == nameof(AddWorkflowResolutionAnnotation))
         {
-            // Appending rationale has no association lifecycle effect, including on terminal decisions.
+            // Appending rationale has no association lifecycle effect, including on terminal or corrected decisions.
             string? prior = context.AdmissionEvidence?.StageReferences.GetValueOrDefault("association-state");
-            string state = prior is LifecycleStates.Associated or LifecycleStates.Rejected or LifecycleStates.Deferred or
-                LifecycleStates.NeedsReview or LifecycleStates.Skipped ? prior : "unchanged";
+            string state = prior switch
+            {
+                LifecycleStates.Associated or LifecycleStates.Rejected or LifecycleStates.Deferred or
+                LifecycleStates.NeedsReview or LifecycleStates.Skipped or
+                LifecycleStates.Corrected or LifecycleStates.Correcting or LifecycleStates.CorrectionDelayed => prior,
+                nameof(LifecycleState.CorrectionDelayed) => nameof(LifecycleState.CorrectionDelayed),
+                _ => "unchanged",
+            };
             return LifecycleTransitionValidation.Valid(new(state, state));
         }
 

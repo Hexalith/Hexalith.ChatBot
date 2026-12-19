@@ -24,7 +24,8 @@ public static class AssociationReviewReducers
             // reviewer returns before that response, without carrying its form or receipt.
             rounds = rounds.SetItem(submitted.AssociationId, new(submitted.AssociationId, submitted.IntakeId,
                 submitted.ExpectedRevision, CanDismissAfterRefresh: pending is "choose-candidate" or "defer",
-                OriginatingLoad: state.CurrentLoad, RejectOnly: submitted.RejectOnly));
+                OriginatingLoad: state.CurrentLoad, RejectOnly: submitted.RejectOnly,
+                CanResumeAfterRefresh: pending == "resume"));
             sameAssociation = false;
         }
         else if (!sameAssociation && state.CurrentRound is { } leaving)
@@ -69,14 +70,21 @@ public static class AssociationReviewReducers
         }
 
         // An established conflict requires a successor. A reservation without a verified outcome
-        // can be retried after a fresh authorized read of the exact same round.
+        // can be retried after a fresh authorized read of the exact same round. A stale-evidence
+        // refusal on resume can also recover on a fresh eligible Deferred reload of that same round.
         bool sameRoundRead = state.IsLoading && state.RefusedDecision is { } round &&
             action.Review.AssociationId == round.AssociationId && action.Review.IntakeId == round.IntakeId &&
             action.Review.ExpectedRevision == round.Revision &&
             action.Review.MailboxAssociationContext?.State == Client.Generated.MailboxAssociationContextState.Current &&
             !action.Review.ScoringPending && !action.Review.DisabledActionReasonCodes.Contains("not-authorized");
+        bool canRecoverPendingCompetition = sameRoundRead &&
+            state.RefusedDecision?.Code == ChatBotMessageCodes.CanonicalExecutionUnavailable;
+        bool canRecoverResume = sameRoundRead &&
+            state.RefusedDecision is { CanResumeAfterRefresh: true, Code: ChatBotMessageCodes.AssociationStaleEvidence } &&
+            action.Review.IsDeferred && action.Review.CanResume &&
+            AssociationReviewActionPolicy.DisabledReason(action.Review, "resume", false, null).Length == 0;
         if (state.RefusedDecision is { } refused && !HasAdvanced(action.Review, refused) &&
-            !(sameRoundRead && refused.Code == ChatBotMessageCodes.CanonicalExecutionUnavailable))
+            !canRecoverPendingCompetition && !canRecoverResume)
         {
             // Rejecting all candidates does not rely on the stale selection. Keep the refusal
             // until a newer round arrives, including across repeated refreshes.
@@ -94,7 +102,8 @@ public static class AssociationReviewReducers
             };
         }
 
-        bool keepDraft = action.Review.IntakeId == state.Review?.IntakeId &&
+        bool keepDraft = canRecoverPendingCompetition ||
+            action.Review.IntakeId == state.Review?.IntakeId &&
             action.Review.DecisionSlotId == state.Review?.DecisionSlotId;
         return state with
         {
@@ -331,7 +340,8 @@ public static class AssociationReviewReducers
                 CurrentRound = review.RejectOnly && action.ErrorCode != ChatBotMessageCodes.IdempotencyConflictAssociationDecision
                     ? state.CurrentRound
                     : new(review.AssociationId, review.IntakeId, review.ExpectedRevision, action.ErrorCode,
-                        state.PendingDecisionCode is "choose-candidate" or "defer"),
+                        state.PendingDecisionCode is "choose-candidate" or "defer",
+                        CanResumeAfterRefresh: state.PendingDecisionCode == "resume"),
                 Review = null,
                 SelectedCandidateId = null,
                 LastAcceptedOperation = null,

@@ -8,6 +8,11 @@ internal interface IIdempotencyStore
 {
     ValueTask<CoarseIdempotencyDecision> RecordAdmissionAsync(ChatBotGatewayContext context, CancellationToken cancellationToken);
 
+    /// <summary>Looks up an existing admission or outcome without creating a new reservation.</summary>
+    ValueTask<CoarseIdempotencyDecision?> TryResolveExistingAsync(
+        ChatBotGatewayContext context,
+        CancellationToken cancellationToken) => ValueTask.FromResult<CoarseIdempotencyDecision?>(null);
+
     /// <summary>Durably prepares the safe outcome and fences dispatch against expired or replaced admission ownership.</summary>
     ValueTask<bool> PrepareDispatchAsync(
         CoarseIdempotencyMetadata metadata,

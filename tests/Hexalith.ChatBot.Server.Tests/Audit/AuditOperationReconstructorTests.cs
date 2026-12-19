@@ -154,4 +154,84 @@ public sealed class AuditOperationReconstructorTests
         reachable.ShouldBe(mappedCodes, ignoreOrder: true);
         ChatBotAuditPathMap.Resolve(WormAuditTestData.Envelope("t", commandName: "NotAStateWritingCommand")).ShouldBeNull();
     }
+
+    [Fact]
+    public void AuditEnvelopeFactoryHandlesPascalCaseDecisionJsonAndOmitsUnsafeTokens()
+    {
+        var clockNow = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        const string assoc = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        const string envelopeId = "01ARZ3NDEKTSV4RRFFQ69G5FB1";
+        var pascalConfirm = System.Text.Json.JsonSerializer.SerializeToElement(new
+        {
+            AssociationId = assoc,
+            DecisionKind = "associate",
+            CandidateEvidenceFingerprint = "safe-fingerprint",
+        });
+        var confirmContext = new Hexalith.ChatBot.Server.Gateway.ChatBotGatewayContext(
+            new Hexalith.ChatBot.Server.Gateway.ChatBotCommandSubmission(
+                new System.Security.Claims.ClaimsPrincipal(),
+                new Hexalith.ChatBot.Client.Generated.CommandSubmissionRequest
+                {
+                    CommandId = "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+                    CommandType = nameof(Hexalith.ChatBot.Contracts.Commands.AssociateEmailToProject),
+                    Command = pascalConfirm,
+                },
+                "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+                null,
+                Hexalith.ChatBot.Contracts.Enums.ChatBotSurfaceOrigin.Ui),
+            new Hexalith.ChatBot.Server.Gateway.Stages.ChatBotAuthenticatedActor("actor-alpha", new System.Security.Claims.ClaimsPrincipal(), "human"),
+            new Hexalith.ChatBot.Server.Gateway.Stages.ChatBotTenantBinding("tenant-alpha"));
+
+        AuditEnvelope confirmEnvelope = AuditEnvelopeFactory.PreCommit(confirmContext, new("NeedsReview", "Associated"), clockNow);
+        confirmEnvelope.SourceEvidenceRefs.ShouldContain("decision-kind:associate");
+        confirmEnvelope.SourceEvidenceRefs.ShouldContain("evidence-fingerprint:safe-fingerprint");
+        confirmEnvelope.SourceEvidenceRefs.ShouldContain($"association:{assoc}");
+
+        var pascalAnnotation = System.Text.Json.JsonSerializer.SerializeToElement(new
+        {
+            AssociationId = assoc,
+            EnvelopeId = envelopeId,
+            NoteReference = "note-ref-01",
+        });
+        var annotationContext = confirmContext with
+        {
+            Submission = confirmContext.Submission with
+            {
+                Request = new Hexalith.ChatBot.Client.Generated.CommandSubmissionRequest
+                {
+                    CommandId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+                    CommandType = nameof(Hexalith.ChatBot.Contracts.Commands.AddWorkflowResolutionAnnotation),
+                    Command = pascalAnnotation,
+                },
+            },
+        };
+        AuditEnvelope annotationEnvelope = AuditEnvelopeFactory.PreCommit(annotationContext, new("Associated", "Associated"), clockNow);
+        annotationEnvelope.SourceEvidenceRefs.ShouldContain($"annotation-target:{envelopeId}");
+        annotationEnvelope.SourceEvidenceRefs.ShouldContain("note-reference:note-ref-01");
+        annotationEnvelope.SourceEvidenceRefs.ShouldContain($"association:{assoc}");
+
+        var unsafePayload = System.Text.Json.JsonSerializer.SerializeToElement(new
+        {
+            AssociationId = "user@example.com",
+            DecisionKind = "bad value",
+            CandidateEvidenceFingerprint = "Bearer secret",
+        });
+        var unsafeContext = confirmContext with
+        {
+            Submission = confirmContext.Submission with
+            {
+                Request = new Hexalith.ChatBot.Client.Generated.CommandSubmissionRequest
+                {
+                    CommandId = "01ARZ3NDEKTSV4RRFFQ69G5FB2",
+                    CommandType = nameof(Hexalith.ChatBot.Contracts.Commands.AssociateEmailToProject),
+                    Command = unsafePayload,
+                },
+            },
+        };
+        AuditEnvelope unsafeEnvelope = AuditEnvelopeFactory.PreCommit(unsafeContext, new("NeedsReview", "Associated"), clockNow);
+        unsafeEnvelope.SourceEvidenceRefs.ShouldNotContain(static r => r.EndsWith(':'));
+        unsafeEnvelope.SourceEvidenceRefs.ShouldNotContain(static r => r.StartsWith("decision-kind:", StringComparison.Ordinal));
+        unsafeEnvelope.SourceEvidenceRefs.ShouldNotContain(static r => r.StartsWith("evidence-fingerprint:", StringComparison.Ordinal));
+        unsafeEnvelope.SourceEvidenceRefs.ShouldNotContain(static r => r.StartsWith("association:", StringComparison.Ordinal));
+    }
 }

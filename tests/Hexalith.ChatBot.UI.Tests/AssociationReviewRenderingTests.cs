@@ -203,6 +203,45 @@ public sealed class AssociationReviewRenderingTests
         }
     }
 
+    [Theory]
+    [InlineData(null, null, true, "correction-source-required")]
+    [InlineData("project-a", null, true, "correction-target-unchanged")]
+    [InlineData("project-b", "project-a", true, "correction-target-unchanged")]
+    [InlineData("project-b", null, false, null)]
+    [InlineData("project-a", "project-b", false, null)]
+    public async Task CorrectionActionGatesOnAuthoritativeSourceAndDistinctSelectedCandidate(
+        string? priorProjectId,
+        string? correctedProjectId,
+        bool expectDisabled,
+        string? validationCode)
+    {
+        var candidate = new AssociationCandidateModel(
+            "project-a", "Project A", 0.9, 1, ["matched"],
+            [new("ref-1", "fp-1", "rule", ChatBotEvidenceState.Available, string.Empty)], true);
+        string html = await RenderPairAsync<ChatBotAssociationReviewActions>(new()
+        {
+            [nameof(ChatBotAssociationReviewActions.Review)] = Review with
+            {
+                LifecycleState = "Associated",
+                PriorProjectId = priorProjectId,
+                CorrectedProjectId = correctedProjectId,
+                Candidates = [candidate],
+            },
+            [nameof(ChatBotAssociationReviewActions.SelectedCandidate)] = candidate,
+            [nameof(ChatBotAssociationReviewActions.CanCorrect)] = true,
+            [nameof(ChatBotAssociationReviewActions.PriorProjectId)] = priorProjectId,
+            [nameof(ChatBotAssociationReviewActions.CorrectedProjectId)] = correctedProjectId,
+            [nameof(ChatBotAssociationReviewActions.ValidationErrorCode)] = validationCode,
+        });
+        int disabledCount = Regex.Matches(html, "association-correction-submit\"[^>]*>\\s*<fluent-button[^>]*aria-disabled=\"true\"").Count;
+        disabledCount.ShouldBe(expectDisabled ? 2 : 0);
+        if (validationCode is not null)
+        {
+            string rationaleField = Regex.Match(html, "<fluent-textarea[^>]*id=\"[^\"]*association-correction-rationale\"[^>]*>").Value;
+            rationaleField.ShouldContain("aria-invalid=\"true\"");
+        }
+    }
+
     [Fact]
     public async Task CorrectionDisplayTextShouldStayEncodedAndOutsideCodeElements()
     {

@@ -953,7 +953,8 @@ public sealed class GovernedOperationState
             e.RetentionClass,
             e.SourceVersion,
             e.SchemaVersion,
-            e.CorrelationId, e.RoutingAudit?.CaptureDigest, e.RoutingAudit?.CaptureVersion ?? 0, e.RoutingAudit?.PolicyDigest);
+            e.CorrelationId, e.RoutingAudit?.CaptureDigest, e.RoutingAudit?.CaptureVersion ?? 0, e.RoutingAudit?.PolicyDigest, null, e.RoutingAudit?.RequiredEvidence,
+            e.RoutingAudit?.OwnerConversationAmbiguous);
         AssociationLifecycleState = LifecycleState.Associated;
         CurrentAssociationProjectId = e.ProjectId;
         CurrentAssociationProjectDisplayName = e.ProjectDisplayName;
@@ -987,7 +988,8 @@ public sealed class GovernedOperationState
             e.RetentionClass,
             e.SourceVersion,
             e.SchemaVersion,
-            e.CorrelationId, e.RoutingAudit?.CaptureDigest, e.RoutingAudit?.CaptureVersion ?? 0, e.RoutingAudit?.PolicyDigest);
+            e.CorrelationId, e.RoutingAudit?.CaptureDigest, e.RoutingAudit?.CaptureVersion ?? 0, e.RoutingAudit?.PolicyDigest, null, e.RoutingAudit?.RequiredEvidence,
+            e.RoutingAudit?.OwnerConversationAmbiguous);
         AssociationLifecycleState = e.LifecycleState;
     }
 

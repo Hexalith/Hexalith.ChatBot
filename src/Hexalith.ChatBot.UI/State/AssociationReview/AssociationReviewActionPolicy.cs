@@ -120,6 +120,39 @@ public static class AssociationReviewActionPolicy
     }
 
     /// <summary>
+    /// Resolves the reason the correction submit is disabled, gating on an authoritative correction source and a
+    /// distinct selected destination after server-supplied block reasons.
+    /// </summary>
+    public static string ResolveCorrectionDisabledReasonCode(
+        bool canCorrect,
+        bool isSubmitting,
+        bool hasSelectedCandidate,
+        IReadOnlyList<string> disabledReasons,
+        string? authoritativeSourceProjectId,
+        string? selectedTargetProjectId)
+    {
+        string baseReason = ResolveCorrectionDisabledReasonCode(canCorrect, isSubmitting, hasSelectedCandidate, disabledReasons);
+        if (baseReason.Length > 0)
+        {
+            return baseReason;
+        }
+
+        if (string.IsNullOrWhiteSpace(selectedTargetProjectId))
+        {
+            return "correction-target-required";
+        }
+
+        if (string.IsNullOrWhiteSpace(authoritativeSourceProjectId))
+        {
+            return "correction-source-required";
+        }
+
+        return string.Equals(authoritativeSourceProjectId, selectedTargetProjectId, StringComparison.Ordinal)
+            ? "correction-target-unchanged"
+            : string.Empty;
+    }
+
+    /// <summary>
     /// Resolves the correction panel's status. Ordinal-insensitive on the server status tokens so a
     /// differently-cased value cannot fall through to <see cref="AssociationCorrectionStatus.Success"/>.
     /// </summary>

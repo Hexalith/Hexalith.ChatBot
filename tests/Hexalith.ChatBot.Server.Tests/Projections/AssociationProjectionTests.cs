@@ -781,6 +781,239 @@ public sealed class AssociationProjectionTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OlderCorrectionRepairsMissedSupersededPriorProjectWithoutSideEffectsAndBlocksIngestion(bool readModel)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var bytes = new AtomicOperationStatusReadModelStore();
+        IAssociationProjectionStore store = readModel ? new ReadModelAssociationProjectionStore(bytes) : new InMemoryAssociationProjectionStore();
+        IProjectConversationProjectionStore projects = readModel ? new ReadModelProjectConversationProjectionStore(bytes) : new InMemoryProjectConversationProjectionStore();
+        int attachmentCalls = 0;
+        int invalidationCalls = 0;
+        var attachments = new DelegateAttachmentCaptureCoordinator((_, _) =>
+        {
+            attachmentCalls++;
+            return Task.FromResult(new Hexalith.ChatBot.Server.Lifecycle.Attachments.AttachmentCaptureCoordinatorResult(0, 0, 0));
+        });
+        var invalidator = new DelegateAiActionProposalInvalidationCoordinator((_, _) =>
+        {
+            invalidationCalls++;
+            return Task.CompletedTask;
+        });
+        var handler = new AssociationProjectionHandler(store, new FixedClock(), projects, attachments, invalidator);
+
+        await projects.UpsertSourceEmailAsync(new ProjectConversationSourceEmailView(
+            Tenant, IntakeId, "mailbox-001", "provider-msg-001", "<msg@example.test>", "conv-001", "thread-001",
+            DetectedAt, DetectedAt, DetectedAt, "UTC", "m365", "m365-mailbox-intake", "metadata_only", "collaboration_input",
+            ProjectConversationSourceEmailView.CurrentSchemaVersion, 1, CorrelationId), token);
+        await projects.UpsertAttachmentReferencesAsync(new ProjectConversationAttachmentSetView(
+            Tenant, IntakeId,
+            [ProjectConversationAttachmentReferenceView.FromReference(
+                Tenant, IntakeId,
+                new MailboxAttachmentReference("att-001", "invoice.pdf", "application/pdf", 1024),
+                0, "metadata_only", "collaboration_input", 1, CorrelationId)],
+            1, CorrelationId), token);
+
+        // 1. Initial confirmation to project-001 (rev 1).
+        var confirmed = AssociationProjectionTranslator.TryCreateNotification(Decision(AssociationDecisionKind.Associate, "view-project")).ShouldNotBeNull();
+        await handler.HandleAsync(confirmed, token);
+        (await projects.GetIngestionSourceAsync(Tenant, "project-001", AssociationId, IntakeId, token)).ShouldNotBeNull().SourceVersion.ShouldBe(1);
+
+        // 2. Correction A -> B (rev 2) saves association head and B, but misses writing superseded prior-Project A.
+        var aToB = AssociationProjectionTranslator.TryCreateNotification(Published(2) with
+        {
+            EventTypeName = AssociationProjectionTranslator.CorrectionAcceptedEventType,
+            PayloadSourceVersion = 2,
+            CorrectionKind = AssociationCorrectionKind.ProjectReassignment,
+            PriorProjectId = "project-001",
+            CorrectedProjectId = "project-002",
+            CorrectionActorId = "reviewer",
+            CorrectionActorType = "human",
+            CorrectedAt = DetectedAt.AddMinutes(1),
+            LifecycleState = LifecycleState.Corrected,
+        }).ShouldNotBeNull();
+        await new AssociationProjectionHandler(store, new FixedClock()).HandleAsync(aToB, token);
+        var savedB = (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
+        await projects.UpsertAsync(ProjectConversationItemView.FromAssociationSourceContext(savedB).ShouldNotBeNull(), token);
+        await projects.UpsertAsync(ProjectConversationItemView.FromAssociationDecision(savedB).ShouldNotBeNull(), token);
+        // Project A still has stale rev 1 membership before redelivery.
+        (await projects.GetIngestionSourceAsync(Tenant, "project-001", AssociationId, IntakeId, token)).ShouldNotBeNull().SourceVersion.ShouldBe(1);
+
+        // 3. Later correction B -> C (rev 3) advances the association head to C and updates B and C.
+        var bToC = AssociationProjectionTranslator.TryCreateNotification(Published(3) with
+        {
+            EventTypeName = AssociationProjectionTranslator.CorrectionAcceptedEventType,
+            PayloadSourceVersion = 3,
+            CorrectionKind = AssociationCorrectionKind.ProjectReassignment,
+            PriorProjectId = "project-002",
+            CorrectedProjectId = "project-003",
+            CorrectionActorId = "reviewer",
+            CorrectionActorType = "human",
+            CorrectedAt = DetectedAt.AddMinutes(2),
+            LifecycleState = LifecycleState.Corrected,
+            Candidates = [Candidate() with { ProjectId = "project-003", DisplayName = "Project Three" }],
+        }).ShouldNotBeNull();
+        await handler.HandleAsync(bToC, token);
+        int attachmentsBeforeRepair = attachmentCalls;
+        int invalidationsBeforeRepair = invalidationCalls;
+
+        // 4. Redelivery of older correction A -> B (rev 2) repairs only missed prior-Project A with stripped metadata and zero side effects.
+        (await handler.HandleAsync(aToB, token)).ShouldBe(AssociationProjectionHandler.ProjectionOutcome.Ignored);
+        attachmentCalls.ShouldBe(attachmentsBeforeRepair);
+        invalidationCalls.ShouldBe(invalidationsBeforeRepair);
+        (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull().ProjectId.ShouldBe("project-003");
+        (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull().SourceVersion.ShouldBe(3);
+
+        var projectAItems = (await projects.ReadPageAsync(Tenant, "project-001", null, 20, token)).Items;
+        var projectAEmail = projectAItems.Single(item => item.ItemId == AssociationId);
+        projectAEmail.SourceVersion.ShouldBe(2);
+        projectAEmail.LifecycleState.ShouldBe(LifecycleState.Corrected);
+        projectAEmail.CorrectedProjectId.ShouldBeNull();
+        projectAEmail.ProjectDisplayName.ShouldBeNull();
+        projectAEmail.ConfidenceScore.ShouldBe(0);
+        projectAEmail.ThresholdBand.ShouldBe(AssociationThresholdBand.FailClosed);
+        var projectADecision = projectAItems.Single(item => item.ItemId == ProjectConversationItemView.DecisionItemIdFor(AssociationId, 2));
+        projectADecision.PriorProjectId.ShouldBe("project-001");
+        projectADecision.CorrectedProjectId.ShouldBeNull();
+        projectADecision.ConfidenceScore.ShouldBe(0);
+        projectADecision.ThresholdBand.ShouldBe(AssociationThresholdBand.FailClosed);
+        projectADecision.EvidenceReferenceSummary.ShouldBeEmpty();
+        System.Text.Json.JsonSerializer.Serialize(projectAItems).ShouldNotContain("project-002");
+
+        // Superseded prior-Project rows must not be returned as ingestion sources; current C remains eligible.
+        (await projects.GetIngestionSourceAsync(Tenant, "project-001", AssociationId, IntakeId, token)).ShouldBeNull();
+        (await projects.GetIngestionSourceAsync(Tenant, "project-002", AssociationId, IntakeId, token)).ShouldBeNull();
+        (await projects.GetIngestionSourceAsync(Tenant, "project-003", AssociationId, IntakeId, token)).ShouldNotBeNull().SourceVersion.ShouldBe(3);
+
+        // 5. If a newer correction C -> A (rev 4) restores A, redelivering old A -> B (rev 2) preserves A's newer membership.
+        var cToA = AssociationProjectionTranslator.TryCreateNotification(Published(4) with
+        {
+            EventTypeName = AssociationProjectionTranslator.CorrectionAcceptedEventType,
+            PayloadSourceVersion = 4,
+            CorrectionKind = AssociationCorrectionKind.ProjectReassignment,
+            PriorProjectId = "project-003",
+            CorrectedProjectId = "project-001",
+            CorrectionActorId = "reviewer",
+            CorrectionActorType = "human",
+            CorrectedAt = DetectedAt.AddMinutes(3),
+            LifecycleState = LifecycleState.Corrected,
+            Candidates = [Candidate()],
+        }).ShouldNotBeNull();
+        await handler.HandleAsync(cToA, token);
+        (await handler.HandleAsync(aToB, token)).ShouldBe(AssociationProjectionHandler.ProjectionOutcome.Ignored);
+        var restoredAEmail = (await projects.ReadPageAsync(Tenant, "project-001", null, 20, token)).Items.Single(item => item.ItemId == AssociationId);
+        restoredAEmail.SourceVersion.ShouldBe(4);
+        (await projects.GetIngestionSourceAsync(Tenant, "project-001", AssociationId, IntakeId, token)).ShouldNotBeNull().SourceVersion.ShouldBe(4);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OlderCorrectingRedeliveryDoesNotRegressMaterializedParticipantOrAttachmentRows(bool useReadModelStore)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var store = new InMemoryAssociationProjectionStore();
+        IProjectConversationProjectionStore projects = useReadModelStore
+            ? new ReadModelProjectConversationProjectionStore(new AtomicOperationStatusReadModelStore())
+            : new InMemoryProjectConversationProjectionStore();
+        var handler = new AssociationProjectionHandler(store, new FixedClock(), projects);
+
+        await projects.UpsertSourceEmailAsync(new ProjectConversationSourceEmailView(
+            Tenant, IntakeId, "mailbox-001", "provider-msg-001", "<msg@example.test>", "conv-001", "thread-001",
+            DetectedAt, DetectedAt, DetectedAt, "UTC", "m365", "m365-mailbox-intake", "metadata_only", "collaboration_input",
+            ProjectConversationSourceEmailView.CurrentSchemaVersion, 1, CorrelationId), token);
+        await projects.UpsertParticipantResolutionAsync(new ParticipantResolutionView(
+            Tenant, "01ARZ3NDEKTSV4RRFFQ69G5FBP", IntakeId, "mailbox-001", "01ARZ3NDEKTSV4RRFFQ69G5FBQ",
+            "tenant-alpha:parties:party-001", ParticipantResolutionStatus.Resolved, null, [],
+            ProjectConversationParticipantDisplayKind.InternalParticipant, "Internal participant",
+            "mailbox:intake:sender", "evidence-sha256",
+            ParticipantResolutionView.CurrentSchemaVersion, ParticipantResolutionView.MailboxSourceProvenance,
+            ParticipantResolutionView.CurrentDerivationKernelVersion, ParticipantResolutionView.MetadataOnlyRedactionState,
+            ParticipantResolutionView.CollaborationRetentionClass, 1, CorrelationId, DetectedAt, DetectedAt), token);
+        await projects.UpsertAttachmentReferencesAsync(new ProjectConversationAttachmentSetView(
+            Tenant, IntakeId,
+            [ProjectConversationAttachmentReferenceView.FromReference(
+                Tenant, IntakeId,
+                new MailboxAttachmentReference("att-001", "invoice.pdf", "application/pdf", 1024),
+                0, "metadata_only", "collaboration_input", 1, CorrelationId)],
+            1, CorrelationId), token);
+
+        // 1. Initial confirmation (rev 1) to project-001, then completed correction A -> B (rev 3).
+        var confirmed = AssociationProjectionTranslator.TryCreateNotification(Decision(AssociationDecisionKind.Associate, "view-project")).ShouldNotBeNull();
+        await handler.HandleAsync(confirmed, token);
+        var corrected = AssociationProjectionTranslator.TryCreateNotification(Published(3) with
+        {
+            EventTypeName = AssociationProjectionTranslator.CorrectionAcceptedEventType,
+            PayloadSourceVersion = 3,
+            CorrectionKind = AssociationCorrectionKind.ProjectReassignment,
+            PriorProjectId = "project-001",
+            CorrectedProjectId = "project-002",
+            CorrectionActorId = "reviewer",
+            CorrectionActorType = "human",
+            CorrectedAt = DetectedAt.AddMinutes(2),
+            LifecycleState = LifecycleState.Corrected,
+            SafeNextAction = "view-project",
+        }).ShouldNotBeNull();
+        await handler.HandleAsync(corrected, token);
+
+        var beforeItems = (await projects.ReadPageAsync(Tenant, "project-001", null, 20, token)).Items;
+        var beforeParticipant = beforeItems.Single(item => item.Kind == ProjectConversationItemKind.Participant);
+        var beforeAttachment = beforeItems.Single(item => item.Kind == ProjectConversationItemKind.Attachment);
+        beforeParticipant.LifecycleState.ShouldBe(LifecycleState.Corrected);
+        beforeParticipant.ConfidenceScore.ShouldBe(0);
+        beforeParticipant.ThresholdBand.ShouldBe(AssociationThresholdBand.FailClosed);
+        beforeAttachment.LifecycleState.ShouldBe(LifecycleState.Corrected);
+        beforeAttachment.ConfidenceScore.ShouldBe(0);
+        beforeAttachment.ThresholdBand.ShouldBe(AssociationThresholdBand.FailClosed);
+
+        // 2. Redeliver an older rev-2 Correcting EmailDerived item targeting superseded prior project-001.
+        var olderCorrecting = beforeItems.Single(item => item.ItemId == AssociationId) with
+        {
+            SourceVersion = 2,
+            LifecycleState = LifecycleState.Correcting,
+            SafeNextAction = "wait-for-propagation",
+            ConfidenceScore = 0.9,
+            ThresholdBand = AssociationThresholdBand.Auto,
+        };
+        await projects.UpsertAsync(olderCorrecting, token);
+
+        // Materialized Participant and Attachment rows must not regress to the rejected older Correcting item.
+        var afterItems = (await projects.ReadPageAsync(Tenant, "project-001", null, 20, token)).Items;
+        var afterEmail = afterItems.Single(item => item.ItemId == AssociationId);
+        var afterParticipant = afterItems.Single(item => item.Kind == ProjectConversationItemKind.Participant);
+        var afterAttachment = afterItems.Single(item => item.Kind == ProjectConversationItemKind.Attachment);
+        afterEmail.SourceVersion.ShouldBe(3);
+        afterEmail.LifecycleState.ShouldBe(LifecycleState.Corrected);
+        afterParticipant.LifecycleState.ShouldBe(LifecycleState.Corrected);
+        afterParticipant.SafeNextAction.ShouldBe(beforeParticipant.SafeNextAction);
+        afterParticipant.ConfidenceScore.ShouldBe(0);
+        afterParticipant.ThresholdBand.ShouldBe(AssociationThresholdBand.FailClosed);
+        afterAttachment.LifecycleState.ShouldBe(LifecycleState.Corrected);
+        afterAttachment.SafeNextAction.ShouldBe(beforeAttachment.SafeNextAction);
+        afterAttachment.ConfidenceScore.ShouldBe(0);
+        afterAttachment.ThresholdBand.ShouldBe(AssociationThresholdBand.FailClosed);
+    }
+
+    private sealed class DelegateAttachmentCaptureCoordinator(
+        Func<Hexalith.ChatBot.Server.Lifecycle.Attachments.AttachmentCaptureCoordinatorRequest, CancellationToken, Task<Hexalith.ChatBot.Server.Lifecycle.Attachments.AttachmentCaptureCoordinatorResult>> handler)
+        : Hexalith.ChatBot.Server.Lifecycle.Attachments.IAttachmentCaptureCoordinator
+    {
+        public Task<Hexalith.ChatBot.Server.Lifecycle.Attachments.AttachmentCaptureCoordinatorResult> CaptureAsync(
+            Hexalith.ChatBot.Server.Lifecycle.Attachments.AttachmentCaptureCoordinatorRequest request,
+            CancellationToken cancellationToken = default) => handler(request, cancellationToken);
+    }
+
+    private sealed class DelegateAiActionProposalInvalidationCoordinator(
+        Func<AssociationCandidateView, CancellationToken, Task> handler)
+        : IAiActionProposalInvalidationCoordinator
+    {
+        public Task InvalidateAsync(
+            AssociationCandidateView correctedAssociation,
+            CancellationToken cancellationToken = default) => handler(correctedAssociation, cancellationToken);
+    }
+
+    [Theory]
     [InlineData("start", CorrectionPropagationStatuses.Correcting)]
     [InlineData("success", CorrectionPropagationStatuses.Correcting)]
     [InlineData("failure", CorrectionPropagationStatuses.Failed)]

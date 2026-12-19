@@ -106,26 +106,32 @@ internal sealed record AssociationDecisionInput(
         _ => throw new JsonException(),
     };
 
-    /// <summary>Rejects missing, contradictory or unsafe decision fields before side effects.</summary>
-    internal bool Valid(DateTimeOffset now)
+    /// <summary>Rejects time-independent contract violations before receipt lookup, reservation, or dispatch.</summary>
+    internal bool ValidContract()
         => AssociationWorkflowId.TryParse(AssociationId, out var association) && association.Value == AssociationId &&
             MailboxMessageIntakeId.TryParse(IntakeId, out var intake) && intake.Value == IntakeId && IntakeId != AssociationId &&
             ChatBotOperationId.TryParse(Slot, out var slot) && slot.Value == Slot && Revision is >= 0 and < long.MaxValue &&
+            Slot == AssociationDecisionSlot.ForRound(AssociationId, Revision.Value) &&
             (Revision < long.MaxValue - 1 || string.IsNullOrWhiteSpace(Note)) &&
             Version > 0 && (Initial ? Revision == 0 : Revision == Version) &&
             Schema == "chatbot.association-decision-command.v1" && Safe(Reason) &&
-            (Command is AddWorkflowResolutionAnnotation || Safe(Fingerprint)) && Command switch
+            (Command is AddWorkflowResolutionAnnotation || Safe(Fingerprint)) &&
+            Operations.GovernedOperationAggregate.TrySanitizeDecisionNote(Note, out _) && Command switch
             {
                 AssociateEmailToProject c => Kind == AssociationDecisionKind.Associate && Safe(c.ProjectId),
                 RejectEmailProjectAssociation => Kind == AssociationDecisionKind.Reject,
                 DeferEmailProjectAssociation c => Kind == AssociationDecisionKind.Defer && Safe(c.OwnerId) &&
-                    c.RevisitAt > now && c.RevisitAt.Value.Offset == TimeSpan.Zero,
+                    c.RevisitAt is { } revisit && revisit.Offset == TimeSpan.Zero,
                 MarkEmailAssociationNeedsReview => Kind == AssociationDecisionKind.NeedsReview && Note is null,
                 ResumeEmailAssociationReview => true,
                 SkipEmailAssociation c => c.Reason is "duplicate" or "declared-exclusion" && Safe(c.EvidenceReference),
                 AddWorkflowResolutionAnnotation c => ChatBotOperationId.TryParse(c.EnvelopeId, out var envelope) && envelope.Value == c.EnvelopeId && Safe(c.NoteReference),
                 _ => false,
             };
+
+    /// <summary>Rejects missing, contradictory or unsafe decision fields before side effects.</summary>
+    internal bool Valid(DateTimeOffset now)
+        => ValidContract() && (Command is not DeferEmailProjectAssociation defer || defer.RevisitAt > now);
 
     private static bool Safe(string? value)
         => AuditMetadata.IsSafeStableIdentifier(value) && value != "*" && !value!.Contains('@');

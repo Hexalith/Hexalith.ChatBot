@@ -271,6 +271,7 @@ internal sealed class CommandGateway(
                     VerifiedDecisionProjects = [.. scope.Where(item => item is { Owner: "Projects", Authority: "project" })
                         .Select(item => item.ResourceId).Distinct(StringComparer.Ordinal)],
                 };
+                context.SetIdempotency(idempotency);
             }
 
             // Observe SDK success in the dispatcher, but persist it only at the existing post-dispatch receipt
@@ -482,7 +483,8 @@ internal sealed class CommandGateway(
                         clock.UtcNow,
                         acceptedOutcome,
                         idempotency?.CoarseKeyHash,
-                        idempotency?.IdentityKeyHash),
+                        idempotency?.IdentityKeyHash,
+                        idempotency?.VerifiedDecisionProjects),
                     cancellationToken)
                 .ConfigureAwait(false);
         }

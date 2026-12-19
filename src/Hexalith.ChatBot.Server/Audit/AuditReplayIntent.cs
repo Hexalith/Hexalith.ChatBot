@@ -14,7 +14,8 @@ internal sealed record AuditReplayIntent(
     DateTimeOffset QueuedAt,
     CommandSubmissionResponse? AcceptedOutcome = null,
     string? CoarseKeyHash = null,
-    string? IdentityKeyHash = null)
+    string? IdentityKeyHash = null,
+    IReadOnlyList<string>? VerifiedDecisionProjects = null)
 {
     /// <summary>Builds the replay request for an operation whose pre-commit audit failed.</summary>
     internal static AuditReplayIntent ForPreCommitReplay(AuditEnvelope envelope, string reasonCode, DateTimeOffset queuedAt)

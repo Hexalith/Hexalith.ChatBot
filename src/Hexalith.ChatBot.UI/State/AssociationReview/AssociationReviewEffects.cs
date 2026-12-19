@@ -173,17 +173,21 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
             return;
         }
 
-        // This gate is the single authority on which lifecycles may be corrected; the surface's CanCorrect
-        // mirrors it exactly so the panel is never rendered with a submit that can only fail.
-        if (!AssociationReviewModelExtensions.CanCorrect(current.Review.LifecycleState))
+        // This gate is the single authority on correction eligibility (lifecycle, server blocks, authoritative
+        // source, and distinct destination) so the surface and effect enforce identical preconditions.
+        string? authoritativeSource = string.IsNullOrWhiteSpace(current.Review.CorrectedProjectId)
+            ? current.Review.PriorProjectId
+            : current.Review.CorrectedProjectId;
+        if (AssociationReviewActionPolicy.ResolveCorrectionDisabledReasonCode(
+                AssociationReviewModelExtensions.CanCorrect(current.Review.LifecycleState),
+                isSubmitting: false,
+                current.SelectedCandidate is not null,
+                current.Review.DisabledActionReasonCodes,
+                authoritativeSource,
+                current.SelectedCandidate?.ProjectId) is { Length: > 0 } blocked)
         {
-            dispatcher.Dispatch(new AssociationCorrectionValidationRejectedAction("correction-invalid-lifecycle") { OriginatingLoad = current.CurrentLoad });
-            return;
-        }
-
-        if (current.SelectedCandidate is null)
-        {
-            dispatcher.Dispatch(new AssociationCorrectionValidationRejectedAction("correction-target-required") { OriginatingLoad = current.CurrentLoad });
+            dispatcher.Dispatch(new AssociationCorrectionValidationRejectedAction(
+                IsSafeValidationCode(blocked) ? blocked : GenericFailureCode) { OriginatingLoad = current.CurrentLoad });
             return;
         }
 
@@ -192,7 +196,7 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
             AssociationCorrectionSubmitResult result = await _service
                 .SubmitCorrectionAsync(
                     current.Review,
-                    current.SelectedCandidate.ProjectId,
+                    current.SelectedCandidate!.ProjectId,
                     current.CorrectionRationale)
                 .ConfigureAwait(false);
             dispatcher.Dispatch(new AssociationCorrectionSubmittedAction(result) { OriginatingLoad = current.CurrentLoad });
@@ -224,6 +228,7 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
             or "correction-invalid-lifecycle"
             or "correction-target-required"
             or "correction-source-required"
+            or "correction-target-unchanged"
             or "stale-evidence"
             or "terminal-state"
             or "not-authorized"

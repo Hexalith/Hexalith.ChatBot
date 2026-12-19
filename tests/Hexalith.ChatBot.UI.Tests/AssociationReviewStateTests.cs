@@ -622,6 +622,125 @@ public sealed class AssociationReviewStateTests
     }
 
     /// <summary>A failure from a load the reviewer already navigated away from is not a new attempt.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void StaleResumeRecoversOnFreshEligibleDeferredReloadIncludingOffRoute(bool offRoute, bool respondWhileAway)
+    {
+        var deferred = Review("Deferred") with
+        {
+            SourceVersion = 2,
+            CanResume = true,
+            DecisionEvidenceFingerprint = "capture-2",
+            MailboxAssociationContext = new() { State = Client.Generated.MailboxAssociationContextState.Current },
+        };
+        var initialLoad = new LoadAssociationReviewAction(deferred.AssociationId);
+        var state = AssociationReviewReducers.ReduceLoaded(AssociationReviewReducers.ReduceLoad(Empty(), initialLoad), new(deferred) { OriginatingLoad = initialLoad });
+        state = AssociationReviewReducers.ReduceSubmitStarted(AssociationReviewReducers.ReduceDecisionRequested(state, new("resume")));
+
+        if (offRoute)
+        {
+            var otherLoad = new LoadAssociationReviewAction("association-B");
+            state = AssociationReviewReducers.ReduceLoaded(
+                AssociationReviewReducers.ReduceLoad(state, otherLoad),
+                new(Review("NeedsReview", Candidate("project-b")) with { AssociationId = "association-B" }) { OriginatingLoad = otherLoad });
+            if (respondWhileAway)
+            {
+                state = AssociationReviewReducers.ReduceSubmitFailed(state, new("association_stale_evidence") { OriginatingLoad = initialLoad });
+                state.Review!.AssociationId.ShouldBe("association-B");
+            }
+
+            var returnLoad = new LoadAssociationReviewAction(deferred.AssociationId);
+            if (respondWhileAway)
+            {
+                // Returning to A restores the stale-resume refusal guard; reloading an ineligible snapshot keeps it blocked.
+                state = AssociationReviewReducers.ReduceLoad(state, returnLoad);
+                state.RefusedDecision.ShouldNotBeNull().Code.ShouldBe("association_stale_evidence");
+            }
+            else
+            {
+                state = AssociationReviewReducers.ReduceLoaded(AssociationReviewReducers.ReduceLoad(state, returnLoad), new(deferred) { OriginatingLoad = returnLoad });
+                state = AssociationReviewReducers.ReduceSubmitFailed(state, new("association_stale_evidence") { OriginatingLoad = initialLoad });
+            }
+        }
+        else
+        {
+            state = AssociationReviewReducers.ReduceSubmitFailed(state, new("association_stale_evidence") { OriginatingLoad = initialLoad });
+        }
+
+        state.RefusedDecision.ShouldNotBeNull().Code.ShouldBe("association_stale_evidence");
+        state.Review.ShouldBeNull();
+
+        // Reloads where resume is ineligible (CanResume == false, stale-evidence, not-authorized, or wrong lifecycle) stay blocked.
+        foreach (var ineligible in new[]
+        {
+            deferred with { CanResume = false },
+            deferred with { DisabledActionReasonCodes = ["stale-evidence"] },
+            deferred with { DisabledActionReasonCodes = ["not-authorized"] },
+            deferred with { LifecycleState = "NeedsReview" },
+        })
+        {
+            var reloadBlocked = AssociationReviewReducers.ReduceLoad(state, new(deferred.AssociationId));
+            var afterBlocked = AssociationReviewReducers.ReduceLoaded(reloadBlocked, new(ineligible) { OriginatingLoad = reloadBlocked.CurrentLoad });
+            afterBlocked.Review.ShouldBeNull();
+            afterBlocked.RefusedDecision.ShouldNotBeNull();
+        }
+
+        // Fresh authorized reload of the exact same Deferred round with CanResume == true and resume enabled recovers cleanly.
+        var reload = AssociationReviewReducers.ReduceLoad(state, new(deferred.AssociationId));
+        var recovered = AssociationReviewReducers.ReduceLoaded(reload, new(deferred) { OriginatingLoad = reload.CurrentLoad });
+        recovered.RefusedDecision.ShouldBeNull();
+        recovered.ErrorCode.ShouldBeNull();
+        recovered.Review.ShouldBeSameAs(deferred);
+        recovered.Review!.RejectOnly.ShouldBeFalse();
+        AssociationReviewReducers.ReduceDecisionRequested(recovered, new("resume")).PendingDecisionCode.ShouldBe("resume");
+
+        // Established conflict on resume stays blocked until the revision advances.
+        var conflictState = AssociationReviewReducers.ReduceSubmitFailed(
+            AssociationReviewReducers.ReduceSubmitStarted(AssociationReviewReducers.ReduceDecisionRequested(recovered, new("resume"))),
+            new("idempotency_conflict_association_decision") { OriginatingLoad = recovered.CurrentLoad });
+        var reloadConflict = AssociationReviewReducers.ReduceLoad(conflictState, new(deferred.AssociationId));
+        AssociationReviewReducers.ReduceLoaded(reloadConflict, new(deferred) { OriginatingLoad = reloadConflict.CurrentLoad }).Review.ShouldBeNull();
+    }
+
+    [Fact]
+    public void PendingCompetitionPreservesDecisionNoteOnlyForSameRoundReload()
+    {
+        var review = Review("NeedsReview", Candidate("project-a")) with
+        {
+            MailboxAssociationContext = new() { State = Client.Generated.MailboxAssociationContextState.Current },
+        };
+        var state = AssociationReviewReducers.ReduceLoaded(AssociationReviewReducers.ReduceLoad(Empty(), new(review.AssociationId)), new(review));
+        state = AssociationReviewReducers.ReduceDecisionNote(state, new("Keep this note across pending retry"));
+        state = AssociationReviewReducers.ReduceSubmitStarted(AssociationReviewReducers.ReduceDecisionRequested(state, new("defer")));
+        state = AssociationReviewReducers.ReduceSubmitFailed(state, new("canonical_execution_unavailable") { OriginatingLoad = state.CurrentLoad });
+        state.Review.ShouldBeNull();
+        state.DecisionNote.ShouldBe("Keep this note across pending retry");
+
+        // Same-route, same-round authorized reload preserves DecisionNote.
+        var sameReload = AssociationReviewReducers.ReduceLoad(state, new(review.AssociationId));
+        var recovered = AssociationReviewReducers.ReduceLoaded(sameReload, new(review) { OriginatingLoad = sameReload.CurrentLoad });
+        recovered.Review.ShouldBeSameAs(review);
+        recovered.DecisionNote.ShouldBe("Keep this note across pending retry");
+
+        // Differing round (advanced revision) clears DecisionNote.
+        var advancedReload = AssociationReviewReducers.ReduceLoad(state, new(review.AssociationId));
+        var advanced = AssociationReviewReducers.ReduceLoaded(advancedReload, new(review with { SourceVersion = 2 }) { OriginatingLoad = advancedReload.CurrentLoad });
+        advanced.DecisionNote.ShouldBeEmpty();
+
+        // Route change clears DecisionNote.
+        AssociationReviewReducers.ReduceLoad(state, new("association-B")).DecisionNote.ShouldBeEmpty();
+
+        // Established conflict clears DecisionNote on reload.
+        var conflictState = AssociationReviewReducers.ReduceSubmitFailed(
+            AssociationReviewReducers.ReduceSubmitStarted(AssociationReviewReducers.ReduceDecisionRequested(recovered, new("defer"))),
+            new("idempotency_conflict_association_decision") { OriginatingLoad = recovered.CurrentLoad });
+        var conflictReload = AssociationReviewReducers.ReduceLoad(conflictState, new(review.AssociationId));
+        AssociationReviewReducers.ReduceLoaded(conflictReload, new(review with { SourceVersion = 2 }) { OriginatingLoad = conflictReload.CurrentLoad })
+            .DecisionNote.ShouldBeEmpty();
+    }
+
     [Fact]
     public void AStaleLoadFailureDoesNotAdvanceTheFailureActivation()
     {

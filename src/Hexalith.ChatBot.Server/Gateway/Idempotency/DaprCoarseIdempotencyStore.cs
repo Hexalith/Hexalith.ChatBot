@@ -256,6 +256,81 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
         }
     }
 
+    public async ValueTask<CoarseIdempotencyDecision?> TryResolveExistingAsync(
+        ChatBotGatewayContext context,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        DateTimeOffset now = clock.UtcNow;
+        CoarseIdempotencyRecord proposed = CoarseIdempotencyComposer.ComposeCommandExecutionRecord(context, now);
+        CoarseIdempotencyMetadata metadata = Metadata(proposed);
+
+        CoarseCommandIdentityRecord? owner = await ReadIdentityAsync(proposed.IdentityKeyHash!, cancellationToken).ConfigureAwait(false);
+        if (owner is not null && !(CanRelease(owner.DomainReservation) && owner.PriorOutcome is null))
+        {
+            if (string.Equals(owner.CallerFingerprint, proposed.CallerFingerprint, StringComparison.Ordinal))
+            {
+                await RecoverPendingOutcomeAsync(proposed.IdentityKeyHash!, owner, cancellationToken).ConfigureAwait(false);
+                owner = await ReadIdentityAsync(proposed.IdentityKeyHash!, cancellationToken).ConfigureAwait(false) ?? owner;
+            }
+
+            return await IdentityDecisionAsync(owner, proposed, metadata, cancellationToken).ConfigureAwait(false);
+        }
+
+        string? receiptKey = DomainReceiptKey(proposed.OperationClass, proposed.CoarseKeyHash);
+        if (receiptKey is not null)
+        {
+            (CoarseIdempotencyRecord? receipt, _) = await ReadDomainAsync(receiptKey, cancellationToken).ConfigureAwait(false);
+            if (receipt is not null && !await IsReleasableDomainAsync(receipt, cancellationToken).ConfigureAwait(false))
+            {
+                if (receipt.PriorOutcome is not null && receipt.ExpiresAt <= now)
+                {
+                    (CoarseIdempotencyRecord? primary, _) = await ReadDomainAsync(proposed.CoarseKeyHash, cancellationToken).ConfigureAwait(false);
+                    if (primary is not null && primary.PriorOutcome is null && SameReservation(primary, receipt))
+                    {
+                        return await DomainDecisionAsync(receipt, proposed, metadata, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+                else
+                {
+                    return await DomainDecisionAsync(receipt, proposed, metadata, cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+
+        (CoarseIdempotencyRecord? existing, _) = await ReadDomainAsync(proposed.CoarseKeyHash, cancellationToken).ConfigureAwait(false);
+        if (existing is not null && !await IsReleasableDomainAsync(existing, cancellationToken).ConfigureAwait(false) &&
+            (existing.PriorOutcome is null || existing.ExpiresAt > now))
+        {
+            return await DomainDecisionAsync(existing, proposed, metadata, cancellationToken).ConfigureAwait(false);
+        }
+
+        return null;
+    }
+
+    private async ValueTask<bool> IsReleasableDomainAsync(
+        CoarseIdempotencyRecord record,
+        CancellationToken cancellationToken)
+    {
+        if (record.PriorOutcome is not null || !CanRelease(record))
+        {
+            return false;
+        }
+
+        if (record.IdentityKeyHash is { } identityKey)
+        {
+            CoarseCommandIdentityRecord? identity = await ReadIdentityAsync(identityKey, cancellationToken).ConfigureAwait(false);
+            if (identity is not null &&
+                (identity.PriorOutcome is not null ||
+                 identity.DomainReservation is { } owner && SameReservation(owner, record) && !CanRelease(owner)))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>Atomically fences dispatch and retains the exact response before the external call.</summary>
     public async ValueTask<bool> PrepareDispatchAsync(
         CoarseIdempotencyMetadata metadata,
@@ -663,7 +738,13 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
             }
         }
 
-        await RecordOutcomeAsync(Metadata(reservation), outcome, cancellationToken).ConfigureAwait(false);
+        CoarseIdempotencyMetadata reconciledMetadata = Metadata(reservation);
+        if (reconciledMetadata.VerifiedDecisionProjects is null && intent.VerifiedDecisionProjects is not null)
+        {
+            reconciledMetadata = reconciledMetadata with { VerifiedDecisionProjects = intent.VerifiedDecisionProjects };
+        }
+
+        await RecordOutcomeAsync(reconciledMetadata, outcome, cancellationToken).ConfigureAwait(false);
         return true;
     }
 
@@ -715,6 +796,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
             ReasonCode = ChatBotMessageCode.Command_accepted,
             RetryEligible = false,
         };
+        IReadOnlyList<string>? verifiedProjects = ReadVerifiedDecisionProjects(envelope);
         AuditReplayIntent intent = new(
             AuditReplayIntentKind.PostCommitAuditReconciliation,
             envelope.TenantId,
@@ -727,8 +809,25 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
             clock.UtcNow,
             outcome,
             domainKey,
-            identityKey);
+            identityKey,
+            verifiedProjects);
         return await ReconcileOutcomeAsync(intent, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static IReadOnlyList<string>? ReadVerifiedDecisionProjects(AuditEnvelope envelope)
+    {
+        if (envelope.SourceEvidenceRefs.Contains("verified-decision-projects:empty", StringComparer.Ordinal))
+        {
+            return [];
+        }
+
+        string[] projects = envelope.SourceEvidenceRefs
+            .Where(static reference => reference.StartsWith("verified-decision-project:", StringComparison.Ordinal))
+            .Select(static reference => reference["verified-decision-project:".Length..])
+            .Where(static project => !string.IsNullOrWhiteSpace(project))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        return projects.Length > 0 ? projects : null;
     }
 
     private bool IsEarlierCorrection(CoarseIdempotencyRecord legacy, ChatBotGatewayContext context)
@@ -743,10 +842,10 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
             envelope.IdempotencyKey == legacy.CoarseKeyHash && envelope.CorrelationId == legacy.CorrelationId &&
             envelope.TenantId == legacy.TenantId && envelope.ActorId == legacy.RequesterId &&
             SingleEvidenceValue(envelope, "command:") == legacy.CommandId &&
-            SingleEvidenceValue(envelope, "association:") == command.AssociationId &&
+            SingleEvidenceValue(envelope, "association:") is { } legacyAssociation &&
             long.TryParse(SingleEvidenceValue(envelope, "correction-source-version:"), System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out long generation) &&
-            generation > 0 && generation <= command.SourceVersion);
+            generation > 0 && (legacyAssociation != command.AssociationId || generation <= command.SourceVersion));
     }
 
     private static string? SingleEvidenceValue(AuditEnvelope envelope, string prefix)
@@ -861,9 +960,28 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
                 durableOutcome = owner?.PriorOutcome;
             }
 
-            if (durableOutcome is not null && owner is not null && SameReservation(owner, existing))
+            bool matchedOwner = owner is not null
+                ? SameReservation(owner, existing)
+                : identity is not null &&
+                  string.Equals(identity.TenantId, existing.TenantId, StringComparison.Ordinal) &&
+                  string.Equals(identity.CommandId, existing.CommandId, StringComparison.Ordinal) &&
+                  string.Equals(identity.DomainKeyHash, existing.CoarseKeyHash, StringComparison.Ordinal) &&
+                  string.Equals(identity.CallerFingerprint, existing.CallerFingerprint, StringComparison.Ordinal) &&
+                  identity.CreatedAt == existing.CreatedAt;
+
+            if (durableOutcome is not null && matchedOwner)
             {
-                existing = existing with { VerifiedDecisionProjects = owner.VerifiedDecisionProjects };
+                IReadOnlyList<string>? verifiedProjects = owner?.VerifiedDecisionProjects ?? existing.VerifiedDecisionProjects;
+                if (verifiedProjects is null && owner is null)
+                {
+                    (CoarseIdempotencyRecord? primary, _) = await ReadDomainAsync(existing.CoarseKeyHash, cancellationToken).ConfigureAwait(false);
+                    if (primary is not null && SameReservation(primary, existing))
+                    {
+                        verifiedProjects = primary.VerifiedDecisionProjects;
+                    }
+                }
+
+                existing = existing with { VerifiedDecisionProjects = verifiedProjects };
                 string? receiptKey = DomainReceiptKey(existing.OperationClass, existing.CoarseKeyHash);
                 if (receiptKey is not null &&
                     !await EnsureDomainReceiptAsync(receiptKey, existing, durableOutcome, cancellationToken).ConfigureAwait(false))
@@ -900,21 +1018,37 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
             return result with { ClaimReplayIdentityAsync = ClaimAsync };
         }
 
-        return await ClaimAsync(cancellationToken).ConfigureAwait(false) ?? result;
+        return await ClaimAsync(null, cancellationToken).ConfigureAwait(false) ?? result;
 
-        async ValueTask<CoarseIdempotencyDecision?> ClaimAsync(CancellationToken token)
+        async ValueTask<CoarseIdempotencyDecision?> ClaimAsync(Func<bool>? authorityIsCurrent, CancellationToken token)
         {
+            if (authorityIsCurrent is not null && !authorityIsCurrent())
+            {
+                throw new ChatBotAuthorityLapsedException();
+            }
+
+            ICoarseIdempotencyStateClient state = authorityIsCurrent is null
+                ? _state
+                : new AuthorityBoundCoarseIdempotencyStateClient(_state, authorityIsCurrent);
             CoarseCommandIdentityRecord identity = new(
                 proposed.TenantId, proposed.CommandId, proposed.CallerFingerprint!, existing.CoarseKeyHash,
                 clock.UtcNow, Clone(existing.PriorOutcome!), existing.OperationClass == CoarseIdempotencyOperationClass.AssociationDecision.Code ? existing : null);
-            if (await _state.TrySaveIdentityAsync(key, identity, version, token).ConfigureAwait(false))
+            if (await state.TrySaveIdentityAsync(key, identity, version, token).ConfigureAwait(false))
             {
+                if (authorityIsCurrent is not null && !authorityIsCurrent())
+                {
+                    throw new ChatBotAuthorityLapsedException();
+                }
+
                 return null;
             }
 
-            var winner = await ReadIdentityAsync(key, token).ConfigureAwait(false);
+            DaprCoarseIdempotencyStore guarded = authorityIsCurrent is null
+                ? this
+                : new DaprCoarseIdempotencyStore(state, clock, _auditHistory, _eventStore);
+            var winner = await guarded.ReadIdentityAsync(key, token).ConfigureAwait(false);
             return winner is null ? CoarseIdempotencyDecision.RecoveryPending(metadata) :
-                await IdentityDecisionAsync(winner, proposed, metadata, token).ConfigureAwait(false);
+                await guarded.IdentityDecisionAsync(winner, proposed, metadata, token).ConfigureAwait(false);
         }
     }
 
@@ -1252,7 +1386,42 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
                 CommandStatusQueryResponse? evidence = await _eventStore.GetCommandStatusAsync(identity.CommandId, cancellationToken).ConfigureAwait(false);
                 if (HasCommittedOutcomeEvidence(evidence, identity, prepared))
                 {
-                    await RecordOutcomeAsync(Metadata(reservation), prepared, cancellationToken).ConfigureAwait(false);
+                    CoarseIdempotencyMetadata recoveryMetadata = Metadata(reservation);
+                    if (recoveryMetadata.VerifiedDecisionProjects is null)
+                    {
+                        IReadOnlyList<string>? verifiedProjects = null;
+                        if (_pendingOutcomes.TryGetValue(identityKey, out var pendingEvidence) &&
+                            MatchesMetadata(reservation, pendingEvidence.Metadata) &&
+                            pendingEvidence.Metadata.VerifiedDecisionProjects is { } pendingProjects)
+                        {
+                            verifiedProjects = pendingProjects;
+                        }
+                        else if (_auditHistory is not null)
+                        {
+                            foreach (AuditEnvelope envelope in _auditHistory.GetPostCommitEnvelopes(identity.TenantId, identity.CommandId))
+                            {
+                                if (envelope.Phase == AuditCommitPhase.PostCommit &&
+                                    string.Equals(envelope.ReasonCode, "eventstore_dispatch_accepted", StringComparison.Ordinal) &&
+                                    string.Equals(envelope.TenantId, identity.TenantId, StringComparison.Ordinal) &&
+                                    string.Equals(envelope.IdempotencyKey, identity.DomainKeyHash, StringComparison.Ordinal) &&
+                                    string.Equals(envelope.CorrelationId, reservation.CorrelationId, StringComparison.Ordinal) &&
+                                    string.Equals(SingleEvidenceValue(envelope, "command:"), identity.CommandId, StringComparison.Ordinal) &&
+                                    string.Equals(SingleEvidenceValue(envelope, "identity-key:"), identityKey, StringComparison.Ordinal) &&
+                                    ReadVerifiedDecisionProjects(envelope) is { } auditedProjects)
+                                {
+                                    verifiedProjects = auditedProjects;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (verifiedProjects is not null)
+                        {
+                            recoveryMetadata = recoveryMetadata with { VerifiedDecisionProjects = verifiedProjects };
+                        }
+                    }
+
+                    await RecordOutcomeAsync(recoveryMetadata, prepared, cancellationToken).ConfigureAwait(false);
                     return;
                 }
             }
