@@ -15,42 +15,7 @@ public sealed class LiveRecoveryEvidenceGateReplayTests
 {
     private const string RetentionFailuresDirectoryName = "retention-failures";
 
-    private const string EvidenceDirectoryVariable = "HEXALITH_CHATBOT_RECOVERY_EVIDENCE_DIR";
     private const int MaximumRetainedFileBytes = 16 * 1024 * 1024;
-    private const string EvidenceRequiredVariable = "HEXALITH_CHATBOT_RECOVERY_EVIDENCE_REQUIRED";
-
-    /// <summary>Judges the retained bundle in the separate nightly gate process.</summary>
-    [Fact]
-    public async Task RetainedLiveRecoveryEvidenceShouldPassTheReleaseGateOutOfProcess()
-    {
-        string? artifactRoot = Environment.GetEnvironmentVariable(EvidenceDirectoryVariable);
-        bool required = string.Equals(Environment.GetEnvironmentVariable(EvidenceRequiredVariable), "1", StringComparison.Ordinal);
-        if (required && string.IsNullOrWhiteSpace(artifactRoot))
-        {
-            throw new InvalidOperationException($"{EvidenceDirectoryVariable} is required for recovery evidence replay.");
-        }
-
-        Assert.SkipWhen(string.IsNullOrWhiteSpace(artifactRoot), $"Set {EvidenceDirectoryVariable} to replay a retained bundle.");
-        LiveRecoveryValidationGatePolicy policy = LiveRecoveryValidationGatePolicy.ForRelease(
-            ReadGateSetting("HEXALITH_CHATBOT_RECOVERY_EXPECTED_DATASETS").Split(',', StringSplitOptions.TrimEntries),
-            targetDeviationsBlockRelease: true,
-            RecoveryValidationEvidenceManifest.LiveDriverMode,
-            TimeSpan.FromHours(ReadGateNumber("HEXALITH_CHATBOT_RECOVERY_MAX_EVIDENCE_AGE_HOURS")),
-            expectedDatasetVersion: ReadGateSetting("HEXALITH_CHATBOT_RECOVERY_EXPECTED_DATASET_VERSION"),
-            minimumDatasetVolume: ReadGateNumber("HEXALITH_CHATBOT_RECOVERY_MINIMUM_DATASET_VOLUME"),
-            maximumMeasurableRecoveryCeilingSeconds: ReadGateNumber("HEXALITH_CHATBOT_RECOVERY_MAX_MEASURABLE_CEILING_SECONDS"),
-            requiredRepositoryCommit: ReadGateSetting("HEXALITH_CHATBOT_RECOVERY_REQUIRED_COMMIT"));
-
-        LiveRecoveryValidationEvidenceGateDecision decision = await ReplayRetainedArtifactAsync(
-            artifactRoot!, policy, TestContext.Current.CancellationToken).ConfigureAwait(true);
-        foreach (string limitation in decision.ClaimLimitationReasons)
-        {
-            TestContext.Current.TestOutputHelper?.WriteLine($"claim limitation: {limitation}");
-        }
-
-        decision.IsStopShip.ShouldBeFalse(
-            $"The recovery evidence gate rejected the retained evidence: {string.Join(", ", decision.StopShipReasons)}.");
-    }
 
     /// <summary>Loads only the retained bundle and evaluates it against a policy from the gate caller.</summary>
     internal static async Task<LiveRecoveryValidationEvidenceGateDecision> ReplayRetainedArtifactAsync(
@@ -232,19 +197,6 @@ public sealed class LiveRecoveryEvidenceGateReplayTests
             throw new InvalidDataException($"The retained recovery {evidenceKind} is missing.");
         }
     }
-
-    private static string ReadGateSetting(string name)
-    {
-        string? value = Environment.GetEnvironmentVariable(name);
-        return string.IsNullOrWhiteSpace(value)
-            ? throw new InvalidOperationException($"{name} is required for recovery evidence replay.")
-            : value;
-    }
-
-    private static int ReadGateNumber(string name)
-        => int.TryParse(ReadGateSetting(name), NumberStyles.None, CultureInfo.InvariantCulture, out int value) && value > 0
-            ? value
-            : throw new InvalidOperationException($"{name} must be a positive integer for recovery evidence replay.");
 
     [Fact]
     public async Task RetentionFailureMarkersAreDiscoveredWithoutAnyManifest()

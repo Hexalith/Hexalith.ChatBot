@@ -7,6 +7,12 @@ public sealed class RequiredTopologyTests(ITestOutputHelper output)
 {
     private static readonly TopologyTestDeadline _deadline = new();
 
+    /// <summary>Proves signed and unsigned direct owner ingress preserves real EventStore state.</summary>
+    [Fact]
+    public async Task DirectOwnerIngressShouldRefuseWithoutWritingInRealDaprTopology()
+        => await _deadline.RunAsync(new TrivialGovernedCommandAspireE2eTests(output).RunDirectOwnerRefusalAsync,
+            TestContext.Current.CancellationToken).ConfigureAwait(true);
+
     /// <summary>Requires real canonical refusal without governed mutation or reservations.</summary>
     [Fact]
     public async Task GovernedCommandsShouldFailClosedWithoutAtomicParticipationInRealDaprTopology()

@@ -9,16 +9,39 @@ runs:
       run: python3 .github/actions/after-unit-tests/require-runtime.py
     - name: Run the complete positive-state release project
       shell: bash
-      run: bash .github/actions/nightly/run-release.sh
+      env:
+        HEXALITH_CHATBOT_TIER3: '1'
+        HEXALITH_CHATBOT_TIER3_REQUIRED: '1'
+        Configuration: Release
+        UseHexalithProjectReferences: 'false'
+        HexalithEventStoreFromSource: 'false'
+        ShouldUnsetParentConfigurationAndPlatform: 'false'
+        CHROME_EXECUTABLE_PATH: ${{ steps.runtime.outputs.chrome_executable_path }}
+        HexalithBuildsPublishedToolRoot: ${{ steps.runtime.outputs.published_tool_root }}
+        Hexalith1BuildPackageProps: ${{ steps.runtime.outputs.catalog_package_props }}
+        Hexalith2BuildPackageProps: ${{ steps.runtime.outputs.catalog_package_props }}
+      run: python3 .github/actions/nightly/run-release.py
     - name: Run the complete recovery project when the weekly sweep is due
+      id: recovery
       if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
       shell: bash
-      run: bash .github/actions/nightly/run-recovery.sh
+      env:
+        HEXALITH_CHATBOT_TIER3: '1'
+        HEXALITH_CHATBOT_TIER3_REQUIRED: '1'
+        Configuration: Release
+        UseHexalithProjectReferences: 'false'
+        HexalithEventStoreFromSource: 'false'
+        ShouldUnsetParentConfigurationAndPlatform: 'false'
+        CHROME_EXECUTABLE_PATH: ${{ steps.runtime.outputs.chrome_executable_path }}
+        HexalithBuildsPublishedToolRoot: ${{ steps.runtime.outputs.published_tool_root }}
+        Hexalith1BuildPackageProps: ${{ steps.runtime.outputs.catalog_package_props }}
+        Hexalith2BuildPackageProps: ${{ steps.runtime.outputs.catalog_package_props }}
+      run: python3 .github/actions/nightly/run-recovery.py
     - name: Upload the bounded recovery bundle
-      if: ${{ !cancelled() && env.CHATBOT_RECOVERY_BUNDLE_DIR != '' }}
+      if: ${{ !cancelled() && steps.recovery.outputs.bundle_dir != '' }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: live-recovery-validation-evidence
-        path: ${{ env.CHATBOT_RECOVERY_BUNDLE_DIR }}
+        path: ${{ steps.recovery.outputs.bundle_dir }}
         if-no-files-found: error
         retention-days: 30

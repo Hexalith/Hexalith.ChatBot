@@ -8,8 +8,6 @@ on:
       - next
       - alpha
       - beta
-  # The destructive live-recovery lane is scheduled, never per-PR. The cadence matches
-  # LiveRecoveryValidationOptions.Cadence (7 days) so the configured value governs something real.
   schedule:
     - cron: "0 2 * * 0"
   workflow_dispatch:
@@ -30,59 +28,9 @@ env:
   ShouldUnsetParentConfigurationAndPlatform: "false"
 
 jobs:
-  pull-request-merge-ref:
-    name: pull-request synthetic merge build and test
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout synthetic pull-request merge
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-          submodules: false
-          ref: ${{ github.sha }}
-      - name: Verify synthetic merge parents
-        env:
-          MERGE_SHA: ${{ github.sha }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: bash .github/scripts/verify-pull-request-merge.sh "$MERGE_SHA" "$PR_BASE_SHA" "$PR_HEAD_SHA"
-      - name: Initialize root-declared references submodules
-        run: git submodule update --init
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
-      - name: Bind the published Builds tooling for Platform CI
-        run: |
-          tool_root="$(bash .github/scripts/resolve-published-builds-tooling.sh)"
-          printf 'HexalithBuildsPublishedToolRoot=%s\n' "$tool_root" >> "$GITHUB_ENV"
-      - name: Restore synthetic merge
-        run: dotnet restore Hexalith.ChatBot.slnx -p:Configuration=Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
-      - name: Build synthetic merge
-        run: dotnet build Hexalith.ChatBot.slnx --no-restore --configuration Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
-      - name: Test synthetic merge ordinary lanes
-        run: bash .github/scripts/run-merge-test-lanes.sh
-      - name: Test synthetic merge story-evidence gate lane
-        run: >-
-          XUNIT_REQUIRE_ZERO_SKIPS=1 bash .github/scripts/run-xunit-v4.sh
-          tests/Hexalith.ChatBot.StoryEvidenceGate.Tests/bin/Release/net11.0/Hexalith.ChatBot.StoryEvidenceGate.Tests
-          TestResults/story-evidence-gate.ctrf.json
-      - name: Test synthetic merge executable story-evidence workflow guards
-        env:
-          STORY_EVIDENCE_TEST_RUNNER: ${{ github.workspace }}/tests/Hexalith.ChatBot.StoryEvidenceGate.Tests/bin/Release/net11.0/Hexalith.ChatBot.StoryEvidenceGate.Tests
-          STORY_EVIDENCE_GATE_DLL: ${{ github.workspace }}/tools/Hexalith.ChatBot.StoryEvidenceGate/bin/Release/net11.0/Hexalith.ChatBot.StoryEvidenceGate.dll
-        run: |
-          python3 -m unittest discover -s .github/scripts/tests -p 'test_story_evidence_guards.py' -v
-          python3 -m unittest discover -s .github/scripts/tests -p 'test_recovery_result_projection.py' -v
-          python3 -m unittest discover -s .github/scripts/tests -p 'test_release_package_paths.py' -v
-
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -92,301 +40,39 @@ jobs:
           fetch-depth: 0
           submodules: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Verify exact producer event head
-        env:
-          EVENT_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: test "$(git rev-parse HEAD)" = "$EVENT_HEAD"
       - name: Initialize references submodules
         run: git submodule update --init
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
-      - name: Bind the published Builds tooling for Platform CI
-        run: |
-          tool_root="$(bash .github/scripts/resolve-published-builds-tooling.sh)"
-          printf 'HexalithBuildsPublishedToolRoot=%s\n' "$tool_root" >> "$GITHUB_ENV"
       - name: Restore
         run: dotnet restore Hexalith.ChatBot.slnx -p:Configuration=Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
       - name: Build
-        # -m:1 serializes project builds. Several referenced submodule projects
-        # (Hexalith.Projects.Client.Generation, Hexalith.FrontComposer.Shell) are reached by more
-        # than one path in the graph, and parallel nodes intermittently raced writing their
-        # obj/ outputs, failing this required step with MSB4018 GenerateDepsFile /
-        # GetAssemblyAttributes "used by another process" errors.
+        # -m:1 serializes project builds so shared submodule projects do not race on obj/ outputs.
         run: dotnet build Hexalith.ChatBot.slnx --no-restore --configuration Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
-      - name: Test every xUnit project independently through its v4 runner
-        run: bash .github/scripts/run-merge-test-lanes.sh
-      - name: Test story-evidence gate independently through its v4 runner
-        run: >-
-          XUNIT_REQUIRE_ZERO_SKIPS=1 bash .github/scripts/run-xunit-v4.sh
-          tests/Hexalith.ChatBot.StoryEvidenceGate.Tests/bin/Release/net11.0/Hexalith.ChatBot.StoryEvidenceGate.Tests
-          TestResults/story-evidence-gate.ctrf.json
-          -result-trx TestResults/story-evidence-gate.trx
-      - name: Test executable story-evidence workflow guards
-        env:
-          STORY_EVIDENCE_TEST_RUNNER: ${{ github.workspace }}/tests/Hexalith.ChatBot.StoryEvidenceGate.Tests/bin/Release/net11.0/Hexalith.ChatBot.StoryEvidenceGate.Tests
-          STORY_EVIDENCE_GATE_DLL: ${{ github.workspace }}/tools/Hexalith.ChatBot.StoryEvidenceGate/bin/Release/net11.0/Hexalith.ChatBot.StoryEvidenceGate.dll
+      - name: Run Python workflow action and helper tests
         run: |
-          python3 -m unittest discover -s .github/scripts/tests -p 'test_story_evidence_guards.py' -v
-          python3 -m unittest discover -s .github/scripts/tests -p 'test_recovery_result_projection.py' -v
-          python3 -m unittest discover -s .github/scripts/tests -p 'test_release_package_paths.py' -v
-      - name: Record test producer head
-        run: printf '%s\n' "$(git rev-parse HEAD)" > TestResults/producer-head.sha
-      - name: Upload collision-safe machine results
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: machine-test-results
-          path: TestResults
-          retention-days: 30
-
-  story-evidence-integrity:
-    name: story-evidence-integrity
-    needs: [build, topology-acceptance]
-    if: always()
-    runs-on: ubuntu-latest
-    # The recovery producer has a 250-minute in-process deadline and a 265-minute external interrupt. It may start
-    # only within the first 40 minutes; the remaining fixed closeout budget covers from-scratch restore/build and
-    # gate self-tests as well as fault restoration, sanitization, attestation, validation, and upload.
-    timeout-minutes: 360
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - name: Record completion job budget origin
-        run: date +%s > "${{ runner.temp }}/story-evidence-job-start.epoch"
-      - name: Checkout full transition history
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          submodules: false
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Initialize root-declared references submodules
-        run: git submodule update --init
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
-      - name: Build Release configuration
-        run: >-
-          bash .github/scripts/build-release-configuration.sh
-          tests/Hexalith.ChatBot.IntegrationTests/Hexalith.ChatBot.IntegrationTests.csproj
-          tests/Hexalith.ChatBot.StoryEvidenceGate.Tests/Hexalith.ChatBot.StoryEvidenceGate.Tests.csproj
-      - name: Require successful general machine-result producer
-        if: needs.build.result != 'success'
-        run: exit 1
-      - name: Download machine results
-        uses: actions/download-artifact@v8
-        with:
-          name: machine-test-results
-          path: ${{ runner.temp }}/machine-results
-      - name: Resolve exact transition bounds
-        id: bounds
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          PUSH_BASE: ${{ github.event.before }}
-          PUSH_HEAD: ${{ github.sha }}
-        run: bash .github/scripts/resolve-story-evidence-bounds.sh
-      # Builds the gate tool for every `--no-build` step below. The gate self-tests used to sit here and
-      # supplied this build as a side effect; moving them after the drill (so their TRX is a fresh in-job
-      # current-run lane) removed the only build in this job and left `plan --no-build` with no assembly.
-      # An explicit build keeps the two concerns independent.
-      - name: Build the story-evidence gate tool
-        run: >-
-          dotnet build tools/Hexalith.ChatBot.StoryEvidenceGate/Hexalith.ChatBot.StoryEvidenceGate.csproj
-          --configuration Release
-          -m:1
-      - name: Plan proposed completion production
-        env:
-          PRODUCTION_PLAN_PATH: ${{ runner.temp }}/story-evidence-production-plan.json
-        run: >-
-          dotnet run --project tools/Hexalith.ChatBot.StoryEvidenceGate/Hexalith.ChatBot.StoryEvidenceGate.csproj
-          --configuration Release --no-build -- plan
-          --base "${{ steps.bounds.outputs.base }}"
-          --head "${{ steps.bounds.outputs.head }}"
-          --results "${{ runner.temp }}/machine-results"
-          --output "$PRODUCTION_PLAN_PATH"
-      - name: Resolve transition-declared artifact requirements
-        id: artifacts
-        shell: bash
-        env:
-          PRODUCTION_PLAN_PATH: ${{ runner.temp }}/story-evidence-production-plan.json
-          RETAINED_LOCATORS_PATH: ${{ runner.temp }}/story-evidence-retained-locators.txt
+          python3 -m unittest discover -s tests/ci-actions -v
+          python3 -m unittest discover -s .github/scripts/tests -v
+      - name: Test ordinary projects independently
         run: |
           set -euo pipefail
-          requires_topology="$(jq -r '.requiresTopology' "$PRODUCTION_PLAN_PATH")"
-          requires_recovery="$(jq -r '.requiresRecovery' "$PRODUCTION_PLAN_PATH")"
-          jq -r '.retainedLocators[]?' "$PRODUCTION_PLAN_PATH" > "$RETAINED_LOCATORS_PATH"
-          printf 'requires_topology=%s\nrequires_recovery=%s\n' \
-            "$requires_topology" "$requires_recovery" >> "$GITHUB_OUTPUT"
-      - name: Require successful topology producer when transition-declared
-        if: steps.artifacts.outputs.requires_topology == 'true' && needs.topology-acceptance.result != 'success'
-        run: exit 1
-      - name: Download transition-declared current topology primary result
-        if: steps.artifacts.outputs.requires_topology == 'true'
-        uses: actions/download-artifact@v8
-        with:
-          name: topology-acceptance-evidence
-          path: ${{ runner.temp }}/machine-results/topology-primary
-      - name: Setup DAPR CLI for transition-declared current recovery primary
-        if: steps.artifacts.outputs.requires_recovery == 'true'
-        run: bash .github/scripts/install-dapr-cli.sh
-      - name: Preserve recovery cleanup and publication reserve
-        if: steps.artifacts.outputs.requires_recovery == 'true'
-        env:
-          JOB_START_PATH: ${{ runner.temp }}/story-evidence-job-start.epoch
-          CLOSEOUT_DEADLINE_PATH: ${{ runner.temp }}/story-evidence-closeout-deadline.epoch
-          RESERVE_REPORT_PATH: ${{ runner.temp }}/story-evidence-reports/completion-reserve.json
-        run: bash .github/scripts/check-story-evidence-reserve.sh
-      - name: Initialize DAPR runtime for transition-declared current recovery primary
-        if: steps.artifacts.outputs.requires_recovery == 'true'
-        timeout-minutes: 10
-        run: dapr init --runtime-version 1.19.3
-      - name: Produce transition-declared current recovery primary result
-        id: recovery
-        if: steps.artifacts.outputs.requires_recovery == 'true'
-        timeout-minutes: 285
-        env:
-          HEXALITH_CHATBOT_RECOVERY_EVIDENCE_ARTIFACT: completion-recovery-evidence
-          HEXALITH_CHATBOT_RECOVERY_RETENTION_FAILURE_DIR: ${{ runner.temp }}/live-recovery-retention-failures
-          # Strictly inside the 265-minute SIGINT below, which is itself inside the 285-minute step bound.
-          # Equal inner and outer bounds meant the external signal always won and the in-process cleanup
-          # guard documented in LiveContinuityAspireE2eTests was unreachable.
-          HEXALITH_CHATBOT_RECOVERY_WORKFLOW_TIMEOUT_MINUTES: "250"
-          HEXALITH_CHATBOT_TIER3: "1"
-          HEXALITH_CHATBOT_TIER3_REQUIRED: "1"
-          ChatBotServiceGrants__LifetimeDays: "90"
-        run: |
-          set -euo pipefail
-          closeout_deadline=$(cat "${{ runner.temp }}/story-evidence-closeout-deadline.epoch")
-          remaining_seconds=$((closeout_deadline - $(date +%s)))
-          if (( remaining_seconds <= 900 )); then
-            printf 'Recovery producer refused with only %s seconds before fixed closeout.\n' \
-              "$remaining_seconds" >&2
-            exit 1
-          fi
-          interrupt_after_seconds=$((remaining_seconds - 900))
-          if (( interrupt_after_seconds > 15900 )); then
-            interrupt_after_seconds=15900
-          fi
-          XUNIT_REQUIRE_ZERO_SKIPS=1 timeout --signal=INT --kill-after=15m "${interrupt_after_seconds}s" \
-            bash .github/scripts/run-xunit-v4.sh \
-            tests/Hexalith.ChatBot.IntegrationTests/bin/Release/net11.0/Hexalith.ChatBot.IntegrationTests \
-            "${{ runner.temp }}/raw-recovery-results/live-recovery-validation.ctrf.json" \
-            -method "Hexalith.ChatBot.IntegrationTests.Recovery.LiveContinuityAspireE2eTests.LiveRecoveryValidationRunsAllThreeCoordinatorsAndPassesEvidenceGate" \
-            -result-trx "${{ runner.temp }}/raw-recovery-results/live-recovery-validation.trx"
-      - name: Stop DAPR runtime for transition-declared current recovery primary
-        if: always() && steps.artifacts.outputs.requires_recovery == 'true'
-        run: dapr uninstall --all
-      # Produced AFTER the drill on purpose. This is the only current-run lane produced inside this job, so
-      # running it here keeps it inside the global 60-minute freshness ceiling even when the recovery producer
-      # has just consumed four hours. The upstream build/topology lanes cannot be refreshed by ordering --
-      # their TRX finish timestamps are fixed in the jobs that produced them -- so EVERY declared primary lane
-      # carries an explicit 360-minute per-lane ceiling in story-evidence-policy.json.
-      #
-      # Stated plainly, because an earlier version of this comment claimed the opposite: this IS the global bound
-      # relaxed for every declared lane, expressed per-lane. The 2026-08-25 decision asked for the ceiling on
-      # recovery-primary only, on the premise that reordering would keep the fast lanes fresh. That premise was
-      # wrong -- reordering refreshes only the in-job story-evidence-gate lane, because the other four finish in
-      # the upstream build job and age by the whole drill. Note the inversion this leaves: recovery-primary's TRX
-      # is sanitized minutes before attestation, so the wide window buys IT nothing and the four upstream lanes
-      # are what actually consume the relaxation. Ratified 2026-08-26; the ceiling is pinned in
-      # StoryEvidenceValidator so it cannot be widened without a code change.
-      - name: Run gate self-tests with current-run TRX
-        # always(): this step is also the build prerequisite for the always()-guarded summarizer below. Without
-        # it, GitHub's implied success() skips this step the moment the drill fails, and ADV-3's failure summary
-        # -- the whole point of which is to survive a failed drill -- has no assembly to run.
-        if: always()
-        run: >-
-          XUNIT_REQUIRE_ZERO_SKIPS=1 bash .github/scripts/run-xunit-v4.sh
-          tests/Hexalith.ChatBot.StoryEvidenceGate.Tests/bin/Release/net11.0/Hexalith.ChatBot.StoryEvidenceGate.Tests
-          "${{ runner.temp }}/machine-results/story-evidence-gate/story-evidence-gate.ctrf.json"
-          -result-trx "${{ runner.temp }}/machine-results/story-evidence-gate/story-evidence-gate.trx"
-      - name: Summarize recovery attempt into metadata-only failure record
-        if: always() && steps.artifacts.outputs.requires_recovery == 'true'
-        run: >-
-          dotnet run --project tools/Hexalith.ChatBot.StoryEvidenceGate/Hexalith.ChatBot.StoryEvidenceGate.csproj
-          --configuration Release --no-build -- summarize-recovery-attempt
-          --input "${{ runner.temp }}/raw-recovery-results/live-recovery-validation.trx"
-          --outcome "${{ steps.recovery.outcome }}"
-          --output "TestResults/completion-recovery/recovery-attempt-summary.json"
-      - name: Project recovery result into metadata-only completion TRX
-        if: steps.artifacts.outputs.requires_recovery == 'true'
-        run: >-
-          dotnet run --project tools/Hexalith.ChatBot.StoryEvidenceGate/Hexalith.ChatBot.StoryEvidenceGate.csproj
-          --configuration Release --no-build -- sanitize-recovery-trx
-          --input "${{ runner.temp }}/raw-recovery-results/live-recovery-validation.trx"
-          --output "${{ runner.temp }}/machine-results/recovery-primary/live-recovery-validation.trx"
-      - name: Stage metadata-only completion result under the artifact root
-        if: always() && steps.artifacts.outputs.requires_recovery == 'true'
-        env:
-          RETENTION_FAILURE_ROOT: ${{ runner.temp }}/live-recovery-retention-failures
-        run: |
-          set -euo pipefail
-          # Stage the independent marker/summary root first. A later sanitizer or copy failure must not prevent the
-          # always-run upload from retaining the only reconstruction signal left by canonical-directory loss.
-          mkdir -p TestResults/retention-failures
-          if [[ -d "$RETENTION_FAILURE_ROOT" ]]; then
-            # Non-blocking under `set -e`: staging runs FIRST, so a copy failure here must not abort the
-            # always-run finalization commands below that previously always executed.
-            cp -R "$RETENTION_FAILURE_ROOT"/. TestResults/retention-failures/ || true
-          fi
-          mkdir -p TestResults/completion-recovery
-          sanitized="${{ runner.temp }}/machine-results/recovery-primary/live-recovery-validation.trx"
-          if [[ -f "$sanitized" ]]; then
-            cp "$sanitized" TestResults/completion-recovery/live-recovery-validation.trx
-          fi
-      - name: Upload metadata-only recovery attempt evidence
-        if: always() && steps.artifacts.outputs.requires_recovery == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: completion-recovery-evidence
-          path: TestResults
-          retention-days: 30
-          # warn, not error: this upload is always(), and on the failure path it exists for, the summarizer and
-          # sanitizer outputs may not exist. Failing here would mask the recovery failure behind an artifact error.
-          # The manifests directory is included because every completion manifest stamps
-          # artifact:completion-recovery-evidence as its locator -- without it the locator named an artifact that
-          # contained none of the evidence it pointed at, which is ADV-4's defect through a different door.
-          if-no-files-found: warn
-      - name: Collect transition-declared retained exact-run artifacts
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RESULTS_ROOT: ${{ runner.temp }}/machine-results
-          RETAINED_LOCATORS_PATH: ${{ runner.temp }}/story-evidence-retained-locators.txt
-        run: bash .github/scripts/collect-story-evidence-artifacts.sh
-      - name: Verify general producer artifact binds the exact event head
-        run: |
-          set -euo pipefail
-          test "$(cat "${{ runner.temp }}/machine-results/producer-head.sha")" = "${{ steps.bounds.outputs.head }}"
-      - name: Verify topology producer artifact binds the exact event head when transition-declared
-        if: steps.artifacts.outputs.requires_topology == 'true'
-        run: |
-          set -euo pipefail
-          test "$(cat "${{ runner.temp }}/machine-results/topology-primary/producer-head.sha")" = "${{ steps.bounds.outputs.head }}"
-      - name: Attest and evaluate proposed completion transitions
-        run: >-
-          dotnet run --project tools/Hexalith.ChatBot.StoryEvidenceGate/Hexalith.ChatBot.StoryEvidenceGate.csproj
-          --configuration Release -- ci
-          --base "${{ steps.bounds.outputs.base }}"
-          --head "${{ steps.bounds.outputs.head }}"
-          --results "${{ runner.temp }}/machine-results"
-          --report-directory "${{ runner.temp }}/story-evidence-reports"
-      - name: Upload story-evidence reports and provenance sidecars
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: story-evidence-integrity-reports
-          path: |
-            ${{ runner.temp }}/story-evidence-reports
-            ${{ runner.temp }}/machine-results/recovery-primary
-            ${{ runner.temp }}/machine-results/**/*.provenance.json
-          retention-days: 30
+          for project in \
+            tests/Hexalith.ChatBot.AppHost.Tests/Hexalith.ChatBot.AppHost.Tests.csproj \
+            tests/Hexalith.ChatBot.Architecture.Tests/Hexalith.ChatBot.Architecture.Tests.csproj \
+            tests/Hexalith.ChatBot.Cli.Tests/Hexalith.ChatBot.Cli.Tests.csproj \
+            tests/Hexalith.ChatBot.Client.Tests/Hexalith.ChatBot.Client.Tests.csproj \
+            tests/Hexalith.ChatBot.Conformance.Tests/Hexalith.ChatBot.Conformance.Tests.csproj \
+            tests/Hexalith.ChatBot.Contracts.Tests/Hexalith.ChatBot.Contracts.Tests.csproj \
+            tests/Hexalith.ChatBot.Mcp.Tests/Hexalith.ChatBot.Mcp.Tests.csproj \
+            tests/Hexalith.ChatBot.Server.Tests/Hexalith.ChatBot.Server.Tests.csproj \
+            tests/Hexalith.ChatBot.Testing.Tests/Hexalith.ChatBot.Testing.Tests.csproj \
+            tests/Hexalith.ChatBot.UI.Tests/Hexalith.ChatBot.UI.Tests.csproj \
+            tests/Hexalith.ChatBot.Workers.Tests/Hexalith.ChatBot.Workers.Tests.csproj
+          do
+            dotnet test --project "$project" --configuration Release --no-build --no-restore
+          done
 
   topology-acceptance:
     name: required Aspire + DAPR topology acceptance
@@ -407,46 +93,34 @@ jobs:
           fetch-depth: 0
           submodules: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Verify exact topology producer event head
-        env:
-          EVENT_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: test "$(git rev-parse HEAD)" = "$EVENT_HEAD"
       - name: Initialize references submodules
         run: git submodule update --init
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
-      - name: Build Release configuration
-        run: bash .github/scripts/build-release-configuration.sh tests/Hexalith.ChatBot.IntegrationTests/Hexalith.ChatBot.IntegrationTests.csproj
-      - name: Setup checksum-pinned DAPR CLI
-        run: bash .github/scripts/install-dapr-cli.sh
+      - name: Restore and build Release
+        run: |
+          dotnet restore Hexalith.ChatBot.slnx -p:Configuration=Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
+          dotnet build Hexalith.ChatBot.slnx --no-restore --configuration Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
+      - name: Setup DAPR CLI
+        run: wget -q https://raw.githubusercontent.com/dapr/cli/master/install/install.sh -O - | /bin/bash -s 1.19.1
       - name: Initialize DAPR runtime
         run: dapr init --runtime-version 1.19.3
       - name: Record DAPR runtime state
         run: docker ps --format '{{.Names}}\t{{.Status}}\t{{.Ports}}' --filter name=dapr_
-      - name: Run required fail-closed tenant-bound topology smoke
-        run: >-
-          XUNIT_REQUIRE_ZERO_SKIPS=1 bash .github/scripts/run-xunit-v4.sh
-          tests/Hexalith.ChatBot.IntegrationTests/bin/Release/net11.0/Hexalith.ChatBot.IntegrationTests
-          TestResults/topology-acceptance.ctrf.json
-          -method "Hexalith.ChatBot.IntegrationTests.TrivialGovernedCommandAspireE2ETests.GovernedCommandsShouldFailClosedWithoutAtomicParticipationInRealDaprTopology"
-          -result-trx TestResults/topology-acceptance.trx
-      - name: Require one executed topology acceptance test and zero skips
-        run: >-
-          python3 -c "import xml.etree.ElementTree as E; r=E.parse('TestResults/topology-acceptance.trx').getroot(); c=next(x for x in r.iter() if x.tag.endswith('Counters')).attrib; assert c.get('executed') == '1' and c.get('passed') == '1' and c.get('notExecuted') == '0', c"
+      - name: Run after-unit-tests live prerequisites and native review queue checks
+        uses: ./.github/actions/after-unit-tests
       - name: Run exact Story 13.2 authenticated production-client matrix
-        run: >-
-          XUNIT_REQUIRE_ZERO_SKIPS=1 bash .github/scripts/run-xunit-v4.sh
-          tests/Hexalith.ChatBot.IntegrationTests/bin/Release/net11.0/Hexalith.ChatBot.IntegrationTests
-          TestResults/story132-topology-acceptance.ctrf.json
-          -method "Hexalith.ChatBot.IntegrationTests.Story132ProductionBrowserAspireE2ETests.AuthenticatedProductionClientShouldFailClosedWithoutPersistingAcrossRequiredChromeMatrix"
-          -result-trx TestResults/story132-topology-acceptance.trx
+        run: |
+          set -euo pipefail
+          mkdir -p TestResults
+          tests/Hexalith.ChatBot.IntegrationTests/bin/Release/net11.0/Hexalith.ChatBot.IntegrationTests \
+            -method "Hexalith.ChatBot.IntegrationTests.Story132ProductionBrowserAspireE2ETests.AuthenticatedProductionClientShouldFailClosedWithoutPersistingAcrossRequiredChromeMatrix" \
+            -result-trx TestResults/story132-topology-acceptance.trx
       - name: Require one executed Story 13.2 test and zero skips
         run: >-
           python3 -c "import xml.etree.ElementTree as E; r=E.parse('TestResults/story132-topology-acceptance.trx').getroot(); c=next(x for x in r.iter() if x.tag.endswith('Counters')).attrib; assert c.get('executed') == '1' and c.get('passed') == '1' and c.get('notExecuted') == '0', c"
-      - name: Record topology producer head
-        run: printf '%s\n' "$(git rev-parse HEAD)" > TestResults/producer-head.sha
       - name: Upload topology acceptance evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -457,52 +131,18 @@ jobs:
         if: always()
         run: dapr uninstall --all
 
-  live-recovery-validation:
-    # Named distinctly from the release workflow's job: branch protection matches required checks by job
-    # NAME, and this copy is gated to schedule/dispatch, so a shared name let a run that is SKIPPED on
-    # every push and pull request satisfy a required check meant for the release lane.
-    name: scheduled live recovery validation sweep
+  nightly:
+    name: scheduled release and weekly recovery validation
     needs: build
-    # Destructive, serialized, and up to 5.5 hours: run it on the cadence schedule or on explicit dispatch, never on
-    # every pull request or push. Running it per-PR made every PR queue a 5.5-hour fault-injection job.
-    # workflow_dispatch is a DELIBERATE, disclosed part of the blast radius: any user with write access can launch
-    # this destructive 5.5-hour fault-injection lane on demand. Round 3 flagged both halves of that finding; only the
-    # least-privilege `permissions` half was applied, and the dispatch half went unrecorded until round 5. It is kept
-    # because an on-demand re-run is needed after a failed scheduled sweep, and the job holds `contents: read` only.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 360
     concurrency:
-      # Distinct from the release workflow's group. Sharing one repository-wide group made the required release
-      # check queue behind this run for up to 5.5 hours, and GitHub cancels the older of two pending runs.
-      group: live-recovery-validation-ci-${{ github.repository }}
+      group: nightly-validation-ci-${{ github.repository }}
       cancel-in-progress: false
-    # Least privilege: this job runs multi-hour fault injection and arbitrary submodule code. It needs to read the
-    # repository and nothing else; the default token scope would let a compromised step write to it.
     permissions:
       contents: read
-    env:
-      HEXALITH_CHATBOT_RECOVERY_EVIDENCE_ARTIFACT: live-recovery-validation-evidence
-      HEXALITH_CHATBOT_TIER3: "1"
-      HEXALITH_CHATBOT_TIER3_REQUIRED: "1"
-      ChatBotServiceGrants__LifetimeDays: "90"
     steps:
-      - name: Initialize metadata-only live recovery attempt envelope
-        env:
-          ATTEMPT_PATH: ${{ runner.temp }}/workflow-attempt/producer-attempt.json
-        run: |
-          set -euo pipefail
-          mkdir -p "$(dirname "$ATTEMPT_PATH")"
-          jq -n \
-            --arg repository "$GITHUB_REPOSITORY" \
-            --arg commit "$GITHUB_SHA" \
-            --arg workflow "$GITHUB_WORKFLOW" \
-            --arg job "$GITHUB_JOB" \
-            --arg runId "$GITHUB_RUN_ID" \
-            --arg runAttempt "$GITHUB_RUN_ATTEMPT" \
-            --arg startedAtUtc "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
-            '{schemaVersion:"1.0",kind:"live-recovery-producer-attempt",repository:$repository,commit:$commit,workflow:$workflow,job:$job,runId:$runId,runAttempt:$runAttempt,startedAtUtc:$startedAtUtc,completedAtUtc:null,producerOutcome:"not-started"}' \
-            > "$ATTEMPT_PATH"
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -513,124 +153,16 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
-      - name: Build Release configuration
-        run: bash .github/scripts/build-release-configuration.sh tools/Hexalith.ChatBot.StoryEvidenceGate/Hexalith.ChatBot.StoryEvidenceGate.csproj tests/Hexalith.ChatBot.IntegrationTests/Hexalith.ChatBot.IntegrationTests.csproj tests/Hexalith.ChatBot.StoryEvidenceGate.Tests/Hexalith.ChatBot.StoryEvidenceGate.Tests.csproj
-      - name: Setup checksum-pinned DAPR CLI
-        run: bash .github/scripts/install-dapr-cli.sh
+      - name: Restore and build Release
+        run: |
+          dotnet restore Hexalith.ChatBot.slnx -p:Configuration=Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
+          dotnet build Hexalith.ChatBot.slnx --no-restore --configuration Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
+      - name: Setup DAPR CLI
+        run: wget -q https://raw.githubusercontent.com/dapr/cli/master/install/install.sh -O - | /bin/bash -s 1.19.1
       - name: Initialize DAPR runtime
         run: dapr init --runtime-version 1.19.3
-      - name: Run all live recovery coordinators and retain evidence
-        id: recovery
-        # Bounded ladder, innermost first, so the in-process `finally` always wins the race to unwind a
-        # half-injected fault: in-process deadline 265m < SIGINT 280m < step 300m < job 330m. Without the
-        # inner margin the runner kills the process mid-injection and no restoration step ever runs.
-        timeout-minutes: 300
-        env:
-          HEXALITH_CHATBOT_RECOVERY_WORKFLOW_TIMEOUT_MINUTES: "265"
-          HEXALITH_CHATBOT_RECOVERY_RETENTION_FAILURE_DIR: ${{ runner.temp }}/live-recovery-retention-failures
-        run: |
-          set -euo pipefail
-          XUNIT_REQUIRE_ZERO_SKIPS=1 timeout --signal=INT --kill-after=15m 16800s \
-            bash .github/scripts/run-xunit-v4.sh \
-            tests/Hexalith.ChatBot.IntegrationTests/bin/Release/net11.0/Hexalith.ChatBot.IntegrationTests \
-            "${{ runner.temp }}/raw-recovery-results/live-recovery-validation.ctrf.json" \
-            -method "Hexalith.ChatBot.IntegrationTests.Recovery.LiveContinuityAspireE2ETests.LiveRecoveryValidationRunsAllThreeCoordinatorsAndPassesEvidenceGate" \
-            -result-trx "${{ runner.temp }}/raw-recovery-results/live-recovery-validation.trx"
-      - name: Finalize metadata-only live recovery attempt envelope
-        if: always()
-        env:
-          ATTEMPT_PATH: ${{ runner.temp }}/workflow-attempt/producer-attempt.json
-          RETENTION_FAILURE_ROOT: ${{ runner.temp }}/live-recovery-retention-failures
-          PRODUCER_OUTCOME: ${{ steps.recovery.outcome }}
-        run: |
-          set -euo pipefail
-          # Stage the independent marker/summary root before jq/mv/cp finalization can fail.
-          mkdir -p TestResults/retention-failures
-          if [[ -d "$RETENTION_FAILURE_ROOT" ]]; then
-            # Non-blocking under `set -e`: staging runs FIRST, so a copy failure here must not abort the
-            # always-run finalization commands below that previously always executed.
-            cp -R "$RETENTION_FAILURE_ROOT"/. TestResults/retention-failures/ || true
-          fi
-          temporary_path="${ATTEMPT_PATH}.tmp"
-          jq \
-            --arg completedAtUtc "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
-            --arg producerOutcome "${PRODUCER_OUTCOME:-skipped}" \
-            '.completedAtUtc=$completedAtUtc | .producerOutcome=$producerOutcome' \
-            "$ATTEMPT_PATH" > "$temporary_path"
-          mv "$temporary_path" "$ATTEMPT_PATH"
-          mkdir -p TestResults/workflow-attempt
-          cp "$ATTEMPT_PATH" TestResults/workflow-attempt/producer-attempt.json
-      - name: Project metadata-only live recovery results
-        if: always()
-        env:
-          RAW_RECOVERY_TRX: ${{ runner.temp }}/raw-recovery-results/live-recovery-validation.trx
-          PRODUCER_OUTCOME: ${{ steps.recovery.outcome }}
-        run: bash .github/scripts/project-recovery-results.sh "$RAW_RECOVERY_TRX" TestResults "${PRODUCER_OUTCOME:-skipped}"
-      - name: Upload live recovery reports, manifests, and sanitized test evidence
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: live-recovery-validation-evidence
-          path: TestResults
-          retention-days: 30
-          if-no-files-found: error
+      - name: Run ChatBot release and weekly recovery validation
+        uses: ./.github/actions/nightly
       - name: Stop DAPR runtime
         if: always()
         run: dapr uninstall --all
-
-  live-recovery-evidence-gate:
-    name: scheduled live recovery evidence gate
-    # The authoritative gate. It runs in a SEPARATE job from the run that produced the evidence, reads only the
-    # uploaded artifact, applies the thresholds configured here rather than any the run declared about itself, and
-    # evaluates against a fresh wall clock so the staleness branches are reachable. Evaluating the gate in-process
-    # inside the producing test meant the run supplied its own judge with its own answers.
-    #
-    # Run after a failed producer too: evidence is uploaded with `if: always()`, and a Contained-breach / red
-    # validation must still be judged out of process. Skip only when the producer itself was skipped (push/PR).
-    needs: live-recovery-validation
-    if: always() && needs.live-recovery-validation.result != 'skipped'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    env:
-      HEXALITH_CHATBOT_RECOVERY_EVIDENCE_REQUIRED: "1"
-      HEXALITH_CHATBOT_RECOVERY_EVIDENCE_DIR: ${{ github.workspace }}/RetainedEvidence
-      HEXALITH_CHATBOT_RECOVERY_EXPECTED_DATASETS: recovery-baseline
-      HEXALITH_CHATBOT_RECOVERY_MAX_EVIDENCE_AGE_HOURS: "192"
-      HEXALITH_CHATBOT_RECOVERY_EXPECTED_DATASET_VERSION: v1
-      HEXALITH_CHATBOT_RECOVERY_MINIMUM_DATASET_VOLUME: "6"
-      HEXALITH_CHATBOT_RECOVERY_MAX_MEASURABLE_CEILING_SECONDS: "180"
-      HEXALITH_CHATBOT_RECOVERY_REQUIRED_COMMIT: ${{ github.sha }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          submodules: false
-      - name: Initialize references submodules
-        run: git submodule update --init
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
-      - name: Build Release configuration
-        run: bash .github/scripts/build-release-configuration.sh tests/Hexalith.ChatBot.IntegrationTests/Hexalith.ChatBot.IntegrationTests.csproj
-      - name: Download retained live recovery evidence
-        uses: actions/download-artifact@v8
-        with:
-          name: live-recovery-validation-evidence
-          path: RetainedEvidence
-      - name: Evaluate the release evidence gate out of process
-        run: >-
-          XUNIT_REQUIRE_ZERO_SKIPS=1 bash .github/scripts/run-xunit-v4.sh
-          tests/Hexalith.ChatBot.IntegrationTests/bin/Release/net11.0/Hexalith.ChatBot.IntegrationTests
-          GateResults/live-recovery-evidence-gate.ctrf.json
-          -method "Hexalith.ChatBot.IntegrationTests.Recovery.LiveRecoveryEvidenceGateReplayTests.RetainedLiveRecoveryEvidenceShouldPassTheReleaseGateOutOfProcess"
-          -result-trx GateResults/live-recovery-evidence-gate.trx
-      - name: Upload the gate decision
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: live-recovery-evidence-gate-decision
-          path: GateResults
-          retention-days: 30

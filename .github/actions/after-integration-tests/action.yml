@@ -1,0 +1,8 @@
+name: Verify ChatBot test execution
+description: Require all shared product tests to run except the two existing manual tests.
+runs:
+  using: composite
+  steps:
+    - name: Check shared test results
+      shell: bash
+      run: python3 .github/actions/after-integration-tests/check-integration-results.py
