@@ -219,12 +219,16 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
         {
             if (current.Review is null)
             {
-                dispatcher.Dispatch(new AssociationCorrectionValidationRejectedAction(GenericFailureCode) { OriginatingLoad = current.CurrentLoad });
+                dispatcher.Dispatch(new AssociationCorrectionValidationRejectedAction(GenericFailureCode)
+                {
+                    OriginatingLoad = current.CurrentLoad,
+                    FocusSummary = true,
+                });
                 return;
             }
 
             // This gate is the single authority on correction eligibility (lifecycle, server blocks, authoritative
-            // source, and distinct destination) so the surface and effect enforce identical preconditions.
+            // source, evidence freshness, and distinct destination) so the surface and effect enforce identical preconditions.
             string? authoritativeSource = string.IsNullOrWhiteSpace(current.Review.CorrectedProjectId)
                 ? current.Review.PriorProjectId
                 : current.Review.CorrectedProjectId;
@@ -234,10 +238,16 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
                     current.SelectedCandidate is not null,
                     current.Review.DisabledActionReasonCodes,
                     authoritativeSource,
-                    current.SelectedCandidate?.ProjectId) is { Length: > 0 } blocked)
+                    current.SelectedCandidate?.ProjectId,
+                    current.SelectedCandidate?.Evidence,
+                    current.Review.Evidence) is { Length: > 0 } blocked)
             {
                 dispatcher.Dispatch(new AssociationCorrectionValidationRejectedAction(
-                    IsSafeValidationCode(blocked) ? blocked : GenericFailureCode) { OriginatingLoad = current.CurrentLoad });
+                    IsSafeValidationCode(blocked) ? blocked : GenericFailureCode)
+                {
+                    OriginatingLoad = current.CurrentLoad,
+                    FocusSummary = true,
+                });
                 return;
             }
 
@@ -263,20 +273,49 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
                     403 => ChatBotMessageCodes.AuthorizationDenied,
                     _ => SafeFailureCode(ChatBotUiFailureCatalog.Resolve(problem)),
                 };
-                dispatcher.Dispatch(new AssociationCorrectionSubmitFailedAction(code) { OriginatingLoad = current.CurrentLoad });
+                // Dispatch outages can reuse the audit error code even when a write may have committed.
+                if (code == ChatBotMessageCodes.AuditUnavailable && problem.Result?.Type != "https://hexalith.dev/errors/chatbot/audit-unavailable")
+                {
+                    code = ChatBotMessageCodes.DependencyDegraded;
+                }
+
+                DispatchCorrectionFailure(current, code);
+                if (problem is { StatusCode: 409, Result.Category: ProblemDetailsCategory.Conflict } &&
+                    code is ChatBotMessageCodes.IdempotencyConflictCorrection or ChatBotMessageCodes.IdempotencyConflictAssociationDecision &&
+                    ReferenceEquals(current.CurrentLoad, _state.Value.CurrentLoad))
+                {
+                    dispatcher.Dispatch(new LoadAssociationReviewAction(current.Review.AssociationId, current.CurrentLoad?.IntakeId));
+                }
             }
             catch (InvalidOperationException invalid) when (IsSafeValidationCode(invalid.Message))
             {
-                dispatcher.Dispatch(new AssociationCorrectionValidationRejectedAction(invalid.Message) { OriginatingLoad = current.CurrentLoad });
+                dispatcher.Dispatch(new AssociationCorrectionValidationRejectedAction(invalid.Message)
+                {
+                    OriginatingLoad = current.CurrentLoad,
+                    FocusSummary = true,
+                });
             }
             catch (Exception exception)
             {
-                dispatcher.Dispatch(new AssociationCorrectionSubmitFailedAction(ChatBotUiFailureCatalog.Resolve(exception)) { OriginatingLoad = current.CurrentLoad });
+                DispatchCorrectionFailure(current, ChatBotUiFailureCatalog.Resolve(exception));
             }
         }
         finally
         {
             _ = _correctionSubmitsInFlight.TryRemove(loadKey, out _);
+        }
+
+        void DispatchCorrectionFailure(AssociationReviewState current, string code)
+        {
+            var failure = new AssociationCorrectionSubmitFailedAction(code) { OriginatingLoad = current.CurrentLoad };
+            bool returned = (failure.IsDefinitiveRefusal || failure.RequiresCurrentRead || failure.IsUncertainActiveOutcome) &&
+                current.CurrentLoad is not null &&
+                ReferenceEquals(current.CurrentLoad, _state.Value.CurrentRound?.OriginatingLoad);
+            dispatcher.Dispatch(failure);
+            if (returned && current.Review is not null)
+            {
+                dispatcher.Dispatch(new LoadAssociationReviewAction(current.Review.AssociationId, current.CurrentLoad?.IntakeId));
+            }
         }
     }
 

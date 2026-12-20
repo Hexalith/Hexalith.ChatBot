@@ -14,15 +14,20 @@ internal static class AssociationPolicyFixture
     {
         const string AuditReference = "synthetic-policy-audit";
         string defaultId = AssociationThresholdPolicySnapshot.DefaultM0.PolicyVersion;
+        string schemaVersion = values.Values.Any(static value =>
+            TenantPolicySchema.TryGetDefinition(value.KnobId, out TenantPolicyKnobDefinition definition) &&
+            definition.SchemaVersion == TenantPolicySchemaVersions.M1Preview)
+            ? TenantPolicySchemaVersions.M1Preview
+            : TenantPolicySchemaVersions.M0;
         var intent = new AssociationPolicyApprovalIntent(tenantId, "synthetic-proposal", 0, defaultId, snapshotId, null,
-            AssociationPolicyValues.Fingerprint(values), TenantPolicySchemaVersions.M0, DeterministicAssociationScorer.CurrentKernelVersion,
+            AssociationPolicyValues.Fingerprint(values), schemaVersion, DeterministicAssociationScorer.CurrentKernelVersion,
             "synthetic-initiator", "synthetic-approver", "synthetic-admin-grant", "synthetic-approval-grant", "synthetic-scope",
             null, "synthetic-approval", "Approved the controlled fixture.", effectiveAtUtc.AddMinutes(5), "synthetic-correlation",
             "synthetic-initiator-tenant-grant", "synthetic-approver-tenant-grant", "ui", WormAuditChainHasher.GenesisPredecessorHash,
             [.. ruleBindings ?? []]);
         var evidence = new AssociationPolicyActivationAudit(intent, AuditReference,
             AssociationPolicyActivationAudit.ExpectedEnvelope(intent, AuditReference, effectiveAtUtc));
-        return new(true, new ImmutableTenantPolicySnapshot(tenantId, snapshotId, 1, TenantPolicySchemaVersions.M0,
+        return new(true, new ImmutableTenantPolicySnapshot(tenantId, snapshotId, 1, schemaVersion,
             effectiveAtUtc, intent.ApproverId, AuditReference, "synthetic-redaction", "synthetic-retention", "synthetic-hold",
             "synthetic-export", "synthetic-backup", "synthetic-encryption", values, defaultId, associationAudit: evidence));
     }

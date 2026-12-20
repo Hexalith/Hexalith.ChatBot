@@ -58,7 +58,11 @@ internal sealed class CommandSubmissionLifecycleTransitionGuard : ILifecycleTran
             nameof(RejectEmailProjectAssociation) => new(LifecycleStates.NeedsReview, LifecycleStates.Rejected),
             nameof(DeferEmailProjectAssociation) => new(LifecycleStates.NeedsReview, LifecycleStates.Deferred),
             nameof(ResumeEmailAssociationReview) => new(LifecycleStates.Deferred, LifecycleStates.NeedsReview),
-            nameof(CorrectEmailProjectAssociation) => new(LifecycleStates.Associated, LifecycleStates.Corrected),
+            nameof(CorrectEmailProjectAssociation) => new(
+                context.AdmissionEvidence?.StageReferences.GetValueOrDefault("association-state") == LifecycleStates.Corrected
+                    ? LifecycleStates.Corrected
+                    : LifecycleStates.Associated,
+                LifecycleStates.Correcting),
             nameof(ApproveMailboxSourceDisable) => new(LifecycleStates.Active, LifecycleStates.Disabled),
             nameof(ApproveServiceClientDisable) => new(LifecycleStates.Active, LifecycleStates.Disabled),
             nameof(ApproveAiActorDisable) => new(LifecycleStates.Active, LifecycleStates.Disabled),

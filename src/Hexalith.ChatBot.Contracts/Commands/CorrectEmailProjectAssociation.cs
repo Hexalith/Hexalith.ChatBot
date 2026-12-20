@@ -15,4 +15,11 @@ public sealed record CorrectEmailProjectAssociation(
     string PredecessorAssociationId,
     string CandidateEvidenceFingerprint,
     long SourceVersion,
-    string SchemaVersion) : IChatBotCommand;
+    string SchemaVersion) : IChatBotCommand
+{
+    /// <summary>Stable identity for the correction decision in this revision round.</summary>
+    public string? DecisionSlotId { get; init; }
+
+    /// <summary>Association stream revision observed before submitting the correction.</summary>
+    public long? ExpectedRevision { get; init; }
+}

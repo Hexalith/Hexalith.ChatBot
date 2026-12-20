@@ -717,6 +717,9 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         bool sameAssociation = stored.OriginalAssociationId is not null
             ? stored.OriginalAssociationId == input.AssociationId
             : stored.SameCoarseKey;
+        bool sameKeyOrLegacyCorrection = stored.SameCoarseKey ||
+            sameActor && stored.OriginalCommandType == nameof(Contracts.Commands.CorrectEmailProjectAssociation) &&
+            sameAssociation;
         if (stored.IntakeId != input.IntakeId || !sameAssociation ||
             !ChatBotOperationId.TryParse(stored.OriginalCommandId, out var original) || original.Value != stored.OriginalCommandId ||
             !Association.AssociationDecisionAudit.Digest(stored.OriginalDigest) ||
@@ -725,7 +728,7 @@ internal sealed class ChatBotCommandAdmissionPipeline(
             !sameActor && (stored.IdentityCollision || !stored.SameCoarseKey || commandId == stored.OriginalCommandId || stored.IsHumanUi != true ||
                 principal.Context.ActorClass != "human" || principal.Context.Origin != ChatBotSurfaceOrigin.Ui) ||
             stored.Kind == CoarseIdempotencyDecisionKind.ReplayPriorOutcome &&
-                (!sameActor || !stored.SameCoarseKey || stored.OriginalCommandType != input.Command.GetType().Name ||
+                (!sameActor || !sameKeyOrLegacyCorrection || stored.OriginalCommandType != input.Command.GetType().Name ||
                  stored.PriorOutcome?.CommandId != original.Value || stored.OriginalDigest != stored.Metadata.CanonicalEquivalenceHash))
         {
             return false;
@@ -747,6 +750,9 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         IReadOnlyList<string>? projects = stored.OriginalCommandType switch
         {
             nameof(Contracts.Commands.AssociateEmailToProject) => stored.ResourceProjectId is { } selected ? [selected] : null,
+            nameof(Contracts.Commands.CorrectEmailProjectAssociation) => stored.VerifiedDecisionProjects is { Count: > 0 } corrProjects
+                ? corrProjects
+                : stored.ResourceProjectId is { } corrTarget ? [corrTarget] : null,
             nameof(Contracts.Commands.MarkEmailAssociationNeedsReview) => sameActor ? [] : null,
             nameof(Contracts.Commands.SkipEmailAssociation) => [],
             _ => stored.VerifiedDecisionProjects ?? (stored.Pending && sameActor ? [] : null),
@@ -762,7 +768,7 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         string? authorizedSlot, bool committed, CancellationToken token, bool pending = false)
     {
         var request = context.Submission.Request;
-        string reason = CoarseIdempotencyOperationClass.AssociationDecision.ConflictCode;
+        string reason = CoarseIdempotencyComposer.OperationClassFor(context).ConflictCode;
         if (attempts is null || !await attempts.RecordAsync(ChatBotAttemptKind.InvalidTransition,
             context.Actor.RequestContext, request.CommandType, reason, context.Submission.CorrelationId, token,
             input.AssociationId, null, [
@@ -910,13 +916,23 @@ internal sealed class ChatBotCommandAdmissionPipeline(
             nameof(Contracts.Commands.MarkEmailAssociationNeedsReview) or nameof(Contracts.Commands.ResumeEmailAssociationReview)
                 => outcome.LifecycleState == WireLifecycleState.NeedsReview,
             nameof(Contracts.Commands.SkipEmailAssociation) => outcome.LifecycleState == WireLifecycleState.Skipped,
+            nameof(Contracts.Commands.CorrectEmailProjectAssociation) => outcome.LifecycleState is WireLifecycleState.Correcting or WireLifecycleState.Corrected &&
+                (equivalent
+                    ? decision.Command is Contracts.Commands.CorrectEmailProjectAssociation corr &&
+                        receipt.AuthorityScope.Any(scope => scope is { Owner: "Projects", Authority: "project" } && scope.ResourceId == corr.PriorProjectId) &&
+                        receipt.AuthorityScope.Any(scope => scope is { Owner: "Projects", Authority: "project" } && scope.ResourceId == corr.TargetProjectId)
+                    : receipt.AuthorityScope
+                        .Where(static scope => scope is { Owner: "Projects", Authority: "project" } && !string.IsNullOrWhiteSpace(scope.ResourceId))
+                        .Select(static scope => scope.ResourceId)
+                        .Distinct(StringComparer.Ordinal)
+                        .Count() >= 2),
             nameof(Contracts.Commands.AddWorkflowResolutionAnnotation) => outcome.LifecycleState is WireLifecycleState.Associated
                 or WireLifecycleState.Rejected or WireLifecycleState.Deferred or WireLifecycleState.NeedsReview or WireLifecycleState.Skipped
                 or WireLifecycleState.Corrected or WireLifecycleState.Correcting or WireLifecycleState.CorrectionDelayed,
             _ => false,
         };
         if (!validDisposition || count > (canAnnotate ? 2 : 1) ||
-            equivalent && count != (string.IsNullOrWhiteSpace(decision.Note) ? 1 : 2))
+            equivalent && count != (canAnnotate && !string.IsNullOrWhiteSpace(decision.Note) ? 2 : 1))
         {
             return null;
         }

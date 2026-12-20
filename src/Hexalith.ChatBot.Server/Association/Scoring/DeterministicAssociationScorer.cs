@@ -423,6 +423,7 @@ internal sealed class DeterministicAssociationScorer
             AssociationSignalClass.ExplicitProjectIdentifier => "explicit-project-identifier",
             AssociationSignalClass.MailboxRoutingRule => "mailbox-routing-rule",
             AssociationSignalClass.ConversationThreadIdentifier => "conversation-thread-identifier",
+            AssociationSignalClass.Correction => "correction",
             _ => "unknown",
         };
 
@@ -464,6 +465,13 @@ internal sealed class DeterministicAssociationScorer
             AssociationReasonCode.AuthenticityParanoidFailClosed => 14,
             AssociationReasonCode.AuthenticityStrictnessPolicyUnavailable => 15,
             AssociationReasonCode.AuthenticityStrictnessPolicyInvalid => 16,
+            AssociationReasonCode.CorrectionLearnedSignalApplied => 17,
+            AssociationReasonCode.CorrectionLearnedSignalDisabled => 18,
+            AssociationReasonCode.CorrectionLearnedSignalStale => 19,
+            AssociationReasonCode.CorrectionLearnedSignalUnauthorized => 20,
+            AssociationReasonCode.CorrectionLearnedSignalUncalibrated => 21,
+            AssociationReasonCode.CorrectionLearnedSignalUnexplained => 22,
+            AssociationReasonCode.CorrectionLearnedSignalDeterministicConflict => 23,
             _ => 100,
         };
 

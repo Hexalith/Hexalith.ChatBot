@@ -9,7 +9,8 @@ public static class TenantPolicySchema
     /// <summary>Identifies the knobs controlled by the association approval workflow.</summary>
     public static bool IsAssociationKnob(string? knobId)
         => knobId is TenantPolicyKnobIds.AssociationTHigh or TenantPolicyKnobIds.AssociationTLow
-            or TenantPolicyKnobIds.MailboxRoutingRules or TenantPolicyKnobIds.AssociationRequiredEvidence;
+            or TenantPolicyKnobIds.MailboxRoutingRules or TenantPolicyKnobIds.AssociationRequiredEvidence
+            or TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled;
 
     /// <summary>Identifies the evidence classes eligible for deterministic association.</summary>
     public static bool IsAssociationEvidence(AssociationSignalClass signalClass)
@@ -137,6 +138,7 @@ public static class TenantPolicySchema
         yield return new(TenantPolicyKnobIds.AiActionLowRiskAllowed, TenantPolicyKnobType.AiActionLowRiskMap, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M0);
         yield return new(TenantPolicyKnobIds.MailboxRoutingRules, TenantPolicyKnobType.AssociationRules, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M0);
         yield return new(TenantPolicyKnobIds.AssociationRequiredEvidence, TenantPolicyKnobType.AssociationEvidence, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M0);
+        yield return new(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled, TenantPolicyKnobType.Boolean, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M1Preview);
         yield return new(TenantPolicyKnobIds.ApprovalRouting, TenantPolicyKnobType.String, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M1Preview);
         yield return new(TenantPolicyKnobIds.AdminPermissionScopes, TenantPolicyKnobType.AdminScopeList, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M1Preview);
         yield return new(TenantPolicyKnobIds.AllowlistVersionPin, TenantPolicyKnobType.String, TenantPolicyKnobSensitivity.SecuritySensitive, TenantPolicySchemaVersions.M1Preview);

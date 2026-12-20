@@ -462,12 +462,14 @@ public sealed partial class AcceptedCommandDispatcherTests
     public async Task DispatchShouldRouteAssociationCorrectionToAssociationAggregateWithPascalCaseMetadataOnlyPayload()
     {
         RecordingEventStoreGatewayClient gateway = new();
-        AcceptedCommandDispatcher dispatcher = new(gateway, new NoOpParticipantResolutionOrchestrator(), new NoOpAssociationScoringOrchestrator(), new FixedClock());
+        FixedClock clock = new();
+        (AcceptedCommandDispatcher dispatcher, ChatBotGatewayContext context) = await CreateWiredAssociationCorrectionAsync(
+            gateway,
+            clock,
+            TestContext.Current.CancellationToken);
 
         ChatBotDispatchResult result = await dispatcher.DispatchAsync(
-            Context(
-                WireAssociationCorrectionCommand(),
-                commandType: nameof(Hexalith.ChatBot.Contracts.Commands.CorrectEmailProjectAssociation)),
+            context,
             TestContext.Current.CancellationToken);
 
         SubmitCommandRequest request = gateway.Submitted.ShouldHaveSingleItem();
@@ -486,13 +488,16 @@ public sealed partial class AcceptedCommandDispatcherTests
         targetProjectId.GetString().ShouldBe("project-002");
         payload.TryGetProperty("CorrectionRationale", out JsonElement rationale).ShouldBeTrue();
         rationale.GetString().ShouldBe("Wrong project selected from safe metadata.");
+        payload.TryGetProperty("DecisionAudit", out JsonElement audit).ShouldBeTrue();
+        audit.GetProperty("DecisionSlotId").GetString().ShouldBe(
+            Contracts.Identities.AssociationDecisionSlot.ForRound("01ARZ3NDEKTSV4RRFFQ69G5FAV", 2));
         payload.TryGetProperty("associationId", out _).ShouldBeFalse();
         payload.GetRawText().ShouldNotContain("sender@example.test", Case.Insensitive);
         payload.GetRawText().ShouldNotContain("raw-body", Case.Insensitive);
     }
 
     [Fact]
-    public async Task DispatchShouldDeferCorrectedCaseResolutionToDurableWorkflow()
+    public async Task DispatchMustRefuseAssociationCorrectionWithoutCurrentOwnerAndAtomicProof()
     {
         RecordingEventStoreGatewayClient gateway = new();
         RecordingCorrectionPropagationCoordinator coordinator = new();
@@ -502,11 +507,33 @@ public sealed partial class AcceptedCommandDispatcherTests
             new NoOpAssociationScoringOrchestrator(),
             new FixedClock(),
             correctionPropagation: coordinator);
+        ChatBotGatewayContext context = Context(
+            WireAssociationCorrectionCommand(),
+            commandType: nameof(Hexalith.ChatBot.Contracts.Commands.CorrectEmailProjectAssociation));
+
+        await Should.ThrowAsync<AssociationCommitRefusedException>(() =>
+            dispatcher.DispatchAsync(context, TestContext.Current.CancellationToken).AsTask());
+        context.PreparedAggregateId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAV");
+        context.SdkSubmissionAccepted.ShouldBeFalse();
+        context.ExternalEffectAttempted.ShouldBeFalse();
+        gateway.Submitted.ShouldBeEmpty();
+        coordinator.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task DispatchShouldDeferCorrectedCaseResolutionToDurableWorkflow()
+    {
+        RecordingEventStoreGatewayClient gateway = new();
+        RecordingCorrectionPropagationCoordinator coordinator = new();
+        FixedClock clock = new();
+        (AcceptedCommandDispatcher dispatcher, ChatBotGatewayContext context) = await CreateWiredAssociationCorrectionAsync(
+            gateway,
+            clock,
+            TestContext.Current.CancellationToken,
+            coordinator);
 
         _ = await dispatcher.DispatchAsync(
-            Context(
-                WireAssociationCorrectionCommand(),
-                commandType: nameof(Hexalith.ChatBot.Contracts.Commands.CorrectEmailProjectAssociation)),
+            context,
             TestContext.Current.CancellationToken);
 
         gateway.Submitted.ShouldHaveSingleItem();
@@ -530,11 +557,11 @@ public sealed partial class AcceptedCommandDispatcherTests
             await sink.ReportAsync(request, CorrectionPropagationWorkflowStatuses.Completed, 0, null, cancellationToken)
                 .ConfigureAwait(false);
         });
-        AcceptedCommandDispatcher dispatcher = new(
-            gateway, new NoOpParticipantResolutionOrchestrator(), new NoOpAssociationScoringOrchestrator(), clock,
-            correctionPropagation: coordinator);
-        ChatBotGatewayContext context = Context(WireAssociationCorrectionCommand(),
-            commandType: nameof(Hexalith.ChatBot.Contracts.Commands.CorrectEmailProjectAssociation));
+        (AcceptedCommandDispatcher dispatcher, ChatBotGatewayContext context) = await CreateWiredAssociationCorrectionAsync(
+            gateway,
+            clock,
+            token,
+            coordinator);
         DateTimeOffset acceptedAt = clock.UtcNow.AddSeconds(-1);
         string operationClass = CoarseIdempotencyOperationClass.Correction.Code;
         context.SetPreparedAcceptedAt(acceptedAt);
@@ -2426,22 +2453,210 @@ public sealed partial class AcceptedCommandDispatcherTests
         return JsonSerializer.SerializeToElement(command, command.GetType(), JsonSerializerOptions.Web);
     }
 
-    private static JsonElement WireAssociationCorrectionCommand()
-        => JsonDocument.Parse(
-            """
+    private static async Task<(AcceptedCommandDispatcher Dispatcher, ChatBotGatewayContext Context)> CreateWiredAssociationCorrectionAsync(
+        RecordingEventStoreGatewayClient gateway,
+        ISystemClock clock,
+        CancellationToken cancellationToken,
+        ICorrectionPropagationCoordinator? correctionPropagation = null)
+    {
+        JsonElement wire = WireAssociationCorrectionCommand();
+        var owner = new Hexalith.ChatBot.Tests.TrustedAuthority.SyntheticOwnerAuthorityProvider(clock);
+        var authorizer = Hexalith.ChatBot.Tests.TrustedAuthority.TrustedAuthorityFixture.Authorizer(clock, owner);
+        AssociationCorrectionTestFixture fixture = new(
+            clock,
+            Tenant,
+            "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+            "project-001",
+            "project-002",
+            "hash-project-002",
+            currentSourceVersion: 2,
+            authorizer: authorizer);
+        ClaimsPrincipal reviewer = Hexalith.ChatBot.Tests.TrustedAuthority.TrustedAuthorityFixture.Principal();
+        ((ClaimsIdentity)reviewer.Identity!).AddClaim(new("eventstore:surface", "ui"));
+        Hexalith.ChatBot.Server.Authentication.ChatBotRequestContext bound = new("actor-alpha", Tenant, "human", null, ChatBotSurfaceOrigin.Ui, reviewer);
+        ChatBotAuthorityDecision decision = await authorizer.AuthorizeAsync(
+            bound,
+            nameof(Hexalith.ChatBot.Contracts.Commands.CorrectEmailProjectAssociation),
+            false,
+            wire,
+            cancellationToken).ConfigureAwait(false);
+        decision.IsAllowed.ShouldBeTrue();
+        ChatBotGatewayContext context = Context(
+            wire,
+            commandType: nameof(Hexalith.ChatBot.Contracts.Commands.CorrectEmailProjectAssociation)) with
+        {
+            Actor = new(bound.SubjectId, decision.Principal!, bound.ActorClass, bound.ServiceClientId, bound),
+        };
+        context.SetAdmissionEnvelope(AssociationCorrectionTestFixture.PreCommitEnvelope(context, clock.UtcNow));
+        AcceptedCommandDispatcher dispatcher = new(
+            gateway,
+            new NoOpParticipantResolutionOrchestrator(),
+            new NoOpAssociationScoringOrchestrator(),
+            clock,
+            correctionPropagation: correctionPropagation,
+            authorizer: fixture.Authorizer,
+            associationPolicy: fixture.AssociationPolicy,
+            associationSource: fixture.AssociationSource,
+            admissionEvidence: fixture.AdmissionEvidence);
+        return (dispatcher, context);
+    }
+
+    [Fact]
+    public async Task DispatchAsync_ShouldAllowDeferOnM1LearnedOnlyCandidateWhileRefreshingProjectAuthority()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        FixedClock clock = new();
+        RecordingEventStoreGatewayClient gateway = new();
+        var owner = new Hexalith.ChatBot.Tests.TrustedAuthority.SyntheticOwnerAuthorityProvider(clock);
+        var authorizer = Hexalith.ChatBot.Tests.TrustedAuthority.TrustedAuthorityFixture.Authorizer(clock, owner);
+        const string associationId = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        const string intakeId = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        const string learnedFingerprint = "fp-learned-only-001";
+        string deferOwnerDigest = Hexalith.ChatBot.Server.Association.AssociationRoutingAudit.Digest(new
+        {
+            TenantId = Tenant,
+            AssociationId = associationId,
+            IntakeId = intakeId,
+            OwnerId = "actor-alpha",
+        });
+        AssociationCorrectionTestFixture fixture = new(
+            clock,
+            Tenant,
+            associationId,
+            intakeId,
+            "project-001",
+            "project-009",
+            learnedFingerprint,
+            currentSourceVersion: 1,
+            authorizer: authorizer,
+            admissionEvidence: new DeferOwnerAdmissionEvidenceValidator(clock, associationId, 1, deferOwnerDigest),
+            learnedOnlyNeedsReview: true);
+
+        JsonElement wire = JsonSerializer.SerializeToElement(
+            new Hexalith.ChatBot.Contracts.Commands.DeferEmailProjectAssociation(
+                associationId,
+                intakeId,
+                Hexalith.ChatBot.Contracts.Enums.AssociationDecisionKind.Defer,
+                null,
+                learnedFingerprint,
+                1,
+                "chatbot.association-decision-command.v1")
             {
-              "associationId": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
-              "intakeId": "01ARZ3NDEKTSV4RRFFQ69G5FAY",
-              "priorProjectId": "project-001",
-              "targetProjectId": "project-002",
-              "correctionKind": "project-reassignment",
-              "correctionRationale": "Wrong project selected from safe metadata.",
-              "predecessorAssociationId": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
-              "candidateEvidenceFingerprint": "hash-project-002",
-              "sourceVersion": 2,
-              "schemaVersion": "chatbot.association-correction-command.v1"
+                DecisionSlotId = Contracts.Identities.AssociationDecisionSlot.ForRound(associationId, 1),
+                ExpectedRevision = 1,
+                Reason = "waiting",
+                OwnerId = "actor-alpha",
+                RevisitAt = FixedClock.FixedUtcNow.AddDays(1),
+            },
+            JsonSerializerOptions.Web);
+
+        ClaimsPrincipal reviewer = Hexalith.ChatBot.Tests.TrustedAuthority.TrustedAuthorityFixture.Principal();
+        ((ClaimsIdentity)reviewer.Identity!).AddClaim(new("eventstore:surface", "ui"));
+        Hexalith.ChatBot.Server.Authentication.ChatBotRequestContext bound = new("actor-alpha", Tenant, "human", null, ChatBotSurfaceOrigin.Ui, reviewer);
+        ChatBotAuthorityDecision decision = await authorizer.AuthorizeAsync(
+            bound,
+            nameof(Hexalith.ChatBot.Contracts.Commands.DeferEmailProjectAssociation),
+            false,
+            wire,
+            token);
+        decision.IsAllowed.ShouldBeTrue();
+
+        ChatBotGatewayContext context = Context(
+            wire,
+            commandType: nameof(Hexalith.ChatBot.Contracts.Commands.DeferEmailProjectAssociation)) with
+        {
+            Actor = new(bound.SubjectId, decision.Principal!, bound.ActorClass, bound.ServiceClientId, bound),
+        };
+        context.SetAdmissionEnvelope(AssociationCorrectionTestFixture.PreCommitEnvelope(context, clock.UtcNow));
+
+        AcceptedCommandDispatcher dispatcher = new(
+            gateway,
+            new NoOpParticipantResolutionOrchestrator(),
+            new NoOpAssociationScoringOrchestrator(),
+            clock,
+            authorizer: fixture.Authorizer,
+            associationPolicy: fixture.AssociationPolicy,
+            associationSource: fixture.AssociationSource,
+            directory: new EmptyProjectDirectory(),
+            admissionEvidence: fixture.AdmissionEvidence);
+
+        var response = await dispatcher.DispatchAsync(context, token);
+        response.ShouldNotBeNull();
+        gateway.Submitted.Count.ShouldBe(1);
+        owner.Requests.ShouldContain(request =>
+            request.Owner == "Projects" &&
+            request.ResourceId == "project-009" &&
+            request.Operation == nameof(Hexalith.ChatBot.Contracts.Commands.DeferEmailProjectAssociation));
+    }
+
+    private sealed class EmptyProjectDirectory : Hexalith.ChatBot.Server.Adapters.Projects.IProjectDirectory
+    {
+        public ValueTask<Hexalith.ChatBot.Server.Adapters.Projects.ProjectDirectoryAssociationResult> FindAuthorizedCandidatesAsync(
+            Hexalith.ChatBot.Server.Adapters.Projects.ProjectDirectoryAssociationRequest request,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(new Hexalith.ChatBot.Server.Adapters.Projects.ProjectDirectoryAssociationResult(true, [], []));
+    }
+
+    private sealed class DeferOwnerAdmissionEvidenceValidator(
+        ISystemClock clock,
+        string associationId,
+        long currentSourceVersion,
+        string deferOwnerDigest) : Hexalith.ChatBot.Server.Gateway.Admission.IChatBotAdmissionEvidenceValidator
+    {
+        public ValueTask<string?> ValidateOperationAsync(ChatBotGatewayContext context, CancellationToken cancellationToken)
+            => ValueTask.FromResult<string?>(null);
+
+        public ValueTask<string?> ValidateClassificationAsync(ChatBotGatewayContext context, CancellationToken cancellationToken)
+            => ValueTask.FromResult<string?>(null);
+
+        public ValueTask<string?> ValidateProfileAsync(ChatBotGatewayContext context, CancellationToken cancellationToken)
+        {
+            Hexalith.ChatBot.Server.Gateway.Admission.ChatBotAdmissionProfile profile =
+                context.AdmissionProfile ?? Hexalith.ChatBot.Server.Gateway.Admission.ChatBotAdmissionProfile.Workflow;
+            if (context.AdmissionProfile is null)
+            {
+                context.SelectAdmissionProfile(profile);
             }
-            """).RootElement.Clone();
+
+            DateTimeOffset now = clock.UtcNow;
+            context.SetAdmissionEvidence(new Hexalith.ChatBot.Server.Gateway.Admission.ChatBotProfileAdmissionEvidence(
+                context.TenantBinding.TenantId,
+                context.Actor.ActorId,
+                context.Submission.Request.CommandType,
+                context.Submission.Request.CommandId,
+                profile,
+                currentSourceVersion,
+                $"concurrency:{associationId}:{currentSourceVersion}",
+                new Dictionary<string, string>(StringComparer.Ordinal) { ["defer-owner"] = deferOwnerDigest },
+                now,
+                now.AddMinutes(5),
+                AuthorizedDecisionSlotId: Contracts.Identities.AssociationDecisionSlot.ForRound(associationId, currentSourceVersion)));
+            return ValueTask.FromResult<string?>(null);
+        }
+
+        public ValueTask<string?> ValidateAtomicParticipationAsync(ChatBotGatewayContext context, CancellationToken cancellationToken)
+            => ValueTask.FromResult<string?>(null);
+    }
+
+    private static JsonElement WireAssociationCorrectionCommand()
+        => JsonSerializer.SerializeToElement(
+            new Hexalith.ChatBot.Contracts.Commands.CorrectEmailProjectAssociation(
+                "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+                "project-001",
+                "project-002",
+                Hexalith.ChatBot.Contracts.Enums.AssociationCorrectionKind.ProjectReassignment,
+                "Wrong project selected from safe metadata.",
+                "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                "hash-project-002",
+                2,
+                "chatbot.association-correction-command.v1")
+            {
+                DecisionSlotId = Contracts.Identities.AssociationDecisionSlot.ForRound("01ARZ3NDEKTSV4RRFFQ69G5FAV", 2),
+                ExpectedRevision = 2,
+            },
+            JsonSerializerOptions.Web);
 
     private static JsonElement WireWorkflowRetryCommand()
         => JsonDocument.Parse(

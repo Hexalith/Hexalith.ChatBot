@@ -54,11 +54,13 @@ public sealed record AssociationDecisionAudit(
                 SkipEmailAssociation => "linked-successor",
                 RejectEmailProjectAssociation => "retain-source",
                 AssociateEmailToProject => "view-project",
+                CorrectEmailProjectAssociation => "wait-for-propagation",
                 _ => "view-history",
             }, (input.Command as DeferEmailProjectAssociation)?.OwnerId,
             (input.Command as DeferEmailProjectAssociation)?.RevisitAt,
             input.Command is AddWorkflowResolutionAnnotation annotation ? annotation.NoteReference :
-                string.IsNullOrWhiteSpace(input.Note) ? null : $"annotation:{delivery}",
+                string.IsNullOrWhiteSpace(input.Note) ? null :
+                input.Command is CorrectEmailProjectAssociation ? $"correction-rationale:{delivery}" : $"annotation:{delivery}",
             (input.Command as SkipEmailAssociation)?.EvidenceReference,
             input.Command is SkipEmailAssociation ? Successor(source, delivery) : null);
 

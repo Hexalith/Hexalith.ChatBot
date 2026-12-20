@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
 
@@ -88,6 +90,10 @@ public sealed record AssociationCandidateView(
 
     /// <summary>Identifies the individual propagation transition before its store results are merged.</summary>
     public string? PropagationDeliveryDigest { get; init; }
+
+    /// <summary>Separately versioned M1 correction-derived learned-signal evaluations, when evaluated.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<AssociationLearnedSignalProvenance>? LearnedSignalEvaluations { get; init; }
 
     /// <summary>Checks immutable source metadata before carrying evidence between revisions.</summary>
     internal bool IsCompatibleSource(string tenantId, string associationId, string intakeId,

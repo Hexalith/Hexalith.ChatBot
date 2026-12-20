@@ -27,4 +27,9 @@ public sealed record MailboxAssociationScoringFailedClosed(
     MailboxExternalSenderPosture? ExternalSender = null,
     MailboxAuthenticityStrictnessPolicySnapshot? StrictnessPolicy = null,
     string? RoutingReason = null,
-    AssociationRoutingAudit? RoutingAudit = null) : IEventPayload;
+    AssociationRoutingAudit? RoutingAudit = null) : IEventPayload
+{
+    /// <summary>Inspectable M1 correction-derived learned-signal evaluations recorded during scoring.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<AssociationLearnedSignalProvenance>? LearnedSignalEvaluations { get; init; }
+}

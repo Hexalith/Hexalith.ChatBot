@@ -57,7 +57,7 @@
             {
                 @* The failure summary owns the page-level focus target. Validation feedback belongs to the form. *@
                 <div @ref="_errorSummary" tabindex="-1" class="chatbot-association-review__summary">
-                @if (error == ChatBotMessageCodes.IdempotencyConflictAssociationDecision)
+                @if (error is ChatBotMessageCodes.IdempotencyConflictAssociationDecision or ChatBotMessageCodes.IdempotencyConflictCorrection)
                 {
                     <ChatBotStatusBanner Kind="@ChatBotFeedbackKind.Warning"
                                          Message="@UiText[ChatBotUiTextKey.AssociationReviewConflictPending]"
@@ -182,7 +182,7 @@
                                      role="radiogroup"
                                      aria-label="@UiText[ChatBotUiTextKey.AssociationReviewCandidates]"
                                      aria-describedby="association-candidates-count"
-                                     aria-invalid="@(State.Value.ValidationErrorCode == "candidate-required" ? "true" : null)">
+                                     aria-invalid="@(State.Value.ValidationErrorCode is "candidate-required" or "correction-target-required" or "correction-target-unchanged" ? "true" : null)">
                             @{
                                 HashSet<(string Reference, string Fingerprint)> claimedFreshnessRefs = new();
                             }
@@ -310,6 +310,10 @@
                                                  CorrectionRationale="@State.Value.CorrectionRationale"
                                                  CorrectedProjectId="@review.CorrectedProjectId"
                                                  PriorProjectId="@review.PriorProjectId"
+                                                 PredecessorAssociationId="@review.PredecessorAssociationId"
+                                                 SupersedesAssociationId="@review.SupersedesAssociationId"
+                                                 SupersedingCorrectionId="@review.SupersedingCorrectionId"
+                                                 SupersededByAssociationId="@review.SupersededByAssociationId"
                                                  DownstreamImpactStatus="@review.DownstreamImpactStatus"
                                                  PropagationStatus="@review.PropagationStatus"
                                                  PropagationProgressNumerator="@review.PropagationProgressNumerator"
@@ -333,6 +337,16 @@
                 (refreshable.IsStaleOrDegraded || refreshable.IsDeferred || refreshable.ScoringPending ||
                 State.Value.ErrorScope == AssociationReviewErrorScope.Submit ||
                 AssociationReviewActionPolicy.DisabledReason(refreshable, "choose-candidate", false, State.Value.SelectedCandidate)
+                    is "evidence-expired" or "stale-evidence" ||
+                AssociationReviewActionPolicy.ResolveCorrectionDisabledReasonCode(
+                    CanCorrect(refreshable),
+                    false,
+                    State.Value.SelectedCandidate is not null,
+                    refreshable.DisabledActionReasonCodes,
+                    !string.IsNullOrWhiteSpace(refreshable.CorrectedProjectId) ? refreshable.CorrectedProjectId : refreshable.PriorProjectId,
+                    State.Value.SelectedCandidate?.ProjectId,
+                    State.Value.SelectedCandidate?.Evidence,
+                    refreshable.Evidence)
                     is "evidence-expired" or "stale-evidence"))
             {
                 <FluentButton Id="association-refresh" Type="ButtonType.Button" OnClick="@RetryLoad" Disabled="@State.Value.IsSubmitting">
@@ -576,7 +590,13 @@
             await refreshed.FocusAsync().ConfigureAwait(true);
         }
 
-        bool noteInvalid = state.ValidationErrorCode is "association-review-note-invalid" or "association-review-note-too-long";
+        bool noteInvalid = state.ValidationErrorCode is "association-review-note-invalid"
+            or "association-review-note-too-long"
+            or "correction-target-required"
+            or "correction-target-unchanged"
+            or "correction-source-required"
+            or "stale-evidence"
+            or "evidence-expired";
         if (CurrentReview is not null || noteInvalid || _noteWasInvalid || state.ValidationErrorCode == "decision-input-required")
         {
             _noteWasInvalid = noteInvalid;

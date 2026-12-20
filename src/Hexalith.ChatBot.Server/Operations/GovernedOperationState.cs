@@ -1,5 +1,6 @@
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
+using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.Contracts.Queries;
 using Hexalith.ChatBot.Server.Association.Intake;
 using Hexalith.ChatBot.Server.Association.Participants;
@@ -13,6 +14,7 @@ using Hexalith.ChatBot.Server.Governance.Mailbox;
 using Hexalith.ChatBot.Server.Governance.Outbound;
 using Hexalith.ChatBot.Server.Governance.Policy;
 using Hexalith.ChatBot.Server.Governance.ServiceClient;
+using Hexalith.ChatBot.Server.Lifecycle.Workflows;
 
 namespace Hexalith.ChatBot.Server.Operations;
 
@@ -1091,9 +1093,18 @@ public sealed class GovernedOperationState
     {
         ArgumentNullException.ThrowIfNull(e);
         NoteApplied();
+        _ = _associationIds.Add(e.AssociationId);
         _ = _associationCorrectionIds.Add($"{e.AssociationId}:{e.CorrectionKind}:{e.SourceVersion}");
+        string slotId = e.DecisionAudit?.DecisionSlotId
+            ?? (e.SourceVersion > 0 ? AssociationDecisionSlot.ForRound(e.AssociationId, e.SourceVersion - 1) : e.AssociationId);
+        _ = _associationDecisionIds.Add(slotId);
         LastAssociationDecisionSourceVersion = e.SourceVersion;
-        AssociationLifecycleState = LifecycleState.Corrected;
+        AssociationLifecycleState = LifecycleState.Correcting;
+        CorrectionPropagationCorrectionId = e.CorrectionId
+            ?? (e.SourceVersion > 0 ? DaprCorrectionPropagationCoordinator.CorrectionIdFor(e.AssociationId, e.SourceVersion) : null);
+        CorrectionPropagationSourceVersion = e.SourceVersion;
+        CorrectionPropagationCompletedAtUtc = null;
+        IsCorrectionPropagationDelayed = false;
         CurrentCorrectionFingerprint = e.EvidenceRefs?.FirstOrDefault(reference =>
             reference is { EvidenceReference: "association:correction", EvidenceKind: "association-correction" })?.EvidenceFingerprint;
         PriorAssociationProjectId = e.PriorProjectId;
@@ -1101,6 +1112,14 @@ public sealed class GovernedOperationState
         CurrentAssociationProjectDisplayName = e.CorrectedProjectDisplayName;
         PredecessorAssociationId = e.PredecessorAssociationId;
         SupersedesAssociationId = e.SupersedesAssociationId;
+        if (e.DecisionAudit is { } audit)
+        {
+            LastDecision = audit;
+            if (!_decisionHistory.ContainsKey(audit.EnvelopeId))
+            {
+                _decisionHistory.Add(audit.EnvelopeId, audit);
+            }
+        }
     }
 
     public void Apply(MailboxAssociationCorrectionPropagationStarted e)

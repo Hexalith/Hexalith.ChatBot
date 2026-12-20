@@ -580,6 +580,8 @@ public sealed partial class CommandGatewayTests
             AssociationId = successorAssociation,
             PredecessorAssociationId = command.AssociationId,
             SourceVersion = 1,
+            ExpectedRevision = 1,
+            DecisionSlotId = Hexalith.ChatBot.Contracts.Identities.AssociationDecisionSlot.ForRound(successorAssociation, 1),
         };
         var successorSubmission = Submission(UiReviewer(), successorCommand, origin: ChatBotSurfaceOrigin.Ui,
             commandId: "01ARZ3NDEKTSV4RRFFQ69G5FBC");

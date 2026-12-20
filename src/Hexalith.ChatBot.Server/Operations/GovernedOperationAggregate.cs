@@ -18,6 +18,7 @@ using Hexalith.ChatBot.Server.Governance.Outbound;
 using Hexalith.ChatBot.Server.Governance.Policy;
 using Hexalith.ChatBot.Server.Governance.ServiceClient;
 using Hexalith.ChatBot.Server.Lifecycle.StateModel;
+using Hexalith.ChatBot.Server.Lifecycle.Workflows;
 using Hexalith.ChatBot.Server.Projections;
 using Hexalith.EventStore.Client.Aggregates;
 using Hexalith.EventStore.Client.Attributes;
@@ -25,6 +26,7 @@ using Hexalith.EventStore.Contracts.Commands;
 using Hexalith.EventStore.Contracts.Events;
 using Hexalith.EventStore.Contracts.Results;
 using System.Globalization;
+using System.Text.Json;
 
 namespace Hexalith.ChatBot.Server.Operations;
 
@@ -1577,6 +1579,11 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             return RejectOutboundDraft(command, ChatBotDisabledActionReasons.PolicyBlocked);
         }
 
+        if (state?.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
+        {
+            return RejectOutboundDraft(command, ChatBotRefusalReasonCodes.CorrectedContextInvalidated);
+        }
+
         if (state?.OutboundDrafts.TryGetValue(command.DraftId, out OutboundDraftCreated? existing) == true)
         {
             return IsEquivalentOutboundDraft(command, existing)
@@ -1614,6 +1621,11 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         if (!IsValidOutboundApprovalRequest(command))
         {
             return RejectOutboundApprovalRequest(command, ChatBotDisabledActionReasons.PolicyBlocked);
+        }
+
+        if (state?.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
+        {
+            return RejectOutboundApprovalRequest(command, ChatBotRefusalReasonCodes.CorrectedContextInvalidated);
         }
 
         if (state is null ||
@@ -1694,6 +1706,12 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         }
 
         if (command.Decision is ApprovalDecisionKind.Approve &&
+            state.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
+        {
+            return RejectOutboundApprovalDecision(command, ChatBotRefusalReasonCodes.CorrectedContextInvalidated, request.SourceVersion);
+        }
+
+        if (command.Decision is ApprovalDecisionKind.Approve &&
             request.EvidenceFreshness is ApprovalEvidenceFreshness.Expired)
         {
             return RejectOutboundApprovalDecision(command, ChatBotRefusalReasonCodes.EvidenceExpired, request.SourceVersion);
@@ -1764,6 +1782,11 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             !state.OutboundApprovalDecisions.TryGetValue(command.ApprovalId, out OutboundApprovalDecisionRecorded? decision))
         {
             return RejectOutboundSend(command, ChatBotRefusalReasonCodes.ApprovalStateInvalid, command.ExpectedApprovalSourceVersion, command.ExpectedDraftSourceVersion);
+        }
+
+        if (state.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
+        {
+            return RejectOutboundSend(command, ChatBotRefusalReasonCodes.CorrectedContextInvalidated, decision.SourceVersion, request.ExpectedDraftSourceVersion);
         }
 
         string? approvalRejection = ValidateOutboundSendApproval(command, request, decision);
@@ -2236,7 +2259,8 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             });
         }
 
-        if (!command.CorrectedContextReady)
+        if (!command.CorrectedContextReady ||
+            state?.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
         {
             return DomainResult.Rejection(new IRejectionEvent[]
             {
@@ -2311,6 +2335,11 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             !IsSafeClassification(command.RiskClassification, command))
         {
             return RejectTransition(command.TaskIntentId, command.ProjectId, command.TransitionId, TaskIntentReasonCodes.InvalidMetadata, null, command.CorrelationId);
+        }
+
+        if (state?.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
+        {
+            return RejectTransition(command.TaskIntentId, command.ProjectId, command.TransitionId, ChatBotRefusalReasonCodes.CorrectedContextInvalidated, command.ExpectedSourceVersion, command.CorrelationId);
         }
 
         if (state?.TaskIntentTransitionIds.TryGetValue(command.TransitionId, out string? existingTaskIntentId) == true)
@@ -2537,7 +2566,8 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             return DomainResult.NoOp();
         }
 
-        if (state?.InvalidatedAiActionProposals.ContainsKey(command.ProposalId) == true)
+        if (state?.InvalidatedAiActionProposals.ContainsKey(command.ProposalId) == true ||
+            state?.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
         {
             return RejectTransition(
                 command.TaskIntentId,
@@ -2631,6 +2661,15 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             });
         }
 
+        if (state!.InvalidatedAiActionProposals.ContainsKey(execution.ProposalId) ||
+            state.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
+        {
+            return DomainResult.Rejection(new IRejectionEvent[]
+            {
+                new TaskIntentCaptureRejected(command.CompletionId, ChatBotRefusalReasonCodes.CorrectedContextInvalidated),
+            });
+        }
+
         if (string.Equals(command.Record.Outcome, "pending-approval", StringComparison.Ordinal))
         {
             AiActionApprovalRequested approval = ApprovalRequestedFromLowRiskRoute(execution, envelope, command.Record);
@@ -2708,7 +2747,8 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         }
 
         if (command.Decision is ApprovalDecisionKind.Approve &&
-            state.InvalidatedAiActionProposals.ContainsKey(command.ProposalId))
+            (state.InvalidatedAiActionProposals.ContainsKey(command.ProposalId) ||
+             state.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed))
         {
             return RejectApprovalDecision(
                 command.ApprovalId,
@@ -2773,7 +2813,8 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             return RejectApprovedAiExecution(command, ChatBotRefusalReasonCodes.CorrectedContextInvalidated, command.ExpectedApprovalSourceVersion);
         }
 
-        if (state?.InvalidatedAiActionProposals.ContainsKey(command.ProposalId) == true)
+        if (state?.InvalidatedAiActionProposals.ContainsKey(command.ProposalId) == true ||
+            state?.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
         {
             return RejectApprovedAiExecution(command, ChatBotRefusalReasonCodes.CorrectedContextInvalidated, command.ExpectedApprovalSourceVersion);
         }
@@ -2860,6 +2901,11 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             !TryDispositionState(command.Disposition, out TaskIntentState dispositionState))
         {
             return RejectTransition(command.TaskIntentId, command.ProjectId, command.TransitionId, TaskIntentReasonCodes.InvalidMetadata, null, command.CorrelationId);
+        }
+
+        if (state?.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
+        {
+            return RejectTransition(command.TaskIntentId, command.ProjectId, command.TransitionId, TaskIntentReasonCodes.StaleCorrectedContext, command.ExpectedSourceVersion, command.CorrelationId);
         }
 
         if (state?.TaskIntentTransitionIds.TryGetValue(command.TransitionId, out string? existingTaskIntentId) == true)
@@ -3189,7 +3235,10 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                         result.StrictnessPolicy,
                         result.RoutingReason,
                         audit,
-                        command.Exclusions),
+                        command.Exclusions)
+                    {
+                        LearnedSignalEvaluations = result.LearnedSignalEvaluations,
+                    },
                 }),
             AssociationScoringOutcome.FailedClosed =>
                 DomainResult.Success(new IEventPayload[]
@@ -3217,7 +3266,10 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                         result.ExternalSender,
                         result.StrictnessPolicy,
                         result.RoutingReason,
-                        audit),
+                        audit)
+                    {
+                        LearnedSignalEvaluations = result.LearnedSignalEvaluations,
+                    },
                 }),
             _ =>
                 DomainResult.Success(new IEventPayload[]
@@ -3248,7 +3300,10 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                         result.StrictnessPolicy,
                         result.RoutingReason,
                         audit,
-                        command.ThresholdPolicy),
+                        command.ThresholdPolicy)
+                    {
+                        LearnedSignalEvaluations = result.LearnedSignalEvaluations,
+                    },
                 }),
         };
     }
@@ -3407,7 +3462,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             source.AssociationId != input.AssociationId || source.IntakeId != input.IntakeId ||
             source.TenantId != tenant || source.RedactionState != DeterministicAssociationScorer.MetadataOnlyRedactionState ||
             source.RetentionClass != DeterministicAssociationScorer.CollaborationRetentionClass ||
-            source.DerivationKernelVersion != DeterministicAssociationScorer.CurrentKernelVersion ||
+            source.DerivationKernelVersion is not (DeterministicAssociationScorer.CurrentKernelVersion or CorrectionLearnedSignalScorer.CurrentM1KernelVersion) ||
             string.IsNullOrWhiteSpace(source.ThresholdPolicyVersion) || source.DetectedAt > now ||
             source.CaptureDigest is null || source.PolicyDigest is null || source.CaptureVersion <= 0 ||
             source.Candidates is null || source.Exclusions is null || source.ReasonCodes is null ||
@@ -3437,6 +3492,29 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                 source.RequiredEvidence is not null &&
                 source.RequiredEvidence.All(required => selected.ConfidenceInputs.Any(item => item.SignalClass == required)) &&
                 EvidenceFingerprintMatches(selected.EvidenceRefs, confirm.CandidateEvidenceFingerprint);
+        }
+
+        if (input.Command is CorrectEmailProjectAssociation corr)
+        {
+            if (state?.AssociationLifecycleState is not (LifecycleState.Associated or LifecycleState.Corrected) ||
+                string.IsNullOrWhiteSpace(state.CurrentAssociationProjectId) ||
+                !string.Equals(state.CurrentAssociationProjectId, corr.PriorProjectId, StringComparison.Ordinal) ||
+                string.Equals(state.CurrentAssociationProjectId, corr.TargetProjectId, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            AssociationDecisionSourceSnapshot endpoints = source with
+            {
+                Candidates = [.. source.Candidates.Where(candidate =>
+                    candidate.ProjectId == corr.PriorProjectId || candidate.ProjectId == corr.TargetProjectId)],
+                Exclusions = [],
+            };
+            bool matchesCorrection = state.AssociationLifecycleState == LifecycleState.Corrected &&
+                state.CurrentCorrectionFingerprint == corr.CandidateEvidenceFingerprint;
+            return matchesCorrection ||
+                corr.CandidateEvidenceFingerprint == source.CaptureDigest ||
+                EvidenceFingerprintMatches(AllEvidenceRefs(endpoints), corr.CandidateEvidenceFingerprint);
         }
 
         if (input.Fingerprint != source.CaptureDigest && !EvidenceFingerprintMatches(AllEvidenceRefs(source), input.Fingerprint!))
@@ -3478,14 +3556,32 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         if (!AssociationWorkflowId.TryParse(command.AssociationId, out _) ||
             !MailboxMessageIntakeId.TryParse(command.IntakeId, out _) ||
             !AssociationWorkflowId.TryParse(command.PredecessorAssociationId, out _) ||
+            string.Equals(command.PredecessorAssociationId, command.IntakeId, StringComparison.Ordinal) ||
             command.CorrectionKind != AssociationCorrectionKind.ProjectReassignment ||
             string.IsNullOrWhiteSpace(command.PriorProjectId) ||
             string.IsNullOrWhiteSpace(command.TargetProjectId) ||
             string.IsNullOrWhiteSpace(command.CandidateEvidenceFingerprint) ||
             command.SourceVersion <= 0 ||
+            command.ExpectedRevision is not { } expectedRevision ||
+            expectedRevision != command.SourceVersion ||
+            string.IsNullOrWhiteSpace(command.DecisionSlotId) ||
+            command.DecisionSlotId != AssociationDecisionSlot.ForRound(command.AssociationId, expectedRevision) ||
             string.IsNullOrWhiteSpace(command.SchemaVersion))
         {
             return InvalidAssociationCorrection(command.AssociationId, "invalid_association_correction_payload");
+        }
+
+        if (!string.Equals(command.PredecessorAssociationId, command.AssociationId, StringComparison.Ordinal) &&
+            !string.Equals(command.PredecessorAssociationId, state?.PredecessorAssociationId, StringComparison.Ordinal))
+        {
+            return InvalidAssociationCorrection(command.AssociationId, "invalid_association_correction_payload");
+        }
+
+        string actorType = ActorType(envelope);
+        string origin = SurfaceOrigin(envelope);
+        if (!AssociationDecisionInput.Permitted(nameof(CorrectEmailProjectAssociation), actorType, origin))
+        {
+            return InvalidAssociationCorrection(command.AssociationId, "association_correction_unauthorized");
         }
 
         AssociationDecisionSourceSnapshot? source = state?.AssociationDecisionSource;
@@ -3509,12 +3605,36 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             return InvalidAssociationCorrection(command.AssociationId, "stale_evidence");
         }
 
+        if (state.AssociationDecisionIds.Contains(command.DecisionSlotId) ||
+            state.DecisionHistory.ContainsKey(envelope.MessageId))
+        {
+            return InvalidAssociationCorrection(command.AssociationId, "association_already_corrected");
+        }
+
         if (string.IsNullOrWhiteSpace(state.CurrentAssociationProjectId) ||
             !string.Equals(state.CurrentAssociationProjectId, command.PriorProjectId, StringComparison.Ordinal) ||
             string.Equals(state.CurrentAssociationProjectId, command.TargetProjectId, StringComparison.Ordinal))
         {
             return InvalidAssociationCorrection(command.AssociationId, "association_already_corrected");
         }
+
+        if (!TrySanitizeDecisionNote(command.CorrectionRationale, out string? sanitizedRationale))
+        {
+            return InvalidAssociationCorrection(command.AssociationId, "invalid_correction_rationale");
+        }
+
+        AssociationDecisionInput decisionInput = AssociationDecisionInput.From(command);
+        AssociationDecisionAudit? boundAudit = AssociationDecisionAudit.Read(
+            decisionInput,
+            state,
+            envelope,
+            out AssociationDecisionSourceSnapshot? verifiedSource);
+        if (boundAudit is null || verifiedSource is null)
+        {
+            return InvalidAssociationCorrection(command.AssociationId, "stale_evidence");
+        }
+
+        source = verifiedSource;
 
         // The scoring snapshot is immutable, but a confirmed review no longer grants
         // access to every original candidate. Only the two correction endpoints apply.
@@ -3529,20 +3649,29 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         // correction proof is valid only while it is the current Project at the checked cursor.
         bool matchesCorrection = state.AssociationLifecycleState == LifecycleState.Corrected &&
             state.CurrentCorrectionFingerprint == command.CandidateEvidenceFingerprint;
-        if (!matchesCorrection && !EvidenceFingerprintMatches(AllEvidenceRefs(endpoints), command.CandidateEvidenceFingerprint))
+        if (!matchesCorrection &&
+            command.CandidateEvidenceFingerprint != source.CaptureDigest &&
+            !EvidenceFingerprintMatches(AllEvidenceRefs(endpoints), command.CandidateEvidenceFingerprint))
         {
             return InvalidAssociationCorrection(command.AssociationId, "stale_evidence");
         }
 
-        if (!TrySanitizeDecisionNote(command.CorrectionRationale, out string? sanitizedRationale))
-        {
-            return InvalidAssociationCorrection(command.AssociationId, "invalid_correction_rationale");
-        }
+        long nextSourceVersion = currentSourceVersion + 1;
+        string correctionId = DaprCorrectionPropagationCoordinator.CorrectionIdFor(command.AssociationId, nextSourceVersion);
+        DateTimeOffset correctedAt = boundAudit.CheckedAt;
+        AssociationDecisionAudit decisionAudit = boundAudit;
 
         AssociationEvidenceReference correctionEvidence = new(
             "association:correction",
             command.CandidateEvidenceFingerprint,
-            "association-correction");
+            "association-correction",
+            MatchedValueDisplayToken: "association-correction",
+            VisibilityState: "available",
+            RedactionState: source.RedactionState,
+            FreshnessState: "fresh")
+        {
+            RetentionClass = source.RetentionClass,
+        };
 
         return DomainResult.Success(new IEventPayload[]
         {
@@ -3551,14 +3680,14 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                 command.IntakeId,
                 envelope.TenantId,
                 envelope.UserId,
-                ActorType(envelope),
+                actorType,
                 source.SourceMailboxId,
                 source.SourceConversationId,
                 source.SourceThreadId,
                 command.CorrectionKind,
                 state.CurrentAssociationProjectId,
                 command.TargetProjectId,
-                null,
+                target?.DisplayName,
                 command.PredecessorAssociationId,
                 command.PredecessorAssociationId,
                 [command.PriorProjectId, command.TargetProjectId],
@@ -3572,19 +3701,21 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                 source.ThresholdPolicyVersion,
                 source.DerivationKernelVersion,
                 source.DetectedAt,
-                DecisionTimestamp(envelope, source.DetectedAt),
+                correctedAt,
                 AssociationCandidateView.MailboxSourceProvenance,
                 source.RedactionState,
                 source.RetentionClass,
-                currentSourceVersion + 1,
+                nextSourceVersion,
                 command.SchemaVersion,
                 envelope.CorrelationId,
-                SurfaceOrigin(envelope),
+                origin,
                 sanitizedRationale,
                 "metadata_only",
                 source.ThresholdPolicyVersion,
                 CorrectionPropagationStatuses.Pending)
             {
+                CorrectionId = correctionId,
+                DecisionAudit = decisionAudit,
                 Candidates = target is null ? [] : [target with { Rank = 1 }],
             },
         });
@@ -3599,7 +3730,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         if (!IsValidPropagationCommand(command.AssociationId, command.IntakeId, command.CorrectionId, command.WorkflowInstanceId, command.SourceVersion, command.SchemaVersion) ||
             source is null ||
             state is null ||
-            state.AssociationLifecycleState is not LifecycleState.Corrected ||
+            state.AssociationLifecycleState is not (LifecycleState.Correcting or LifecycleState.Corrected) ||
             !string.Equals(source.AssociationId, command.AssociationId, StringComparison.Ordinal) ||
             !string.Equals(source.IntakeId, command.IntakeId, StringComparison.Ordinal) ||
             state.LastAssociationDecisionSourceVersion != command.SourceVersion ||
@@ -4121,6 +4252,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         AssociationScoringResult result)
     {
         if (command.ThresholdPolicy is null ||
+            command.ScoringKernelVersion != DeterministicAssociationScorer.CurrentKernelVersion ||
             result.Outcome != AssociationScoringOutcome.AutoAssociated ||
             result.ThresholdBand != AssociationThresholdBand.Auto ||
             command.Candidates is not { Count: 1 })
@@ -4130,6 +4262,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
 
         AssociationCandidate candidate = command.Candidates[0];
         return candidate.RequiredEvidenceComplete &&
+            !candidate.ConfidenceInputs.Any(static item => item.SignalClass == AssociationSignalClass.Correction) &&
             IsValidScore(candidate.ConfidenceScore) &&
             candidate.ConfidenceScore >= command.ThresholdPolicy.THigh &&
             result.ConfidenceScore >= command.ThresholdPolicy.THigh &&
@@ -4170,7 +4303,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             command.Authenticity, RequiredEvidence: audit.RequiredEvidence));
         return verified.Result.Outcome == AssociationScoringOutcome.AutoAssociated &&
             AssociationRoutingAudit.Digest(verified) == AssociationRoutingAudit.Digest(new AssociationScoringComputation(
-                result, command.Candidates, [], command.DeterministicSignals));
+                result with { LearnedSignalEvaluations = null }, command.Candidates, [], command.DeterministicSignals));
     }
 
     private static bool IsConsistentAssociationResult(ScoreMailboxMessageAssociation command, CommandEnvelope envelope)

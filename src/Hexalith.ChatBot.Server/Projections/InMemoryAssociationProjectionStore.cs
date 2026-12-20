@@ -16,6 +16,24 @@ internal sealed class InMemoryAssociationProjectionStore : IAssociationProjectio
         return Task.FromResult(view);
     }
 
+    public Task<IReadOnlyList<AssociationCandidateView>> ListByProjectAsync(
+        string tenantId,
+        string projectId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(projectId);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        AssociationCandidateView[] matches = _views.Values
+            .Where(view => string.Equals(view.TenantId, tenantId, StringComparison.Ordinal) &&
+                (string.Equals(view.ProjectId, projectId, StringComparison.Ordinal) ||
+                 string.Equals(view.PriorProjectId, projectId, StringComparison.Ordinal) ||
+                 string.Equals(view.CorrectedProjectId, projectId, StringComparison.Ordinal)))
+            .ToArray();
+        return Task.FromResult<IReadOnlyList<AssociationCandidateView>>(matches);
+    }
+
     public Task SaveAsync(AssociationCandidateView view, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(view);

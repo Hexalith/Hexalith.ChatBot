@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 using Hexalith.ChatBot.Contracts.Enums;
 
 namespace Hexalith.ChatBot.Contracts.Commands;
@@ -22,4 +24,9 @@ public sealed record AssociationScoringResult(
     string SchemaVersion,
     MailboxExternalSenderPosture? ExternalSender = null,
     MailboxAuthenticityStrictnessPolicySnapshot? StrictnessPolicy = null,
-    string? RoutingReason = null);
+    string? RoutingReason = null)
+{
+    /// <summary>Inspectable M1 correction-derived learned-signal evaluations recorded during scoring.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<AssociationLearnedSignalProvenance>? LearnedSignalEvaluations { get; init; }
+}

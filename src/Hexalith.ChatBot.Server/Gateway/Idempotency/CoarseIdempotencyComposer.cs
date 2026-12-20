@@ -32,8 +32,8 @@ internal static class CoarseIdempotencyComposer
             : IsParticipantResolution(context) ? CoarseIdempotencyOperationClass.ParticipantResolution
             : IsAssociationScoring(context) ? CoarseIdempotencyOperationClass.AssociationScoring
             : IsAssociationThresholdPolicy(context) ? CoarseIdempotencyOperationClass.AssociationThresholdPolicy
-            : IsAssociationDecision(context) ? CoarseIdempotencyOperationClass.AssociationDecision
             : IsAssociationCorrection(context) ? CoarseIdempotencyOperationClass.Correction
+            : IsAssociationDecision(context) ? CoarseIdempotencyOperationClass.AssociationDecision
             : IsRetry(context) ? CoarseIdempotencyOperationClass.Retry
             : IsLowRiskAiAssistance(context) ? CoarseIdempotencyOperationClass.LowRiskAiAssistance
             : IsApprovalDecision(context) || IsOutboundApprovalDecision(context) ? CoarseIdempotencyOperationClass.ApprovalDecision
@@ -69,14 +69,14 @@ internal static class CoarseIdempotencyComposer
             return ComposeAssociationThresholdPolicyRecord(context, now);
         }
 
-        if (IsAssociationDecision(context))
-        {
-            return ComposeAssociationDecisionRecord(context, now);
-        }
-
         if (IsAssociationCorrection(context))
         {
             return ComposeAssociationCorrectionRecord(context, now);
+        }
+
+        if (IsAssociationDecision(context))
+        {
+            return ComposeAssociationDecisionRecord(context, now);
         }
 
         if (IsRetry(context))
@@ -393,12 +393,18 @@ internal static class CoarseIdempotencyComposer
             command.IntakeId,
             context.Actor.ActorId,
             correctionKind);
-        string revision = command.SourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        string coarseKeyHash = HashParts(legacyKeyHash, command.AssociationId, revision);
+        long expectedRevision = command.ExpectedRevision ?? command.SourceVersion;
+        string revision = expectedRevision.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string slot = command.DecisionSlotId ?? Contracts.Identities.AssociationDecisionSlot.ForRound(command.AssociationId, expectedRevision);
+        // Cross-actor concurrency key: all actors and competing decisions targeting the same revision/slot collide.
+        string coarseKeyHash = HashParts(context.TenantBinding.TenantId, command.AssociationId, "decision", revision);
         string equivalenceHash = HashParts(
-            context.TenantBinding.TenantId,
-            command.IntakeId,
+            coarseKeyHash,
+            commandName,
             context.Actor.ActorId,
+            context.Submission.Origin.ToString(),
+            slot,
+            command.IntakeId,
             correctionKind,
             command.AssociationId,
             command.PriorProjectId,
@@ -421,7 +427,12 @@ internal static class CoarseIdempotencyComposer
             now,
             DateTimeOffset.MaxValue,
             PriorOutcome: null,
-            LegacyKeyHash: legacyKeyHash);
+            LegacyKeyHash: legacyKeyHash,
+            ResourceProjectId: command.TargetProjectId,
+            IsHumanUi: context.Actor.RequestContext is { ActorClass: "human", Origin: Contracts.Enums.ChatBotSurfaceOrigin.Ui },
+            IntakeId: command.IntakeId,
+            VerifiedDecisionProjects: [command.PriorProjectId, command.TargetProjectId],
+            AssociationId: command.AssociationId);
     }
 
     private static bool IsAssociationCorrection(ChatBotGatewayContext context)

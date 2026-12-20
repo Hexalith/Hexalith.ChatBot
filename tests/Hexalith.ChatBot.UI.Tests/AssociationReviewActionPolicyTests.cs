@@ -163,4 +163,42 @@ public sealed class AssociationReviewActionPolicyTests
             correctedProjectId: "01ARZ3NDEKTSV4RRFFQ69G5FBC",
             isCorrectedContextStale: false)
             .ShouldNotBe(AssociationCorrectionStatus.Success);
+
+    [Fact]
+    public void CorrectionDisabledReasonChecksReviewExpiredFirstAndExcludesStaleOrExpiredFreshness()
+    {
+        var freshCandidateEvidence = new AssociationEvidenceModel[]
+        {
+            new("ref-cand", "fp-cand", "rule", Design.ChatBotEvidenceState.Available, string.Empty) { FreshnessState = "fresh" },
+        };
+        var expiredReviewEvidence = new AssociationEvidenceModel[]
+        {
+            new("ref-rev", "fp-rev", "rule", Design.ChatBotEvidenceState.Available, string.Empty) { FreshnessState = "expired" },
+        };
+        AssociationReviewActionPolicy.ResolveCorrectionDisabledReasonCode(
+            canCorrect: true,
+            isSubmitting: false,
+            hasSelectedCandidate: true,
+            [],
+            authoritativeSourceProjectId: "project-a",
+            selectedTargetProjectId: "project-b",
+            selectedCandidateEvidence: freshCandidateEvidence,
+            reviewEvidence: expiredReviewEvidence)
+            .ShouldBe("evidence-expired");
+
+        var staleCandidateEvidence = new AssociationEvidenceModel[]
+        {
+            new("ref-cand", "fp-cand", "rule", Design.ChatBotEvidenceState.Available, string.Empty) { FreshnessState = "stale" },
+        };
+        AssociationReviewActionPolicy.ResolveCorrectionDisabledReasonCode(
+            canCorrect: true,
+            isSubmitting: false,
+            hasSelectedCandidate: true,
+            [],
+            authoritativeSourceProjectId: "project-a",
+            selectedTargetProjectId: "project-b",
+            selectedCandidateEvidence: staleCandidateEvidence,
+            reviewEvidence: [])
+            .ShouldBe("stale-evidence");
+    }
 }

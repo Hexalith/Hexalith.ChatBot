@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 using Hexalith.ChatBot.Contracts.Enums;
 
 namespace Hexalith.ChatBot.Contracts.Commands;
@@ -10,4 +12,9 @@ public sealed record AssociationConfidenceInput(
     AssociationReasonCode ReasonCode,
     double Weight,
     string EvidenceReference,
-    string EvidenceFingerprint);
+    string EvidenceFingerprint)
+{
+    /// <summary>Inspectable M1 learned-signal provenance when this contribution came from correction-derived evidence.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AssociationLearnedSignalProvenance? LearnedProvenance { get; init; }
+}

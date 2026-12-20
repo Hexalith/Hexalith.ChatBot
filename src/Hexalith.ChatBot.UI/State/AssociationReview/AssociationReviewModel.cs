@@ -90,6 +90,15 @@ public sealed record AssociationReviewModel(
     /// <summary>Whether this reviewer may resume a deferred item now.</summary>
     public bool CanResume { get; init; }
 
+    /// <summary>Distinct immutable successor correction identifier when a correction was committed.</summary>
+    public string? SupersedingCorrectionId { get; init; }
+
+    /// <summary>Optional link to the superseding correction when recorded.</summary>
+    public string? SupersedingCorrectionLink { get; init; }
+
+    /// <summary>Superseded-by association identifier when recorded.</summary>
+    public string? SupersededByAssociationId { get; init; }
+
     /// <summary>A current reread of the same round after stale confirmation or deferral permits only rejection.</summary>
     internal bool RejectOnly { get; init; }
 

@@ -37,13 +37,19 @@ internal sealed record CoarseIdempotencyDecision(
 
     private static CoarseIdempotencyDecision FromOriginal(CoarseIdempotencyDecisionKind kind,
         CoarseIdempotencyMetadata metadata, CommandSubmissionResponse? outcome, CoarseIdempotencyRecord? original, bool identityCollision)
-        => original is null || original.OperationClass != metadata.OperationClass ||
-            !identityCollision && original.CoarseKeyHash != metadata.CoarseKeyHash
+        => original is null || !CompatibleOperationClass(original.OperationClass, metadata.OperationClass) ||
+            !identityCollision && original.CoarseKeyHash != metadata.CoarseKeyHash &&
+            original.OperationClass != CoarseIdempotencyOperationClass.Correction.Code
             ? new(kind, metadata, outcome)
             : new(kind, metadata, outcome, original.CommandId, original.CanonicalEquivalenceHash, original.RequesterId,
                 original.ResourceProjectId, original.IsHumanUi, identityCollision, original.IntakeId,
                 original.VerifiedDecisionProjects, original.PriorOutcome is null && outcome is null, original.CommandType,
                 original.AssociationId, original.CoarseKeyHash == metadata.CoarseKeyHash);
+
+    private static bool CompatibleOperationClass(string originalClass, string requestClass)
+        => originalClass == requestClass ||
+            originalClass is "association-decision" or "correction" &&
+            requestClass is "association-decision" or "correction";
 
     public static CoarseIdempotencyDecision RecoveryPending(CoarseIdempotencyMetadata metadata)
         => new(CoarseIdempotencyDecisionKind.RecoveryPending, metadata, null);

@@ -11,7 +11,9 @@ using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Governance.Admin;
+using Hexalith.ChatBot.Server.Governance.AiMediation;
 using Hexalith.ChatBot.Server.Governance.Outbound;
+using Hexalith.ChatBot.Server.Lifecycle.Workflows;
 using Hexalith.ChatBot.Server.Notifications;
 
 namespace Hexalith.ChatBot.Server.Gateway.Stages;
@@ -23,7 +25,8 @@ internal sealed class ParticipantAuthorizationStage(
     ISystemClock? clock = null,
     ICommandCapabilityRateLimitProvider? rateLimitProvider = null,
     ICommandCapabilityCommandHistory? commandHistory = null,
-    ChatBotRequestAuthorizer? requestAuthorizer = null) : IAuthorizationStage
+    ChatBotRequestAuthorizer? requestAuthorizer = null,
+    ICorrectedContextReadinessPolicy? correctedContextReadiness = null) : IAuthorizationStage
 {
     private readonly IAssociationCorrectionDependencyReadiness _correctionDependencyReadiness =
         correctionDependencyReadiness ?? new StaticAssociationCorrectionDependencyReadiness(AssociationCorrectionDependencyReadinessStatus.Ready);
@@ -501,9 +504,36 @@ internal sealed class ParticipantAuthorizationStage(
         }
 
         if (string.Equals(submission.Request.CommandType, nameof(CorrectEmailProjectAssociation), StringComparison.Ordinal) &&
-            !CanCorrectAssociation(actor.Principal, submission.Request.Command))
+            !CanCorrectAssociation(actor.Principal, submission.Request.Command, submission.Origin))
         {
             return ChatBotAuthorizationResult.Denied(ChatBotAuthorizationReasonCodes.AssociationCorrectionTargetUnauthorized);
+        }
+
+        if (correctedContextReadiness is not null &&
+            (string.Equals(submission.Request.CommandType, nameof(CaptureTaskIntent), StringComparison.Ordinal) ||
+             string.Equals(submission.Request.CommandType, nameof(MarkTaskIntentDisposition), StringComparison.Ordinal) ||
+             string.Equals(submission.Request.CommandType, nameof(ProposeAIAction), StringComparison.Ordinal) ||
+             (string.Equals(submission.Request.CommandType, nameof(DecideAiActionApproval), StringComparison.Ordinal) &&
+              !IsNonEffectfulApprovalDecision(submission.Request.Command)) ||
+             string.Equals(submission.Request.CommandType, nameof(ExecuteLowRiskAIAssistance), StringComparison.Ordinal) ||
+             string.Equals(submission.Request.CommandType, nameof(ExecuteApprovedAIAction), StringComparison.Ordinal) ||
+             string.Equals(submission.Request.CommandType, nameof(CreateOutboundDraft), StringComparison.Ordinal) ||
+             string.Equals(submission.Request.CommandType, nameof(RequestOutboundSendApproval), StringComparison.Ordinal) ||
+             (string.Equals(submission.Request.CommandType, nameof(DecideOutboundApproval), StringComparison.Ordinal) &&
+              !IsNonEffectfulApprovalDecision(submission.Request.Command)) ||
+             string.Equals(submission.Request.CommandType, nameof(ExecuteApprovedOutboundDraft), StringComparison.Ordinal)) &&
+            CommandProjectId(submission.Request.Command) is { Length: > 0 } gatedProjectId)
+        {
+            CorrectedContextReadiness readiness = await correctedContextReadiness
+                .EvaluateProjectAsync(tenantBinding.TenantId, gatedProjectId, cancellationToken)
+                .ConfigureAwait(false);
+            if (!readiness.IsUsable)
+            {
+                string blockedReason = submission.Request.CommandType is nameof(CaptureTaskIntent) or nameof(MarkTaskIntentDisposition)
+                    ? TaskIntentReasonCodes.StaleCorrectedContext
+                    : ChatBotRefusalReasonCodes.CorrectedContextInvalidated;
+                return ChatBotAuthorizationResult.Denied(blockedReason);
+            }
         }
 
         // The project-conversation write commands were absent from this gate, so any authenticated tenant member could
@@ -2532,15 +2562,19 @@ internal sealed class ParticipantAuthorizationStage(
             string.Equals(command.RequesterId, serviceClientGrantEvidence.DelegatedUserId, StringComparison.Ordinal);
     }
 
-    private static bool CanCorrectAssociation(ClaimsPrincipal principal, object? command)
+    private static bool CanCorrectAssociation(ClaimsPrincipal principal, object? command, ChatBotSurfaceOrigin origin)
     {
-        if (principal is not ChatBotAuthorityPrincipal authority || authority.Context.ActorClass != HumanActorValue)
+        if (principal is not ChatBotAuthorityPrincipal authority ||
+            authority.Context.ActorClass != HumanActorValue ||
+            authority.Context.Origin != ChatBotSurfaceOrigin.Ui ||
+            origin != ChatBotSurfaceOrigin.Ui)
         {
             return false;
         }
 
         (string? PriorProjectId, string? TargetProjectId) projects = CorrectionProjects(command);
         return projects.PriorProjectId is not null && projects.TargetProjectId is not null &&
+            !string.Equals(projects.PriorProjectId, projects.TargetProjectId, StringComparison.Ordinal) &&
             authority.HasProject(projects.PriorProjectId) && authority.HasProject(projects.TargetProjectId);
     }
 
@@ -2627,6 +2661,70 @@ internal sealed class ParticipantAuthorizationStage(
         }
 
         return projectId;
+    }
+
+    private static bool IsNonEffectfulApprovalDecision(object? command)
+    {
+        if (command is DecideAiActionApproval aiDecision)
+        {
+            return aiDecision.Decision is ApprovalDecisionKind.Reject
+                or ApprovalDecisionKind.Cancel
+                or ApprovalDecisionKind.RequestRevision;
+        }
+
+        if (command is DecideOutboundApproval outboundDecision)
+        {
+            return outboundDecision.Decision is ApprovalDecisionKind.Reject
+                or ApprovalDecisionKind.Cancel
+                or ApprovalDecisionKind.RequestRevision;
+        }
+
+        if (command is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            JsonSerializerOptions webOptions = new(JsonSerializerDefaults.Web);
+            JsonElement element = command is JsonElement existing
+                ? existing
+                : JsonSerializer.SerializeToElement(command, webOptions);
+            if (element.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            JsonElement? decisionProperty = null;
+            foreach (JsonProperty property in element.EnumerateObject())
+            {
+                if (!string.Equals(property.Name, "decision", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (decisionProperty is not null)
+                {
+                    return false;
+                }
+
+                decisionProperty = property.Value;
+            }
+
+            if (decisionProperty is not { ValueKind: JsonValueKind.String } value)
+            {
+                return false;
+            }
+
+            ApprovalDecisionKind parsed = JsonSerializer.Deserialize<ApprovalDecisionKind>(value, webOptions);
+            return parsed is ApprovalDecisionKind.Reject
+                or ApprovalDecisionKind.Cancel
+                or ApprovalDecisionKind.RequestRevision;
+        }
+        catch (Exception exception) when (exception is JsonException or ArgumentException or NotSupportedException or InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     private sealed class PassThroughServiceClientGrantValidator : IServiceClientGrantValidator

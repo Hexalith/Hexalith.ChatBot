@@ -4,4 +4,7 @@ public sealed record AssociationCorrectionValidationRejectedAction(string Valida
 {
     /// <summary>Gets the review load that was active when the submission started.</summary>
     internal LoadAssociationReviewAction? OriginatingLoad { get; init; }
+
+    /// <summary>Requests deterministic focus on the linked validation summary when the rejection is displayed.</summary>
+    internal bool FocusSummary { get; init; }
 }

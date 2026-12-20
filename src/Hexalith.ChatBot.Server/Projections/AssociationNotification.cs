@@ -70,4 +70,5 @@ internal sealed record AssociationNotification(
     string? ReviewOwnerId = null,
     DateTimeOffset? RevisitAt = null,
     long? PropagationGeneration = null,
-    string? PropagationEventDigest = null);
+    string? PropagationEventDigest = null,
+    IReadOnlyList<AssociationLearnedSignalProvenance>? LearnedSignalEvaluations = null);

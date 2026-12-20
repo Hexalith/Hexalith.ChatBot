@@ -666,14 +666,109 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
 
     private static AssociationScoringOrchestrator Create(RecordingProjectDirectory directory, IChatBotMetrics? metrics = null,
         bool present = true, bool stale = false, Func<ChatBotOwnerAuthorityRequest, bool>? allows = null, Action? observeRead = null,
-        AssociationPolicyResolution? policy = null)
+        AssociationPolicyResolution? policy = null, ICorrectionLearnedSignalStore? learnedSignalStore = null)
     {
         var clock = new FixedClock();
         var owner = new SyntheticOwnerAuthorityProvider(clock);
         if (allows is not null) { owner.Allows = allows; }
         return new(directory, clock, metrics, MailboxAssociationProjectionTests.CurrentReader(present, stale, observeRead),
             TrustedAuthorityFixture.Authorizer(clock, owner),
-            policyResolver: new(new ObservedPolicySource(policy ?? AssociationPolicyResolution.Missing), clock));
+            policyResolver: new(new ObservedPolicySource(policy ?? AssociationPolicyResolution.Missing), clock),
+            learnedSignalStore: learnedSignalStore);
+    }
+
+    [Fact]
+    public async Task LearnedSignalTargetNotInInitialAuthorityIsAuthorizedViaRuleAuthorityCheckAndAutoAssociatedVerifyOwnerSucceeds()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        InMemoryCorrectionLearnedSignalStore learnedStore = new();
+        // Part 1: Deterministic AutoAssociated (rule -> project-001) + reinforcing learned signal -> VerifyOwnerAsync must succeed!
+        await learnedStore.RecordAsync(new CorrectionLearnedSignalRecord(
+            "sig-reinforce",
+            Tenant,
+            "project-001",
+            "project-099",
+            $"{AssociationId}:correction:3",
+            AssociationId,
+            "controlled-mailbox-001",
+            "thread-001",
+            CorrectionLearnedSignalRecord.CurrentDatasetVersion,
+            "approved-policy-v2",
+            "correction-decision:01ARZ3NDEKTSV4RRFFQ69G5FB1",
+            "conversation-thread-correction",
+            "thread-001",
+            "bounded-m1-candidate",
+            0.15,
+            "eval-run-m1-2026-06",
+            IsCalibrated: true,
+            DeterministicAssociationScorer.MetadataOnlyRedactionState,
+            "human-project-reassignment",
+            DetectedAt.AddDays(-1),
+            DetectedAt.AddDays(30),
+            "fp-sig-reinforce"), token);
+
+        AssociationPolicyResolution enabledRulePolicy = Policy(
+            new TenantPolicyValue(TenantPolicyKnobIds.MailboxRoutingRules, AssociationRulesValue: [Rule(MailboxRoutingRuleKind.MailboxSource, "controlled-mailbox-001", "project-001")]),
+            new TenantPolicyValue(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled, BoolValue: true));
+        RecordingProjectDirectory autoDirectory = new(EchoVerified);
+        AssociationScoringOrchestrator autoOrchestrator = Create(autoDirectory, policy: enabledRulePolicy, learnedSignalStore: learnedStore);
+        ScoreMailboxMessageAssociation emptySignalsCommand = Command(null) with { DeterministicSignals = [] };
+        ChatBotGatewayContext autoContext = await AdmittedContextAsync("service", emptySignalsCommand);
+
+        ScoreMailboxMessageAssociation autoScored = await autoOrchestrator.ScoreAsync(emptySignalsCommand, autoContext, token);
+        autoScored.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.AutoAssociated);
+        autoScored.Result.KernelVersion.ShouldBe(DeterministicAssociationScorer.CurrentKernelVersion);
+        autoScored.Result.LearnedSignalEvaluations.ShouldNotBeNull().ShouldHaveSingleItem();
+        autoContext.ScoringPreparation.ShouldNotBeNull().VerifyOwnerAsync.ShouldNotBeNull();
+        bool? verified = await autoContext.ScoringPreparation!.VerifyOwnerAsync!(_ => Task.CompletedTask, token);
+        verified.ShouldBe(true);
+
+        // Part 2: Learned target "project-009" is NOT in initial authority.HasProject (only authorized via HasAssociationRuleProjectAuthoritiesAsync).
+        InMemoryCorrectionLearnedSignalStore extraTargetStore = new();
+        await extraTargetStore.RecordAsync(new CorrectionLearnedSignalRecord(
+            "sig-extra-target",
+            Tenant,
+            "project-009",
+            "project-001",
+            $"{AssociationId}:correction:4",
+            AssociationId,
+            "controlled-mailbox-001",
+            "thread-001",
+            CorrectionLearnedSignalRecord.CurrentDatasetVersion,
+            "approved-policy-v2",
+            "correction-decision:01ARZ3NDEKTSV4RRFFQ69G5FB2",
+            "conversation-thread-correction",
+            "thread-001",
+            "bounded-m1-candidate",
+            0.20,
+            "eval-run-m1-2026-06",
+            IsCalibrated: true,
+            DeterministicAssociationScorer.MetadataOnlyRedactionState,
+            "human-project-reassignment",
+            DetectedAt.AddDays(-1),
+            DetectedAt.AddDays(30),
+            "fp-sig-extra-target"), token);
+
+        AssociationPolicyResolution enabledNoRulePolicy = Policy(
+            new TenantPolicyValue(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled, BoolValue: true));
+        List<ChatBotOwnerAuthorityRequest> authorityChecks = [];
+        RecordingProjectDirectory emptyDirectory = new(_ => new ProjectDirectoryAssociationResult(true, [], []));
+        AssociationScoringOrchestrator extraOrchestrator = Create(
+            emptyDirectory,
+            allows: req =>
+            {
+                authorityChecks.Add(req);
+                return true;
+            },
+            policy: enabledNoRulePolicy,
+            learnedSignalStore: extraTargetStore);
+        ChatBotGatewayContext extraContext = await AdmittedContextAsync("service", emptySignalsCommand);
+
+        ScoreMailboxMessageAssociation extraScored = await extraOrchestrator.ScoreAsync(emptySignalsCommand, extraContext, token);
+        extraScored.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.CandidatesGenerated);
+        extraScored.Result.KernelVersion.ShouldBe(CorrectionLearnedSignalScorer.CurrentM1KernelVersion);
+        extraScored.Candidates.ShouldHaveSingleItem().ProjectId.ShouldBe("project-009");
+        authorityChecks.ShouldContain(req => req.Owner == "Projects" && req.ResourceId == "project-009");
     }
 
     private sealed class FixedClock : ISystemClock

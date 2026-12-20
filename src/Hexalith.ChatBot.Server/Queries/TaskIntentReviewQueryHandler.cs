@@ -11,6 +11,7 @@ using Hexalith.ChatBot.Server.Gateway.Status;
 using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Governance.AiMediation;
 using Hexalith.ChatBot.Server.Lifecycle.Attachments;
+using Hexalith.ChatBot.Server.Lifecycle.Workflows;
 using Hexalith.ChatBot.Server.Projections;
 using Hexalith.EventStore.Client.Queries;
 using Hexalith.EventStore.Contracts.Queries;
@@ -22,7 +23,8 @@ internal sealed class TaskIntentReviewQueryHandler(
     ChatBotRequestContextResolver requestContextResolver,
     ChatBotRequestAuthorizer requestAuthorizer,
     IProjectConversationProjectionStore projectionStore,
-    IMailboxMessageContentSource messageContentSource, ChatBotAttemptRecorder? attempts = null)
+    IMailboxMessageContentSource messageContentSource, ChatBotAttemptRecorder? attempts = null,
+    ICorrectedContextReadinessPolicy? correctedContextReadiness = null)
     : ChatBotReadQueryHandler<TaskIntentReviewQuery>(requestContextResolver, requestAuthorizer, attempts)
 {
     /// <summary>Declares this actual protected query handler and its existing output.</summary>
@@ -47,7 +49,16 @@ internal sealed class TaskIntentReviewQueryHandler(
             return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
         }
 
-        if (record.ConversionReadinessBlocked)
+        bool correctionBlocked = record.ConversionReadinessBlocked;
+        if (!correctionBlocked && correctedContextReadiness is not null)
+        {
+            CorrectedContextReadiness readiness = await correctedContextReadiness
+                .EvaluateProjectAsync(query.TenantId, request.ProjectId, cancellationToken)
+                .ConfigureAwait(false);
+            correctionBlocked = !readiness.IsUsable;
+        }
+
+        if (correctionBlocked)
         {
             return Payload(
                 ChatBotReadQueryResultMapper.TaskIntentReviewUnavailable(request.ProjectId, request.TaskIntentId, TaskIntentReasonCodes.StaleCorrectedContext, query.CorrelationId),

@@ -7153,6 +7153,15 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("sourceVersion", Required = Newtonsoft.Json.Required.Always)]
         public long SourceVersion { get; set; } = default!;
 
+        [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? DecisionSlotId { get; set; } = default!;
+
+        /// <summary>
+        /// Expected association stream revision.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("expectedRevision", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public long? ExpectedRevision { get; set; } = default!;
+
         [Newtonsoft.Json.JsonProperty("schemaVersion", Required = Newtonsoft.Json.Required.Always)]
         public string SchemaVersion { get; set; } = default!;
 
@@ -9507,6 +9516,62 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("evidenceFingerprint", Required = Newtonsoft.Json.Required.Always)]
         public string EvidenceFingerprint { get; set; } = default!;
 
+        [Newtonsoft.Json.JsonProperty("learnedProvenance", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public AssociationLearnedSignalProvenance? LearnedProvenance { get; set; } = default!;
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class AssociationLearnedSignalProvenance
+    {
+
+        [Newtonsoft.Json.JsonProperty("datasetVersion", Required = Newtonsoft.Json.Required.Always)]
+        public string DatasetVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceCorrectionId", Required = Newtonsoft.Json.Required.Always)]
+        public string SourceCorrectionId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceAssociationId", Required = Newtonsoft.Json.Required.Always)]
+        public string SourceAssociationId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("policySnapshotVersion", Required = Newtonsoft.Json.Required.Always)]
+        public string PolicySnapshotVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("authorizationEvidenceRef", Required = Newtonsoft.Json.Required.Always)]
+        public string AuthorizationEvidenceRef { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("featureKind", Required = Newtonsoft.Json.Required.Always)]
+        public string FeatureKind { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("featureKey", Required = Newtonsoft.Json.Required.Always)]
+        public string FeatureKey { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("weightClass", Required = Newtonsoft.Json.Required.Always)]
+        public string WeightClass { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("rawWeight", Required = Newtonsoft.Json.Required.Always)]
+        public double RawWeight { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("appliedContribution", Required = Newtonsoft.Json.Required.Always)]
+        public double AppliedContribution { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("calibrationRunReference", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? CalibrationRunReference { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("redactionState", Required = Newtonsoft.Json.Required.Always)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public AssociationLearnedSignalProvenanceRedactionState RedactionState { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("reasonCode", Required = Newtonsoft.Json.Required.Always)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public AssociationReasonCode ReasonCode { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("recordedAtUtc", Required = Newtonsoft.Json.Required.Always)]
+        public System.DateTimeOffset RecordedAtUtc { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("expiresAtUtc", Required = Newtonsoft.Json.Required.Always)]
+        public System.DateTimeOffset ExpiresAtUtc { get; set; } = default!;
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -9614,6 +9679,9 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [Newtonsoft.Json.JsonProperty("routingReason", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string? RoutingReason { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("learnedSignalEvaluations", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.ICollection<AssociationLearnedSignalProvenance>? LearnedSignalEvaluations { get; set; } = default!;
 
     }
 
@@ -9897,6 +9965,9 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("failedStoreKeys", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public System.Collections.Generic.ICollection<string>? FailedStoreKeys { get; set; } = default!;
 
+        [Newtonsoft.Json.JsonProperty("learnedSignalEvaluations", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.ICollection<AssociationLearnedSignalProvenance>? LearnedSignalEvaluations { get; set; } = default!;
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -10007,6 +10078,27 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [System.Runtime.Serialization.EnumMember(Value = @"authenticity-strictness-policy-invalid")]
         AuthenticityStrictnessPolicyInvalid = 16,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"correction-learned-signal-applied")]
+        CorrectionLearnedSignalApplied = 17,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"correction-learned-signal-disabled")]
+        CorrectionLearnedSignalDisabled = 18,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"correction-learned-signal-stale")]
+        CorrectionLearnedSignalStale = 19,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"correction-learned-signal-unauthorized")]
+        CorrectionLearnedSignalUnauthorized = 20,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"correction-learned-signal-uncalibrated")]
+        CorrectionLearnedSignalUncalibrated = 21,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"correction-learned-signal-unexplained")]
+        CorrectionLearnedSignalUnexplained = 22,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"correction-learned-signal-deterministic-conflict")]
+        CorrectionLearnedSignalDeterministicConflict = 23,
 
     }
 
@@ -11379,6 +11471,9 @@ namespace Hexalith.ChatBot.Client.Generated
         [System.Runtime.Serialization.EnumMember(Value = @"not-yet-eligible")]
         NotYetEligible = 9,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"corrected-context-stale")]
+        CorrectedContextStale = 10,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -12677,6 +12772,15 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [System.Runtime.Serialization.EnumMember(Value = @"unavailable")]
         Unavailable = 3,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum AssociationLearnedSignalProvenanceRedactionState
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"metadata_only")]
+        Metadata_only = 0,
 
     }
 

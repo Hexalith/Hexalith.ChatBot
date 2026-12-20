@@ -29,6 +29,7 @@ public sealed class AssociationReviewRenderingTests
     [InlineData(null)]
     [InlineData("candidate-required")]
     [InlineData("association-review-note-invalid")]
+    [InlineData("association-review-note-too-long")]
     [InlineData("correction-target-required")]
     public async Task RepeatedActionPanelsShouldKeepLabelsAndDescriptionsLocalAndStable(string? validation)
     {
@@ -37,6 +38,7 @@ public sealed class AssociationReviewRenderingTests
             [nameof(ChatBotAssociationReviewActions.Review)] = Review,
             [nameof(ChatBotAssociationReviewActions.CanCorrect)] = validation != "association-review-note-invalid",
             [nameof(ChatBotAssociationReviewActions.ValidationErrorCode)] = validation,
+            [nameof(ChatBotAssociationReviewActions.CandidateGroupId)] = "association-candidate-radio-0",
         });
         string[] panels = Regex.Split(html, "(?=<section class=\"chatbot-association-actions\")")
             .Where(part => part.StartsWith("<section", StringComparison.Ordinal)).ToArray();
@@ -61,7 +63,7 @@ public sealed class AssociationReviewRenderingTests
                 description.ShouldNotBeEmpty();
                 bool invalid = suffix == "association-decision-note"
                     ? validation == "association-review-note-invalid"
-                    : validation == "correction-target-required";
+                    : validation == "association-review-note-too-long";
                 field.ShouldContain($"aria-invalid=\"{invalid.ToString().ToLowerInvariant()}\"");
                 description.Contains("association-review-validation", StringComparison.Ordinal).ShouldBe(invalid);
             }
@@ -250,9 +252,36 @@ public sealed class AssociationReviewRenderingTests
         disabledCount.ShouldBe(expectDisabled ? 2 : 0);
         if (validationCode is not null)
         {
+            html.ShouldContain("data-chatbot-validation-summary=\"true\"");
             string rationaleField = Regex.Match(html, "<fluent-textarea[^>]*id=\"[^\"]*association-correction-rationale\"[^>]*>").Value;
-            rationaleField.ShouldContain("aria-invalid=\"true\"");
+            // Source and target validation errors must not falsely blame the rationale textarea.
+            rationaleField.ShouldContain("aria-invalid=\"false\"");
         }
+    }
+
+    [Fact]
+    public async Task IneligibleViewerWithPredecessorAssociationIdDoesNotSeeSpuriousCorrectionStatusPanel()
+    {
+        var candidate = new AssociationCandidateModel(
+            "project-a", "Project A", 0.9, 1, ["matched"],
+            [new("ref-1", "fp-1", "rule", ChatBotEvidenceState.Available, string.Empty)], true);
+        string html = await RenderPairAsync<ChatBotAssociationReviewActions>(new()
+        {
+            [nameof(ChatBotAssociationReviewActions.Review)] = Review with
+            {
+                LifecycleState = "Associated",
+                PriorProjectId = "project-a",
+                PredecessorAssociationId = "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                Candidates = [candidate],
+            },
+            [nameof(ChatBotAssociationReviewActions.SelectedCandidate)] = candidate,
+            [nameof(ChatBotAssociationReviewActions.CanCorrect)] = false,
+            [nameof(ChatBotAssociationReviewActions.PredecessorAssociationId)] = "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        });
+
+        html.ShouldNotContain("association-correction-status");
+        WebUtility.HtmlDecode(html).ShouldNotContain(
+            AssociationReviewTestText.Create()[ChatBotUiTextKey.AssociationReviewCorrectionStatusProjectionPending]);
     }
 
     [Fact]
@@ -388,6 +417,73 @@ public sealed class AssociationReviewRenderingTests
         AssertReferencesResolve(html);
         html.ShouldContain("data-chatbot-validation-summary=\"true\"");
         html.ShouldNotContain("association-fix-validation");
+    }
+
+    [Fact]
+    public async Task CorrectingLifecycleRendersPredecessorSuccessorAiBlockWithoutClaimingCompletion()
+    {
+        AssociationReviewModel correctingReview = Review with
+        {
+            LifecycleState = "Correcting",
+            PriorProjectId = "project-alpha-01",
+            CorrectedProjectId = "project-beta-02",
+            PredecessorAssociationId = "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            SupersedesAssociationId = "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            SupersedingCorrectionId = "01ARZ3NDEKTSV4RRFFQ69G5FAV:correction:3",
+            DownstreamImpactStatus = "correcting",
+            PropagationStatus = "correcting",
+            IsCorrectedContextStale = true,
+            SafeNextAction = "wait-for-propagation",
+        };
+
+        string html = await RenderPairAsync<ChatBotAssociationReviewActions>(new()
+        {
+            [nameof(ChatBotAssociationReviewActions.Review)] = correctingReview,
+            [nameof(ChatBotAssociationReviewActions.CanCorrect)] = false,
+            [nameof(ChatBotAssociationReviewActions.PriorProjectId)] = correctingReview.PriorProjectId,
+            [nameof(ChatBotAssociationReviewActions.CorrectedProjectId)] = correctingReview.CorrectedProjectId,
+            [nameof(ChatBotAssociationReviewActions.DownstreamImpactStatus)] = correctingReview.DownstreamImpactStatus,
+            [nameof(ChatBotAssociationReviewActions.PropagationStatus)] = correctingReview.PropagationStatus,
+            [nameof(ChatBotAssociationReviewActions.IsCorrectedContextStale)] = true,
+            [nameof(ChatBotAssociationReviewActions.SafeNextAction)] = correctingReview.SafeNextAction,
+        });
+
+        AssertUniqueIds(html);
+        AssertReferencesResolve(html);
+        html.ShouldContain("01ARZ3NDEKTSV4RRFFQ69G5FAV:correction:3");
+        html.ShouldContain("01ARZ3NDEKTSV4RRFFQ69G5FAV");
+        html.ShouldContain("project-alpha-01");
+        html.ShouldContain("project-beta-02");
+        html.ShouldNotContain("association-correction-submit");
+        html.ShouldNotContain("Correction complete");
+    }
+
+    [Fact]
+    public async Task CorrectionValidationErrorsAreFieldScopedBetweenTargetAndRationale()
+    {
+        AssociationReviewModel associatedReview = Review with
+        {
+            LifecycleState = "Associated",
+            PriorProjectId = "project-alpha-01",
+        };
+
+        string targetInvalidHtml = await RenderPairAsync<ChatBotAssociationReviewActions>(new()
+        {
+            [nameof(ChatBotAssociationReviewActions.Review)] = associatedReview,
+            [nameof(ChatBotAssociationReviewActions.CanCorrect)] = true,
+            [nameof(ChatBotAssociationReviewActions.ValidationErrorCode)] = "correction-target-unchanged",
+        });
+        targetInvalidHtml.ShouldContain("data-chatbot-validation-summary=\"true\"");
+        targetInvalidHtml.ShouldContain("aria-invalid=\"false\"");
+
+        string rationaleInvalidHtml = await RenderPairAsync<ChatBotAssociationReviewActions>(new()
+        {
+            [nameof(ChatBotAssociationReviewActions.Review)] = associatedReview,
+            [nameof(ChatBotAssociationReviewActions.CanCorrect)] = true,
+            [nameof(ChatBotAssociationReviewActions.ValidationErrorCode)] = "association-review-note-invalid",
+        });
+        rationaleInvalidHtml.ShouldContain("data-chatbot-validation-summary=\"true\"");
+        rationaleInvalidHtml.ShouldContain("aria-invalid=\"true\"");
     }
 
     private static async Task<string> RenderPairAsync<T>(Dictionary<string, object?> parameters,

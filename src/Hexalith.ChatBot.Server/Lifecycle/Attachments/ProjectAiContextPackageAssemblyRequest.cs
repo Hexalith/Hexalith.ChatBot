@@ -11,4 +11,5 @@ internal sealed record ProjectAiContextPackageAssemblyRequest(
     string TenantId,
     string ProjectId,
     IReadOnlyList<ProjectConversationItemView> Items,
-    string CorrelationId);
+    string CorrelationId,
+    bool CorrectedContextBlocked = false);

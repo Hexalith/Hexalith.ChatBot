@@ -286,7 +286,7 @@ public static class LifecycleStateModelTests
     [InlineData("RejectEmailProjectAssociation", "NeedsReview", "Rejected")]
     [InlineData("DeferEmailProjectAssociation", "NeedsReview", "Deferred")]
     [InlineData("ResumeEmailAssociationReview", "Deferred", "NeedsReview")]
-    [InlineData("CorrectEmailProjectAssociation", "Associated", "Corrected")]
+    [InlineData("CorrectEmailProjectAssociation", "Associated", "Correcting")]
     [InlineData("ApproveMailboxSourceDisable", "Active", "Disabled")]
     [InlineData("ApproveServiceClientDisable", "Active", "Disabled")]
     [InlineData("ApproveAiActorDisable", "Active", "Disabled")]

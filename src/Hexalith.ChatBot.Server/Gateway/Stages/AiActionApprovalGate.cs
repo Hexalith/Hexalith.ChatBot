@@ -6,11 +6,15 @@ using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Contracts.Queries;
 using Hexalith.ChatBot.Server.Governance.AiMediation;
+using Hexalith.ChatBot.Server.Lifecycle.Workflows;
 using Hexalith.ChatBot.Server.Observability;
 
 namespace Hexalith.ChatBot.Server.Gateway.Stages;
 
-internal sealed class AiActionApprovalGate(IAiActionPolicyEvaluator policyEvaluator, IChatBotMetrics? metrics = null) : IApprovalGate
+internal sealed class AiActionApprovalGate(
+    IAiActionPolicyEvaluator policyEvaluator,
+    IChatBotMetrics? metrics = null,
+    ICorrectedContextReadinessPolicy? correctedContextReadiness = null) : IApprovalGate
 {
     private static readonly JsonSerializerOptions ReadOptions = new(JsonSerializerDefaults.Web);
     private readonly IAiActionPolicyEvaluator _policyEvaluator = policyEvaluator ?? throw new ArgumentNullException(nameof(policyEvaluator));
@@ -55,9 +59,25 @@ internal sealed class AiActionApprovalGate(IAiActionPolicyEvaluator policyEvalua
             bool allowed = decision.Decision is ApprovalDecisionKind.Approve
                 ? HasApprovalAuthority(authority)
                 : HasReviewAuthority(authority);
-            return allowed
-                ? ChatBotApprovalResult.ApprovalDecisionAllowed("approval-decision-authorized")
-                : ChatBotApprovalResult.Blocked("insufficient-authority");
+            if (!allowed)
+            {
+                return ChatBotApprovalResult.Blocked("insufficient-authority");
+            }
+
+            if (decision.Decision is ApprovalDecisionKind.Approve &&
+                correctedContextReadiness is not null &&
+                !string.IsNullOrWhiteSpace(decision.ProjectId))
+            {
+                CorrectedContextReadiness readiness = await correctedContextReadiness
+                    .EvaluateProjectAsync(context.TenantBinding.TenantId, decision.ProjectId, cancellationToken)
+                    .ConfigureAwait(false);
+                if (!readiness.IsUsable)
+                {
+                    return ChatBotApprovalResult.Blocked(ChatBotRefusalReasonCodes.CorrectedContextInvalidated);
+                }
+            }
+
+            return ChatBotApprovalResult.ApprovalDecisionAllowed("approval-decision-authorized");
         }
 
         if (string.Equals(context.Submission.Request.CommandType, nameof(DecideOutboundApproval), StringComparison.Ordinal))
@@ -78,9 +98,47 @@ internal sealed class AiActionApprovalGate(IAiActionPolicyEvaluator policyEvalua
             bool allowed = decision.Decision is ApprovalDecisionKind.Approve
                 ? HasApprovalAuthority(authority)
                 : HasReviewAuthority(authority);
-            return allowed
-                ? ChatBotApprovalResult.ApprovalDecisionAllowed("outbound-approval-decision-authorized")
-                : ChatBotApprovalResult.Blocked("insufficient-authority");
+            if (!allowed)
+            {
+                return ChatBotApprovalResult.Blocked("insufficient-authority");
+            }
+
+            if (decision.Decision is ApprovalDecisionKind.Approve &&
+                correctedContextReadiness is not null &&
+                !string.IsNullOrWhiteSpace(decision.ProjectId))
+            {
+                CorrectedContextReadiness readiness = await correctedContextReadiness
+                    .EvaluateProjectAsync(context.TenantBinding.TenantId, decision.ProjectId, cancellationToken)
+                    .ConfigureAwait(false);
+                if (!readiness.IsUsable)
+                {
+                    return ChatBotApprovalResult.Blocked(ChatBotRefusalReasonCodes.CorrectedContextInvalidated);
+                }
+            }
+
+            return ChatBotApprovalResult.ApprovalDecisionAllowed("outbound-approval-decision-authorized");
+        }
+
+        if (string.Equals(context.Submission.Request.CommandType, nameof(ProposeAIAction), StringComparison.Ordinal) ||
+            string.Equals(context.Submission.Request.CommandType, nameof(ExecuteApprovedAIAction), StringComparison.Ordinal))
+        {
+            if (correctedContextReadiness is not null)
+            {
+                if (!TryReadProjectId(context, out string? aiProjectId) || string.IsNullOrWhiteSpace(aiProjectId))
+                {
+                    return ChatBotApprovalResult.Blocked(ChatBotMessageCodes.CommandContractInvalid);
+                }
+
+                CorrectedContextReadiness readiness = await correctedContextReadiness
+                    .EvaluateProjectAsync(context.TenantBinding.TenantId, aiProjectId, cancellationToken)
+                    .ConfigureAwait(false);
+                if (!readiness.IsUsable)
+                {
+                    return ChatBotApprovalResult.Blocked(ChatBotRefusalReasonCodes.CorrectedContextInvalidated);
+                }
+            }
+
+            return ChatBotApprovalResult.Approved;
         }
 
         if (!string.Equals(context.Submission.Request.CommandType, nameof(ExecuteLowRiskAIAssistance), StringComparison.Ordinal))
@@ -96,6 +154,17 @@ internal sealed class AiActionApprovalGate(IAiActionPolicyEvaluator policyEvalua
         catch (Exception exception) when (exception is JsonException or ArgumentException or NotSupportedException or InvalidOperationException)
         {
             return ChatBotApprovalResult.Blocked(Contracts.Messages.ChatBotMessageCodes.ClassifierIndeterminate);
+        }
+
+        if (correctedContextReadiness is not null && !string.IsNullOrWhiteSpace(command.ProjectId))
+        {
+            CorrectedContextReadiness readiness = await correctedContextReadiness
+                .EvaluateProjectAsync(context.TenantBinding.TenantId, command.ProjectId, cancellationToken)
+                .ConfigureAwait(false);
+            if (!readiness.IsUsable)
+            {
+                return ChatBotApprovalResult.Blocked(ChatBotRefusalReasonCodes.CorrectedContextInvalidated);
+            }
         }
         AiActionRiskClassificationRecord? risk = context.RiskClassification?.Record;
         if (risk is null || risk.Rejected || risk.IndeterminateReason is not null)
@@ -192,4 +261,47 @@ internal sealed class AiActionApprovalGate(IAiActionPolicyEvaluator policyEvalua
 
     private static bool HasReviewAuthority(string authority)
         => HasApprovalAuthority(authority) || authority is "project-reviewer" or "project-contributor";
+
+    private static bool TryReadProjectId(ChatBotGatewayContext context, out string? projectId)
+    {
+        projectId = null;
+        try
+        {
+            JsonElement command = context.Submission.Request.Command is JsonElement element
+                ? element
+                : JsonSerializer.SerializeToElement(context.Submission.Request.Command, ReadOptions);
+            if (command.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            string? resolved = null;
+            foreach (JsonProperty property in command.EnumerateObject())
+            {
+                if (!string.Equals(property.Name, "projectId", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (resolved is not null || property.Value.ValueKind != JsonValueKind.String)
+                {
+                    return false;
+                }
+
+                resolved = property.Value.GetString();
+            }
+
+            if (string.IsNullOrWhiteSpace(resolved))
+            {
+                return false;
+            }
+
+            projectId = resolved;
+            return true;
+        }
+        catch (Exception exception) when (exception is JsonException or ArgumentException or NotSupportedException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
 }

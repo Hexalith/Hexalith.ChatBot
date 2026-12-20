@@ -7,6 +7,7 @@ public static class TenantPolicyKnobIds
     public const string AssociationTHigh = "association.t-high";
     public const string AssociationTLow = "association.t-low";
     public const string AssociationRequiredEvidence = "association.required-evidence";
+    public const string AssociationCorrectionEvidenceEnabled = "association.correction-evidence-enabled";
     public const string AttachmentsUnsafeHandling = "attachments.unsafe-handling";
     public const string AiActionLowRiskAllowed = "ai-action.low-risk-allowed";
     public const string MailboxRoutingRules = "mailbox.routing-rules";

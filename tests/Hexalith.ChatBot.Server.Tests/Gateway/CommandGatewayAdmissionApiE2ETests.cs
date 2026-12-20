@@ -1697,9 +1697,27 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             const string correctedProject = "project-003";
             var correction = new CorrectEmailProjectAssociation(scored.AssociationId, scored.IntakeId, project, correctedProject,
                 AssociationCorrectionKind.ProjectReassignment, "corrected", scored.AssociationId, command.CandidateEvidenceFingerprint,
-                2, "chatbot.association-correction-command.v1");
+                2, "chatbot.association-correction-command.v1")
+            {
+                DecisionSlotId = AssociationDecisionSlot.ForRound(scored.AssociationId, 2),
+                ExpectedRevision = 2,
+            };
+            var correctionInput = AssociationDecisionInput.From(correction);
+            var correctionSource = state.AssociationDecisionSource!;
+            var correctionAudit = AssociationDecisionAudit.Create(
+                correctionInput,
+                correctionSource,
+                "01ARZ3NDEKTSV4RRFFQ69G5FAE",
+                confirmed.ActorId,
+                "human",
+                "ui",
+                confirmed.CorrelationId,
+                new string('a', 64),
+                new string('b', 64),
+                confirmed.DecidedAt,
+                confirmed.DecidedAt.AddMinutes(5));
             var envelope = new CommandEnvelope("01ARZ3NDEKTSV4RRFFQ69G5FAE", tenant, submitted.Domain, scored.AssociationId,
-                nameof(CorrectEmailProjectAssociation), JsonSerializer.SerializeToUtf8Bytes(correction), confirmed.CorrelationId, null,
+                nameof(CorrectEmailProjectAssociation), JsonSerializer.SerializeToUtf8Bytes(correctionAudit.Bind(correctionInput, correctionSource)), confirmed.CorrelationId, null,
                 confirmed.ActorId, submitted.Extensions);
             var suppressed = correction with { CandidateEvidenceFingerprint = scored.Candidates[0].EvidenceRefs.Single().EvidenceFingerprint };
             GovernedOperationAggregate.Handle(suppressed, state, envelope).IsRejection.ShouldBeTrue();
@@ -2584,7 +2602,10 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             .SendAsync(AssociationCorrectionSubmissionRequest(), TestContext.Current.CancellationToken)
             .ConfigureAwait(true);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+        string responseBody = await response.Content
+            .ReadAsStringAsync(TestContext.Current.CancellationToken)
+            .ConfigureAwait(true);
+        response.StatusCode.ShouldBe(HttpStatusCode.Accepted, responseBody);
 
         eventStore.Submitted.Count.ShouldBe(1);
         SubmitCommandRequest submitted = eventStore.Submitted[0];
@@ -5427,10 +5448,29 @@ public sealed class CommandGatewayAdmissionApiE2ETests
                 builder => builder.ConfigureServices(
                     services =>
                     {
+                        var clock = new SystemClock();
+                        var fixture = new AssociationCorrectionTestFixture(
+                            clock,
+                            tenantId,
+                            "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                            "01ARZ3NDEKTSV4RRFFQ69G5FBZ",
+                            "project-alpha",
+                            "project-beta",
+                            "evidence:subject-match:sha256",
+                            currentSourceVersion: 9);
                         Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.AddOwners(services);
-                        Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.AddSyntheticAdmission(services);
+                        services.AddSingleton<IChatBotAdmissionEvidenceValidator>(fixture.AdmissionEvidence);
                         services.AddFixturePrincipalAuthentication().AddSingleton<IStartupFilter>(
-                            new TestPrincipalStartupFilter(tenantId, projectOwners: ["project-alpha", "project-beta"]));
+                            new TestPrincipalStartupFilter(
+                                tenantId,
+                                projectOwners: ["project-alpha", "project-beta"],
+                                additionalClaims: [new Claim("eventstore:surface", "ui")]));
+                        services.AddKeyedSingleton<IAuthoritativeEventStreamReader>(
+                            MailboxAssociationSourceReader.ReaderKey,
+                            fixture.StreamReader);
+                        services.AddSingleton<IAssociationPolicySource>(
+                            new TestAssociationPolicySource(AssociationPolicyResolution.Missing));
+                        services.AddSingleton<ISystemClock>(clock);
                         services.AddSingleton<IEventStoreGatewayClient>(eventStore);
                         services.AddSingleton<IAuditWriter>(auditWriter);
                         services.AddSingleton<IIdempotencyStore>(idempotencyStore);
@@ -6050,7 +6090,11 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             "01ARZ3NDEKTSV4RRFFQ69G5FAA",
             "evidence:subject-match:sha256",
             9,
-            "chatbot.association-correction-command.v1");
+            "chatbot.association-correction-command.v1")
+        {
+            DecisionSlotId = AssociationDecisionSlot.ForRound("01ARZ3NDEKTSV4RRFFQ69G5FAV", 9),
+            ExpectedRevision = 9,
+        };
         object payload = new
         {
             commandId = "01ARZ3NDEKTSV4RRFFQ69G5FAY",

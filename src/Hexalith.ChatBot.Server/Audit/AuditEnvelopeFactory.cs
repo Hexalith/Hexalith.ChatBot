@@ -1223,7 +1223,8 @@ internal static class AuditEnvelopeFactory
     private static IEnumerable<string> AssociationDecisionEvidenceRefs(ChatBotGatewayContext context)
     {
         string commandType = context.Submission.Request.CommandType ?? string.Empty;
-        if (!Association.AssociationDecisionInput.Supports(commandType))
+        if (!Association.AssociationDecisionInput.Supports(commandType) ||
+            string.Equals(commandType, nameof(CorrectEmailProjectAssociation), StringComparison.Ordinal))
         {
             yield break;
         }

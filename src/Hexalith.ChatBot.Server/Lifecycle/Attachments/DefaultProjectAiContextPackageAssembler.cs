@@ -26,6 +26,8 @@ internal sealed class DefaultProjectAiContextPackageAssembler : IProjectAiContex
         ArgumentException.ThrowIfNullOrWhiteSpace(request.CorrelationId);
         cancellationToken.ThrowIfCancellationRequested();
 
+        bool projectCorrectionBlocked = request.CorrectedContextBlocked;
+
         ProjectConversationItemView[] scopedItems = request.Items
             .Where(item => string.Equals(item.TenantId, request.TenantId, StringComparison.Ordinal) &&
                 string.Equals(item.ProjectId, request.ProjectId, StringComparison.Ordinal))
@@ -37,6 +39,13 @@ internal sealed class DefaultProjectAiContextPackageAssembler : IProjectAiContex
             .OrderBy(static item => item.ItemId, StringComparer.Ordinal)
             .ToArray();
 
+        HashSet<string> blockedAssociations = scopedItems
+            .Where(static item => item.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed ||
+                item.IsCorrectedContextStale == true)
+            .Select(static item => item.AssociationId)
+            .Where(static id => !string.IsNullOrWhiteSpace(id))
+            .ToHashSet(StringComparer.Ordinal);
+
         string policySnapshotId = LatestNonBlank(scopedItems, static item => item.PolicySnapshotVersion)
             ?? UnavailablePolicySnapshot;
         long sourceVersion = scopedItems.Length == 0 ? 0 : scopedItems.Max(static item => item.SourceVersion);
@@ -46,7 +55,17 @@ internal sealed class DefaultProjectAiContextPackageAssembler : IProjectAiContex
         var excluded = new List<ProjectAiContextPackageExclusion>();
         foreach (ProjectConversationItemView attachment in scopedItems.Where(static item => item.Kind is ProjectConversationItemKind.Attachment))
         {
-            string reason = ExclusionReasonFor(attachment, policySnapshotId);
+            bool correctionStale = projectCorrectionBlocked ||
+                attachment.IsCorrectedContextStale == true ||
+                attachment.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed ||
+                string.Equals(attachment.AttachmentAiContextEligibility, "corrected-context-stale", StringComparison.Ordinal) ||
+                (!string.IsNullOrWhiteSpace(attachment.AssociationId) && blockedAssociations.Contains(attachment.AssociationId));
+            string baseReason = ExclusionReasonFor(attachment, policySnapshotId);
+            string reason = IsRedactedReason(baseReason)
+                ? baseReason
+                : correctionStale
+                    ? "corrected-context-stale"
+                    : baseReason;
             string? evidence = SourceEvidenceReferenceFor(attachment);
             if (reason.Length == 0 && string.IsNullOrWhiteSpace(evidence))
             {
@@ -72,15 +91,20 @@ internal sealed class DefaultProjectAiContextPackageAssembler : IProjectAiContex
                 IsRedactedReason(reason) ? null : evidence));
         }
 
-        string[] sourceEvidenceReferences = scopedItems
-            .Where(item => ShouldSurfacePackageEvidence(item, policySnapshotId))
-            .SelectMany(static item => (item.EvidenceReferenceSummary ?? [])
-                .Concat([item.SourceConversationId, item.SourceThreadId]))
-            .Where(static value => !string.IsNullOrWhiteSpace(value))
-            .Select(static value => value!)
-            .Distinct(StringComparer.Ordinal)
-            .Order(StringComparer.Ordinal)
-            .ToArray();
+        string[] sourceEvidenceReferences = projectCorrectionBlocked
+            ? []
+            : scopedItems
+                .Where(item => item.IsCorrectedContextStale != true &&
+                    item.LifecycleState is not (LifecycleState.Correcting or LifecycleState.CorrectionDelayed) &&
+                    (string.IsNullOrWhiteSpace(item.AssociationId) || !blockedAssociations.Contains(item.AssociationId)) &&
+                    ShouldSurfacePackageEvidence(item, policySnapshotId))
+                .SelectMany(static item => (item.EvidenceReferenceSummary ?? [])
+                    .Concat([item.SourceConversationId, item.SourceThreadId]))
+                .Where(static value => !string.IsNullOrWhiteSpace(value))
+                .Select(static value => value!)
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal)
+                .ToArray();
 
         return ValueTask.FromResult(new ProjectAiContextPackage(
             SafeTenantReference(request.TenantId),

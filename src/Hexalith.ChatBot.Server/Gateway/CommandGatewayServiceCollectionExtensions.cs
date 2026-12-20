@@ -194,6 +194,7 @@ internal static class CommandGatewayServiceCollectionExtensions
         services.TryAddScoped<ReviewQueueAggregateReader>();
         services.TryAddSingleton<IConversationWriter, MetadataOnlyConversationWriter>();
         services.TryAddSingleton<IAssociationProjectionStore, InMemoryAssociationProjectionStore>();
+        services.TryAddSingleton<Association.Scoring.ICorrectionLearnedSignalStore, Association.Scoring.InMemoryCorrectionLearnedSignalStore>();
         services.TryAddSingleton<IAiActionProposalInvalidationCoordinator, AiActionProposalInvalidationCoordinator>();
         services.TryAddSingleton<AssociationProjectionHandler>();
         services.TryAddSingleton<AiOutcomeProjectionHandler>();
@@ -438,6 +439,7 @@ internal static class CommandGatewayServiceCollectionExtensions
         services.RemoveAll<IGovernedOperationProjectionStore>();
         services.RemoveAll<IGovernedControlStateProjectionStore>();
         services.RemoveAll<IAssociationProjectionStore>();
+        services.RemoveAll<Association.Scoring.ICorrectionLearnedSignalStore>();
         services.RemoveAll<IProjectConversationProjectionStore>();
         services.RemoveAll<IOperationStatusStore>();
         services.RemoveAll<IAiExecutionWorkStore>();
@@ -448,6 +450,7 @@ internal static class CommandGatewayServiceCollectionExtensions
             .AddSingleton<IGovernedOperationProjectionStore, ReadModelGovernedOperationViewStore>()
             .AddSingleton<IGovernedControlStateProjectionStore, ReadModelGovernedControlStateProjectionStore>()
             .AddSingleton<IAssociationProjectionStore, ReadModelAssociationProjectionStore>()
+            .AddSingleton<Association.Scoring.ICorrectionLearnedSignalStore, Association.Scoring.ReadModelCorrectionLearnedSignalStore>()
             .AddSingleton<IProjectConversationProjectionStore, ReadModelProjectConversationProjectionStore>()
             .AddSingleton<IAiExecutionWorkStore, ReadModelAiExecutionWorkStore>()
             .AddSingleton<IOperationStatusStore, ReadModelOperationStatusStore>();

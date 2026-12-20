@@ -176,8 +176,9 @@ public static class AssociationReviewReducers
             IsRefreshing = false,
             Review = action.Review,
             CurrentRound = null,
-            RefreshedAfterConflict = state.RefusedDecision?.Code == ChatBotMessageCodes.IdempotencyConflictAssociationDecision,
+            RefreshedAfterConflict = state.RefusedDecision?.Code is ChatBotMessageCodes.IdempotencyConflictAssociationDecision or ChatBotMessageCodes.IdempotencyConflictCorrection,
             DecisionNote = keepDraft ? state.DecisionNote : string.Empty,
+            CorrectionRationale = keepDraft ? state.CorrectionRationale : string.Empty,
             PendingDecisionCode = pendingDecision,
             SelectedCandidateId = reconciledCandidateId,
             ErrorCode = null,
@@ -477,7 +478,20 @@ public static class AssociationReviewReducers
             return state;
         }
 
-        return state with { IsSubmitting = false, ValidationErrorCode = action.ValidationErrorCode };
+        bool focusableValidation = action.FocusSummary || action.ValidationErrorCode is
+            "correction-target-required"
+            or "correction-target-unchanged"
+            or "correction-source-required"
+            or "evidence-expired"
+            or "stale-evidence"
+            or "association-review-note-invalid"
+            or "association-review-note-too-long";
+        return state with
+        {
+            IsSubmitting = false,
+            ValidationErrorCode = action.ValidationErrorCode,
+            FailureActivation = focusableValidation ? state.FailureActivation + 1 : state.FailureActivation,
+        };
     }
 
     [ReducerMethod]
@@ -490,11 +504,20 @@ public static class AssociationReviewReducers
             return state;
         }
 
+        bool awaitingProjection = state.Review is { } submitted &&
+            !HasAdvanced(action.Result.Review, new AssociationReviewRound(submitted.AssociationId, submitted.IntakeId, submitted.ExpectedRevision)) &&
+            string.Equals(action.Result.Review.LifecycleState, submitted.LifecycleState, StringComparison.Ordinal) &&
+            string.Equals(action.Result.Review.CorrectedProjectId, submitted.CorrectedProjectId, StringComparison.Ordinal);
+        AssociationReviewRound? pendingRound = awaitingProjection && state.Review is { } prior
+            ? new AssociationReviewRound(prior.AssociationId, prior.IntakeId, prior.ExpectedRevision)
+            : null;
+
         return state with
         {
             IsSubmitting = false,
-            Review = action.Result.Review,
-            SelectedCandidateId = ReconcileSelection(action.Result.Review, state.SelectedCandidateId),
+            CurrentRound = pendingRound,
+            Review = awaitingProjection ? null : action.Result.Review,
+            SelectedCandidateId = awaitingProjection ? null : ReconcileSelection(action.Result.Review, state.SelectedCandidateId),
             CorrectionRationale = string.Empty,
             LastAcceptedOperation = new AssociationOperationIdentity(
                 action.Result.CommandId,
@@ -517,7 +540,7 @@ public static class AssociationReviewReducers
             return state;
         }
 
-        if (IsAuthorityDenialCode(action.ErrorCode))
+        if (action.IsAuthorityDenial)
         {
             return state with
             {
@@ -534,6 +557,23 @@ public static class AssociationReviewReducers
                 ErrorCode = action.ErrorCode,
                 ErrorScope = AssociationReviewErrorScope.Submit,
                 FailureActivation = state.FailureActivation + 1,
+            };
+        }
+
+        bool lockActiveRound = action.RequiresCurrentRead
+            || action.IsUncertainActiveOutcome
+            || action.ErrorCode is ChatBotMessageCodes.AssociationStaleEvidence
+                or ChatBotMessageCodes.IdempotencyConflictCorrection
+                or ChatBotMessageCodes.IdempotencyConflictAssociationDecision;
+        if (state.Review is { } review && lockActiveRound)
+        {
+            state = state with
+            {
+                CurrentRound = new(review.AssociationId, review.IntakeId, review.ExpectedRevision, action.ErrorCode),
+                Review = null,
+                SelectedCandidateId = null,
+                LastAcceptedOperation = null,
+                RefreshedAfterConflict = false,
             };
         }
 

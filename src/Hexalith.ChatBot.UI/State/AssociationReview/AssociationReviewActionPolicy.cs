@@ -153,8 +153,8 @@ public static class AssociationReviewActionPolicy
     }
 
     /// <summary>
-    /// Resolves the reason the correction submit is disabled, gating on an authoritative correction source and a
-    /// distinct selected destination after server-supplied block reasons.
+    /// Resolves the reason the correction submit is disabled, gating on evidence freshness, an authoritative
+    /// correction source, and a distinct selected destination after server-supplied block reasons.
     /// </summary>
     public static string ResolveCorrectionDisabledReasonCode(
         bool canCorrect,
@@ -163,6 +163,29 @@ public static class AssociationReviewActionPolicy
         IReadOnlyList<string> disabledReasons,
         string? authoritativeSourceProjectId,
         string? selectedTargetProjectId)
+        => ResolveCorrectionDisabledReasonCode(
+            canCorrect,
+            isSubmitting,
+            hasSelectedCandidate,
+            disabledReasons,
+            authoritativeSourceProjectId,
+            selectedTargetProjectId,
+            selectedCandidateEvidence: null,
+            reviewEvidence: null);
+
+    /// <summary>
+    /// Resolves the reason the correction submit is disabled, including evidence-freshness checks for the
+    /// selected destination candidate or review evidence.
+    /// </summary>
+    public static string ResolveCorrectionDisabledReasonCode(
+        bool canCorrect,
+        bool isSubmitting,
+        bool hasSelectedCandidate,
+        IReadOnlyList<string> disabledReasons,
+        string? authoritativeSourceProjectId,
+        string? selectedTargetProjectId,
+        IReadOnlyList<AssociationEvidenceModel>? selectedCandidateEvidence,
+        IReadOnlyList<AssociationEvidenceModel>? reviewEvidence)
     {
         string baseReason = ResolveCorrectionDisabledReasonCode(canCorrect, isSubmitting, hasSelectedCandidate, disabledReasons);
         if (baseReason.Length > 0)
@@ -180,21 +203,56 @@ public static class AssociationReviewActionPolicy
             return "correction-source-required";
         }
 
-        return string.Equals(authoritativeSourceProjectId, selectedTargetProjectId, StringComparison.Ordinal)
-            ? "correction-target-unchanged"
-            : string.Empty;
+        if (string.Equals(authoritativeSourceProjectId, selectedTargetProjectId, StringComparison.Ordinal))
+        {
+            return "correction-target-unchanged";
+        }
+
+        if (reviewEvidence is not null &&
+            reviewEvidence.Any(static item => string.Equals(item.FreshnessState, "expired", StringComparison.OrdinalIgnoreCase)))
+        {
+            return "evidence-expired";
+        }
+
+        IReadOnlyList<AssociationEvidenceModel>? evidence = selectedCandidateEvidence is { Count: > 0 }
+            ? selectedCandidateEvidence
+            : reviewEvidence;
+        if (evidence is not null)
+        {
+            bool hasAvailable = evidence.Any(static item =>
+                item.State == Design.ChatBotEvidenceState.Available
+                && !string.IsNullOrWhiteSpace(item.Fingerprint)
+                && !string.Equals(item.FreshnessState, "stale", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(item.FreshnessState, "expired", StringComparison.OrdinalIgnoreCase));
+            if (!hasAvailable)
+            {
+                if (evidence.Any(static item => string.Equals(item.FreshnessState, "expired", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return "evidence-expired";
+                }
+
+                if (evidence.Count > 0)
+                {
+                    return "stale-evidence";
+                }
+            }
+        }
+
+        return string.Empty;
     }
 
     /// <summary>
     /// Resolves the correction panel's status. Ordinal-insensitive on the server status tokens so a
     /// differently-cased value cannot fall through to <see cref="AssociationCorrectionStatus.Success"/>.
+    /// Initial <c>Correcting</c> never claims completion.
     /// </summary>
     public static AssociationCorrectionStatus ResolveCorrectionStatus(
         IReadOnlyList<string> disabledReasons,
         string? propagationStatus,
         string? downstreamImpactStatus,
         string? correctedProjectId,
-        bool isCorrectedContextStale)
+        bool isCorrectedContextStale,
+        string? lifecycleState = null)
     {
         ArgumentNullException.ThrowIfNull(disabledReasons);
 
@@ -204,13 +262,16 @@ public static class AssociationReviewActionPolicy
             return AssociationCorrectionStatus.Blocked;
         }
 
-        if (Matches(propagationStatus, "delayed")
+        if (Matches(lifecycleState, "Correction-delayed")
+            || Matches(lifecycleState, "CorrectionDelayed")
+            || Matches(propagationStatus, "delayed")
             || disabledReasons.Contains("correction-delayed", StringComparer.Ordinal))
         {
             return AssociationCorrectionStatus.Delayed;
         }
 
-        if (Matches(downstreamImpactStatus, nameof(AssociationCorrectionStatus.Pending))
+        if (Matches(lifecycleState, "Correcting")
+            || Matches(downstreamImpactStatus, nameof(AssociationCorrectionStatus.Pending))
             || Matches(downstreamImpactStatus, "correcting")
             || isCorrectedContextStale)
         {

@@ -14,7 +14,8 @@ internal sealed class AttachmentCaptureCoordinator(
     IAttachmentSafetyPolicy? safetyPolicy = null,
     IAttachmentAuthorizationService? authorizationService = null,
     IAttachmentUnsafeHandlingResolver? unsafeHandlingResolver = null,
-    IWorkflowReviewCommandWriter? reviewWriter = null) : IAttachmentCaptureCoordinator
+    IWorkflowReviewCommandWriter? reviewWriter = null,
+    ICorrectedContextReadinessPolicy? correctedContextReadiness = null) : IAttachmentCaptureCoordinator
 {
     private readonly IAttachmentSafetyPolicy? _safetyPolicy = safetyPolicy;
     private readonly IAttachmentAuthorizationService _authorizationService = authorizationService ?? new ProjectionAttachmentAuthorizationService();
@@ -62,6 +63,34 @@ internal sealed class AttachmentCaptureCoordinator(
                 {
                     await RecordAsync(failureState, unavailable).ConfigureAwait(false);
                     throw;
+                }
+            }
+
+            if (correctedContextReadiness is not null)
+            {
+                CorrectedContextReadiness associationReadiness = await correctedContextReadiness
+                    .EvaluateAssociationContextAsync(candidate.TenantId, candidate.AssociationId, cancellationToken)
+                    .ConfigureAwait(false);
+                CorrectedContextReadiness projectReadiness = associationReadiness.IsUsable
+                    ? await correctedContextReadiness
+                        .EvaluateProjectAsync(candidate.TenantId, candidate.ProjectId, cancellationToken)
+                        .ConfigureAwait(false)
+                    : associationReadiness;
+                if (!projectReadiness.IsUsable)
+                {
+                    await RecordAsync(failureState, "association_ai_context_blocked").ConfigureAwait(false);
+                    await projectionStore.UpsertAttachmentStorageOutcomeAsync(
+                        ProjectConversationAttachmentStorageOutcomeView.Failed(
+                            candidate,
+                            ProjectConversationAttachmentStatus.Unavailable,
+                            "not-evaluated",
+                            "corrected-context-stale",
+                            "corrected-context-stale",
+                            Math.Max(request.SourceVersion, candidate.SourceVersion),
+                            request.CorrelationId),
+                        cancellationToken).ConfigureAwait(false);
+                    degraded++;
+                    continue;
                 }
             }
 

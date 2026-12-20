@@ -54,7 +54,9 @@ internal sealed class ImmutableTenantPolicySnapshot
         Values = new TenantPolicyChangeSet(Array.AsReadOnly(copied));
         if (TenantPolicySchema.Definitions.Where(definition => definition.SchemaVersion == TenantPolicySchemaVersions.M0 ||
                 definition.SchemaVersion == schemaVersion).Any(definition => definition.KnobId != TenantPolicyKnobIds.ReviewQueueMinimum &&
+                definition.KnobId != TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled &&
                 (associationAudit is not null || definition.KnobId != TenantPolicyKnobIds.AssociationRequiredEvidence) &&
+                !(associationAudit is not null && definition.SchemaVersion == TenantPolicySchemaVersions.M1Preview && !TenantPolicySchema.IsAssociationKnob(definition.KnobId)) &&
                 !copied.Any(value => value.KnobId == definition.KnobId)) ||
             copied.Any(value => TenantPolicySchema.TryGetDefinition(value.KnobId, out TenantPolicyKnobDefinition definition) &&
                 schemaVersion == TenantPolicySchemaVersions.M0 && definition.SchemaVersion != schemaVersion))

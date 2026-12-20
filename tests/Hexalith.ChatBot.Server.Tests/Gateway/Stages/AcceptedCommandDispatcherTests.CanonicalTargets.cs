@@ -113,14 +113,36 @@ public sealed partial class AcceptedCommandDispatcherTests
         var reviewer = TrustedAuthorityFixture.Principal();
         ((System.Security.Claims.ClaimsIdentity)reviewer.Identity!).AddClaim(new("eventstore:surface", "ui"));
         ChatBotRequestContext bound = new("actor-alpha", "tenant-alpha", "human", null, ChatBotSurfaceOrigin.Ui, reviewer);
-        ChatBotAuthorityDecision decision = await TrustedAuthorityFixture.Authorizer(clock, owner).AuthorizeAsync(bound, operation, false, payload, TestContext.Current.CancellationToken);
+        ChatBotRequestAuthorizer authorizer = TrustedAuthorityFixture.Authorizer(clock, owner);
+        ChatBotAuthorityDecision decision = await authorizer.AuthorizeAsync(bound, operation, false, payload, TestContext.Current.CancellationToken);
         decision.IsAllowed.ShouldBeTrue();
         ChatBotGatewayContext context = Context(payload, commandType: operation) with { Actor = new(bound.SubjectId, decision.Principal!, bound.ActorClass, bound.ServiceClientId, bound) };
+        AssociationCorrectionTestFixture? correctionFixture = effect == "sdk-correction"
+            ? new AssociationCorrectionTestFixture(
+                clock,
+                "tenant-alpha",
+                "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+                "project-001",
+                "project-002",
+                "hash-project-002",
+                currentSourceVersion: 2,
+                authorizer: authorizer)
+            : null;
+        if (correctionFixture is not null)
+        {
+            context.SetAdmissionEnvelope(AssociationCorrectionTestFixture.PreCommitEnvelope(context, clock.UtcNow));
+        }
+
         RecordingEventStoreGatewayClient sdk = new() { OnSubmission = effect.StartsWith("sdk-", StringComparison.Ordinal) ? () => clock.UtcNow += TimeSpan.FromSeconds(2) : null };
         RecordingConversationWriter writer = new() { OnPrepared = effect == "conversation-writer" ? () => clock.UtcNow += TimeSpan.FromSeconds(2) : null };
         RecordingCorrectionPropagationCoordinator correction = new();
         AcceptedCommandDispatcher dispatcher = new(sdk, new NoOpParticipantResolutionOrchestrator(), new NoOpAssociationScoringOrchestrator(), clock,
-            correctionPropagation: correction, conversationWriter: writer);
+            correctionPropagation: correction, conversationWriter: writer,
+            authorizer: correctionFixture?.Authorizer,
+            associationPolicy: correctionFixture?.AssociationPolicy,
+            associationSource: correctionFixture?.AssociationSource,
+            admissionEvidence: correctionFixture?.AdmissionEvidence);
         await dispatcher.DispatchAsync(context, TestContext.Current.CancellationToken);
         decision.Principal!.IsCurrent(clock.UtcNow).ShouldBeFalse();
         context.ExternalEffectAttempted.ShouldBeTrue();

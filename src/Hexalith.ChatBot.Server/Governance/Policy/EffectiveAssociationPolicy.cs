@@ -14,6 +14,10 @@ internal sealed record EffectiveAssociationPolicy(
 {
     /// <summary>Gets the mailbox and source context pairs approved for each rule.</summary>
     internal IReadOnlyList<AssociationPolicyApprovedRuleBinding> RuleBindings { get; init; } = [];
+
+    /// <summary>Gets whether M1 correction-derived learned evidence is permitted by tenant policy (default false).</summary>
+    internal bool CorrectionEvidenceEnabled { get; init; }
+
     /// <summary>Uses the M0 defaults after the owner verifies that no override exists.</summary>
     internal static EffectiveAssociationPolicy DefaultM0 { get; } = new(AssociationThresholdPolicySnapshot.DefaultM0, [], []);
 }

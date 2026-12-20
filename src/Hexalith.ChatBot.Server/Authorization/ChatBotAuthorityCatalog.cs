@@ -25,7 +25,7 @@ internal sealed class ChatBotAuthorityCatalog
         new(nameof(CancelAiResponseGeneration), false, null, "ProjectId", true, false),
         new(nameof(CaptureMailboxMessageIntake), false, null, "IntakeId", false, false),
         new(nameof(CaptureTaskIntent), false, null, "ProjectId", true, true),
-        new(nameof(CorrectEmailProjectAssociation), false, null, "AssociationId", true, false),
+        new(nameof(CorrectEmailProjectAssociation), false, null, "AssociationId", true, false, RequiresHuman: true),
         new(nameof(CreateOutboundDraft), false, null, "DraftId", true, true),
         new(nameof(DecideAiActionApproval), false, null, "ProjectId", true, false),
         new(nameof(DecideOutboundApproval), false, null, "ApprovalId", true, false),

@@ -8,7 +8,8 @@ internal sealed class ProjectionAttachmentAuthorizationService : IAttachmentAuth
     public AttachmentAuthorizationResult Authorize(ProjectConversationAttachmentStorageCandidate candidate)
     {
         ArgumentNullException.ThrowIfNull(candidate);
-        return string.Equals(candidate.RedactionState, "metadata_only", StringComparison.Ordinal)
+        return string.Equals(candidate.RedactionState, "metadata_only", StringComparison.Ordinal) &&
+            !string.Equals(candidate.RetryState, "corrected-context-stale", StringComparison.Ordinal)
             ? AttachmentAuthorizationResult.Authorized()
             : AttachmentAuthorizationResult.Redacted(candidate, candidate.SourceVersion, candidate.CorrelationId);
     }

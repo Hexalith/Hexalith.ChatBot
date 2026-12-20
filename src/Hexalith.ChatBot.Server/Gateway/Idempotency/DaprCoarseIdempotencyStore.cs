@@ -478,7 +478,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
                 DomainReservation = reservation with
                 {
                     SdkSubmissionAccepted = true,
-                    VerifiedDecisionProjects = metadata.VerifiedDecisionProjects,
+                    VerifiedDecisionProjects = metadata.VerifiedDecisionProjects ?? reservation.VerifiedDecisionProjects,
                 },
             },
             etag, cancellationToken).ConfigureAwait(false);
@@ -1013,7 +1013,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
         }
 
         var result = CoarseIdempotencyDecision.ReplayPriorOutcome(metadata, Clone(existing.PriorOutcome!), existing);
-        if (proposed.OperationClass == CoarseIdempotencyOperationClass.AssociationDecision.Code)
+        if (IsDecisionOrCorrection(proposed.OperationClass))
         {
             return result with { ClaimReplayIdentityAsync = ClaimAsync };
         }
@@ -1032,7 +1032,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
                 : new AuthorityBoundCoarseIdempotencyStateClient(_state, authorityIsCurrent);
             CoarseCommandIdentityRecord identity = new(
                 proposed.TenantId, proposed.CommandId, proposed.CallerFingerprint!, existing.CoarseKeyHash,
-                clock.UtcNow, Clone(existing.PriorOutcome!), existing.OperationClass == CoarseIdempotencyOperationClass.AssociationDecision.Code ? existing : null);
+                clock.UtcNow, Clone(existing.PriorOutcome!), IsDecisionOrCorrection(existing.OperationClass) ? existing : null);
             if (await state.TrySaveIdentityAsync(key, identity, version, token).ConfigureAwait(false))
             {
                 if (authorityIsCurrent is not null && !authorityIsCurrent())
@@ -1210,6 +1210,10 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
         return false;
     }
 
+    private static bool IsDecisionOrCorrection(string operationClass)
+        => operationClass == CoarseIdempotencyOperationClass.AssociationDecision.Code ||
+            operationClass == CoarseIdempotencyOperationClass.Correction.Code;
+
     private async ValueTask<bool> EnsureIdentityOutcomeAsync(CoarseIdempotencyRecord domain, CancellationToken cancellationToken)
     {
         if (domain.IdentityKeyHash is not { } identityKey || domain.PriorOutcome is null)
@@ -1225,7 +1229,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
                 CoarseCommandIdentityRecord restored = new(
                     domain.TenantId, domain.CommandId, domain.CallerFingerprint!, domain.CoarseKeyHash,
                     domain.CreatedAt, Clone(domain.PriorOutcome),
-                    domain.OperationClass == CoarseIdempotencyOperationClass.AssociationDecision.Code ? domain : null);
+                    IsDecisionOrCorrection(domain.OperationClass) ? domain : null);
                 if (await _state.TrySaveIdentityAsync(identityKey, restored, etag, cancellationToken).ConfigureAwait(false))
                 {
                     return true;
@@ -1269,7 +1273,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
                 return string.Equals(record.PriorOutcome.CommandId, outcome.CommandId, StringComparison.Ordinal);
             }
 
-            if (await _state.TrySaveDomainAsync(metadata.CoarseKeyHash, record with { PriorOutcome = Clone(outcome), VerifiedDecisionProjects = metadata.VerifiedDecisionProjects }, etag, cancellationToken).ConfigureAwait(false))
+            if (await _state.TrySaveDomainAsync(metadata.CoarseKeyHash, record with { PriorOutcome = Clone(outcome), VerifiedDecisionProjects = metadata.VerifiedDecisionProjects ?? record.VerifiedDecisionProjects }, etag, cancellationToken).ConfigureAwait(false))
             {
                 return true;
             }

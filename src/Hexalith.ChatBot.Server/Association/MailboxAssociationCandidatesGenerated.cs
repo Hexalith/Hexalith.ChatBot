@@ -30,4 +30,9 @@ public sealed record MailboxAssociationCandidatesGenerated(
     MailboxAuthenticityStrictnessPolicySnapshot? StrictnessPolicy = null,
     string? RoutingReason = null,
     AssociationRoutingAudit? RoutingAudit = null,
-    AssociationThresholdPolicySnapshot? Thresholds = null) : IEventPayload;
+    AssociationThresholdPolicySnapshot? Thresholds = null) : IEventPayload
+{
+    /// <summary>Inspectable M1 correction-derived learned-signal evaluations recorded during scoring.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<AssociationLearnedSignalProvenance>? LearnedSignalEvaluations { get; init; }
+}

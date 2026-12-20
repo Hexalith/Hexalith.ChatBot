@@ -2455,6 +2455,7 @@ components:
             - policy-denied
             - unauthorized
             - not-yet-eligible
+            - corrected-context-stale
         sourceEvidenceReference:
           type: string
           minLength: 1
@@ -5362,6 +5363,13 @@ components:
           type: integer
           format: int64
           minimum: 1
+        decisionSlotId:
+          $ref: "#/components/schemas/AssociationDecisionSlotId"
+        expectedRevision:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Expected association stream revision.
         schemaVersion:
           type: string
           minLength: 1
@@ -8286,6 +8294,83 @@ components:
           type: string
           minLength: 1
           maxLength: 128
+        learnedProvenance:
+          $ref: "#/components/schemas/AssociationLearnedSignalProvenance"
+    AssociationLearnedSignalProvenance:
+      type: object
+      additionalProperties: false
+      required:
+        - datasetVersion
+        - sourceCorrectionId
+        - sourceAssociationId
+        - policySnapshotVersion
+        - authorizationEvidenceRef
+        - featureKind
+        - featureKey
+        - weightClass
+        - rawWeight
+        - appliedContribution
+        - redactionState
+        - reasonCode
+        - recordedAtUtc
+        - expiresAtUtc
+      properties:
+        datasetVersion:
+          type: string
+          minLength: 1
+          maxLength: 120
+        sourceCorrectionId:
+          type: string
+          minLength: 1
+          maxLength: 256
+        sourceAssociationId:
+          $ref: "#/components/schemas/AssociationWorkflowId"
+        policySnapshotVersion:
+          type: string
+          minLength: 1
+          maxLength: 160
+        authorizationEvidenceRef:
+          type: string
+          minLength: 1
+          maxLength: 256
+        featureKind:
+          type: string
+          minLength: 1
+          maxLength: 120
+        featureKey:
+          type: string
+          minLength: 1
+          maxLength: 256
+        weightClass:
+          type: string
+          minLength: 1
+          maxLength: 120
+        rawWeight:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+        appliedContribution:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+        calibrationRunReference:
+          type: string
+          minLength: 1
+          maxLength: 160
+        redactionState:
+          type: string
+          enum:
+            - metadata_only
+        reasonCode:
+          $ref: "#/components/schemas/AssociationReasonCode"
+        recordedAtUtc:
+          type: string
+          format: date-time
+        expiresAtUtc:
+          type: string
+          format: date-time
     AssociationExclusion:
       type: object
       additionalProperties: false
@@ -8416,6 +8501,10 @@ components:
           type: string
           minLength: 1
           maxLength: 160
+        learnedSignalEvaluations:
+          type: array
+          items:
+            $ref: "#/components/schemas/AssociationLearnedSignalProvenance"
     MailboxAssociationContextState:
       type: string
       enum:
@@ -8704,6 +8793,10 @@ components:
             type: string
             minLength: 1
             maxLength: 120
+        learnedSignalEvaluations:
+          type: array
+          items:
+            $ref: "#/components/schemas/AssociationLearnedSignalProvenance"
     AssociationDecisionKind:
       type: string
       enum:
@@ -8745,6 +8838,13 @@ components:
         - authenticity-paranoid-fail-closed
         - authenticity-strictness-policy-unavailable
         - authenticity-strictness-policy-invalid
+        - correction-learned-signal-applied
+        - correction-learned-signal-disabled
+        - correction-learned-signal-stale
+        - correction-learned-signal-unauthorized
+        - correction-learned-signal-uncalibrated
+        - correction-learned-signal-unexplained
+        - correction-learned-signal-deterministic-conflict
     AssociationExclusionState:
       type: string
       enum:

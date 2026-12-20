@@ -33,6 +33,7 @@ internal sealed record AssociationDecisionInput(
         DeferEmailProjectAssociation => LifecycleState.Deferred,
         ResumeEmailAssociationReview or MarkEmailAssociationNeedsReview => LifecycleState.NeedsReview,
         SkipEmailAssociation => LifecycleState.Skipped,
+        CorrectEmailProjectAssociation => LifecycleState.Correcting,
         _ => null,
     };
 
@@ -42,14 +43,15 @@ internal sealed record AssociationDecisionInput(
         RejectEmailProjectAssociation c => c.Reason ?? "",
         DeferEmailProjectAssociation c => c.Reason ?? "",
         SkipEmailAssociation c => c.Reason,
+        CorrectEmailProjectAssociation => "project-reassignment",
         _ => Command.GetType().Name,
     };
 
-    /// <summary>Identifies commands competing for a decision slot, including annotations on their own slots.</summary>
+    /// <summary>Identifies commands competing for a decision slot, including annotations and corrections on their own slots.</summary>
     internal static bool Supports(string? operation)
         => operation is nameof(AssociateEmailToProject) or nameof(RejectEmailProjectAssociation) or nameof(DeferEmailProjectAssociation)
             or nameof(MarkEmailAssociationNeedsReview) or nameof(ResumeEmailAssociationReview) or nameof(SkipEmailAssociation)
-            or nameof(AddWorkflowResolutionAnnotation);
+            or nameof(AddWorkflowResolutionAnnotation) or nameof(CorrectEmailProjectAssociation);
 
     /// <summary>Confines human decisions to the confidential UI and worker dispositions to workers.</summary>
     internal static bool Permitted(string operation, string actor, string origin)
@@ -103,6 +105,8 @@ internal sealed record AssociationDecisionInput(
             c.SourceVersion, c.SchemaVersion, c.CandidateEvidenceFingerprint, AssociationDecisionKind.Skip),
         AddWorkflowResolutionAnnotation c => new(c, c.AssociationId, c.IntakeId, c.DecisionSlotId, c.ExpectedRevision,
             c.ExpectedRevision, c.SchemaVersion, null, null),
+        CorrectEmailProjectAssociation c => new(c, c.AssociationId, c.IntakeId, c.DecisionSlotId, c.ExpectedRevision,
+            c.SourceVersion, c.SchemaVersion, c.CandidateEvidenceFingerprint, null, c.CorrectionRationale),
         _ => throw new JsonException(),
     };
 
@@ -114,7 +118,10 @@ internal sealed record AssociationDecisionInput(
             Slot == AssociationDecisionSlot.ForRound(AssociationId, Revision.Value) &&
             (Revision < long.MaxValue - 1 || string.IsNullOrWhiteSpace(Note)) &&
             Version > 0 && (Initial ? Revision == 0 : Revision == Version) &&
-            Schema == "chatbot.association-decision-command.v1" && Safe(Reason) &&
+            (Command is CorrectEmailProjectAssociation
+                ? Schema == "chatbot.association-correction-command.v1"
+                : Schema == "chatbot.association-decision-command.v1") &&
+            Safe(Reason) &&
             (Command is AddWorkflowResolutionAnnotation || Safe(Fingerprint)) &&
             Operations.GovernedOperationAggregate.TrySanitizeDecisionNote(Note, out _) && Command switch
             {
@@ -126,6 +133,11 @@ internal sealed record AssociationDecisionInput(
                 ResumeEmailAssociationReview => true,
                 SkipEmailAssociation c => c.Reason is "duplicate" or "declared-exclusion" && Safe(c.EvidenceReference),
                 AddWorkflowResolutionAnnotation c => ChatBotOperationId.TryParse(c.EnvelopeId, out var envelope) && envelope.Value == c.EnvelopeId && Safe(c.NoteReference),
+                CorrectEmailProjectAssociation c => c.CorrectionKind == AssociationCorrectionKind.ProjectReassignment &&
+                    AssociationWorkflowId.TryParse(c.PredecessorAssociationId, out var predecessor) && predecessor.Value == c.PredecessorAssociationId &&
+                    !string.Equals(c.PredecessorAssociationId, c.IntakeId, StringComparison.Ordinal) &&
+                    Safe(c.PriorProjectId) && Safe(c.TargetProjectId) &&
+                    !string.Equals(c.PriorProjectId, c.TargetProjectId, StringComparison.Ordinal),
                 _ => false,
             };
 

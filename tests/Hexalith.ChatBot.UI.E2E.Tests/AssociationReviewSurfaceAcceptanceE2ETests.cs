@@ -787,6 +787,176 @@ public sealed class AssociationReviewSurfaceAcceptanceE2ETests
         await AssertZeroAxeViolationsAsync(page, "conflict-reloaded-winner");
     }
 
+    /// <summary>
+    /// Story 2.10 live Kestrel + Chromium + axe-core WCAG 2.2 AA acceptance test for S2 correction entry
+    /// in both English and French: non-modal inline correction, invalid target &amp; unsafe rationale focus/aria-invalid,
+    /// eligible correction commit entering <c>Correcting</c> with predecessor/successor &amp; AI containment notice
+    /// without claiming completion, 409 conflict reload, F4 timeout reconciliation lock, and 403 data clearing.
+    /// </summary>
+    [Theory]
+    [InlineData("en")]
+    [InlineData("fr")]
+    public async Task Story210CorrectionEntryCommitValidationConflictTimeoutAndAuthDenialPassAxe(string language)
+    {
+        Channel<Commands.IChatBotCommand> submissions = Channel.CreateUnbounded<Commands.IChatBotCommand>();
+        DateTimeOffset observedAt = new(2026, 12, 19, 10, 15, 0, TimeSpan.Zero);
+        string phase = "associated";
+        long revision = 2;
+
+        await using RealRenderFixture fixture = new(() => new FakeChatBotClient
+        {
+            SubmitTaskIdOverride = "01ARZ3NDEKTSV4RRFFQ69G5FTK",
+            ConfigureAssociationRead = status =>
+            {
+                ConfigureTwoCandidates(status, Volatile.Read(ref revision), observedAt);
+                status.PriorProjectId = ProjectAlpha;
+                status.CorrectedProjectId = phase == "correcting" ? ProjectBeta : null;
+                status.PredecessorAssociationId = AssociationId;
+                status.SupersedesAssociationId = phase == "correcting" ? AssociationId : null;
+                status.SupersedingCorrectionId = phase == "correcting" ? $"{AssociationId}:correction:3" : null;
+                status.LifecycleState = phase == "correcting" ? LifecycleState.Correcting : LifecycleState.Associated;
+                status.DownstreamImpactStatus = phase == "correcting" ? "correcting" : null;
+                status.PropagationStatus = phase == "correcting" ? "correcting" : null;
+                status.IsCorrectedContextStale = phase == "correcting";
+                status.SafeNextAction = phase == "correcting" ? "wait-for-propagation" : "none";
+            },
+            SubmissionObserved = (command, _, _) =>
+            {
+                submissions.Writer.TryWrite(command);
+                if (phase == "timeout")
+                {
+                    phase = "associated";
+                    throw new TimeoutException("Simulated Story 2.10 correction timeout.");
+                }
+
+                if (phase == "conflict")
+                {
+                    phase = "correcting";
+                    Volatile.Write(ref revision, 3);
+                    throw new Generated.HexalithChatBotApiException<Generated.ProblemDetails>(
+                        "Conflict",
+                        (int)HttpStatusCode.Conflict,
+                        "{}",
+                        new Dictionary<string, IEnumerable<string>>(),
+                        new Generated.ProblemDetails
+                        {
+                            Code = "idempotency_conflict_correction",
+                            Category = Generated.ProblemDetailsCategory.Conflict,
+                        },
+                        null);
+                }
+
+                if (phase == "forbidden")
+                {
+                    throw new Generated.HexalithChatBotApiException<Generated.ProblemDetails>(
+                        "Forbidden",
+                        (int)HttpStatusCode.Forbidden,
+                        "{}",
+                        new Dictionary<string, IEnumerable<string>>(),
+                        new Generated.ProblemDetails
+                        {
+                            Code = "authorization_denied",
+                            Category = Generated.ProblemDetailsCategory.Authorization_denied,
+                        },
+                        null);
+                }
+
+                phase = "correcting";
+                Volatile.Write(ref revision, 3);
+            },
+        });
+        await fixture.InitializeAsync();
+        fixture.BrowserAvailable.ShouldBeTrue(RealRenderFixture.NoBrowserSkipReason);
+
+        await using IBrowserContext context = await fixture.NewContextAsync();
+        IPage page = await OpenReviewAsync(context, fixture.BaseUri, AssociationId, language);
+
+        // Non-modal inline correction surface (never an open modal or dialog).
+        await Assertions.Expect(page.Locator("dialog[open], [role='dialog']:visible")).ToHaveCountAsync(0);
+        ILocator group = page.Locator("#association-candidates-group");
+        ILocator radio0 = page.Locator("#association-candidate-radio-0");
+        ILocator radio1 = page.Locator("#association-candidate-radio-1");
+        ILocator rationale = page.Locator("fluent-textarea[id$='association-correction-rationale'] textarea");
+        ILocator submitCorrection = page.Locator("[data-chatbot-stable-id$='association-correction-submit'] fluent-button");
+
+        await AssertZeroAxeViolationsAsync(page, $"Story210-Associated-{language}");
+
+        // Invalid correction with no target selected: disabled attempt focuses summary and marks radiogroup invalid ONLY.
+        await rationale.FillAsync("Safe metadata rationale");
+        await Assertions.Expect(submitCorrection).ToHaveAttributeAsync("aria-disabled", "true");
+        await submitCorrection.ClickAsync(new() { Force = true });
+        await Assertions.Expect(page.Locator("[data-chatbot-validation-summary]")).ToBeFocusedAsync();
+        await Assertions.Expect(group).ToHaveAttributeAsync("aria-invalid", "true");
+        await Assertions.Expect(page.Locator("fluent-textarea[id$='association-correction-rationale']")).ToHaveAttributeAsync("aria-invalid", "false");
+        await Assertions.Expect(rationale).ToHaveValueAsync("Safe metadata rationale");
+
+        // Select alternate target via keyboard (ArrowDown to Project Beta) and test unsafe rationale validation.
+        await radio0.FocusAsync();
+        await page.Keyboard.PressAsync("ArrowDown");
+        await Assertions.Expect(radio1).ToHaveAttributeAsync("aria-checked", "true");
+        await rationale.FillAsync("Bearer\nsecret-token");
+        await submitCorrection.ClickAsync();
+        await Assertions.Expect(page.Locator("[data-chatbot-validation-summary]")).ToBeFocusedAsync();
+        await Assertions.Expect(rationale).ToHaveAttributeAsync("aria-invalid", "true");
+        submissions.Reader.TryPeek(out _).ShouldBeFalse();
+
+        // F4 timeout locks the round with reconciliation guidance and preserves draft on Refresh.
+        await rationale.FillAsync("Correcting to Project Beta from safe metadata.");
+        phase = "timeout";
+        await submitCorrection.ClickAsync();
+        await Assertions.Expect(page.Locator("[data-chatbot-reconciliation-required]")).ToBeVisibleAsync();
+        submissions.Reader.TryRead(out Commands.IChatBotCommand? timedOutCmd).ShouldBeTrue();
+        timedOutCmd.ShouldBeOfType<Commands.CorrectEmailProjectAssociation>();
+        await AssertZeroAxeViolationsAsync(page, $"Story210-Timeout-{language}");
+
+        await page.Locator("#association-refresh").ClickAsync();
+        await Assertions.Expect(rationale).ToHaveValueAsync("Correcting to Project Beta from safe metadata.");
+        await radio1.ClickAsync();
+        await Assertions.Expect(submitCorrection).Not.ToHaveAttributeAsync("aria-disabled", "true");
+
+        // Eligible commit -> sends DecisionSlotId & ExpectedRevision, reloads into Correcting with predecessor/successor & AI block.
+        phase = "associated";
+        await submitCorrection.ClickAsync();
+        ILocator body = page.Locator("body");
+        await Assertions.Expect(body).ToContainTextAsync($"{AssociationId}:correction:3");
+        await Assertions.Expect(body).ToContainTextAsync(AssociationId);
+        await Assertions.Expect(page.Locator("[data-chatbot-stable-id$='association-correction-submit']")).ToHaveCountAsync(0);
+        submissions.Reader.TryRead(out Commands.IChatBotCommand? committedCmd).ShouldBeTrue();
+        var correction = committedCmd.ShouldBeOfType<Commands.CorrectEmailProjectAssociation>();
+        correction.PriorProjectId.ShouldBe(ProjectAlpha);
+        correction.TargetProjectId.ShouldBe(ProjectBeta);
+        correction.ExpectedRevision.ShouldBe(2);
+        correction.DecisionSlotId.ShouldBe(AssociationDecisionSlot.ForRound(AssociationId, 2));
+        await AssertZeroAxeViolationsAsync(page, $"Story210-Correcting-{language}");
+
+        // 409 conflict reloads authoritative state.
+        phase = "associated";
+        Volatile.Write(ref revision, 2);
+        await page.ReloadAsync();
+        await Assertions.Expect(page.Locator("#association-candidates-group")).ToBeVisibleAsync();
+        await radio1.ClickAsync();
+        await rationale.FillAsync("Competing correction");
+        phase = "conflict";
+        await submitCorrection.ClickAsync();
+        await Assertions.Expect(page.Locator("#association-review-refreshed")).ToBeVisibleAsync();
+        submissions.Reader.TryRead(out _).ShouldBeTrue();
+        await AssertZeroAxeViolationsAsync(page, $"Story210-Conflict-{language}");
+
+        // 403 authorization denial clears sensitive draft/candidate state.
+        phase = "associated";
+        Volatile.Write(ref revision, 2);
+        await page.ReloadAsync();
+        await Assertions.Expect(page.Locator("#association-candidates-group")).ToBeVisibleAsync();
+        await radio1.ClickAsync();
+        await rationale.FillAsync("Will be cleared on 403");
+        phase = "forbidden";
+        await submitCorrection.ClickAsync();
+        await Assertions.Expect(page.Locator("#association-candidates-group")).ToHaveCountAsync(0);
+        submissions.Reader.TryRead(out _).ShouldBeTrue();
+        (await page.ContentAsync()).ShouldNotContain("Will be cleared on 403");
+        await AssertZeroAxeViolationsAsync(page, $"Story210-Forbidden-{language}");
+    }
+
     private static async Task<IPage> OpenReviewAsync(IBrowserContext context, string baseUri, string associationId, string language)
     {
         await context.AddCookiesAsync([new Microsoft.Playwright.Cookie { Name = ".AspNetCore.Culture", Value = $"c={language}|uic={language}", Url = baseUri }]);

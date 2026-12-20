@@ -87,7 +87,7 @@ public sealed record AssociationRoutingAudit(
 
     /// <summary>Exact policy facts checked when restoring thresholds from an earlier scoring event.</summary>
     internal static object PolicyFacts(EffectiveAssociationPolicy policy)
-        => new { policy.Thresholds, policy.Rules, policy.RuleBindings, policy.RequiredEvidence };
+        => new { policy.Thresholds, policy.Rules, policy.RuleBindings, policy.RequiredEvidence, policy.CorrectionEvidenceEnabled };
 
     /// <summary>Derives a bounded reason when a specialized scorer route is absent.</summary>
     internal static string ReasonFor(AssociationScoringResult result)
@@ -131,7 +131,9 @@ public sealed record AssociationRoutingAudit(
                 audit.Pending != (command.Result!.RoutingReason == PendingReason) || audit.Reason != ReasonFor(command.Result) ||
                 audit.RequiredEvidence is null || audit.RequiredEvidence.Any(signal => !Enum.IsDefined(signal)) ||
                 audit.ScoreDigest != Digest(command) || audit.ScoreDigest != Digest(document.RootElement.Deserialize<ScoreMailboxMessageAssociation>()) ||
-                command.ScoringKernelVersion != DeterministicAssociationScorer.CurrentKernelVersion ||
+                (command.ScoringKernelVersion != DeterministicAssociationScorer.CurrentKernelVersion &&
+                    (command.ScoringKernelVersion != CorrectionLearnedSignalScorer.CurrentM1KernelVersion ||
+                        command.Result.Outcome == AssociationScoringOutcome.AutoAssociated)) ||
                 command.Result.RedactionState != DeterministicAssociationScorer.MetadataOnlyRedactionState ||
                 command.Result.RetentionClass != DeterministicAssociationScorer.CollaborationRetentionClass ||
                 command.Result.SchemaVersion != DeterministicAssociationScorer.ResultSchemaVersion ||

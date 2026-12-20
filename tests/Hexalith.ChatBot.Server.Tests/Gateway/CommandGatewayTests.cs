@@ -1488,7 +1488,9 @@ public sealed partial class CommandGatewayTests
 
     private static ChatBotGatewayContext DirectContext(object command, string commandId)
     {
-        ClaimsPrincipal principal = command is Contracts.Commands.AssociateEmailToProject ? UiReviewer() : Principal(BoundTenant);
+        ClaimsPrincipal principal = command is Contracts.Commands.AssociateEmailToProject or Contracts.Commands.CorrectEmailProjectAssociation
+            ? UiReviewer()
+            : Principal(BoundTenant);
         return new ChatBotGatewayContext(
             Submission(principal, command, commandId: commandId),
             new ChatBotAuthenticatedActor(ActorId, principal),
@@ -5840,7 +5842,14 @@ public sealed partial class CommandGatewayTests
             commandAllowlist: new ChatBotSpineCommandAllowlist());
         var command = AssociationCorrectionCommand();
         var first = Submission(UiReviewer(), command, origin: ChatBotSurfaceOrigin.Ui);
-        var next = command with { PriorProjectId = command.TargetProjectId, TargetProjectId = command.PriorProjectId, SourceVersion = 3 };
+        var next = command with
+        {
+            PriorProjectId = command.TargetProjectId,
+            TargetProjectId = command.PriorProjectId,
+            SourceVersion = 3,
+            ExpectedRevision = 3,
+            DecisionSlotId = Hexalith.ChatBot.Contracts.Identities.AssociationDecisionSlot.ForRound(command.AssociationId, 3),
+        };
         var second = Submission(UiReviewer(), next, origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FBB");
         var original = (await gateway.SubmitAsync(first, token)).Accepted.ShouldNotBeNull();
         var advanced = (await gateway.SubmitAsync(second, token)).Accepted.ShouldNotBeNull();
@@ -5919,7 +5928,11 @@ public sealed partial class CommandGatewayTests
         AssertPreparedOutcome(replay.Accepted.ShouldNotBeNull(), accepted);
         var next = Submission(UiReviewer(), command with
         {
-            PriorProjectId = command.TargetProjectId, TargetProjectId = command.PriorProjectId, SourceVersion = 3,
+            PriorProjectId = command.TargetProjectId,
+            TargetProjectId = command.PriorProjectId,
+            SourceVersion = 3,
+            ExpectedRevision = 3,
+            DecisionSlotId = Hexalith.ChatBot.Contracts.Identities.AssociationDecisionSlot.ForRound(command.AssociationId, 3),
         }, origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FBC");
         (await gateway.SubmitAsync(next, token)).IsAccepted.ShouldBeFalse();
         var evidence = audit.GetPostCommitEnvelopes(legacy.TenantId, legacy.CommandId).Single();
@@ -5952,10 +5965,10 @@ public sealed partial class CommandGatewayTests
             commandAllowlist: new ChatBotSpineCommandAllowlist());
 
         ChatBotGatewayResult first = await gateway.SubmitAsync(
-            Submission(Principal(BoundTenant), AssociationCorrectionCommand(), origin: ChatBotSurfaceOrigin.Ui),
+            Submission(UiReviewer(), AssociationCorrectionCommand(), origin: ChatBotSurfaceOrigin.Ui),
             TestContext.Current.CancellationToken);
         ChatBotGatewayResult duplicate = await gateway.SubmitAsync(
-            Submission(Principal(BoundTenant), AssociationCorrectionCommand(rationale: "Same safe metadata."), origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FBB"),
+            Submission(UiReviewer(), AssociationCorrectionCommand(rationale: "Same safe metadata."), origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FBB"),
             TestContext.Current.CancellationToken);
 
         first.IsAccepted.ShouldBeTrue();
@@ -5983,10 +5996,10 @@ public sealed partial class CommandGatewayTests
             commandAllowlist: new ChatBotSpineCommandAllowlist());
 
         ChatBotGatewayResult first = await gateway.SubmitAsync(
-            Submission(Principal(BoundTenant), AssociationCorrectionCommand(), origin: ChatBotSurfaceOrigin.Ui),
+            Submission(UiReviewer(), AssociationCorrectionCommand(), origin: ChatBotSurfaceOrigin.Ui),
             TestContext.Current.CancellationToken);
         ChatBotGatewayResult conflict = await gateway.SubmitAsync(
-            Submission(Principal(BoundTenant), AssociationCorrectionCommand(targetProjectId: "project-003"), origin: ChatBotSurfaceOrigin.Ui),
+            Submission(UiReviewer(), AssociationCorrectionCommand(targetProjectId: "project-003"), origin: ChatBotSurfaceOrigin.Ui),
             TestContext.Current.CancellationToken);
 
         first.IsAccepted.ShouldBeTrue();
@@ -6017,7 +6030,7 @@ public sealed partial class CommandGatewayTests
             commandAllowlist: new ChatBotSpineCommandAllowlist());
 
         ChatBotGatewayResult result = await gateway.SubmitAsync(
-            Submission(Principal(BoundTenant), AssociationCorrectionCommand(rationale: "metadata-only correction rationale"), origin: ChatBotSurfaceOrigin.Ui),
+            Submission(UiReviewer(), AssociationCorrectionCommand(rationale: "metadata-only correction rationale"), origin: ChatBotSurfaceOrigin.Ui),
             TestContext.Current.CancellationToken);
 
         result.IsAccepted.ShouldBeFalse();
@@ -6841,6 +6854,7 @@ public sealed partial class CommandGatewayTests
             Submission(
                 Principal(
                     BoundTenant,
+                    new Claim("eventstore:surface", "ui"),
                     new Claim(ParticipantAuthorizationStage.ActorTypeClaim, ParticipantAuthorizationStage.HumanActorValue),
                     new Claim(ParticipantAuthorizationStage.ProjectOwnerClaim, ownedProjectId)),
                 AssociationCorrectionCommand(),
@@ -6881,6 +6895,7 @@ public sealed partial class CommandGatewayTests
             Submission(
                 Principal(
                     BoundTenant,
+                    new Claim("eventstore:surface", "ui"),
                     new Claim(ParticipantAuthorizationStage.ActorTypeClaim, ParticipantAuthorizationStage.HumanActorValue),
                     new Claim(ParticipantAuthorizationStage.ProjectOwnerClaim, "project-001"),
                     new Claim(ParticipantAuthorizationStage.ProjectOwnerClaim, "project-002")),
@@ -6922,6 +6937,7 @@ public sealed partial class CommandGatewayTests
             Submission(
                 Principal(
                     BoundTenant,
+                    new Claim("eventstore:surface", "ui"),
                     new Claim(ParticipantAuthorizationStage.ActorTypeClaim, ParticipantAuthorizationStage.HumanActorValue),
                     new Claim(ParticipantAuthorizationStage.ProjectOwnerClaim, "project-001"),
                     new Claim(ParticipantAuthorizationStage.ProjectOwnerClaim, "project-002")),
@@ -6963,6 +6979,7 @@ public sealed partial class CommandGatewayTests
             Submission(
                 Principal(
                     BoundTenant,
+                    new Claim("eventstore:surface", "ui"),
                     new Claim(ParticipantAuthorizationStage.ActorTypeClaim, ParticipantAuthorizationStage.HumanActorValue),
                     new Claim(ParticipantAuthorizationStage.ProjectOwnerClaim, "project-001"),
                     new Claim(ParticipantAuthorizationStage.ProjectOwnerClaim, "project-002")),
@@ -7001,6 +7018,7 @@ public sealed partial class CommandGatewayTests
             Submission(
                 Principal(
                     BoundTenant,
+                    new Claim("eventstore:surface", "ui"),
                     new Claim(ParticipantAuthorizationStage.ActorTypeClaim, ParticipantAuthorizationStage.HumanActorValue),
                     new Claim(ParticipantAuthorizationStage.ProjectOwnerClaim, "project-001"),
                     new Claim(ParticipantAuthorizationStage.ProjectOwnerClaim, "project-002")),
@@ -7650,7 +7668,8 @@ public sealed partial class CommandGatewayTests
 
     private static Hexalith.ChatBot.Contracts.Commands.CorrectEmailProjectAssociation AssociationCorrectionCommand(
         string? rationale = "Wrong project selected from safe metadata.",
-        string targetProjectId = "project-002")
+        string targetProjectId = "project-002",
+        long sourceVersion = 2)
         => new(
             "01ARZ3NDEKTSV4RRFFQ69G5FAV",
             "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
@@ -7660,8 +7679,12 @@ public sealed partial class CommandGatewayTests
             rationale,
             "01ARZ3NDEKTSV4RRFFQ69G5FAV",
             "hash-project-002",
-            2,
-            "chatbot.association-correction-command.v1");
+            sourceVersion,
+            "chatbot.association-correction-command.v1")
+        {
+            DecisionSlotId = Hexalith.ChatBot.Contracts.Identities.AssociationDecisionSlot.ForRound("01ARZ3NDEKTSV4RRFFQ69G5FAV", sourceVersion),
+            ExpectedRevision = sourceVersion,
+        };
 
     private static Hexalith.ChatBot.Contracts.Commands.RequestFailedWorkflowRetry RetryCommand(
         string reasonCode = "graph_throttled",

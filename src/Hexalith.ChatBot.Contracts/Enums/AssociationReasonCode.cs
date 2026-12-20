@@ -57,4 +57,25 @@ public enum AssociationReasonCode
 
     [EnumMember(Value = "authenticity-strictness-policy-invalid")]
     AuthenticityStrictnessPolicyInvalid,
+
+    [EnumMember(Value = "correction-learned-signal-applied")]
+    CorrectionLearnedSignalApplied,
+
+    [EnumMember(Value = "correction-learned-signal-disabled")]
+    CorrectionLearnedSignalDisabled,
+
+    [EnumMember(Value = "correction-learned-signal-stale")]
+    CorrectionLearnedSignalStale,
+
+    [EnumMember(Value = "correction-learned-signal-unauthorized")]
+    CorrectionLearnedSignalUnauthorized,
+
+    [EnumMember(Value = "correction-learned-signal-uncalibrated")]
+    CorrectionLearnedSignalUncalibrated,
+
+    [EnumMember(Value = "correction-learned-signal-unexplained")]
+    CorrectionLearnedSignalUnexplained,
+
+    [EnumMember(Value = "correction-learned-signal-deterministic-conflict")]
+    CorrectionLearnedSignalDeterministicConflict,
 }

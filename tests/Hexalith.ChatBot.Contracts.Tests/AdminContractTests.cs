@@ -234,6 +234,7 @@ public static class AdminContractTests
                 TenantPolicyKnobIds.AllowlistVersionPin,
                 TenantPolicyKnobIds.ApprovalPriorityWeights,
                 TenantPolicyKnobIds.ApprovalRouting,
+                TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled,
                 TenantPolicyKnobIds.AssociationRequiredEvidence,
                 TenantPolicyKnobIds.AssociationTHigh,
                 TenantPolicyKnobIds.AssociationTLow,

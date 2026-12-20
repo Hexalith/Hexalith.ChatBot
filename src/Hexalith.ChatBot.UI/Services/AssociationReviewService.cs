@@ -99,6 +99,9 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
             CanResume = status.CanResume == true,
             ScoringPending = status.ScoringPending == true,
             DecisionEvidenceFingerprint = status.DecisionEvidenceFingerprint,
+            SupersedingCorrectionId = status.SupersedingCorrectionId,
+            SupersedingCorrectionLink = status.SupersedingCorrectionLink,
+            SupersededByAssociationId = status.SupersededByAssociationId,
         };
     }
 
@@ -162,7 +165,11 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
             string.IsNullOrWhiteSpace(review.PredecessorAssociationId) ? review.AssociationId : review.PredecessorAssociationId,
             evidenceFingerprint,
             review.SourceVersion,
-            "chatbot.association-correction-command.v1");
+            "chatbot.association-correction-command.v1")
+        {
+            DecisionSlotId = review.DecisionSlotId,
+            ExpectedRevision = review.ExpectedRevision,
+        };
         CommandSubmissionResponse accepted = await _client
             .SubmitAsync(command, review.CorrelationId, origin: ChatBotSurfaceOrigin.Ui, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
@@ -278,19 +285,34 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
     /// </summary>
     private static string? UsableFingerprint(IReadOnlyList<AssociationEvidenceModel> evidence)
         => evidence
-            .FirstOrDefault(item => item.State is ChatBotEvidenceState.Available && !string.IsNullOrWhiteSpace(item.Fingerprint))
+            .FirstOrDefault(item => item.State is ChatBotEvidenceState.Available
+                && !string.IsNullOrWhiteSpace(item.Fingerprint)
+                && !string.Equals(item.FreshnessState, "stale", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(item.FreshnessState, "expired", StringComparison.OrdinalIgnoreCase))
             ?.Fingerprint;
 
     private static string CorrectionEvidenceFingerprint(AssociationReviewModel review, string targetProjectId)
     {
+        if (review.Evidence.Any(static item => string.Equals(item.FreshnessState, "expired", StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new InvalidOperationException("evidence-expired");
+        }
+
         AssociationCandidateModel? target = review.Candidates
             .FirstOrDefault(candidate => string.Equals(candidate.ProjectId, targetProjectId, StringComparison.Ordinal));
-        string? fingerprint = target is null
-            ? UsableFingerprint(review.Evidence)
-            : UsableFingerprint(target.Evidence);
-        return string.IsNullOrWhiteSpace(fingerprint)
-            ? throw new InvalidOperationException("stale-evidence")
-            : fingerprint;
+        IReadOnlyList<AssociationEvidenceModel> sourceEvidence = target is null ? review.Evidence : target.Evidence;
+        string? fingerprint = UsableFingerprint(sourceEvidence);
+        if (!string.IsNullOrWhiteSpace(fingerprint))
+        {
+            return fingerprint;
+        }
+
+        if (sourceEvidence.Any(static item => string.Equals(item.FreshnessState, "expired", StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new InvalidOperationException("evidence-expired");
+        }
+
+        throw new InvalidOperationException("stale-evidence");
     }
 
     private static string CurrentProjectIdForCorrection(AssociationReviewModel review, string targetProjectId)

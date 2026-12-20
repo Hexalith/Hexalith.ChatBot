@@ -472,6 +472,19 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
                 projects.Add(selectedProject);
             }
         }
+        else if (operation == nameof(CorrectEmailProjectAssociation))
+        {
+            // Correction requires current authority on both the source and destination Projects.
+            string? priorProject = ReadString(json, "PriorProjectId");
+            string? targetProject = ReadString(json, "TargetProjectId");
+            if (string.IsNullOrWhiteSpace(priorProject) || string.IsNullOrWhiteSpace(targetProject))
+            {
+                return Denied(operation);
+            }
+
+            projects.Add(priorProject);
+            projects.Add(targetProject);
+        }
         else if (!Association.AssociationDecisionInput.Supports(operation))
         {
             CollectReferences(json, ["ProjectId", "ProjectRef", "TargetProjectId", "PriorProjectId", "ProjectScopeRef", "ProjectIds", "ProjectRefs", "ProjectScopeRefs"], projects, ignoredRootProperty: ignoredOwnerReferenceProperty);

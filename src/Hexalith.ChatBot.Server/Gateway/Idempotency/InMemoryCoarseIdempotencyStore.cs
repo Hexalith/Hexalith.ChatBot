@@ -152,7 +152,8 @@ internal sealed class InMemoryCoarseIdempotencyStore(ISystemClock clock) : IIdem
         }
         var result = CoarseIdempotencyDecision.ReplayPriorOutcome(metadata, Clone(outcome), replay.Record);
         if (proposed.IdentityKeyHash is not { } replayIdentityKey) { return result; }
-        bool deferClaim = proposed.OperationClass == CoarseIdempotencyOperationClass.AssociationDecision.Code;
+        bool deferClaim = proposed.OperationClass == CoarseIdempotencyOperationClass.AssociationDecision.Code ||
+            proposed.OperationClass == CoarseIdempotencyOperationClass.Correction.Code;
         return await ClaimAsync(deferClaim, null, cancellationToken).ConfigureAwait(false) ?? result;
 
         async ValueTask<CoarseIdempotencyDecision?> ClaimAsync(bool defer, Func<bool>? authorityIsCurrent, CancellationToken token)
@@ -278,7 +279,7 @@ internal sealed class InMemoryCoarseIdempotencyStore(ISystemClock clock) : IIdem
             if (_records.TryGetValue(metadata.CoarseKeyHash, out PendingRecord? pending) && pending.Record.ReservationId == metadata.ReservationId)
             {
                 CommandSubmissionResponse stored = Clone(outcome);
-                pending.Record = pending.Record with { PriorOutcome = stored, VerifiedDecisionProjects = metadata.VerifiedDecisionProjects };
+                pending.Record = pending.Record with { PriorOutcome = stored, VerifiedDecisionProjects = metadata.VerifiedDecisionProjects ?? pending.Record.VerifiedDecisionProjects };
                 pending.PriorOutcome.TrySetResult(Clone(stored));
             }
         }
@@ -345,7 +346,7 @@ internal sealed class InMemoryCoarseIdempotencyStore(ISystemClock clock) : IIdem
            actual.ReasonCode == expected.ReasonCode && actual.RetryEligible == expected.RetryEligible;
 
     private static CoarseIdempotencyMetadata Metadata(CoarseIdempotencyRecord record)
-        => new(record.OperationClass, record.CoarseKeyHash, record.CanonicalEquivalenceHash, record.ExpiresAt, record.IdentityKeyHash, record.CreatedAt, record.ReservationId);
+        => new(record.OperationClass, record.CoarseKeyHash, record.CanonicalEquivalenceHash, record.ExpiresAt, record.IdentityKeyHash, record.CreatedAt, record.ReservationId, record.VerifiedDecisionProjects);
 
     private static CommandSubmissionResponse Clone(CommandSubmissionResponse outcome)
         => new()

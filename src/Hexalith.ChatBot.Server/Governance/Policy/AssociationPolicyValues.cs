@@ -16,8 +16,12 @@ internal static class AssociationPolicyValues
         TenantPolicyValue low = values.Values.Single(static value => value.KnobId == TenantPolicyKnobIds.AssociationTLow);
         TenantPolicyValue rules = values.Values.Single(static value => value.KnobId == TenantPolicyKnobIds.MailboxRoutingRules);
         TenantPolicyValue? evidence = values.Values.SingleOrDefault(static value => value.KnobId == TenantPolicyKnobIds.AssociationRequiredEvidence);
+        TenantPolicyValue? correctionEvidence = values.Values.SingleOrDefault(static value => value.KnobId == TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled);
         return new(new(high.NumberValue!.Value, low.NumberValue!.Value, version, evaluationRun),
-            rules.AssociationRulesValue ?? [], evidence?.RequiredAssociationEvidenceValue ?? []);
+            rules.AssociationRulesValue ?? [], evidence?.RequiredAssociationEvidenceValue ?? [])
+        {
+            CorrectionEvidenceEnabled = correctionEvidence?.BoolValue == true,
+        };
     }
 
     /// <summary>Computes a stable fingerprint over the normalized effective association values.</summary>
@@ -30,11 +34,13 @@ internal static class AssociationPolicyValues
             policy.Thresholds.TLow,
             Rules = policy.Rules.OrderBy(static rule => rule.RoutingRuleId, StringComparer.Ordinal),
             RequiredEvidence = policy.RequiredEvidence.Order(),
+            policy.CorrectionEvidenceEnabled,
         }));
     }
 
-    /// <summary>Rejects restrictions that lower a threshold or change the deterministic evidence without calibration.</summary>
+    /// <summary>Rejects restrictions that lower a threshold, enable M1 correction evidence, or change deterministic evidence without calibration.</summary>
     internal static bool RequiresCalibration(EffectiveAssociationPolicy current, EffectiveAssociationPolicy proposed)
         => proposed.Thresholds.THigh < current.Thresholds.THigh || proposed.Thresholds.TLow < current.Thresholds.TLow ||
-            !current.Rules.SequenceEqual(proposed.Rules) || !current.RequiredEvidence.SequenceEqual(proposed.RequiredEvidence);
+            !current.Rules.SequenceEqual(proposed.Rules) || !current.RequiredEvidence.SequenceEqual(proposed.RequiredEvidence) ||
+            (!current.CorrectionEvidenceEnabled && proposed.CorrectionEvidenceEnabled);
 }

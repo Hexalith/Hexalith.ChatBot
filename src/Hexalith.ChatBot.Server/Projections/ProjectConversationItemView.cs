@@ -957,7 +957,12 @@ internal sealed record ProjectConversationItemView(
             view.SourceVersion,
             view.CorrelationId,
             SafeNextAction: view.SafeNextAction,
-            PriorProjectId: string.Equals(view.PriorProjectId, view.ProjectId, StringComparison.Ordinal) ? view.PriorProjectId : null);
+            PriorProjectId: string.Equals(view.PriorProjectId, view.ProjectId, StringComparison.Ordinal) ? view.PriorProjectId : null,
+            DownstreamImpactStatus: view.DownstreamImpactStatus,
+            CorrectionId: view.CorrectionId,
+            PropagationStatus: view.PropagationStatus,
+            IsCorrectedContextStale: view.IsCorrectedContextStale || view.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed,
+            ResponsibleOwnerRole: view.ResponsibleOwnerRole);
     }
 
     public static ProjectConversationItemView? FromAssociationDecision(
@@ -1105,7 +1110,10 @@ internal sealed record ProjectConversationItemView(
             participant.EvidenceReference,
             participant.EvidenceFingerprint,
             participant.AllowedReviewActions,
-            participant.RedactionState);
+            participant.RedactionState,
+            DownstreamImpactStatus: association.DownstreamImpactStatus,
+            PropagationStatus: association.PropagationStatus,
+            IsCorrectedContextStale: association.IsCorrectedContextStale == true || association.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed);
     }
 
     public static ProjectConversationItemView FromAttachment(
@@ -1114,7 +1122,10 @@ internal sealed record ProjectConversationItemView(
     {
         ArgumentNullException.ThrowIfNull(attachment);
         ArgumentNullException.ThrowIfNull(association);
-        bool canExposeStoredReference = attachment.StorageStatus is ProjectConversationAttachmentStatus.Captured &&
+        bool correctionBlocked = association.IsCorrectedContextStale == true ||
+            association.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed;
+        bool canExposeStoredReference = !correctionBlocked &&
+            attachment.StorageStatus is ProjectConversationAttachmentStatus.Captured &&
             (!attachment.SafetyGateEvaluated || attachment.ScanStatus is ProjectConversationAttachmentStatus.Captured);
 
         return new ProjectConversationItemView(
@@ -1148,7 +1159,7 @@ internal sealed record ProjectConversationItemView(
             attachment.SourceVersion,
             attachment.CorrelationId,
             null,
-            attachment.SafeNextAction,
+            correctionBlocked ? association.SafeNextAction ?? "wait-for-propagation" : attachment.SafeNextAction,
             AttachmentDisplayName: attachment.SafeDisplayName,
             AttachmentContentType: attachment.ContentType,
             AttachmentSizeInBytes: attachment.SizeInBytes,
@@ -1159,10 +1170,13 @@ internal sealed record ProjectConversationItemView(
             AttachmentFileId: canExposeStoredReference ? attachment.FileId : null,
             AttachmentDuplicateState: attachment.DuplicateState,
             AttachmentRetryState: attachment.RetryState,
-            AttachmentAiContextEligibility: attachment.AiContextEligibility,
-            AttachmentAllowedActions: attachment.AllowedActions,
+            AttachmentAiContextEligibility: correctionBlocked ? "corrected-context-stale" : attachment.AiContextEligibility,
+            AttachmentAllowedActions: correctionBlocked ? [] : attachment.AllowedActions,
             AttachmentRedactionState: attachment.RedactionState,
-            SourceProviderAttachmentId: attachment.ProviderAttachmentId);
+            SourceProviderAttachmentId: attachment.ProviderAttachmentId,
+            DownstreamImpactStatus: association.DownstreamImpactStatus,
+            PropagationStatus: association.PropagationStatus,
+            IsCorrectedContextStale: correctionBlocked);
     }
 
     public static ProjectConversationItemView FromApprovalEvent(ApprovalEventView approval)

@@ -392,6 +392,68 @@ public sealed class AssociationReviewEffectsTests
         }
     }
 
+    [Fact]
+    public async Task CorrectionEffectShouldSendDecisionSlotIdAndExpectedRevisionAndBlockExpiredEvidence()
+    {
+        RecordingClient client = new() { LifecycleState = LifecycleState.Associated };
+        RecordingDispatcher dispatcher = new();
+        AssociationReviewState state = StateOf(client, selectedCandidateId: "01ARZ3NDEKTSV4RRFFQ69G5FBB");
+        AssociationReviewEffects effects = EffectsFor(client, state);
+
+        await effects.HandleCorrectionAsync(new SubmitAssociationCorrectionAction(), dispatcher);
+
+        client.SubmitCount.ShouldBe(1);
+        var submitted = client.SubmittedCommand.ShouldBeOfType<Hexalith.ChatBot.Contracts.Commands.CorrectEmailProjectAssociation>();
+        submitted.ExpectedRevision.ShouldBe(1);
+        submitted.DecisionSlotId.ShouldBe(
+            Hexalith.ChatBot.Contracts.Identities.AssociationDecisionSlot.ForRound(submitted.AssociationId, 1));
+        submitted.PriorProjectId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FB9");
+        submitted.TargetProjectId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FBB");
+
+        // Expired evidence must fail closed before calling the client.
+        RecordingClient expiredClient = new() { LifecycleState = LifecycleState.Associated };
+        RecordingDispatcher expiredDispatcher = new();
+        AssociationReviewState expiredState = state with
+        {
+            Review = state.Review! with
+            {
+                Evidence = [.. state.Review!.Evidence.Select(static e => e with { FreshnessState = "expired" })],
+            },
+        };
+        await EffectsFor(expiredClient, expiredState).HandleCorrectionAsync(new SubmitAssociationCorrectionAction(), expiredDispatcher);
+        expiredClient.SubmitCount.ShouldBe(0);
+        expiredDispatcher.Actions.OfType<AssociationCorrectionValidationRejectedAction>()
+            .Single().ValidationErrorCode.ShouldBe("evidence-expired");
+    }
+
+    [Fact]
+    public void CorrectionStatusPolicyShouldKeepCorrectingPendingAndNeverClaimSuccess()
+    {
+        AssociationReviewActionPolicy.ResolveCorrectionStatus(
+            [],
+            "complete",
+            "complete",
+            "project-beta",
+            isCorrectedContextStale: false,
+            lifecycleState: "Correcting").ShouldBe(AssociationCorrectionStatus.Pending);
+
+        AssociationReviewActionPolicy.ResolveCorrectionStatus(
+            [],
+            "delayed",
+            "delayed",
+            "project-beta",
+            isCorrectedContextStale: true,
+            lifecycleState: "CorrectionDelayed").ShouldBe(AssociationCorrectionStatus.Delayed);
+
+        AssociationReviewActionPolicy.ResolveCorrectionStatus(
+            [],
+            "complete",
+            "complete",
+            "project-beta",
+            isCorrectedContextStale: false,
+            lifecycleState: "Corrected").ShouldBe(AssociationCorrectionStatus.Success);
+    }
+
     /// <summary>Only the load that started a submission can apply its eventual outcome.</summary>
     [Theory]
     [InlineData(false, "accepted", "current")]
@@ -495,7 +557,7 @@ public sealed class AssociationReviewEffectsTests
             updated.IsSubmitting.ShouldBeFalse();
             updated.ValidationErrorCode.ShouldBe("stale-evidence");
             updated.ErrorCode.ShouldBeNull();
-            updated.FailureActivation.ShouldBe(correction ? current.FailureActivation : current.FailureActivation + 1);
+            updated.FailureActivation.ShouldBe(current.FailureActivation + 1);
             updated.Review.ShouldBeSameAs(originalReview);
         }
         else

@@ -451,6 +451,7 @@ public sealed class TrustedAuthorityTests
     [InlineData("user")]
     public async Task OwnerAuthorizedNormalizedHumanCanCorrectBothBoundProjects(string? actorType)
     {
+        const string intakeId = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
         ClaimsPrincipal principal = TrustedAuthorityFixture.Principal();
         ClaimsIdentity identity = (ClaimsIdentity)principal.Identity!;
         identity.RemoveClaim(identity.FindFirst(ParticipantAuthorizationStage.ActorTypeClaim)!);
@@ -459,18 +460,31 @@ public sealed class TrustedAuthorityTests
             identity.AddClaim(new(ParticipantAuthorizationStage.ActorTypeClaim, actorType));
         }
 
-        ChatBotRequestContextResolver.TryResolve(principal, ChatBotSurfaceOrigin.Api, out ChatBotRequestContext? context, out _).ShouldBeTrue();
+        identity.AddClaim(new("eventstore:surface", "ui"));
+
+        ChatBotRequestContextResolver.TryResolve(principal, ChatBotSurfaceOrigin.Ui, out ChatBotRequestContext? context, out _).ShouldBeTrue();
         context!.ActorClass.ShouldBe("human");
         TrustedAuthorityClock clock = new();
         SyntheticOwnerAuthorityProvider owner = new(clock);
-        CorrectEmailProjectAssociation correction = new(Note, "intake-alpha", "project-prior", "project-target", AssociationCorrectionKind.ProjectReassignment,
-            null, "association-prior", "fingerprint-alpha", 1, "v1");
-        ChatBotCommandSubmission submission = new(principal, new CommandSubmissionRequest { CommandType = nameof(CorrectEmailProjectAssociation), Command = correction }, "correlation-alpha", null);
+        CorrectEmailProjectAssociation correction = new(Note, intakeId, "project-prior", "project-target", AssociationCorrectionKind.ProjectReassignment,
+            null, Note, "fingerprint-alpha", 2, "chatbot.association-correction-command.v1")
+        {
+            DecisionSlotId = Hexalith.ChatBot.Contracts.Identities.AssociationDecisionSlot.ForRound(Note, 2),
+            ExpectedRevision = 2,
+        };
+        ChatBotCommandSubmission submission = new(principal, new CommandSubmissionRequest { CommandType = nameof(CorrectEmailProjectAssociation), Command = correction }, "correlation-alpha", null, ChatBotSurfaceOrigin.Ui);
         ParticipantAuthorizationStage stage = new(clock: clock, requestAuthorizer: TrustedAuthorityFixture.Authorizer(clock, owner));
         ChatBotAuthorizationResult result = await stage.AuthorizeAsync(submission, new("actor-alpha", principal, RequestContext: context), new("tenant-alpha"), TestContext.Current.CancellationToken);
         result.IsAllowed.ShouldBeTrue();
         owner.Requests.ShouldContain(static request => request.Owner == "Projects" && request.ResourceId == "project-prior" && request.RequireCurrent);
         owner.Requests.ShouldContain(static request => request.Owner == "Projects" && request.ResourceId == "project-target" && request.RequireCurrent);
+        owner.Requests.ShouldContain(static request => request.Owner == "ChatBot" && request.ResourceId == intakeId && request.RequireCurrent);
+
+        // Non-UI API origin must be denied for human-only confidential UI correction.
+        ChatBotRequestContextResolver.TryResolve(principal, ChatBotSurfaceOrigin.Api, out ChatBotRequestContext? apiContext, out _).ShouldBeTrue();
+        ChatBotCommandSubmission apiSubmission = new(principal, new CommandSubmissionRequest { CommandType = nameof(CorrectEmailProjectAssociation), Command = correction }, "correlation-alpha", null, ChatBotSurfaceOrigin.Api);
+        ChatBotAuthorizationResult apiResult = await stage.AuthorizeAsync(apiSubmission, new("actor-alpha", principal, RequestContext: apiContext), new("tenant-alpha"), TestContext.Current.CancellationToken);
+        apiResult.IsAllowed.ShouldBeFalse();
     }
 
     [Theory]

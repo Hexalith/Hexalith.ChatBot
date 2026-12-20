@@ -315,9 +315,30 @@ public sealed partial class CommandGatewayTests
             state.IdentityRecords.Single().DomainReservation!.SdkSubmissionAccepted.ShouldBeFalse();
             state.RejectSdkConfirmations = 1;
         });
-        ChatBotGatewayResult failed = await Gateway(new AcceptedCommandDispatcher(platform, null!, null!, clock, correctionPropagation: coordinator), clock: clock,
+        var correction = AssociationCorrectionCommand();
+        AssociationCorrectionTestFixture correctionFixture = new(
+            clock,
+            BoundTenant,
+            correction.AssociationId,
+            correction.IntakeId,
+            correction.PriorProjectId,
+            correction.TargetProjectId,
+            correction.CandidateEvidenceFingerprint,
+            currentSourceVersion: correction.SourceVersion);
+        ChatBotGatewayResult failed = await Gateway(
+            new AcceptedCommandDispatcher(
+                platform,
+                null!,
+                null!,
+                clock,
+                correctionPropagation: coordinator,
+                authorizer: correctionFixture.Authorizer,
+                associationPolicy: correctionFixture.AssociationPolicy,
+                associationSource: correctionFixture.AssociationSource,
+                admissionEvidence: correctionFixture.AdmissionEvidence),
+            clock: clock,
             idempotencyStore: new DaprCoarseIdempotencyStore(state, clock, eventStore: platform))
-            .SubmitAsync(Submission(Principal(BoundTenant), AssociationCorrectionCommand()), TestContext.Current.CancellationToken);
+            .SubmitAsync(Submission(UiReviewer(), correction, origin: Hexalith.ChatBot.Contracts.Enums.ChatBotSurfaceOrigin.Ui), TestContext.Current.CancellationToken);
         failed.IsAccepted.ShouldBeFalse();
         failed.Problem.ShouldNotBeNull().Status.ShouldBe(503);
         coordinator.Starts.ShouldBe(1);

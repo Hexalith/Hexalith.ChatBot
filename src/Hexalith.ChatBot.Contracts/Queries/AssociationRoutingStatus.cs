@@ -88,4 +88,8 @@ public sealed record AssociationRoutingStatus(
     /// <summary>Gets the authorized intake projection status when the source link was verified.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public MailboxAssociationContextStatus? MailboxAssociationContext { get; init; }
+
+    /// <summary>Gets inspectable M1 correction-derived learned-signal evaluations when present.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<AssociationLearnedSignalProvenance>? LearnedSignalEvaluations { get; init; }
 }

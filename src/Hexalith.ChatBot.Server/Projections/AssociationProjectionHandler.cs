@@ -2,6 +2,7 @@ using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.Server.Association;
 using Hexalith.ChatBot.Server.Association.Intake;
+using Hexalith.ChatBot.Server.Association.Scoring;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Lifecycle.Attachments;
 using Hexalith.ChatBot.Server.Operations;
@@ -15,19 +16,22 @@ internal sealed class AssociationProjectionHandler
     private readonly IProjectConversationProjectionStore? _conversationStore;
     private readonly IAttachmentCaptureCoordinator? _attachmentCaptureCoordinator;
     private readonly IAiActionProposalInvalidationCoordinator? _aiActionProposalInvalidationCoordinator;
+    private readonly ICorrectionLearnedSignalStore? _learnedSignalStore;
 
     public AssociationProjectionHandler(
         IAssociationProjectionStore store,
         ISystemClock clock,
         IProjectConversationProjectionStore? conversationStore = null,
         IAttachmentCaptureCoordinator? attachmentCaptureCoordinator = null,
-        IAiActionProposalInvalidationCoordinator? aiActionProposalInvalidationCoordinator = null)
+        IAiActionProposalInvalidationCoordinator? aiActionProposalInvalidationCoordinator = null,
+        ICorrectionLearnedSignalStore? learnedSignalStore = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _conversationStore = conversationStore;
         _attachmentCaptureCoordinator = attachmentCaptureCoordinator;
         _aiActionProposalInvalidationCoordinator = aiActionProposalInvalidationCoordinator;
+        _learnedSignalStore = learnedSignalStore;
     }
 
     public enum ProjectionOutcome
@@ -181,6 +185,7 @@ internal sealed class AssociationProjectionHandler
             CorrectionActorId = existing.CorrectionActorId,
             CorrectionActorType = existing.CorrectionActorType,
             CorrectedAt = existing.CorrectedAt,
+            LearnedSignalEvaluations = existing.LearnedSignalEvaluations,
         });
     }
 
@@ -224,7 +229,7 @@ internal sealed class AssociationProjectionHandler
             if (MatchesProjectWrite(existing, notification))
             {
                 var repair = existing with { SourceVersion = notification.SourceVersion };
-                if (repair.LifecycleState == LifecycleState.Corrected)
+                if (repair.LifecycleState is LifecycleState.Correcting or LifecycleState.Corrected)
                 {
                     repair = repair with
                     {
@@ -385,6 +390,7 @@ internal sealed class AssociationProjectionHandler
             PropagationDeliveryDigest = ProgressDigest(notification),
             DecisionEnvelopeRevision = notification.DecisionEnvelopeId is null
                 ? existing?.DecisionEnvelopeRevision : notification.SourceVersion,
+            LearnedSignalEvaluations = notification.LearnedSignalEvaluations ?? existing?.LearnedSignalEvaluations,
         };
         if (!view.CanProject)
         {
@@ -393,7 +399,84 @@ internal sealed class AssociationProjectionHandler
 
         await _store.SaveAsync(view, cancellationToken).ConfigureAwait(false);
         await ProjectConversationAsync(view, runSideEffects, cancellationToken).ConfigureAwait(false);
+        if (runSideEffects && startsNewCorrection)
+        {
+            await RecordCorrectionLearnedSignalAsync(view, cancellationToken).ConfigureAwait(false);
+        }
+
         return ProjectionOutcome.Applied;
+    }
+
+    private async Task RecordCorrectionLearnedSignalAsync(AssociationCandidateView view, CancellationToken cancellationToken)
+    {
+        if (_learnedSignalStore is null ||
+            view.CorrectionKind is null ||
+            view.LifecycleState != LifecycleState.Correcting ||
+            string.IsNullOrWhiteSpace(view.CorrectionId) ||
+            string.IsNullOrWhiteSpace(view.PriorProjectId) ||
+            string.IsNullOrWhiteSpace(view.CorrectedProjectId))
+        {
+            return;
+        }
+
+        string? policySnapshot = !string.IsNullOrWhiteSpace(view.PolicySnapshotVersion)
+            ? view.PolicySnapshotVersion
+            : view.ThresholdPolicyVersion;
+        if (string.IsNullOrWhiteSpace(policySnapshot))
+        {
+            return;
+        }
+
+        bool useThreadFeature = !string.IsNullOrWhiteSpace(view.SourceThreadId) &&
+            AuditMetadata.IsSafeStableIdentifier(view.SourceThreadId) &&
+            !view.SourceThreadId.Contains('@');
+        string featureKind = useThreadFeature ? "conversation-thread-correction" : "mailbox-source-correction";
+        string featureKey = useThreadFeature ? view.SourceThreadId! : view.SourceMailboxId;
+        DateTimeOffset recordedAtUtc = (view.CorrectedAt ?? _clock.UtcNow).ToUniversalTime();
+        DateTimeOffset expiresAtUtc = recordedAtUtc.AddDays(90);
+        string authorizationEvidenceRef = $"correction-decision:{view.DecisionEnvelopeId ?? view.CorrectionId}";
+        string fingerprint = AssociationRoutingAudit.Digest(new
+        {
+            view.TenantId,
+            view.CorrectionId,
+            view.AssociationId,
+            view.PriorProjectId,
+            view.CorrectedProjectId,
+            featureKind,
+            featureKey,
+            policySnapshot,
+        });
+
+        CorrectionLearnedSignalRecord record = new(
+            $"learned:{view.CorrectionId}",
+            view.TenantId,
+            view.CorrectedProjectId,
+            view.PriorProjectId,
+            view.CorrectionId,
+            view.AssociationId,
+            view.SourceMailboxId,
+            useThreadFeature ? view.SourceThreadId : null,
+            CorrectionLearnedSignalRecord.CurrentDatasetVersion,
+            policySnapshot,
+            authorizationEvidenceRef,
+            featureKind,
+            featureKey,
+            "bounded-m1-candidate",
+            0.15,
+            CalibrationRunReference: null,
+            IsCalibrated: false,
+            DeterministicAssociationScorer.MetadataOnlyRedactionState,
+            "human-project-reassignment",
+            recordedAtUtc,
+            expiresAtUtc,
+            fingerprint);
+
+        if (!record.HasValidProvenance())
+        {
+            return;
+        }
+
+        await _learnedSignalStore.RecordAsync(record, cancellationToken).ConfigureAwait(false);
     }
 
     // Sparse events are enriched from the current view. Bind the actual transition and
@@ -426,7 +509,7 @@ internal sealed class AssociationProjectionHandler
             return view.PropagationDeliveryDigest == ProgressDigest(delivery);
         }
 
-        if (view.LifecycleState == LifecycleState.Corrected)
+        if (view.LifecycleState is LifecycleState.Correcting or LifecycleState.Corrected)
         {
             return view.CorrectionId == delivery.CorrectionId && view.WorkflowInstanceId == delivery.WorkflowInstanceId &&
                 view.CorrectionKind == delivery.CorrectionKind && view.PriorProjectId == delivery.PriorProjectId &&

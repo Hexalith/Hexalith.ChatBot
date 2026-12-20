@@ -215,9 +215,26 @@ public sealed partial class CommandGatewayTests
         // Exercise the same association stream and durable SDK receipt without bypassing the
         // live capture and Project checks now required for a review decision.
         var correction = AssociationCorrectionCommand();
-        ChatBotCommandSubmission submission = Submission(Principal(BoundTenant), correction, origin: Hexalith.ChatBot.Contracts.Enums.ChatBotSurfaceOrigin.Ui);
+        ChatBotCommandSubmission submission = Submission(UiReviewer(), correction, origin: Hexalith.ChatBot.Contracts.Enums.ChatBotSurfaceOrigin.Ui);
         platform.OnReceivedSubmission = _ => state.ThrowOutcomeWrites = 100;
-        AcceptedCommandDispatcher originalDispatcher = new(platform, null!, null!, clock);
+        AssociationCorrectionTestFixture correctionFixture = new(
+            clock,
+            BoundTenant,
+            correction.AssociationId,
+            correction.IntakeId,
+            correction.PriorProjectId,
+            correction.TargetProjectId,
+            correction.CandidateEvidenceFingerprint,
+            currentSourceVersion: correction.SourceVersion);
+        AcceptedCommandDispatcher originalDispatcher = new(
+            platform,
+            null!,
+            null!,
+            clock,
+            authorizer: correctionFixture.Authorizer,
+            associationPolicy: correctionFixture.AssociationPolicy,
+            associationSource: correctionFixture.AssociationSource,
+            admissionEvidence: correctionFixture.AdmissionEvidence);
         CommandGateway original = Gateway(originalDispatcher, clock: clock,
             idempotencyStore: new DaprCoarseIdempotencyStore(state, clock, eventStore: platform),
             auditWriter: new RecordingAuditWriter { PostCommitResult = AuditWriteResult.Unavailable("audit_unavailable") },

@@ -4,12 +4,15 @@ using System.Text;
 using System.Text.Json;
 
 using Hexalith.ChatBot.Contracts.Commands;
+using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Contracts.Queries;
 using Hexalith.ChatBot.Server.Adapters.AiProvider;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Governance.AiMediation;
 using Hexalith.ChatBot.Server.Governance.Conversations;
 using Hexalith.ChatBot.Server.Gateway;
+using Hexalith.ChatBot.Server.Gateway.Stages;
+using Hexalith.ChatBot.Server.Lifecycle.Workflows;
 using Hexalith.ChatBot.Server.Operations;
 using Hexalith.EventStore.Client.Gateway;
 using Hexalith.EventStore.Contracts.Commands;
@@ -28,7 +31,8 @@ internal sealed partial class AiExecutionCoordinator(
     ISystemClock clock,
     ILogger<AiExecutionCoordinator> logger,
     IChatBotAdmissionMarker? admissionMarker = null,
-    TimeSpan? providerExecutionDeadline = null) : BackgroundService, IAiExecutionCoordinator
+    TimeSpan? providerExecutionDeadline = null,
+    ICorrectedContextReadinessPolicy? correctedContextReadiness = null) : BackgroundService, IAiExecutionCoordinator
 {
     private const int MaximumConcurrentExecutions = 4;
     private const int MaximumProviderExecutionAttempts = 3;
@@ -261,6 +265,43 @@ internal sealed partial class AiExecutionCoordinator(
             if (work.Status is AiExecutionWorkStatus.CompletionPending && work.CompletionRecord is not null)
             {
                 record = work.CompletionRecord;
+            }
+            else if (correctedContextReadiness is not null &&
+                work.Execution is { } blockedExecution &&
+                !(await correctedContextReadiness.EvaluateProjectAsync(work.TenantId, work.ProjectId, stoppingToken).ConfigureAwait(false)).IsUsable)
+            {
+                // Fail closed while an association correction is propagating: never invoke the AI provider.
+                record = new LowRiskAiAssistanceExecutionRecord(
+                    blockedExecution.ExecutionId,
+                    blockedExecution.ProposalId,
+                    AiActionApprovalGate.AssistanceKindToken(blockedExecution.AssistanceKind),
+                    "failed",
+                    "blocked-by-correction",
+                    "none",
+                    clock.UtcNow,
+                    blockedExecution.SourceEvidenceReferences,
+                    blockedExecution.ContextPackageId,
+                    blockedExecution.ContextPackageVersion,
+                    blockedExecution.ContextPackageRedactionState,
+                    blockedExecution.PolicySnapshotId ?? "unavailable",
+                    ChatBotRefusalReasonCodes.CorrectedContextInvalidated,
+                    $"audit:{blockedExecution.ExecutionId}",
+                    "available",
+                    work.CorrelationId,
+                    blockedExecution.RedactionState,
+                    "blocked",
+                    "wait-for-propagation",
+                    FailureCode: ChatBotRefusalReasonCodes.CorrectedContextInvalidated,
+                    Retryability: "retry-after-correction",
+                    RedactionState: blockedExecution.RedactionState,
+                    RetentionClass: blockedExecution.RetentionClass);
+                bool persistedBlocked = await workStore
+                    .MarkCompletionPendingAsync(work.Key, _owner, record, clock.UtcNow, stoppingToken)
+                    .ConfigureAwait(false);
+                if (!persistedBlocked)
+                {
+                    return;
+                }
             }
             else
             {

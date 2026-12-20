@@ -19,6 +19,42 @@ internal sealed class ReadModelAssociationProjectionStore(IReadModelStore store)
                 cancellationToken)
             .ConfigureAwait(false)).Value;
 
+    public async Task<IReadOnlyList<AssociationCandidateView>> ListByProjectAsync(
+        string tenantId,
+        string projectId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(projectId);
+
+        string[]? associationIds = (await store
+            .GetAsync<string[]>(
+                ChatBotReadModelStoreNames.StateStoreName,
+                ProjectIndexKeyFor(tenantId, projectId),
+                cancellationToken)
+            .ConfigureAwait(false)).Value;
+        if (associationIds is not { Length: > 0 })
+        {
+            return [];
+        }
+
+        List<AssociationCandidateView> views = [];
+        foreach (string associationId in associationIds)
+        {
+            AssociationCandidateView? view = await GetAsync(tenantId, associationId, cancellationToken).ConfigureAwait(false);
+            if (view is not null &&
+                string.Equals(view.TenantId, tenantId, StringComparison.Ordinal) &&
+                (string.Equals(view.ProjectId, projectId, StringComparison.Ordinal) ||
+                 string.Equals(view.PriorProjectId, projectId, StringComparison.Ordinal) ||
+                 string.Equals(view.CorrectedProjectId, projectId, StringComparison.Ordinal)))
+            {
+                views.Add(view);
+            }
+        }
+
+        return views;
+    }
+
     public async Task SaveAsync(AssociationCandidateView view, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(view);
@@ -31,7 +67,32 @@ internal sealed class ReadModelAssociationProjectionStore(IReadModelStore store)
                 new ReadModelWriteContext(Category: nameof(AssociationCandidateView), ProjectionType: nameof(AssociationProjectionHandler), CorrelationId: view.CorrelationId),
                 cancellationToken: cancellationToken)
             .ConfigureAwait(false);
+
+        string[] projectIds = new[] { view.ProjectId, view.PriorProjectId, view.CorrectedProjectId }
+            .Where(static id => !string.IsNullOrWhiteSpace(id))
+            .Select(static id => id!)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        foreach (string projectId in projectIds)
+        {
+            _ = await ReadModelWritePolicy
+                .UpdateAsync<string[]>(
+                    store,
+                    ChatBotReadModelStoreNames.StateStoreName,
+                    ProjectIndexKeyFor(view.TenantId, projectId),
+                    current => current is null
+                        ? [view.AssociationId]
+                        : current.Contains(view.AssociationId, StringComparer.Ordinal)
+                            ? current
+                            : [.. current, view.AssociationId],
+                    new ReadModelWriteContext(Category: nameof(AssociationCandidateView), ProjectionType: nameof(AssociationProjectionHandler), CorrelationId: view.CorrelationId),
+                    cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+        }
     }
+
+    private static string ProjectIndexKeyFor(string tenantId, string projectId)
+        => $"{tenantId}:association-project-index:{projectId}";
 
     private static AssociationCandidateView MergeDecisionLinks(AssociationCandidateView? current, AssociationCandidateView incoming)
     {

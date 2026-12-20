@@ -37,27 +37,45 @@ internal static class ChatBotReadQueryResultMapper
         ProjectConversationPage page,
         string? nextCursor,
         string requestCorrelationId,
-        ProjectAiContextPackage? aiContextPackage)
+        ProjectAiContextPackage? aiContextPackage,
+        bool correctedContextBlocked = false)
     {
         ProjectConversationReadStatus status = ProjectConversationReadStatus.Empty;
         LifecycleState state = LifecycleState.Proposed;
         string? safeNextAction = "none";
+        var authoritative = page.AuthoritativeItems ?? page.Items;
+        ProjectConversationItemView? correctingItem = authoritative
+            .FirstOrDefault(static item => item.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed);
+        ProjectConversationItemView? staleItem = authoritative
+            .FirstOrDefault(static item => item.IsCorrectedContextStale == true);
         if (page.Items.Count > 0)
         {
             ProjectConversationItemView latest = page.LatestItem ?? ProjectConversationItemView.LatestOf(page.Items)!;
-            state = latest.LifecycleState;
-            status = latest.LifecycleState switch
-            {
-                LifecycleState.Correcting or LifecycleState.CorrectionDelayed => ProjectConversationReadStatus.Blocked,
-                LifecycleState.Failed => ProjectConversationReadStatus.Degraded,
-                LifecycleState.Corrected when latest.SafeNextAction is not null => ProjectConversationReadStatus.Stale,
-                _ => ProjectConversationReadStatus.Current,
-            };
-            safeNextAction = latest.SafeNextAction ?? (status == ProjectConversationReadStatus.Current ? "none" : "review-status");
+            state = correctingItem?.LifecycleState ?? latest.LifecycleState;
+            status = correctedContextBlocked || correctingItem is not null
+                ? ProjectConversationReadStatus.Blocked
+                : staleItem is not null
+                    ? ProjectConversationReadStatus.Stale
+                    : latest.LifecycleState switch
+                    {
+                        LifecycleState.Correcting or LifecycleState.CorrectionDelayed => ProjectConversationReadStatus.Blocked,
+                        LifecycleState.Failed => ProjectConversationReadStatus.Degraded,
+                        LifecycleState.Corrected when latest.SafeNextAction is not null => ProjectConversationReadStatus.Stale,
+                        _ => ProjectConversationReadStatus.Current,
+                    };
+            safeNextAction = correctingItem?.SafeNextAction
+                ?? staleItem?.SafeNextAction
+                ?? latest.SafeNextAction
+                ?? (status == ProjectConversationReadStatus.Current ? "none" : "wait-for-propagation");
+        }
+        else if (correctedContextBlocked)
+        {
+            status = ProjectConversationReadStatus.Blocked;
+            state = LifecycleState.Correcting;
+            safeNextAction = "wait-for-propagation";
         }
 
         // Legacy source rows have no correction marker. Match their decision even across pages.
-        var authoritative = page.AuthoritativeItems ?? page.Items;
         var priorCorrections = authoritative
             .Where(item => item.PriorProjectId == projectId && item.CorrectedProjectId != projectId)
             .Select(item => (item.AssociationId, item.SourceVersion)).ToHashSet();
@@ -66,7 +84,31 @@ internal static class ChatBotReadQueryResultMapper
             .Where(item => item.Kind == ProjectConversationItemKind.EmailDerived &&
                 priorCorrections.Contains((item.AssociationId, item.SourceVersion)))
             .Select(item => (item.AssociationId, item.IntakeId)).ToHashSet();
-        var visible = page.Items.Select(item => item.ForProjectRead(priorCorrections, priorEmails)).ToArray();
+        var visible = page.Items
+            .Select(item =>
+            {
+                ProjectConversationItemView projected = item.ForProjectRead(priorCorrections, priorEmails);
+                if (!correctedContextBlocked &&
+                    projected.LifecycleState is not (LifecycleState.Correcting or LifecycleState.CorrectionDelayed) &&
+                    projected.IsCorrectedContextStale != true)
+                {
+                    return projected;
+                }
+
+                return projected with
+                {
+                    IsCorrectedContextStale = true,
+                    AttachmentFolderId = null,
+                    AttachmentFileId = null,
+                    AttachmentAiContextEligibility = projected.Kind == ProjectConversationItemKind.Attachment
+                        ? "corrected-context-stale"
+                        : projected.AttachmentAiContextEligibility,
+                    AttachmentAllowedActions = projected.Kind == ProjectConversationItemKind.Attachment
+                        ? []
+                        : projected.AttachmentAllowedActions,
+                };
+            })
+            .ToArray();
         return new ProjectConversationResponse(
             projectId,
             visible.FirstOrDefault(static item => !string.IsNullOrWhiteSpace(item.ProjectDisplayName))?.ProjectDisplayName,
@@ -231,6 +273,7 @@ internal static class ChatBotReadQueryResultMapper
             ScoringPending = view.ScoringPending,
             DecisionEnvelopeId = view.DecisionEnvelopeId,
             DecisionEvidenceFingerprint = view.DecisionEvidenceFingerprint,
+            LearnedSignalEvaluations = view.LearnedSignalEvaluations,
         };
     }
 

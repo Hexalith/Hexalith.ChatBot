@@ -55,13 +55,18 @@ internal sealed class AssociationPolicyChangeWorkflow(
             return Conflict;
         }
 
+        string expectedSchema = active?.SchemaVersion ?? TenantPolicySchemaVersions.M0;
+        bool validSchema = command.SchemaVersion == expectedSchema ||
+            (expectedSchema == TenantPolicySchemaVersions.M0 &&
+             command.SchemaVersion == TenantPolicySchemaVersions.M1Preview &&
+             command.ChangedKnobIds?.Contains(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled, StringComparer.Ordinal) == true);
         if (started.Offset != TimeSpan.Zero || expiry.Offset != TimeSpan.Zero || expiry <= started || expiry - started > MaximumLifetime ||
-            command.SchemaVersion != (active?.SchemaVersion ?? TenantPolicySchemaVersions.M0) ||
+            !validSchema ||
             !Safe(command.PolicyChangeId, command.ProposedPolicySnapshotId, command.ReasonCode, command.CorrelationId) ||
             command.PolicyChangeId is TenantPolicySnapshotHistory.AssociationStreamId || command.ProposedPolicySnapshotId == DefaultId ||
             command.PolicyChangeId == command.ProposedPolicySnapshotId || command.ProposedPolicySnapshotId == TenantPolicySnapshotHistory.AssociationStreamId ||
             command.EvaluationRunReference is not null && !Safe(command.EvaluationRunReference) ||
-            command.ChangedKnobIds is not { Count: > 0 and <= 4 } ||
+            command.ChangedKnobIds is not { Count: > 0 and <= 5 } ||
             command.ChangedKnobIds.Any(static id => !TenantPolicySchema.IsAssociationKnob(id)) ||
             !TenantPolicySchema.Validate(command.ChangeSet).IsValid ||
             !SameKnobs(command.ChangedKnobIds, command.ChangeSet.Values.Select(static value => value.KnobId)) ||

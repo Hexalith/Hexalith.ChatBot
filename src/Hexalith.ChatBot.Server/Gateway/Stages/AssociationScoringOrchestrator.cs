@@ -23,7 +23,8 @@ internal sealed class AssociationScoringOrchestrator(
     MailboxAssociationContextReader? mailboxContext = null,
     ChatBotRequestAuthorizer? authorizer = null,
     TimeProvider? timeProvider = null,
-    AssociationPolicyResolver? policyResolver = null) : IAssociationScoringOrchestrator
+    AssociationPolicyResolver? policyResolver = null,
+    ICorrectionLearnedSignalStore? learnedSignalStore = null) : IAssociationScoringOrchestrator
 {
     private const string Operation = nameof(ScoreMailboxMessageAssociation);
     private const double M0VerifiedSignalWeight = 0.90;
@@ -264,6 +265,58 @@ internal sealed class AssociationScoringOrchestrator(
             preparationFailure,
             directory.ConversationAmbiguous);
         AssociationScoringComputation computation = DeterministicAssociationScorer.Score(input);
+        if (effective is not null && learnedSignalStore is not null)
+        {
+            IReadOnlyList<CorrectionLearnedSignalRecord> learnedSignals = await learnedSignalStore
+                .FindMatchingAsync(tenant, source.MailboxId, source.ThreadId, cancellationToken)
+                .ConfigureAwait(false);
+            if (learnedSignals.Count > 0)
+            {
+                string[] additionalLearnedTargets = [.. learnedSignals
+                    .Where(static signal => signal is not null && !string.IsNullOrWhiteSpace(signal.TargetProjectId))
+                    .Select(static signal => signal.TargetProjectId)
+                    .Where(project => AssociationScoringInput.IsTenantProject(project, tenant) && !authority.HasProject(project))
+                    .Distinct(StringComparer.Ordinal)];
+                HashSet<string> authorizedLearnedTargets = new(StringComparer.Ordinal);
+                if (additionalLearnedTargets.Length > 0)
+                {
+                    if (await authorizer.HasAssociationRuleProjectAuthoritiesAsync(
+                            authority, additionalLearnedTargets, cancellationToken).ConfigureAwait(false))
+                    {
+                        authorizedLearnedTargets.UnionWith(additionalLearnedTargets);
+                    }
+                    else if (additionalLearnedTargets.Length > 1)
+                    {
+                        foreach (string learnedTarget in additionalLearnedTargets)
+                        {
+                            if (await authorizer.HasAssociationRuleProjectAuthoritiesAsync(
+                                    authority, [learnedTarget], cancellationToken).ConfigureAwait(false))
+                            {
+                                authorizedLearnedTargets.Add(learnedTarget);
+                            }
+                        }
+                    }
+                }
+
+                HashSet<string> authorizedProjects = directory.Candidates
+                    .Select(static candidate => candidate.ProjectId)
+                    .Where(project => authority.HasProject(project))
+                    .Concat(learnedSignals
+                        .Where(static signal => signal is not null)
+                        .Select(static signal => signal.TargetProjectId)
+                        .Where(project => !string.IsNullOrWhiteSpace(project) &&
+                            (authority.HasProject(project) || authorizedLearnedTargets.Contains(project))))
+                    .ToHashSet(StringComparer.Ordinal);
+                computation = CorrectionLearnedSignalScorer.Apply(
+                    computation,
+                    input,
+                    tenant,
+                    effective.CorrectionEvidenceEnabled,
+                    learnedSignals,
+                    authorizedProjects,
+                    detectedAt);
+            }
+        }
         AssociationScoringPreparation prepared = new(source, effective, missingProjectScope ? [] : additionalRuleTargets, string.Empty)
         {
             OwnerConversationAmbiguous = directory.OwnerConversationAmbiguous,
@@ -271,7 +324,10 @@ internal sealed class AssociationScoringOrchestrator(
         report(prepared);
         if (computation.Result.Outcome == AssociationScoringOutcome.AutoAssociated)
         {
-            string digest = AssociationRoutingAudit.Digest(computation);
+            string digest = AssociationRoutingAudit.Digest(computation with
+            {
+                Result = computation.Result with { LearnedSignalEvaluations = null },
+            });
             report(prepared with
             {
                 VerifyOwnerAsync = async (refresh, token) =>

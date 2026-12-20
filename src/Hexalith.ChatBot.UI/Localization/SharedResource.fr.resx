@@ -128,6 +128,8 @@
   <data name="AssociationReview_Confirm_Submit" xml:space="preserve"><value>Enregistrer la décision</value></data>
   <data name="AssociationReview_Confirm_Title" xml:space="preserve"><value>Confirmer cette décision</value></data>
   <data name="AssociationReview_Correction_PriorProject" xml:space="preserve"><value>Corrigé depuis le projet</value></data>
+  <data name="AssociationReview_Correction_Predecessor" xml:space="preserve"><value>Association précédente</value></data>
+  <data name="AssociationReview_Correction_Successor" xml:space="preserve"><value>Correction de remplacement</value></data>
   <data name="AssociationReview_DisabledReason_SubmitInFlight" xml:space="preserve"><value>Une décision est déjà en cours d'enregistrement. Attendez la fin.</value></data>
   <data name="AssociationReview_Failure_DependencyDegraded" xml:space="preserve"><value>Une dépendance est dégradée, le résultat peut donc être différé. Rien n'a été perdu.</value></data>
   <data name="AssociationReview_Failure_TerminalPolicy" xml:space="preserve"><value>Cette association est close par la politique et ne peut plus être décidée ici.</value></data>

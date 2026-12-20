@@ -41,6 +41,14 @@ public sealed record MailboxEmailAssociationCorrected(
     string PolicySnapshotVersion,
     string DownstreamImpactStatus) : IEventPayload
 {
+    /// <summary>Distinct immutable successor correction identifier for this superseding correction.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? CorrectionId { get; init; }
+
+    /// <summary>Immutable decision audit proof binding actor, origin, slot, revision, policy, and correlation.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AssociationDecisionAudit? DecisionAudit { get; init; }
+
     /// <summary>Destination evidence only. Historical flattened corrections lack this proof.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<AssociationCandidate>? Candidates { get; init; }
