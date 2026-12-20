@@ -3,7 +3,7 @@ title: 'Resolve Ambiguous Association in the Live Review Surface'
 type: feature
 ticket: 9
 created: '2026-12-19'
-status: built
+status: done
 baseline_revision: 04ac84c2bd4420c83cc32c51f14c8f0270275c42
 route: full
 route_source: auto
@@ -144,3 +144,25 @@ Triggered by Quick review findings Q1–Q10 (4 high, 6 medium). KEEP the OpenAPI
 - `dotnet test --project tests/Hexalith.ChatBot.Server.Tests/Hexalith.ChatBot.Server.Tests.csproj --configuration Release --no-build --no-restore` -- expected: 0 failed, 0 skipped.
 - `dotnet test --project tests/Hexalith.ChatBot.Conformance.Tests/Hexalith.ChatBot.Conformance.Tests.csproj --configuration Release --no-build --no-restore` -- expected: 0 failed, 0 skipped.
 - `XUNIT_REQUIRE_ZERO_SKIPS=1 bash .github/scripts/run-xunit-v4.sh tests/Hexalith.ChatBot.UI.E2E.Tests/bin/Release/net11.0/Hexalith.ChatBot.UI.E2E.Tests TestResults/ui-e2e.ctrf.json -method- Hexalith.ChatBot.UI.E2E.Tests.Confidential.ConfidentialHostQualificationTests.AuthenticatedMountAndLiveRefusalsAsync` -- expected: 0 failed, 0 skipped, 0 pending.
+
+## Completion
+
+- **Completed commits:** `bc186db00c73a069856ce951aff87d9f6387cc2b` (PR [#12](https://github.com/Hexalith/Hexalith.ChatBot/pull/12), merged on `main` at `137d201474d8fde7a91dbb5d981b66e290e165da`).
+- **Review status:** Closed. Quick review iterations 0–1 raised 17 findings (`Q1`–`Q17`); all 17 were resolved and verified before commit `bc186db00c73a069856ce951aff87d9f6387cc2b` with zero new deferrals.
+- **Acceptance mapping:**
+  - **R4, R5, R11, R12, R16 (Live S2 surface, radiogroup, side-by-side comparison, `NeedsReview`/`Deferred`/empty/degraded/conflict/quarantined/terminal states, freshness transitions, EN/FR, visual modes, WCAG 2.2 AA):**
+    - `Hexalith.ChatBot.UI.E2E.Tests` · `AssociationReviewSurfaceAcceptanceE2ETests`: `NeedsReviewRadiogroupComparisonInvalidConfirmMultilineNoteAndSubmissionPassAxe`, `DeferredEscalationAndRevisionZeroReceivedSkipWorkAndPassAxe`, `InSessionFreshnessTransitionsPreserveFocusAndDisableConfirmWithEvidenceExpired`, `DeferralsF1AuthorityDenialF2LeaveReentryAndF7DoubleConfirmHoldInBrowser`, `ResponsiveVisualModesAndBilingualParityPassAxeAndReflow`, `EmptyDegradedQuarantinedAndTerminalStatesRenderSafeCopyAndPassAxe` (and live loading/unauthorized/redacted/conflict/Reject/Defer/Resume `axe-core` coverage in the same class).
+    - `Hexalith.ChatBot.UI.E2E.Tests` · `MailboxAssociationProjectionBrowserTests` (SignalR advisory refresh, deferral/resume/conflict/F4 reconciliation) & `RealRenderCrossSurfaceE2ETests` (`.fluent-layout` grid, EN/FR, Light/Dark/ForcedColors, ReducedMotion).
+    - `Hexalith.ChatBot.UI.Tests` · `AssociationReviewStory29Tests`, `AssociationReviewRenderingTests`, `ChatBotFluentConformanceTests`, `ChatBotLayoutCompositionConformanceTests`, `Story13AccordionMigrationTests`, `ChatBotLocalizationContractTests`.
+  - **R6, R10, R16 (Revision-zero `Received` intake discovery & `SkipEmailAssociation`):**
+    - `Hexalith.ChatBot.Server.Tests` · `AssociationRoutingStatusReceivedFallbackTests`: `AuthorizedHumanReadsRevisionZeroReceivedIntakeProofBeforeAssociationStreamExists`, `TypedClientOverHttpReadsRevisionZeroReceivedProofAndSubmitsSkipThroughCommandGateway`, plus negative isolation tests (machine caller, equal/malformed `intakeId`, unauthorized `MailboxAssociationContext`, non-current capture, mismatched `intakeId`, non-authoritative/erased/null-proof/`RetainedFloor > 1` fail-closed checks, legacy `v1` row compatibility).
+    - `Hexalith.ChatBot.Client.Tests` · `AssociationRoutingStatusTransportTests.RoutingStatusPassesOptionalIntakeIdAndDeserializesExpiredTimestampedEvidence` & `ClientGenerationTests`.
+  - **R5, R6, R16, R26 (Story 2.8 UI deferrals F1, F2, F4, F7, F10):**
+    - `Hexalith.ChatBot.Contracts.Tests` · `AssociationNotePolicyTests`; `Hexalith.ChatBot.Server.Tests` · `AssociationAggregateTests.HandleAssociateEmailToProjectShouldPreserveMultilineRationaleAcrossJsonAndReplay`; `Hexalith.ChatBot.UI.Tests` · `AssociationReviewStory29Tests` (`F1`–`F10`, `Q5`/`Q8`/`Q12`/`Q13`/`Q14`/`Q17`); `Hexalith.ChatBot.UI.E2E.Tests` · `AssociationReviewSurfaceAcceptanceE2ETests` & `MailboxAssociationProjectionBrowserTests`.
+- **Verification evidence (Release package-mode on `bc186db00c73a069856ce951aff87d9f6387cc2b`):**
+  - `bash .github/scripts/build-release-configuration.sh Hexalith.ChatBot.slnx` → 0 warnings, 0 errors.
+  - `Contracts.Tests`: 660 passed / 0 failed / 0 skipped; `Client.Tests`: 157/0/0; `UI.Tests`: 792/0/0; `Conformance.Tests`: 263/0/0; `Cli.Tests`: 64/0/0; `Mcp.Tests`: 74/0/0; `Workers.Tests`: 61/0/0.
+  - `Server.Tests` (`AssociationRoutingStatusReceivedFallbackTests`, `AssociationAggregateTests`, `AssociationProjectionTests`, `MailboxAssociationProjectionTests`, `AssociationProjectionAuthorityTests`, `CommandGatewayAdmissionApiE2ETests`): 330 passed / 0 failed / 0 skipped.
+  - Live Kestrel + Chromium + SignalR + `axe-core` zero-skip lane (`XUNIT_REQUIRE_ZERO_SKIPS=1 bash .github/scripts/run-xunit-v4.sh tests/Hexalith.ChatBot.UI.E2E.Tests/bin/Release/net11.0/Hexalith.ChatBot.UI.E2E.Tests /tmp/story29-final-ui-e2e.ctrf.json -maxThreads 4 -method- Hexalith.ChatBot.UI.E2E.Tests.Confidential.ConfidentialHostQualificationTests.AuthenticatedMountAndLiveRefusalsAsync </dev/null`): **348 passed / 0 failed / 0 skipped / 0 pending**.
+  - Pre-existing unrelated failures observed outside Story 2.9: 2 in untouched `references/Hexalith.Projects` (`Architecture.Tests` 134/136) and 11 in untouched Server capability/auth tests (matching baseline `04ac84c2`, CI run `https://github.com/Hexalith/Hexalith.ChatBot/actions/runs/50598422143`).
+- **Explicit scope gaps:** A6 (data-protection/KMS/erasure/runtime proof) and A13 (cross-owner sibling execution/atomic audit activation) remain open and fail-closed. Correction entry/M1 learned signals (Story 2.10), correction impact manifests/propagation (Story 2.11), Dapr Workflow execution (Story 2.12), and successor recovery (`RetryMailboxIntake`/`ReprocessEmailAssociation`/quarantine workers, Story 2.13) remain owned by their respective tickets.
