@@ -1,15 +1,22 @@
 @namespace Hexalith.ChatBot.UI.Components.Governed
+@using System.Globalization
+@using Hexalith.FrontComposer.Contracts.Attributes
+@using Hexalith.FrontComposer.Shell.Components.Badges
 @inject ChatBotUiTextLocalizer UiText
 @inject ChatBotCultureFormatter Formatter
 
-<FluentButton Class="chatbot-association-candidate"
+<FluentButton Id="@RadioId"
+              Class="chatbot-association-candidate"
               Type="ButtonType.Button"
               Disabled="@Disabled"
               Appearance="@(IsSelected ? ButtonAppearance.Primary : ButtonAppearance.Outline)"
               role="radio"
               aria-disabled="@(Disabled ? "true" : null)"
               aria-checked="@IsSelectedText"
+              aria-posinset="@(Position > 0 ? Position.ToString(CultureInfo.InvariantCulture) : null)"
+              aria-setsize="@(SetSize > 0 ? SetSize.ToString(CultureInfo.InvariantCulture) : null)"
               aria-label="@AccessibleLabel"
+              aria-describedby="@($"{BodyDescriptionId} {EvidenceDescriptionId}")"
               data-chatbot-association-candidate="@Candidate.ProjectId"
               data-chatbot-selected="@IsSelectedText"
               tabindex="@TabbableIndex"
@@ -18,28 +25,43 @@
     <FluentBadge Class="chatbot-association-candidate__rank"
                  Appearance="BadgeAppearance.Tint"
                  Color="BadgeColor.Subtle">@Candidate.Rank</FluentBadge>
-    <span class="chatbot-association-candidate__body">
+    <span id="@BodyDescriptionId" class="chatbot-association-candidate__body">
         <span class="chatbot-association-candidate__title">@Candidate.DisplayLabel</span>
+        <code class="chatbot-code">@Candidate.ProjectId</code>
+        <FcStatusBadge Slot="@(IsSelected ? BadgeSlot.Info : BadgeSlot.Neutral)"
+                       Label="@UiText[IsSelected ? ChatBotUiTextKey.AssociationReviewCandidateSelectedCue : ChatBotUiTextKey.AssociationReviewCandidateNotSelectedCue]" />
         <span class="chatbot-association-candidate__meta">
             @UiText.ConfidenceBandLabel(ThresholdBand) · @Formatter.FormatConfidence(Candidate.ConfidenceScore)
         </span>
         <span class="chatbot-association-candidate__reasons">
             @string.Join(", ", Candidate.ReasonCodes)
         </span>
+        <span class="chatbot-association-candidate__consequence">
+            @UiText[ChatBotUiTextKey.AssociationReviewCandidateSelectionConsequence]
+        </span>
     </span>
 </FluentButton>
 @* The chips sit outside the radio. Nested interactive controls are invalid HTML, and while they were inside
    the FluentButton every chip activation also selected the candidate. *@
-<span class="chatbot-association-candidate__evidence">
+<span id="@EvidenceDescriptionId" class="chatbot-association-candidate__evidence">
+    @{
+        HashSet<(string Reference, string Fingerprint)> rowRenderedFreshness = new();
+    }
     @for (int index = 0; index < Candidate.Evidence.Count; index++)
     {
         AssociationEvidenceModel evidence = Candidate.Evidence[index];
         string chipId = EvidenceStableId(index);
         bool canOpen = OnEvidenceSelected.HasDelegate && AssociationReviewRendering.CanOpenEvidence(evidence);
+        bool showFreshness = !evidence.IsRestricted
+            && rowRenderedFreshness.Add((evidence.Reference, evidence.Fingerprint))
+            && (FreshnessIndicatorKeys is null || FreshnessIndicatorKeys.Contains((evidence.Reference, evidence.Fingerprint)));
         <ChatBotEvidenceChip Text="@AssociationReviewRendering.EvidenceText(evidence, UiText)"
                              State="@evidence.State"
                              CanOpenEvidence="@canOpen"
                              UnavailableReason="@evidence.UnavailableReason"
+                             FreshnessState="@(showFreshness ? evidence.FreshnessState : null)"
+                             ObservedAtUtc="@(showFreshness ? evidence.ObservedAtUtc : null)"
+                             ShowFreshnessIndicator="@showFreshness"
                              StableId="@chipId"
                              ActivationId="@chipId"
                              IsExpanded="@(canOpen ? string.Equals(ExpandedChipId, chipId, StringComparison.Ordinal) : null)"
@@ -50,6 +72,10 @@
 
 @code {
     private readonly string _instanceId = $"association-candidate-{Guid.NewGuid():N}";
+
+    /// <summary>Gets or sets the DOM identifier of this radio option for keyboard focus movement.</summary>
+    [Parameter]
+    public string? RadioId { get; set; }
 
     [Parameter, EditorRequired]
     public AssociationCandidateModel Candidate { get; set; } = default!;
@@ -69,10 +95,18 @@
     [Parameter]
     public int TabbableIndex { get; set; }
 
+    /// <summary>Gets or sets the 1-based position of this candidate inside the radiogroup.</summary>
+    [Parameter]
+    public int Position { get; set; }
+
+    /// <summary>Gets or sets the total number of authorized candidates inside the radiogroup.</summary>
+    [Parameter]
+    public int SetSize { get; set; }
+
     [Parameter]
     public EventCallback<string> OnSelected { get; set; }
 
-    /// <summary>Raised with this candidate's id and a direction when an arrow key moves within the group.</summary>
+    /// <summary>Raised with this candidate's id and a direction when an arrow, Home, or End key moves within the group.</summary>
     [Parameter]
     public EventCallback<(string CandidateId, int Delta)> OnMove { get; set; }
 
@@ -93,9 +127,17 @@
     [Parameter]
     public string? EvidencePanelId { get; set; }
 
+    /// <summary>Gets or sets the evidence keys for which this row owns the single rendered freshness indicator.</summary>
+    [Parameter]
+    public IReadOnlySet<(string Reference, string Fingerprint)>? FreshnessIndicatorKeys { get; set; }
+
     /// <summary>Raised with the candidate, available evidence, and focus-return target.</summary>
     [Parameter]
     public EventCallback<(AssociationCandidateModel Candidate, AssociationEvidenceModel Evidence, string ChipId)> OnEvidenceSelected { get; set; }
+
+    private string BodyDescriptionId => $"{_instanceId}-body";
+
+    private string EvidenceDescriptionId => $"{_instanceId}-evidence";
 
     private string EvidenceStableId(int position) => $"{_instanceId}-evidence-{position}";
 
@@ -108,6 +150,8 @@
         {
             "ArrowDown" or "ArrowRight" => 1,
             "ArrowUp" or "ArrowLeft" => -1,
+            "Home" => int.MinValue,
+            "End" => int.MaxValue,
             _ => 0,
         };
 

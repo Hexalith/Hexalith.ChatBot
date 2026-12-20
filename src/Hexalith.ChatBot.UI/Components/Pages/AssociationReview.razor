@@ -11,6 +11,7 @@
 @inject ChatBotUiTextLocalizer UiText
 @inject ChatBotCultureFormatter Formatter
 @inject AssociationReviewFocusState FailureFocus
+@inject ChatBotAnnouncementDeduplicationState AnnouncementDeduplication
 @inject IServiceProvider Services
 
 <ChatBotConversationShell ShellLabel="@UiText[ChatBotUiTextKey.AssociationReviewTitle]"
@@ -76,6 +77,14 @@
                                          AnnouncementActivation="@State.Value.FailureActivation">
                         @FailureBody(error)
                     </ChatBotStatusBanner>
+                    @if (IsUncertainRefusedOutcome)
+                    {
+                        <FluentText Id="association-review-reconciliation-guidance"
+                                    Class="chatbot-association-review__reconciliation"
+                                    data-chatbot-reconciliation-required="true">
+                            @UiText[ChatBotUiTextKey.AssociationReviewReconciliationRequired]
+                        </FluentText>
+                    }
                 }
                 </div>
 
@@ -101,20 +110,18 @@
                                      StableId="association-review-accepted"
                                      StateFamily="@ChatBotFeedbackStateFamily.CurrentUserCommandAcceptedProjectionPending"
                                      AnnouncementKey="@($"association-review-accepted-{accepted.CommandId}")"
-                                     LiveRegionPoliteness="@ChatBotLiveRegionPoliteness.Polite" />
-            }
-
-            @if (State.Value is { RefusedDecision: not null, IsLoading: false, ErrorScope: not AssociationReviewErrorScope.Load }
-                || State.Value is { AwaitingProjection: not null, IsLoading: false, ErrorScope: not AssociationReviewErrorScope.Load }
-                || CurrentReview is { IsMailboxContextBlocked: false } current &&
-                (current.IsStaleOrDegraded || current.IsDeferred || current.ScoringPending ||
-                State.Value.ErrorScope == AssociationReviewErrorScope.Submit ||
-                AssociationReviewActionPolicy.DisabledReason(current, "choose-candidate", false, State.Value.SelectedCandidate)
-                    is "evidence-expired" or "stale-evidence"))
-            {
-                <FluentButton Id="association-refresh" Type="ButtonType.Button" OnClick="@RetryLoad" Disabled="@State.Value.IsSubmitting">
-                    @UiText[ChatBotUiTextKey.AssociationReviewRefresh]
-                </FluentButton>
+                                     LiveRegionPoliteness="@ChatBotLiveRegionPoliteness.Polite">
+                    <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
+                        <FluentText As="TextTag.Span">@UiText.Get(ChatBotUiTextKey.AssociationReviewOperationAcceptedTemplate, accepted.CommandId)</FluentText>
+                        @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewOutcomeCommandLabel], accepted.CommandId)
+                        @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewOutcomeCorrelationLabel], accepted.CorrelationId)
+                        @if (!string.IsNullOrWhiteSpace(accepted.TaskId))
+                        {
+                            @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewOutcomeTaskLabel], accepted.TaskId)
+                        }
+                        @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewOutcomeStateLabel], accepted.LifecycleState)
+                    </FluentStack>
+                </ChatBotStatusBanner>
             }
 
             @if (CurrentReview?.MailboxAssociationContext is { } contextStatus)
@@ -143,7 +150,15 @@
                                      StateFamily="@FeedbackState"
                                      LiveRegionPoliteness="@ChatBotLiveRegionPoliteness.None" />
 
-                @if (!review.HasAuthorizedCandidates && !review.IsTerminal && !review.IsDeferred)
+                @if (review.LifecycleState == "Received")
+                {
+                    <ChatBotStatusBanner Kind="@ChatBotFeedbackKind.Info"
+                                         Message="@UiText[ChatBotUiTextKey.AssociationReviewReceivedGuidance]"
+                                         AccessibleLabel="@UiText[ChatBotUiTextKey.AssociationReviewReceivedGuidance]"
+                                         StableId="association-review-received"
+                                         LiveRegionPoliteness="@ChatBotLiveRegionPoliteness.None" />
+                }
+                else if (!review.HasAuthorizedCandidates && !review.IsTerminal && !review.IsDeferred)
                 {
                     <ChatBotBlockedState Reason="@ChatBotBlockedReason.UnresolvedAssociation"
                                          UseLocalEmptyStateGuidance="true"
@@ -157,18 +172,42 @@
                         <h2 id="association-candidates-title" class="chatbot-section-title">
                             <FluentText As="TextTag.Span">@UiText[ChatBotUiTextKey.AssociationReviewCandidates]</FluentText>
                         </h2>
-                        <FluentStack Orientation="Orientation.Vertical"
+                        <FluentText Id="association-candidates-count" Class="chatbot-metadata">
+                            @UiText.Get(ChatBotUiTextKey.AssociationReviewCandidateCountTemplate, review.Candidates.Count)
+                        </FluentText>
+                        <FluentStack Id="@CandidateGroupId"
+                                     Orientation="Orientation.Vertical"
                                      VerticalGap="0.75rem"
                                      Class="chatbot-association-candidate-list"
                                      role="radiogroup"
-                                     aria-label="@UiText[ChatBotUiTextKey.AssociationReviewCandidates]">
-                            @foreach (AssociationCandidateModel candidate in review.Candidates)
+                                     aria-label="@UiText[ChatBotUiTextKey.AssociationReviewCandidates]"
+                                     aria-describedby="association-candidates-count"
+                                     aria-invalid="@(State.Value.ValidationErrorCode == "candidate-required" ? "true" : null)">
+                            @{
+                                HashSet<(string Reference, string Fingerprint)> claimedFreshnessRefs = new();
+                            }
+                            @for (int index = 0; index < review.Candidates.Count; index++)
                             {
-                                <ChatBotAssociationCandidateRow Candidate="@candidate"
+                                AssociationCandidateModel candidate = review.Candidates[index];
+                                HashSet<(string Reference, string Fingerprint)> candidateFreshnessRefs = new();
+                                foreach (AssociationEvidenceModel item in candidate.Evidence)
+                                {
+                                    if (!item.IsRestricted && claimedFreshnessRefs.Add((item.Reference, item.Fingerprint)))
+                                    {
+                                        candidateFreshnessRefs.Add((item.Reference, item.Fingerprint));
+                                    }
+                                }
+
+                                <ChatBotAssociationCandidateRow @key="candidate.ProjectId"
+                                                                RadioId="@CandidateRadioId(index)"
+                                                                Candidate="@candidate"
                                                                 ThresholdBand="@review.ThresholdBand"
                                                                 IsSelected="@IsSelected(candidate)"
                                                                 Disabled="@State.Value.IsSubmitting"
                                                                 TabbableIndex="@RovingTabIndex(candidate)"
+                                                                Position="@(index + 1)"
+                                                                SetSize="@review.Candidates.Count"
+                                                                FreshnessIndicatorKeys="@candidateFreshnessRefs"
                                                                 OnSelected="@SelectCandidate"
                                                                 OnMove="@MoveSelection"
                                                                 OnEvidenceSelected="@OpenEvidence"
@@ -178,6 +217,14 @@
                         </FluentStack>
                     </section>
                 }
+
+                <div class="chatbot-visually-hidden"
+                     role="status"
+                     aria-live="polite"
+                     aria-atomic="true"
+                     data-chatbot-association-live-region="true">
+                    @PoliteLiveAnnouncement
+                </div>
 
                 @if (State.Value.PendingDecisionCode is { } pending)
                 {
@@ -256,6 +303,7 @@
 
                 <ChatBotAssociationReviewActions @key="@((review.DecisionSlotId, review.IntakeId))" Review="@review"
                                                  SelectedCandidate="@State.Value.SelectedCandidate"
+                                                 CandidateGroupId="@FirstCandidateFocusTarget(review)"
                                                  IsSubmitting="@State.Value.IsSubmitting"
                                                  CanCorrect="@CanCorrect(review)"
                                                  DecisionNote="@State.Value.DecisionNote"
@@ -274,7 +322,22 @@
                                                  OnDecisionNoteChanged="@UpdateDecisionNote"
                                                  OnCorrectionRationaleChanged="@UpdateCorrectionRationale"
                                                  OnRequestDecision="@RequestDecision"
+                                                 OnInvalidActionAttempt="@ReportInvalidActionAttempt"
+                                                 OnFocusErrorTarget="@FocusEvidenceElementAsync"
                                                  OnSubmitCorrection="@SubmitCorrection" />
+            }
+
+            @if (State.Value is { RefusedDecision: not null, IsLoading: false, ErrorScope: not AssociationReviewErrorScope.Load }
+                || State.Value is { AwaitingProjection: not null, IsLoading: false, ErrorScope: not AssociationReviewErrorScope.Load }
+                || CurrentReview is { IsMailboxContextBlocked: false } refreshable &&
+                (refreshable.IsStaleOrDegraded || refreshable.IsDeferred || refreshable.ScoringPending ||
+                State.Value.ErrorScope == AssociationReviewErrorScope.Submit ||
+                AssociationReviewActionPolicy.DisabledReason(refreshable, "choose-candidate", false, State.Value.SelectedCandidate)
+                    is "evidence-expired" or "stale-evidence"))
+            {
+                <FluentButton Id="association-refresh" Type="ButtonType.Button" OnClick="@RetryLoad" Disabled="@State.Value.IsSubmitting">
+                    @UiText[ChatBotUiTextKey.AssociationReviewRefresh]
+                </FluentButton>
             }
             </div>
         </FluentStack>
@@ -312,6 +375,8 @@
             <FluentAccordion ExpandMode="AccordionExpandMode.Multi" Block="true">
                 <FluentAccordionItem Header="@UiText[ChatBotUiTextKey.AssociationReviewComparison]" HeadingLevel="2" Expanded="true">
                     <ChatBotAssociationEvidenceComparison Candidate="@State.Value.SelectedCandidate"
+                                                          Candidates="@review.Candidates"
+                                                          SelectedCandidateId="@State.Value.SelectedCandidateId"
                                                           ThresholdBand="@review.ThresholdBand"
                                                           ShowHeading="false"
                                                           OnEvidenceSelected="@OpenEvidence"
@@ -323,11 +388,48 @@
                         <FluentCard>
                             <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
                                 @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.OperationLabel], review.AssociationId)
+                                @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewIntakeIdLabel], review.IntakeId)
+                                @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewSourceMailboxLabel], review.SourceMailboxId)
                                 @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.ConversationContext], review.SourceConversationId)
+                                @if (!string.IsNullOrWhiteSpace(review.SourceThreadId))
+                                {
+                                    @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewSourceThreadLabel], review.SourceThreadId)
+                                }
+                                @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.AssociationReviewDetectedAtLabel], Formatter.FormatDateTime(review.DetectedAt))
                                 @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.LifecycleStateLabel], review.LifecycleState)
+                                @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.AssociationReviewPolicyVersionLabel], $"{UiText.ConfidenceBandLabel(review.ThresholdBand)} · {review.ThresholdPolicyVersion}")
+                                @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewKernelVersionLabel], review.KernelVersion)
+                                @if (!string.IsNullOrWhiteSpace(review.ResponsibleOwnerRole))
+                                {
+                                    @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.AssociationReviewCorrectionResponsibleOwner], review.ResponsibleOwnerRole)
+                                }
+                                @if (!string.IsNullOrWhiteSpace(review.SafeNextAction))
+                                {
+                                    @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.NextActionLabel], review.SafeNextAction)
+                                }
                                 @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.ReasonCodesLabel], string.Join(", ", review.ReasonCodes))
                                 @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.SafeNextActionsLabel], string.Join(", ", review.NextActionReasonCodes))
                                 @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewMetadata], $"{review.SourceProvenance} · {review.SchemaVersion}")
+                                @{
+                                    AssociationEvidenceModel[] topLevelOnly = TopLevelOnlyEvidence(review);
+                                }
+                                @if (topLevelOnly.Length > 0)
+                                {
+                                    <FluentStack Orientation="Orientation.Horizontal" HorizontalGap="0.5rem" Class="chatbot-association-evidence-grid">
+                                        @for (int index = 0; index < topLevelOnly.Length; index++)
+                                        {
+                                            AssociationEvidenceModel evidence = topLevelOnly[index];
+                                            <ChatBotEvidenceChip Text="@AssociationReviewRendering.EvidenceText(evidence, UiText)"
+                                                                 State="@evidence.State"
+                                                                 CanOpenEvidence="false"
+                                                                 UnavailableReason="@evidence.UnavailableReason"
+                                                                 FreshnessState="@(evidence.IsRestricted ? null : evidence.FreshnessState)"
+                                                                 ObservedAtUtc="@(evidence.IsRestricted ? null : evidence.ObservedAtUtc)"
+                                                                 ShowFreshnessIndicator="@(!evidence.IsRestricted)"
+                                                                 StableId="@($"association-source-evidence-{index}")" />
+                                        }
+                                    </FluentStack>
+                                }
                             </FluentStack>
                         </FluentCard>
                     </section>
@@ -340,29 +442,44 @@
 @code {
     private const string EvidencePanelId = "association-evidence-panel";
     private const string EvidenceCloseId = "association-evidence-close";
+    private const string CandidateGroupId = "association-candidates-group";
 
     private (AssociationReviewModel Review, string? SelectedCandidateId, AssociationCandidateModel Candidate, AssociationEvidenceModel Evidence, string ChipId)? _openEvidence;
     private bool _focusEvidenceClose;
     private AssociationDecisionInputs _inputs = new();
     private (string Slot, string Intake, string Action)? _inputScope;
     private string? _lastRouteAssociationId;
+    private string? _lastRouteIntakeId;
     private readonly Dictionary<string, FluentTextInput> _controls = [];
+    private readonly Dictionary<string, string> _knownFreshness = new(StringComparer.Ordinal);
     private ElementReference? _validationSummary;
     private bool _noteWasInvalid;
     private ElementReference? _refreshedStatus;
     private long _focusedConflict = -1;
+    private string? _pendingFocusRadioId;
+    private string _selectionAnnouncement = string.Empty;
+    private string _freshnessAnnouncement = string.Empty;
 
     [Parameter]
     public string AssociationId { get; set; } = string.Empty;
 
+    [SupplyParameterFromQuery(Name = "intakeId")]
+    public string? IntakeId { get; set; }
+
     private AssociationReviewModel? Review => State.Value.Review;
 
-    // Keep local drafts in state, but remove authorization-dependent display while a refresh is
-    // pending or has failed. A previous successful read is not proof of current access.
+    // Keep local drafts in state, and keep CurrentReview mounted during non-destructive background refresh
+    // (IsRefreshing) so focus and scroll position are preserved. Cold loads (IsLoading) or load failures
+    // still withhold authorization-dependent display.
     private AssociationReviewModel? CurrentReview
         => State.Value.IsLoading || State.Value.ErrorScope == AssociationReviewErrorScope.Load || Review?.AssociationId != AssociationId
             ? null
             : Review;
+
+    private string PoliteLiveAnnouncement
+        => !string.IsNullOrWhiteSpace(_freshnessAnnouncement)
+            ? _freshnessAnnouncement
+            : _selectionAnnouncement;
 
     private ElementReference? _errorSummary;
 
@@ -376,24 +493,42 @@
             ? (open.Evidence, open.ChipId)
             : null;
 
+    protected override bool ShouldRender()
+    {
+        TrackFreshnessTransitions();
+        return base.ShouldRender();
+    }
+
     protected override void OnParametersSet()
     {
         base.OnParametersSet();
-        bool routeChanged = !string.Equals(_lastRouteAssociationId, AssociationId, StringComparison.Ordinal);
+        bool routeChanged = !string.Equals(_lastRouteAssociationId, AssociationId, StringComparison.Ordinal)
+            || !string.Equals(_lastRouteIntakeId, IntakeId, StringComparison.Ordinal);
         bool sameRouteActive = !routeChanged &&
             (Review?.AssociationId == AssociationId || State.Value.CurrentRound?.AssociationId == AssociationId);
         if (string.IsNullOrWhiteSpace(AssociationId) || !sameRouteActive)
         {
             _lastRouteAssociationId = AssociationId;
+            _lastRouteIntakeId = IntakeId;
+            _knownFreshness.Clear();
+            _selectionAnnouncement = string.Empty;
+            _freshnessAnnouncement = string.Empty;
+            _pendingFocusRadioId = null;
             ResetInputs();
             _controls.Clear();
             _openEvidence = null;
-            Dispatcher.Dispatch(new LoadAssociationReviewAction(AssociationId));
+            Dispatcher.Dispatch(new LoadAssociationReviewAction(AssociationId, IntakeId));
         }
+
+        TrackFreshnessTransitions();
     }
 
     private bool MatchesPendingCompetitionDraft((string Slot, string Intake, string Action) scope)
-        => State.Value.RefusedDecision is { Code: ChatBotMessageCodes.CanonicalExecutionUnavailable } refused &&
+        => State.Value.RefusedDecision is { Code: ChatBotMessageCodes.CanonicalExecutionUnavailable
+                or ChatBotMessageCodes.DependencyDegraded
+                or "dependency-degraded"
+                or "dispatch-unavailable"
+                or "timeout" } refused &&
             refused.AssociationId == AssociationId &&
             refused.IntakeId == scope.Intake &&
             AssociationDecisionSlot.ForRound(refused.AssociationId, refused.Revision) == scope.Slot;
@@ -417,6 +552,12 @@
             ResetInputs();
         }
 
+        if (_pendingFocusRadioId is { Length: > 0 } targetRadioId)
+        {
+            _pendingFocusRadioId = null;
+            await FocusEvidenceElementAsync(targetRadioId).ConfigureAwait(true);
+        }
+
         if (ActiveEvidence is null)
         {
             _openEvidence = null;
@@ -436,11 +577,17 @@
         }
 
         bool noteInvalid = state.ValidationErrorCode is "association-review-note-invalid" or "association-review-note-too-long";
-        if (noteInvalid || _noteWasInvalid || state.ValidationErrorCode == "decision-input-required")
+        if (CurrentReview is not null || noteInvalid || _noteWasInvalid || state.ValidationErrorCode == "decision-input-required")
         {
             _noteWasInvalid = noteInvalid;
-            await InvokeFocusScriptAsync("HexalithChatBot.syncAssociationErrors",
-                noteInvalid && FailureFocus.TryClaimFocus(state.FailureActivation)).ConfigureAwait(true);
+            await InvokeFocusScriptAsync("HexalithChatBot.syncAssociationErrors", false).ConfigureAwait(true);
+        }
+
+        if (state.ValidationErrorCode is { Length: > 0 } validationCode
+            && validationCode != "decision-input-required"
+            && FailureFocus.TryClaimFocus(state.FailureActivation))
+        {
+            await InvokeFocusScriptAsync("HexalithChatBot.focusFirstSelector", "[data-chatbot-validation-summary]").ConfigureAwait(true);
         }
 
         if (state.ValidationErrorCode == "decision-input-required")
@@ -470,11 +617,12 @@
     private void RefreshAssociationIfPending()
     {
         if (_projectionRefreshPending && _projectionSubscription?.CanRefresh == true
-            && !State.Value.IsLoading && !State.Value.IsSubmitting
+            && !State.Value.IsLoading && !State.Value.IsRefreshing && !State.Value.IsSubmitting
             && !string.IsNullOrWhiteSpace(AssociationId))
         {
             _projectionRefreshPending = false;
-            Dispatcher.Dispatch(new LoadAssociationReviewAction(AssociationId));
+            bool preserve = CurrentReview is not null && State.Value.RefusedDecision is null;
+            Dispatcher.Dispatch(new LoadAssociationReviewAction(AssociationId, IntakeId, PreserveContentWhileRefreshing: preserve));
         }
     }
 
@@ -485,6 +633,9 @@
             subscription.RefreshRequested -= OnProjectionRefreshAsync;
             _projectionSubscription = null;
         }
+
+        _knownFreshness.Clear();
+        Dispatcher.Dispatch(new LeaveAssociationReviewAction(AssociationId));
 
         await base.DisposeAsync();
     }
@@ -552,6 +703,12 @@
     private bool CanRetryFailure(string? code)
         => UiText.FailureCatalogEntryForFailure(AssociationReviewFailureCatalog.CatalogCode(code)).NextAction ==
             Hexalith.ChatBot.Contracts.Messages.ChatBotMessageNextActions.RetryLater;
+
+    private bool IsUncertainRefusedOutcome
+        => State.Value.RefusedDecision?.Code is ChatBotMessageCodes.DependencyDegraded
+            or "dependency-degraded"
+            or "dispatch-unavailable"
+            or "timeout";
 
     private string FailureBody(string code)
         => State.Value.ErrorScope is AssociationReviewErrorScope.Load
@@ -631,10 +788,90 @@
         }
     }
 
-    private void SelectCandidate(string candidateId)
-        => Dispatcher.Dispatch(new SelectAssociationCandidateAction(candidateId));
+    private static string CandidateRadioId(int index) => $"association-candidate-radio-{index}";
 
-    /// <summary>Arrow-key navigation required by the radiogroup pattern.</summary>
+    private static string? FirstCandidateFocusTarget(AssociationReviewModel review)
+        => review.Candidates.Count > 0 ? CandidateRadioId(0) : null;
+
+    private static AssociationEvidenceModel[] TopLevelOnlyEvidence(AssociationReviewModel review)
+    {
+        HashSet<(string Reference, string Fingerprint)> candidateRefs = review.Candidates
+            .SelectMany(static candidate => candidate.Evidence)
+            .Select(static item => (item.Reference, item.Fingerprint))
+            .ToHashSet();
+
+        return review.Evidence
+            .Where(item => !item.IsRestricted && !candidateRefs.Contains((item.Reference, item.Fingerprint)))
+            .DistinctBy(static item => (item.Reference, item.Fingerprint))
+            .ToArray();
+    }
+
+    private void TrackFreshnessTransitions()
+    {
+        if (CurrentReview is not { IsMailboxContextBlocked: false } review)
+        {
+            return;
+        }
+
+        IEnumerable<AssociationEvidenceModel> allVisible = review.Candidates
+            .SelectMany(static candidate => candidate.Evidence)
+            .Concat(TopLevelOnlyEvidence(review))
+            .Where(static item => !item.IsRestricted && item.FreshnessState is "fresh" or "stale" or "expired")
+            .DistinctBy(static item => (item.Reference, item.Fingerprint));
+
+        List<string> changes = [];
+        foreach (AssociationEvidenceModel item in allVisible)
+        {
+            string key = $"{review.AssociationId}:{item.Reference}:{item.Fingerprint}";
+            if (_knownFreshness.TryGetValue(key, out string? previous) &&
+                !string.Equals(previous, item.FreshnessState, StringComparison.Ordinal))
+            {
+                _knownFreshness[key] = item.FreshnessState;
+                string dedupKey = $"association-review-freshness-{key}-{item.FreshnessState}";
+                if (AnnouncementDeduplication.ShouldAnnounce(dedupKey, ChatBotAnnouncementDedupRule.OncePerStableOperationKey))
+                {
+                    changes.Add(UiText.Get(
+                        ChatBotUiTextKey.AssociationReviewFreshnessChangedTemplate,
+                        AssociationReviewRendering.EvidenceText(item, UiText),
+                        UiText.EvidenceFreshnessLabel(item.FreshnessState)));
+                }
+            }
+            else if (previous is null)
+            {
+                _knownFreshness[key] = item.FreshnessState;
+            }
+        }
+
+        if (changes.Count > 0)
+        {
+            _freshnessAnnouncement = string.Join(" ", changes);
+        }
+    }
+
+    private void SelectCandidate(string candidateId)
+    {
+        if (Review is { Candidates.Count: > 0 } review)
+        {
+            int index = review.Candidates
+                .Select(static (candidate, position) => (candidate, position))
+                .FirstOrDefault(entry => string.Equals(entry.candidate.ProjectId, candidateId, StringComparison.Ordinal))
+                .position;
+            if (index >= 0 && index < review.Candidates.Count &&
+                string.Equals(review.Candidates[index].ProjectId, candidateId, StringComparison.Ordinal))
+            {
+                _freshnessAnnouncement = string.Empty;
+                _selectionAnnouncement = UiText.Get(
+                    ChatBotUiTextKey.AssociationReviewCandidateSelectionAnnouncedTemplate,
+                    index + 1,
+                    review.Candidates.Count,
+                    review.Candidates[index].DisplayLabel);
+            }
+        }
+
+        Dispatcher.Dispatch(new SelectAssociationCandidateAction(candidateId));
+    }
+
+    /// <summary>Arrow, Home, and End navigation required by the radiogroup pattern.</summary>
     private void MoveSelection((string CandidateId, int Delta) move)
     {
         if (State.Value.IsSubmitting || Review is not { Candidates.Count: > 0 } review)
@@ -652,8 +889,32 @@
             }
         }
 
-        int next = (current + move.Delta + review.Candidates.Count) % review.Candidates.Count;
+        int next = move.Delta switch
+        {
+            int.MinValue => 0,
+            int.MaxValue => review.Candidates.Count - 1,
+            _ => (current + move.Delta + review.Candidates.Count) % review.Candidates.Count,
+        };
+        _pendingFocusRadioId = CandidateRadioId(next);
+        _freshnessAnnouncement = string.Empty;
+        _selectionAnnouncement = UiText.Get(
+            ChatBotUiTextKey.AssociationReviewCandidateSelectionAnnouncedTemplate,
+            next + 1,
+            review.Candidates.Count,
+            review.Candidates[next].DisplayLabel);
         Dispatcher.Dispatch(new SelectAssociationCandidateAction(review.Candidates[next].ProjectId));
+    }
+
+    private void ReportInvalidActionAttempt(string validationCode)
+    {
+        if (!State.Value.IsSubmitting)
+        {
+            Dispatcher.Dispatch(new AssociationDecisionValidationRejectedAction(validationCode)
+            {
+                OriginatingLoad = State.Value.CurrentLoad,
+                FocusSummary = true,
+            });
+        }
     }
 
     private void UpdateDecisionNote(string decisionNote)
@@ -663,7 +924,10 @@
         => Dispatcher.Dispatch(new UpdateAssociationCorrectionRationaleAction(correctionRationale));
 
     private void RetryLoad()
-        => Dispatcher.Dispatch(new LoadAssociationReviewAction(AssociationId));
+    {
+        bool preserve = CurrentReview is not null && State.Value.RefusedDecision is null && State.Value.ErrorScope != AssociationReviewErrorScope.Load;
+        Dispatcher.Dispatch(new LoadAssociationReviewAction(AssociationId, IntakeId, PreserveContentWhileRefreshing: preserve));
+    }
 
     // Opens the confirmation only. Nothing durable is written until ConfirmDecision.
     private void RequestDecision(string decisionCode)
@@ -720,7 +984,14 @@
     }
 
     private void ConfirmDecision()
-        => Dispatcher.Dispatch(new ConfirmAssociationDecisionAction { Inputs = _inputs });
+    {
+        if (State.Value.IsSubmitting)
+        {
+            return;
+        }
+
+        Dispatcher.Dispatch(new ConfirmAssociationDecisionAction { Inputs = _inputs });
+    }
 
     private void ResetInputs()
     {

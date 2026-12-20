@@ -260,6 +260,42 @@ public static class AssociationAggregateTests
     }
 
     [Fact]
+    public static void HandleAssociateEmailToProjectShouldPreserveMultilineRationaleAcrossJsonAndReplay()
+    {
+        GovernedOperationState state = StateWithNeedsReviewCandidates();
+        const string submitted = "  Line one reviewed  \r\n\tLine   two\tverified  ";
+        const string expectedCanonical = "Line one reviewed\nLine two verified";
+        AssociateEmailToProject command = new(
+            AssociationId,
+            IntakeId,
+            "project-001",
+            AssociationDecisionKind.Associate,
+            submitted,
+            "hash-project",
+            1,
+            Schema) { DecisionSlotId = Slot, ExpectedRevision = 1 };
+
+        DomainResult result = GovernedOperationAggregate.Handle(command, state, Admitted(command, state));
+
+        result.IsSuccess.ShouldBeTrue();
+        MailboxEmailAssociationConfirmed confirmed = result.Events.OfType<MailboxEmailAssociationConfirmed>().ShouldHaveSingleItem();
+        MailboxAssociationAnnotated annotated = result.Events.OfType<MailboxAssociationAnnotated>().ShouldHaveSingleItem();
+        annotated.Rationale.ShouldBe(expectedCanonical);
+
+        MailboxAssociationAnnotated rehydrated = JsonSerializer.Deserialize<MailboxAssociationAnnotated>(
+            JsonSerializer.Serialize(annotated, JsonSerializerOptions.Web),
+            JsonSerializerOptions.Web).ShouldNotBeNull();
+        rehydrated.Rationale.ShouldBe(expectedCanonical);
+
+        GovernedOperationState replayed = StateWithNeedsReviewCandidates();
+        replayed.Apply(confirmed);
+        replayed.Apply(rehydrated);
+        replayed.AssociationLifecycleState.ShouldBe(LifecycleState.Associated);
+        replayed.LastAssociationDecisionSourceVersion.ShouldBe(confirmed.SourceVersion);
+        replayed.DecisionHistory.ShouldContainKey(rehydrated.EnvelopeId);
+    }
+
+    [Fact]
     public static async Task HandleAssociationCorrectionShouldSupersedePriorDecisionWithoutMutatingHistory()
     {
         List<IEventPayload> history = [];

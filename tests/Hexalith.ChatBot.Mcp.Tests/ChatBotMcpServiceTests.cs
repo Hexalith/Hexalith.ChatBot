@@ -332,7 +332,7 @@ public static class ChatBotMcpServiceTests
     public static async Task ReadToolsUseClientFacadeReadMethodsOnly()
     {
         IChatBotClient client = Substitute.For<IChatBotClient>();
-        _ = client.GetAssociationRoutingStatusAsync(AssociationId, CorrelationId, TaskId, Arg.Any<CancellationToken>())
+        _ = client.GetAssociationRoutingStatusAsync(AssociationId, CorrelationId, TaskId, cancellationToken: Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(AssociationStatus()));
         _ = client.GetProjectConversationAsync(ProjectId, null, 25, CorrelationId, TaskId, Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(ProjectConversation()));
@@ -350,7 +350,7 @@ public static class ChatBotMcpServiceTests
         await service.InvokeAsync(Invocation("chatbot.operation.status", WithTrace(("operationId", AssociationId))), TestContext.Current.CancellationToken);
         await service.InvokeAsync(Invocation("chatbot.operation.audit", WithTrace(("operationId", AssociationId))), TestContext.Current.CancellationToken);
 
-        await client.Received(1).GetAssociationRoutingStatusAsync(AssociationId, CorrelationId, TaskId, Arg.Any<CancellationToken>());
+        await client.Received(1).GetAssociationRoutingStatusAsync(AssociationId, CorrelationId, TaskId, cancellationToken: Arg.Any<CancellationToken>());
         await client.Received(1).GetProjectConversationAsync(ProjectId, null, 25, CorrelationId, TaskId, Arg.Any<CancellationToken>());
         await client.Received(1).GetTaskIntentReviewAsync(ProjectId, "task-intent-1", CorrelationId, TaskId, Arg.Any<CancellationToken>());
         await client.Received(1).GetOperationStatusAsync(AssociationId, CorrelationId, TaskId, Arg.Any<CancellationToken>());
@@ -736,7 +736,7 @@ public static class ChatBotMcpServiceTests
     {
         IChatBotClient client = Substitute.For<IChatBotClient>();
         var cancelled = new CancellationToken(canceled: true);
-        _ = client.GetAssociationRoutingStatusAsync(AssociationId, CorrelationId, TaskId, Arg.Any<CancellationToken>())
+        _ = client.GetAssociationRoutingStatusAsync(AssociationId, CorrelationId, TaskId, cancellationToken: Arg.Any<CancellationToken>())
             .Returns<Task<AssociationRoutingStatus>>(_ => throw new OperationCanceledException(cancelled));
         var service = new ChatBotMcpService(client);
 
@@ -753,7 +753,7 @@ public static class ChatBotMcpServiceTests
             ["association", "status", "--association-id", AssociationId],
             "chatbot.association.status",
             WithTrace(("associationId", AssociationId)),
-            static client => client.Received(1).GetAssociationRoutingStatusAsync(AssociationId, CorrelationId, TaskId, Arg.Any<CancellationToken>()));
+            static client => client.Received(1).GetAssociationRoutingStatusAsync(AssociationId, CorrelationId, TaskId, cancellationToken: Arg.Any<CancellationToken>()));
         await AssertWriteParityAsync(
             AssociationCliArgs("associate"),
             "chatbot.association.associate",
@@ -865,7 +865,7 @@ public static class ChatBotMcpServiceTests
     private static IChatBotClient ClientReturningReads()
     {
         IChatBotClient client = Substitute.For<IChatBotClient>();
-        _ = client.GetAssociationRoutingStatusAsync(AssociationId, CorrelationId, TaskId, Arg.Any<CancellationToken>())
+        _ = client.GetAssociationRoutingStatusAsync(AssociationId, CorrelationId, TaskId, cancellationToken: Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(AssociationStatus()));
         _ = client.GetOperationStatusAsync(AssociationId, CorrelationId, TaskId, Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(OperationStatus()));

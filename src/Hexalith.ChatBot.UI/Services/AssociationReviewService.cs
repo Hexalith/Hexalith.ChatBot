@@ -34,20 +34,26 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
     private readonly IChatBotClient _client = client ?? throw new ArgumentNullException(nameof(client));
     private readonly ChatBotUiTextLocalizer _uiText = uiText ?? throw new ArgumentNullException(nameof(uiText));
 
+    public Task<AssociationReviewModel> GetAssociationReviewAsync(
+        string associationId,
+        CancellationToken cancellationToken = default)
+        => GetAssociationReviewAsync(associationId, intakeId: null, cancellationToken);
+
     public async Task<AssociationReviewModel> GetAssociationReviewAsync(
         string associationId,
+        string? intakeId,
         CancellationToken cancellationToken = default)
     {
         AssociationRoutingStatus status = await _client
-            .GetAssociationRoutingStatusAsync(associationId, cancellationToken: cancellationToken)
+            .GetAssociationRoutingStatusAsync(associationId, intakeId: intakeId, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
         AssociationCandidateModel[] candidates = status.Candidates
             .OrderBy(static candidate => candidate.Rank)
-            .Select(MapCandidate)
+            .Select(candidate => MapCandidate(candidate, status.DetectedAt))
             .ToArray();
         AssociationEvidenceModel[] evidence = status.EvidenceRefs
-            .Select(MapEvidence)
+            .Select(item => MapEvidence(item, status.DetectedAt))
             .ToArray();
 
         return new AssociationReviewModel(
@@ -183,7 +189,8 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
     {
         try
         {
-            return await GetAssociationReviewAsync(review.AssociationId, cancellationToken).ConfigureAwait(false);
+            string? intakeId = review.LifecycleState == "Received" ? review.IntakeId : null;
+            return await GetAssociationReviewAsync(review.AssociationId, intakeId, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -305,31 +312,18 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
 
     private static string? NormalizeNote(string? note)
     {
-        if (string.IsNullOrWhiteSpace(note))
+        if (AssociationNotePolicy.TryNormalize(note, out string? sanitized, out bool tooLong))
         {
-            return null;
+            return sanitized;
         }
 
-        // Collapse runs of spaces/tabs within each line but keep the reviewer's line breaks: a deliberately
-        // multi-line note is evidence, and silently reflowing it into one line changes what was recorded.
-        string[] lines = note.Normalize().Trim().ReplaceLineEndings("\n").Split('\n');
-        string normalized = string.Join(
-            '\n',
-            lines.Select(static line => string.Join(' ', line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))));
-        if (normalized.Length > MaximumNoteLength)
-        {
-            throw new InvalidOperationException("association-review-note-too-long");
-        }
-
-        return AssociationNotePolicy.TryNormalize(normalized, out _)
-            ? normalized
-            : throw new InvalidOperationException("association-review-note-invalid");
+        throw new InvalidOperationException(tooLong ? "association-review-note-too-long" : "association-review-note-invalid");
     }
 
-    private AssociationCandidateModel MapCandidate(GeneratedAssociationCandidate candidate)
+    private AssociationCandidateModel MapCandidate(GeneratedAssociationCandidate candidate, DateTimeOffset detectedAt)
     {
         AssociationEvidenceModel[] evidence = candidate.EvidenceRefs
-            .Select(MapEvidence)
+            .Select(item => MapEvidence(item, detectedAt))
             .ToArray();
 
         return new AssociationCandidateModel(
@@ -346,27 +340,37 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
             candidate.RequiredEvidenceComplete);
     }
 
-    private AssociationEvidenceModel MapEvidence(GeneratedAssociationEvidenceReference evidence)
+    private AssociationEvidenceModel MapEvidence(GeneratedAssociationEvidenceReference evidence, DateTimeOffset detectedAt)
     {
-        ChatBotEvidenceState state = ResolveEvidenceState(evidence);
+        (ChatBotEvidenceState state, string freshnessState, bool isRestricted) = ResolveEvidenceMetadata(evidence);
+        string unavailableReason = state is ChatBotEvidenceState.Available
+            ? string.Empty
+            : isRestricted
+                ? _uiText[ChatBotUiTextKey.AssociationReviewEvidenceRestricted]
+                : _uiText[ChatBotUiTextKey.AssociationReviewDisabledReasonEvidenceExpired];
 
         return new AssociationEvidenceModel(
             evidence.EvidenceReference,
             evidence.EvidenceFingerprint,
             evidence.EvidenceKind,
             state,
-            state is ChatBotEvidenceState.Available
-                ? string.Empty
-                : _uiText[ChatBotUiTextKey.AssociationReviewEvidenceRestricted]);
+            unavailableReason)
+        {
+            FreshnessState = freshnessState,
+            ObservedAtUtc = isRestricted ? null : (evidence.ObservedAt ?? detectedAt),
+            ExpiresAtUtc = isRestricted ? null : evidence.ExpiresAt,
+            IsRestricted = isRestricted,
+        };
     }
 
-    private static ChatBotEvidenceState ResolveEvidenceState(GeneratedAssociationEvidenceReference evidence)
+    private static (ChatBotEvidenceState State, string FreshnessState, bool IsRestricted) ResolveEvidenceMetadata(
+        GeneratedAssociationEvidenceReference evidence)
     {
         if ((evidence.VisibilityState is { } visibility && !Enum.IsDefined(visibility))
             || (evidence.RedactionState is { } redaction && !Enum.IsDefined(redaction))
             || (evidence.FreshnessState is { } freshness && !Enum.IsDefined(freshness)))
         {
-            return ChatBotEvidenceState.Unavailable;
+            return (ChatBotEvidenceState.Unavailable, "unavailable", true);
         }
 
         // Honor the server's authoritative structured states first and fail closed. The routing-status
@@ -376,20 +380,29 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
         if (evidence.VisibilityState is AssociationEvidenceReferenceVisibilityState.Redacted
             || evidence.RedactionState is AssociationEvidenceReferenceRedactionState.Redacted)
         {
-            return ChatBotEvidenceState.Redacted;
+            return (ChatBotEvidenceState.Redacted, "unavailable", true);
         }
 
         if (evidence.VisibilityState is AssociationEvidenceReferenceVisibilityState.Unavailable
             || evidence.RedactionState is AssociationEvidenceReferenceRedactionState.Unavailable
-            || evidence.FreshnessState is AssociationEvidenceReferenceFreshnessState.Stale
-                or AssociationEvidenceReferenceFreshnessState.Unavailable)
+            || evidence.FreshnessState is AssociationEvidenceReferenceFreshnessState.Unavailable)
         {
-            return ChatBotEvidenceState.Unavailable;
+            return (ChatBotEvidenceState.Unavailable, "unavailable", true);
+        }
+
+        if (evidence.FreshnessState is AssociationEvidenceReferenceFreshnessState.Expired)
+        {
+            return (ChatBotEvidenceState.Unavailable, "expired", false);
+        }
+
+        if (evidence.FreshnessState is AssociationEvidenceReferenceFreshnessState.Stale)
+        {
+            return (ChatBotEvidenceState.Unavailable, "stale", false);
         }
 
         // Candidate references may omit these optional labels. Preserve that contract's default;
         // reference names and kinds carry no visibility or freshness authority.
-        return ChatBotEvidenceState.Available;
+        return (ChatBotEvidenceState.Available, "fresh", false);
     }
 
     /// <summary>

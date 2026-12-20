@@ -28,13 +28,14 @@ public sealed class AssociationReviewRenderingTests
     [Theory]
     [InlineData(null)]
     [InlineData("candidate-required")]
+    [InlineData("association-review-note-invalid")]
     [InlineData("correction-target-required")]
     public async Task RepeatedActionPanelsShouldKeepLabelsAndDescriptionsLocalAndStable(string? validation)
     {
         string html = await RenderPairAsync<ChatBotAssociationReviewActions>(new()
         {
             [nameof(ChatBotAssociationReviewActions.Review)] = Review,
-            [nameof(ChatBotAssociationReviewActions.CanCorrect)] = true,
+            [nameof(ChatBotAssociationReviewActions.CanCorrect)] = validation != "association-review-note-invalid",
             [nameof(ChatBotAssociationReviewActions.ValidationErrorCode)] = validation,
         });
         string[] panels = Regex.Split(html, "(?=<section class=\"chatbot-association-actions\")")
@@ -47,27 +48,33 @@ public sealed class AssociationReviewRenderingTests
             panel.ShouldContain("class=\"chatbot-governed-action__reason\"");
             Regex.Matches(panel, "class=\"chatbot-association-action-wrap\"").Count.ShouldBe(3);
             panel.ShouldNotContain("association-action-mark-needs-review");
-            Regex.Matches(panel, "<(?:fluent-)?label[^>]*for=\"([^\"]+)\"").Count.ShouldBe(2);
-            foreach (string suffix in new[] { "association-decision-note", "association-correction-rationale" })
+            bool showingCorrection = validation != "association-review-note-invalid";
+            Regex.Matches(panel, "<(?:fluent-)?label[^>]*for=\"([^\"]+)\"").Count.ShouldBe(showingCorrection ? 2 : 1);
+            string[] suffixes = showingCorrection
+                ? ["association-decision-note", "association-correction-rationale"]
+                : ["association-decision-note"];
+            foreach (string suffix in suffixes)
             {
                 string field = Regex.Match(panel, $"<fluent-textarea[^>]*id=\"[^\"]*{suffix}\"[^>]*>").Value;
                 field.ShouldNotBeEmpty();
                 string description = Regex.Match(field, "aria-describedby=\"([^\"]+)\"").Groups[1].Value;
                 description.ShouldNotBeEmpty();
-                bool invalid = suffix == "association-decision-note" ? validation == "candidate-required" : validation == "correction-target-required";
+                bool invalid = suffix == "association-decision-note"
+                    ? validation == "association-review-note-invalid"
+                    : validation == "correction-target-required";
                 field.ShouldContain($"aria-invalid=\"{invalid.ToString().ToLowerInvariant()}\"");
                 description.Contains("association-review-validation", StringComparison.Ordinal).ShouldBe(invalid);
             }
         }
     }
 
-    /// <summary>Only the received disposition and valid envelope annotation have controls outside review.</summary>
+    /// <summary>Only the received disposition, deferred resume (disabled-with-reason when ineligible), and valid envelope annotation have controls outside review.</summary>
     [Theory]
-    [InlineData("Received", null, "skip")]
-    [InlineData("Rejected", "01ARZ3NDEKTSV4RRFFQ69G5FAW", "annotate")]
-    [InlineData("Rejected", "invalid", null)]
-    [InlineData("Deferred", null, null)]
-    public async Task OnlyTheApplicableActionIsExposed(string lifecycle, string? envelope, string? expected)
+    [InlineData("Received", null, "skip", false)]
+    [InlineData("Rejected", "01ARZ3NDEKTSV4RRFFQ69G5FAW", "annotate", false)]
+    [InlineData("Rejected", "invalid", null, false)]
+    [InlineData("Deferred", null, "resume", true)]
+    public async Task OnlyTheApplicableActionIsExposed(string lifecycle, string? envelope, string? expected, bool expectDisabled)
     {
         string html = await RenderPairAsync<ChatBotAssociationReviewActions>(new()
         {
@@ -82,6 +89,12 @@ public sealed class AssociationReviewRenderingTests
         if (expected is not null)
         {
             html.ShouldContain($"association-action-{expected}");
+            if (expectDisabled)
+            {
+                html.ShouldContain("aria-disabled=\"true\"");
+                html.ShouldContain("class=\"chatbot-governed-action__reason\"");
+                html.ShouldContain("data-chatbot-deferred-escalation=\"true\"");
+            }
         }
     }
 
@@ -300,6 +313,81 @@ public sealed class AssociationReviewRenderingTests
             AssertReferencesResolve(after);
             after.ShouldNotContain("evidence-1-reason");
         });
+    }
+
+    [Fact]
+    public async Task CandidateRowExposesSafeProjectIdConsequenceAriaDescribedByAndDeduplicatesSharedFreshness()
+    {
+        DateTimeOffset observed = new(2026, 12, 19, 10, 0, 0, TimeSpan.Zero);
+        AssociationEvidenceModel shared = new("mailbox:shared-ref", "fp-shared", "subject", ChatBotEvidenceState.Available, string.Empty)
+        {
+            FreshnessState = "fresh",
+            ObservedAtUtc = observed,
+            IsRestricted = false,
+        };
+        AssociationEvidenceModel unique = new("mailbox:unique-ref", "fp-unique", "thread", ChatBotEvidenceState.Available, string.Empty)
+        {
+            FreshnessState = "stale",
+            ObservedAtUtc = observed,
+            IsRestricted = false,
+        };
+        AssociationCandidateModel candidate = new(
+            "project-alpha-01",
+            "Project Alpha",
+            0.84,
+            1,
+            ["explicit-project-identifier-matched"],
+            [shared, shared, unique],
+            true);
+
+        string html = await RenderPairAsync<ChatBotAssociationCandidateRow>(new()
+        {
+            [nameof(ChatBotAssociationCandidateRow.Candidate)] = candidate,
+            [nameof(ChatBotAssociationCandidateRow.ThresholdBand)] = "ambiguous",
+            [nameof(ChatBotAssociationCandidateRow.FreshnessIndicatorKeys)] = new HashSet<(string, string)> { (unique.Reference, unique.Fingerprint) },
+        });
+
+        AssertUniqueIds(html);
+        AssertReferencesResolve(html);
+        html.ShouldContain("<code class=\"chatbot-code\">project-alpha-01</code>");
+        html.ShouldContain("Selecting this project prepares it for confirmation without committing an association.");
+        Regex.Matches(html, "role=\"radio\"[^>]*aria-describedby=\"[^\"]+-body [^\"]+-evidence\"").Count.ShouldBe(2);
+        // Only unique-ref is in FreshnessIndicatorKeys, so exactly 1 freshness badge renders per rendered instance (2 total for pair).
+        Regex.Matches(html, "data-chatbot-evidence-freshness=").Count.ShouldBe(2);
+        html.ShouldNotContain("data-chatbot-evidence-freshness=\"fresh\"");
+        html.ShouldContain("data-chatbot-evidence-freshness=\"stale\"");
+    }
+
+    [Fact]
+    public async Task ValidationFixButtonRendersOutsideStatusBannerInsideValidationSummaryWrapper()
+    {
+        string html = await RenderPairAsync<ChatBotAssociationReviewActions>(new()
+        {
+            [nameof(ChatBotAssociationReviewActions.Review)] = Review,
+            [nameof(ChatBotAssociationReviewActions.CanCorrect)] = false,
+            [nameof(ChatBotAssociationReviewActions.ValidationErrorCode)] = "association-review-note-invalid",
+        });
+
+        AssertUniqueIds(html);
+        AssertReferencesResolve(html);
+        // The fix button is a sibling AFTER the closing </fluent-message-bar> tag inside the validation summary wrapper.
+        Regex.Matches(html, "</fluent-message-bar>\\s*<fluent-button[^>]*id=\"[^\"]+-association-fix-validation\"").Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task CandidateRequiredWithoutRenderedCandidateTargetOmitsFixButton()
+    {
+        string html = await RenderPairAsync<ChatBotAssociationReviewActions>(new()
+        {
+            [nameof(ChatBotAssociationReviewActions.Review)] = Review,
+            [nameof(ChatBotAssociationReviewActions.CandidateGroupId)] = null,
+            [nameof(ChatBotAssociationReviewActions.ValidationErrorCode)] = "candidate-required",
+        });
+
+        AssertUniqueIds(html);
+        AssertReferencesResolve(html);
+        html.ShouldContain("data-chatbot-validation-summary=\"true\"");
+        html.ShouldNotContain("association-fix-validation");
     }
 
     private static async Task<string> RenderPairAsync<T>(Dictionary<string, object?> parameters,

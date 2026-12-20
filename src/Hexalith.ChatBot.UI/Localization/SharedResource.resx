@@ -1221,4 +1221,36 @@
   <data name="OperationDetail_LegacyCompleted" xml:space="preserve"><value>Completed</value></data>
   <data name="OperationDetail_LegacyFailed" xml:space="preserve"><value>Failed</value></data>
   <data name="OperationDetail_LegacyAnnouncement" xml:space="preserve"><value>Legacy completion status: {0}.</value></data>
+  <data name="ConfidenceBand_Auto" xml:space="preserve"><value>Auto-eligible band</value></data>
+  <data name="ConfidenceBand_Ambiguous" xml:space="preserve"><value>Ambiguous review band</value></data>
+  <data name="ConfidenceBand_FailClosed" xml:space="preserve"><value>Fail-closed review band</value></data>
+  <data name="AssociationReview_Candidate_SelectedCue" xml:space="preserve"><value>Selected</value></data>
+  <data name="AssociationReview_Candidate_NotSelectedCue" xml:space="preserve"><value>Not selected</value></data>
+  <data name="AssociationReview_Candidate_SelectionConsequence" xml:space="preserve"><value>Selecting this project prepares it for confirmation without committing an association.</value></data>
+  <data name="AssociationReview_Candidate_CountTemplate" xml:space="preserve"><value>{0} authorized candidate projects available.</value></data>
+  <data name="AssociationReview_Candidate_SelectionAnnouncedTemplate" xml:space="preserve"><value>Selected candidate {0} of {1}: {2}.</value></data>
+  <data name="AssociationReview_SelectedProject_DescriptionTemplate" xml:space="preserve"><value>Selected project for decision: {0} ({1}).</value></data>
+  <data name="AssociationReview_SelectedProject_NoneDescription" xml:space="preserve"><value>No candidate project selected yet.</value></data>
+  <data name="AssociationReview_SourceMailbox_Label" xml:space="preserve"><value>Source mailbox</value></data>
+  <data name="AssociationReview_SourceThread_Label" xml:space="preserve"><value>Source thread</value></data>
+  <data name="AssociationReview_DetectedAt_Label" xml:space="preserve"><value>Detected or captured at</value></data>
+  <data name="AssociationReview_IntakeId_Label" xml:space="preserve"><value>Intake identifier</value></data>
+  <data name="AssociationReview_PolicyVersion_Label" xml:space="preserve"><value>Threshold policy</value></data>
+  <data name="AssociationReview_KernelVersion_Label" xml:space="preserve"><value>Scoring kernel</value></data>
+  <data name="AssociationReview_Received_Guidance" xml:space="preserve"><value>Intake captured before association scoring. Record a proven duplicate or declared exclusion skip if applicable.</value></data>
+  <data name="AssociationReview_Deferred_EscalationGuidance" xml:space="preserve"><value>Only the assigned reviewer can resume this deferred item once its revisit time arrives. Escalate to the responsible role if reassignment or operational review is needed; escalation does not change the lifecycle state.</value></data>
+  <data name="AssociationReview_DisabledReason_AwaitingOtherActor" xml:space="preserve"><value>Only the assigned reviewer can resume once the revisit time has passed.</value></data>
+  <data name="AssociationReview_Freshness_ChangedTemplate" xml:space="preserve"><value>Evidence freshness for {0} changed to {1}.</value></data>
+  <data name="AssociationReview_Freshness_TimestampTemplate" xml:space="preserve"><value>{0} · {1}</value></data>
+  <data name="AssociationReview_Outcome_CommandLabel" xml:space="preserve"><value>Command ID</value></data>
+  <data name="AssociationReview_Outcome_CorrelationLabel" xml:space="preserve"><value>Correlation ID</value></data>
+  <data name="AssociationReview_Outcome_TaskLabel" xml:space="preserve"><value>Task ID</value></data>
+  <data name="AssociationReview_Outcome_StateLabel" xml:space="preserve"><value>Recorded outcome</value></data>
+  <data name="AssociationReview_Fix_Candidate" xml:space="preserve"><value>Focus candidate projects</value></data>
+  <data name="AssociationReview_Fix_DecisionNote" xml:space="preserve"><value>Focus decision note</value></data>
+  <data name="AssociationReview_Fix_CorrectionRationale" xml:space="preserve"><value>Focus correction rationale</value></data>
+  <data name="AssociationReview_ReconciliationRequired" xml:space="preserve"><value>The submission outcome is uncertain. Refresh to check the authoritative state before taking another action.</value></data>
+  <data name="AssociationReview_Comparison_SelectedLabel" xml:space="preserve"><value>Currently selected</value></data>
+  <data name="AssociationReview_Comparison_RequiredEvidenceComplete" xml:space="preserve"><value>Required evidence complete</value></data>
+  <data name="AssociationReview_Comparison_RequiredEvidenceIncomplete" xml:space="preserve"><value>Required evidence incomplete</value></data>
 </root>

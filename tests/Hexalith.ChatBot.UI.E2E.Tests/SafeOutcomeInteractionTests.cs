@@ -241,8 +241,10 @@ public sealed class SafeOutcomeInteractionTests
             {
                 js.FocusedElements.ShouldBeEmpty();
 
+                // Use a definitive pre-submission refusal so the form stays mounted for follow-up validation;
+                // uncertain transport failures (DependencyDegraded) intentionally lock the round until Refresh (F4).
                 state.Value = AssociationReviewReducers.ReduceSubmitFailed(
-                    AssociationReviewReducers.ReduceSubmitStarted(state.Value), new(ChatBotMessageCodes.DependencyDegraded));
+                    AssociationReviewReducers.ReduceSubmitStarted(state.Value), new(ChatBotMessageCodes.AuditUnavailable));
                 await renderer.UpdateAsync(page, route).ConfigureAwait(true);
                 renderer.Find<ChatBotStatusBanner>(page).ShouldContain(banner => banner.StableId == "association-review-failed");
                 ElementReference focusedSummary = js.FocusedElements.ShouldHaveSingleItem();

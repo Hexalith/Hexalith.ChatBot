@@ -100,7 +100,7 @@ internal sealed class FakeChatBotClient(string? submissionErrorCode = null) : IC
         {
             CommandId = "01ARZ3NDEKTSV4RRFFQ69G5FCM",
             CorrelationId = correlationId ?? CorrelationId,
-            TaskId = taskId,
+            TaskId = taskId ?? SubmitTaskIdOverride,
             LifecycleState = LifecycleState.Proposed,
             AcceptedAt = At,
         });
@@ -162,12 +162,28 @@ internal sealed class FakeChatBotClient(string? submissionErrorCode = null) : IC
             ],
         });
 
+    /// <summary>Gets an optional async override for association routing-status reads (e.g., loading/unauthorized E2E).</summary>
+    public Func<string, string?, CancellationToken, Task<AssociationRoutingStatus>>? AssociationReadAsync { get; init; }
+
+    public string? SubmitTaskIdOverride { get; init; }
+
+    public string? LastRequestedIntakeId { get; private set; }
+
+    public int AssociationReadCount { get; private set; }
+
     public Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(
         string associationId,
         string? correlationId = null,
         string? taskId = null,
+        string? intakeId = null,
         CancellationToken cancellationToken = default)
     {
+        AssociationReadCount++;
+        LastRequestedIntakeId = intakeId;
+        if (AssociationReadAsync is not null)
+        {
+            return AssociationReadAsync(associationId, intakeId, cancellationToken);
+        }
         AssociationEvidenceReference evidence = AssociationEvidenceOverride ?? new()
         {
             EvidenceReference = "evidence-ref-1",
@@ -178,7 +194,7 @@ internal sealed class FakeChatBotClient(string? submissionErrorCode = null) : IC
         AssociationRoutingStatus status = new()
         {
             AssociationId = associationId,
-            IntakeId = "01ARZ3NDEKTSV4RRFFQ69G5FBA",
+            IntakeId = string.IsNullOrWhiteSpace(intakeId) ? "01ARZ3NDEKTSV4RRFFQ69G5FBA" : intakeId,
             SourceMailboxId = "mailbox-metadata",
             SourceConversationId = "conversation-metadata",
             LifecycleState = LifecycleState.NeedsReview,

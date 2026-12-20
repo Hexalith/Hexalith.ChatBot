@@ -1074,7 +1074,7 @@ public sealed class ProjectConversationServiceTests
         public Task<OperationAuditHistory> GetOperationAuditHistoryAsync(string operationId, string? correlationId = null, string? taskId = null, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
-        public Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? correlationId = null, string? taskId = null, CancellationToken cancellationToken = default)
+        public Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? correlationId = null, string? taskId = null, string? intakeId = null, CancellationToken cancellationToken = default)
         {
             LastAssociationId = associationId;
             return Task.FromResult(new AssociationRoutingStatus

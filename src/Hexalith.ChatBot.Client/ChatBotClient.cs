@@ -106,6 +106,7 @@ public sealed partial class ChatBotClient : IChatBotClient
         string associationId,
         string? correlationId = null,
         string? taskId = null,
+        string? intakeId = null,
         CancellationToken cancellationToken = default)
     {
         if (!AssociationWorkflowId.TryParse(associationId, out AssociationWorkflowId parsedAssociationId))
@@ -113,10 +114,23 @@ public sealed partial class ChatBotClient : IChatBotClient
             throw new ArgumentException("Association identifiers must be ULIDs.", nameof(associationId));
         }
 
+        string? effectiveIntakeId = null;
+        if (intakeId is not null)
+        {
+            if (!MailboxMessageIntakeId.TryParse(intakeId, out MailboxMessageIntakeId parsedIntakeId) ||
+                !string.Equals(parsedIntakeId.Value, intakeId, StringComparison.Ordinal))
+            {
+                throw new ArgumentException("Mailbox intake identifiers must be canonical uppercase ULIDs.", nameof(intakeId));
+            }
+
+            effectiveIntakeId = parsedIntakeId.Value;
+        }
+
         string effectiveCorrelationId = NormalizeCorrelationId(correlationId);
         string? effectiveTaskId = NormalizeTaskId(taskId);
         return _transportClient.GetAssociationRoutingStatusAsync(
             parsedAssociationId.Value,
+            effectiveIntakeId,
             effectiveCorrelationId,
             effectiveTaskId,
             cancellationToken);

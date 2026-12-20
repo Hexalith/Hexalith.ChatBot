@@ -271,9 +271,9 @@ public sealed class AssociationReviewEffectsTests
     [InlineData("authorization_denied", "authorization-denied", true, true)]
     [InlineData("audit_unavailable", "audit-unavailable", false, true)]
     [InlineData("audit_unavailable", "audit-unavailable", true, true)]
-    [InlineData("audit_unavailable", "dispatch-unavailable", false, false)]
-    [InlineData("audit_unavailable", "dispatch-unavailable", true, false)]
-    [InlineData("dependency_degraded", "dependency-unavailable", false, false)]
+    [InlineData("audit_unavailable", "dispatch-unavailable", false, true)]
+    [InlineData("audit_unavailable", "dispatch-unavailable", true, true)]
+    [InlineData("dependency_degraded", "dependency-unavailable", false, true)]
     [InlineData("canonical_execution_unavailable", "canonical-execution-unavailable", false, true)]
     [InlineData("canonical_execution_unavailable", "canonical-execution-unavailable", true, true)]
     [InlineData("idempotency_conflict_association_decision", "conflict", true, false)]
@@ -471,7 +471,19 @@ public sealed class AssociationReviewEffectsTests
 
         if (destination != "current")
         {
-            updated.ShouldBeSameAs(current);
+            if (!correction && outcome == "failed" && destination == "away")
+            {
+                // Q5: Late uncertain timeout off-route stamps OtherRounds for Refresh recovery without affecting the active route.
+                updated.Review.ShouldBeSameAs(current.Review);
+                updated.ErrorCode.ShouldBeNull();
+                updated.LastAcceptedOperation.ShouldBeNull();
+                updated.IsSubmitting.ShouldBeFalse();
+                updated.OtherRounds[originalReview.AssociationId].Code.ShouldBe("dependency_degraded");
+            }
+            else
+            {
+                updated.ShouldBeSameAs(current);
+            }
         }
         else if (outcome == "accepted")
         {
@@ -483,7 +495,7 @@ public sealed class AssociationReviewEffectsTests
             updated.IsSubmitting.ShouldBeFalse();
             updated.ValidationErrorCode.ShouldBe("stale-evidence");
             updated.ErrorCode.ShouldBeNull();
-            updated.FailureActivation.ShouldBe(current.FailureActivation);
+            updated.FailureActivation.ShouldBe(correction ? current.FailureActivation : current.FailureActivation + 1);
             updated.Review.ShouldBeSameAs(originalReview);
         }
         else
@@ -633,6 +645,7 @@ public sealed class AssociationReviewEffectsTests
             string associationId,
             string? correlationId = null,
             string? taskId = null,
+            string? intakeId = null,
             CancellationToken cancellationToken = default)
             => throw exception;
 
@@ -705,6 +718,7 @@ public sealed class AssociationReviewEffectsTests
             string associationId,
             string? correlationId = null,
             string? taskId = null,
+            string? intakeId = null,
             CancellationToken cancellationToken = default)
         {
             RoutingReadCount++;

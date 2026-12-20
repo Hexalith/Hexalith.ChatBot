@@ -23,6 +23,7 @@ public sealed class AssociationRoutingStatusTransportTests
 
         AssociationRoutingStatus status = await client.GetAssociationRoutingStatusAsync(
             AssociationId,
+            null,
             CorrelationId,
             TaskId,
             TestContext.Current.CancellationToken);
@@ -64,13 +65,46 @@ public sealed class AssociationRoutingStatusTransportTests
         var client = NewClient(new CapturingHandler(HttpStatusCode.OK, body.ToJsonString()));
 
         var status = await client.GetAssociationRoutingStatusAsync(
-            AssociationId, CorrelationId, TaskId, TestContext.Current.CancellationToken);
+            AssociationId, null, CorrelationId, TaskId, TestContext.Current.CancellationToken);
 
         status.LifecycleState.ShouldBe(LifecycleState.Deferred);
         status.CanResume.ShouldBe(true);
         status.DecisionEnvelopeId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAZ");
         status.DecisionEvidenceFingerprint.ShouldBe("source-digest");
         status.EvidenceRefs.ShouldHaveSingleItem().RetentionClass.ShouldBe("collaboration_input");
+    }
+
+    [Fact]
+    public async Task RoutingStatusPassesOptionalIntakeIdAndDeserializesExpiredTimestampedEvidence()
+    {
+        const string intakeId = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        var body = System.Text.Json.Nodes.JsonNode.Parse(SuccessBody())!.AsObject();
+        body["lifecycleState"] = "Received";
+        body["candidates"] = new System.Text.Json.Nodes.JsonArray();
+        var evidence = body["evidenceRefs"]![0]!.AsObject();
+        evidence["freshnessState"] = "expired";
+        evidence["observedAt"] = "2026-12-19T10:00:00+00:00";
+        evidence["expiresAt"] = "2026-12-19T10:30:00+00:00";
+        CapturingHandler handler = new(HttpStatusCode.OK, body.ToJsonString());
+        ChatBotClient facade = new(NewClient(handler));
+
+        AssociationRoutingStatus status = await facade.GetAssociationRoutingStatusAsync(
+            AssociationId,
+            CorrelationId,
+            TaskId,
+            intakeId,
+            TestContext.Current.CancellationToken);
+
+        handler.LastPath.ShouldBe($"/api/v1/associations/{AssociationId}/routing-status");
+        handler.LastQuery.ShouldBe($"?intakeId={intakeId}");
+        status.LifecycleState.ShouldBe(LifecycleState.Received);
+        AssociationEvidenceReference parsedEvidence = status.EvidenceRefs.ShouldHaveSingleItem();
+        parsedEvidence.FreshnessState.ShouldBe(AssociationEvidenceReferenceFreshnessState.Expired);
+        parsedEvidence.ObservedAt.ShouldBe(new DateTimeOffset(2026, 12, 19, 10, 0, 0, TimeSpan.Zero));
+        parsedEvidence.ExpiresAt.ShouldBe(new DateTimeOffset(2026, 12, 19, 10, 30, 0, TimeSpan.Zero));
+
+        Should.Throw<ArgumentException>(() => facade.GetAssociationRoutingStatusAsync(AssociationId, intakeId: "not-a-ulid"));
+        Should.Throw<ArgumentException>(() => facade.GetAssociationRoutingStatusAsync(AssociationId, intakeId: intakeId.ToLowerInvariant()));
     }
 
     [Theory]
@@ -86,7 +120,7 @@ public sealed class AssociationRoutingStatusTransportTests
         GeneratedClient client = NewClient(new CapturingHandler(httpStatus, ProblemBody(expectedStatus, expectedCategory, expectedClientAction)));
 
         HexalithChatBotApiException<ProblemDetails> exception = await Should.ThrowAsync<HexalithChatBotApiException<ProblemDetails>>(
-            () => client.GetAssociationRoutingStatusAsync(AssociationId, CorrelationId, TaskId, TestContext.Current.CancellationToken));
+            () => client.GetAssociationRoutingStatusAsync(AssociationId, null, CorrelationId, TaskId, TestContext.Current.CancellationToken));
 
         exception.StatusCode.ShouldBe(expectedStatus);
         exception.Result.Status.ShouldBe(expectedStatus);
@@ -214,6 +248,8 @@ public sealed class AssociationRoutingStatusTransportTests
 
         public string? LastPath { get; private set; }
 
+        public string? LastQuery { get; private set; }
+
         public string? LastCorrelationId { get; private set; }
 
         public string? LastTaskId { get; private set; }
@@ -222,6 +258,7 @@ public sealed class AssociationRoutingStatusTransportTests
         {
             LastMethod = request.Method;
             LastPath = request.RequestUri?.AbsolutePath;
+            LastQuery = request.RequestUri?.Query;
             LastCorrelationId = request.Headers.TryGetValues("X-Correlation-Id", out IEnumerable<string>? correlationValues)
                 ? correlationValues.SingleOrDefault()
                 : null;

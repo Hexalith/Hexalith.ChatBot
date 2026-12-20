@@ -93,6 +93,9 @@ public sealed record AssociationReviewModel(
     /// <summary>A current reread of the same round after stale confirmation or deferral permits only rejection.</summary>
     internal bool RejectOnly { get; init; }
 
+    /// <summary>Whether the Resume control should be rendered on the surface (enabled or disabled-with-reason).</summary>
+    public bool ShowsResumeAction => !IsMailboxContextBlocked && !ScoringPending && IsDeferred;
+
     /// <summary>Restricts the actions both at render time and before submission.</summary>
     public bool AllowsDecision(string code) => !IsMailboxContextBlocked && !ScoringPending &&
         (!RejectOnly || code == "reject-all") && code switch
@@ -104,10 +107,12 @@ public sealed record AssociationReviewModel(
         _ => false,
     };
 
-    public bool IsPropagationBlocking => LifecycleState is "Correcting" or "Correction-delayed" || IsCorrectedContextStale;
+    public bool IsPropagationBlocking => LifecycleState is "Correcting" or "CorrectionDelayed" or "Correction-delayed" || IsCorrectedContextStale;
 
     public bool IsStaleOrDegraded
         => ReasonCodes.Any(static code => code.Contains("unavailable", StringComparison.OrdinalIgnoreCase)
             || code.Contains("stale", StringComparison.OrdinalIgnoreCase)
-            || code.Contains("scorer", StringComparison.OrdinalIgnoreCase));
+            || code.Contains("scorer", StringComparison.OrdinalIgnoreCase))
+            || Evidence.Any(static item => item.FreshnessState is "stale" or "expired")
+            || Candidates.Any(static candidate => candidate.Evidence.Any(static item => item.FreshnessState is "stale" or "expired"));
 }

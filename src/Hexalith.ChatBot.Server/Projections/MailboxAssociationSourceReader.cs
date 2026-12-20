@@ -27,7 +27,10 @@ internal sealed class MailboxAssociationSourceReader(
 
         MailboxAssociationContextView view = MailboxAssociationContextFold.Normalize(
             tenantId, intakeId, ToProjectionEvent(first), out var capture);
-        return new(view, capture.SourceContext, capture.ExternalSender, capture.Authenticity);
+        DateTimeOffset? capturedAtUtc = view.Status == "current"
+            ? capture.CapturedAtUtc ?? first.Timestamp
+            : null;
+        return new(view, capture.SourceContext, capture.ExternalSender, capture.Authenticity, capturedAtUtc);
     }
 
     /// <summary>Reads the immutable source record from the very same native proof used by association context.</summary>
@@ -199,10 +202,52 @@ internal sealed class MailboxAssociationSourceReader(
     /// <summary>Extracts bounded scope from canonical events before reading the derived candidate view.</summary>
     internal async Task<AssociationRoutingScope?> ReadRoutingScopeAsync(
         string tenantId, string associationId, CancellationToken cancellationToken)
+        => (await ReadRoutingScopeStateAsync(tenantId, associationId, cancellationToken).ConfigureAwait(false)).Scope;
+
+    /// <summary>Extracts bounded scope and distinguishes verified-empty streams from unavailable or corrupt reads.</summary>
+    internal async Task<(AssociationRoutingScopeLookupStatus Status, AssociationRoutingScope? Scope)> ReadRoutingScopeStateAsync(
+        string tenantId, string associationId, CancellationToken cancellationToken)
     {
-        if (!MailboxAssociationProjectionBinding.IsIntakeId(associationId)) { return null; }
-        AuthoritativeEventStream? stream = await ReadExactAsync(tenantId, associationId, cancellationToken).ConfigureAwait(false);
-        if (stream is null) { return null; }
+        if (!MailboxAssociationProjectionBinding.IsIntakeId(associationId))
+        {
+            return (AssociationRoutingScopeLookupStatus.UnavailableOrCorrupt, null);
+        }
+
+        var identity = new AggregateIdentity(tenantId, MailboxAssociationProjectionBinding.Domain, associationId);
+        if (identity.TenantId != tenantId || tenantId == "system")
+        {
+            return (AssociationRoutingScopeLookupStatus.UnavailableOrCorrupt, null);
+        }
+
+        AuthoritativeStreamReadResult result = await source.ReadAsync(identity, cancellationToken).ConfigureAwait(false);
+        if (!result.IsAuthoritative || result.Stream is not { } stream || stream.Identity != identity ||
+            stream.NativeProof is { Erased: true })
+        {
+            return (AssociationRoutingScopeLookupStatus.UnavailableOrCorrupt, null);
+        }
+
+        if (stream.Head == 0)
+        {
+            return stream.Events.Count == 0 &&
+                stream.NativeProof is { Erased: false, RetainedFloor: 1 } emptyProof &&
+                NativeSourceProofCodec.IsValid(emptyProof, identity, head: 0, floor: 1)
+                ? (AssociationRoutingScopeLookupStatus.VerifiedEmpty, null)
+                : (AssociationRoutingScopeLookupStatus.UnavailableOrCorrupt, null);
+        }
+
+        if (stream.Head != stream.Events.Count ||
+            stream.Events.Where(static (item, index) => item.SequenceNumber != index + 1L).Any())
+        {
+            return (AssociationRoutingScopeLookupStatus.UnavailableOrCorrupt, null);
+        }
+
+        if (stream.NativeProof is { } nonEmptyProof &&
+            (nonEmptyProof.RetainedFloor != 1 ||
+             !NativeSourceProofCodec.IsValid(nonEmptyProof, identity, head: stream.Head, floor: 1)))
+        {
+            return (AssociationRoutingScopeLookupStatus.UnavailableOrCorrupt, null);
+        }
+
         string? intakeId = null;
         HashSet<string> projects = new(StringComparer.Ordinal);
         // Only association lifecycle events establish these resource references; other events cannot widen the set.
@@ -223,7 +268,7 @@ internal sealed class MailboxAssociationSourceReader(
                 continue;
             }
 
-            if (item.SerializationFormat != "json" || item.Payload.Length is 0 or > 1_048_576) { return null; }
+            if (item.SerializationFormat != "json" || item.Payload.Length is 0 or > 1_048_576) { return (AssociationRoutingScopeLookupStatus.UnavailableOrCorrupt, null); }
             using JsonDocument document = JsonDocument.Parse(item.Payload);
             JsonElement root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object || Property(root, "TenantId")?.GetString() != tenantId ||
@@ -232,7 +277,7 @@ internal sealed class MailboxAssociationSourceReader(
                 !MailboxAssociationProjectionBinding.IsIntakeId(exactIntake) || exactIntake == associationId ||
                 (intakeId is not null && intakeId != exactIntake))
             {
-                return null;
+                return (AssociationRoutingScopeLookupStatus.UnavailableOrCorrupt, null);
             }
 
             intakeId = exactIntake;
@@ -240,7 +285,7 @@ internal sealed class MailboxAssociationSourceReader(
             {
                 // A confirmation replaces the review set, including flattened alternatives on legacy events.
                 projects.Clear();
-                if (!Add(Property(root, "ProjectId")?.GetString())) { return null; }
+                if (!Add(Property(root, "ProjectId")?.GetString())) { return (AssociationRoutingScopeLookupStatus.UnavailableOrCorrupt, null); }
                 continue;
             }
 
@@ -249,18 +294,18 @@ internal sealed class MailboxAssociationSourceReader(
                 // A reassignment supersedes earlier endpoints and any flattened legacy alternatives.
                 projects.Clear();
                 if (!Add(Property(root, "PriorProjectId")?.GetString()) ||
-                    !Add(Property(root, "CorrectedProjectId")?.GetString()) || projects.Count != 2) { return null; }
+                    !Add(Property(root, "CorrectedProjectId")?.GetString()) || projects.Count != 2) { return (AssociationRoutingScopeLookupStatus.UnavailableOrCorrupt, null); }
                 continue;
             }
 
             foreach (string field in new[] { "ProjectId", "PriorProjectId", "CorrectedProjectId" })
             {
-                if (Property(root, field) is { ValueKind: not JsonValueKind.Null } project && !Add(project.GetString())) { return null; }
+                if (Property(root, field) is { ValueKind: not JsonValueKind.Null } project && !Add(project.GetString())) { return (AssociationRoutingScopeLookupStatus.UnavailableOrCorrupt, null); }
             }
 
             if (Property(root, "CandidateProjectIds") is { ValueKind: not JsonValueKind.Null } candidateIds)
             {
-                foreach (JsonElement id in candidateIds.EnumerateArray()) { if (!Add(id.GetString())) { return null; } }
+                foreach (JsonElement id in candidateIds.EnumerateArray()) { if (!Add(id.GetString())) { return (AssociationRoutingScopeLookupStatus.UnavailableOrCorrupt, null); } }
             }
 
             foreach (string field in new[] { "Candidates", "Exclusions" })
@@ -268,12 +313,14 @@ internal sealed class MailboxAssociationSourceReader(
                 if (Property(root, field) is not { ValueKind: not JsonValueKind.Null } entries) { continue; }
                 foreach (JsonElement entry in entries.EnumerateArray())
                 {
-                    if (!Add(Property(entry, "ProjectId")?.GetString())) { return null; }
+                    if (!Add(Property(entry, "ProjectId")?.GetString())) { return (AssociationRoutingScopeLookupStatus.UnavailableOrCorrupt, null); }
                 }
             }
         }
 
-        return intakeId is null ? null : new AssociationRoutingScope(intakeId, projects);
+        return intakeId is null
+            ? (AssociationRoutingScopeLookupStatus.UnavailableOrCorrupt, null)
+            : (AssociationRoutingScopeLookupStatus.Scope, new AssociationRoutingScope(intakeId, projects));
 
         bool Add(string? project)
         {

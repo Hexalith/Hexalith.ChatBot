@@ -67,8 +67,9 @@ internal sealed class CapturingRecoveryChatBotClient(IChatBotClient inner, bool 
         string associationId,
         string? correlationId = null,
         string? taskId = null,
+        string? intakeId = null,
         CancellationToken cancellationToken = default)
-        => inner.GetAssociationRoutingStatusAsync(associationId, correlationId, taskId, cancellationToken);
+        => inner.GetAssociationRoutingStatusAsync(associationId, correlationId, taskId, intakeId, cancellationToken);
 
     /// <inheritdoc />
     public Task<ProjectConversationResponse> GetProjectConversationAsync(

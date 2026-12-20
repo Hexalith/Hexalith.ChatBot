@@ -94,7 +94,7 @@ public sealed class AssociationReviewServiceTests
         var inputs = new AssociationDecisionInputs("duplicate", "reviewer", "2099-12-24 13:15", "proof");
         var refusal = await Should.ThrowAsync<InvalidOperationException>(() =>
             service.SubmitDecisionAsync(review, code, review.Candidates.Single().ProjectId, null, inputs, token));
-        refusal.Message.ShouldBe("terminal-state");
+        refusal.Message.ShouldBe(lifecycle == "Deferred" && code == "resume" ? "awaiting-other-actor" : "terminal-state");
         client.SubmitCount.ShouldBe(0);
     }
 
@@ -331,6 +331,7 @@ public sealed class AssociationReviewServiceTests
     [InlineData("redaction", 999, ChatBotEvidenceState.Unavailable)]
     [InlineData("freshness", 1, ChatBotEvidenceState.Unavailable)]
     [InlineData("freshness", 2, ChatBotEvidenceState.Unavailable)]
+    [InlineData("freshness", 3, ChatBotEvidenceState.Unavailable)]
     [InlineData("freshness", 999, ChatBotEvidenceState.Unavailable)]
     public async Task StructuredRestrictionShouldWithholdNeutralNamedEvidence(string label, int value, ChatBotEvidenceState expected)
     {
@@ -355,7 +356,9 @@ public sealed class AssociationReviewServiceTests
         review.Candidates.Single().Evidence.Single().State.ShouldBe(expected);
         InvalidOperationException failure = await Should.ThrowAsync<InvalidOperationException>(() =>
             service.SubmitDecisionAsync(review, "choose-candidate", review.Candidates.Single().ProjectId, null, TestContext.Current.CancellationToken));
-        failure.Message.ShouldBe("stale-evidence");
+        failure.Message.ShouldBe(label == "freshness" && value == (int)AssociationEvidenceReferenceFreshnessState.Expired
+            ? "evidence-expired"
+            : "stale-evidence");
         client.SubmitCount.ShouldBe(0);
     }
 
@@ -532,6 +535,7 @@ public sealed class AssociationReviewServiceTests
             string associationId,
             string? correlationId = null,
             string? taskId = null,
+            string? intakeId = null,
             CancellationToken cancellationToken = default)
         {
             LastAssociationId = associationId;

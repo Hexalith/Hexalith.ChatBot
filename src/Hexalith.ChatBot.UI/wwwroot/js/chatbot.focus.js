@@ -5,18 +5,46 @@ window.HexalithChatBot.focusElementById = (id) => {
     }
 
     const target = document.getElementById(id);
+    if (!target) {
+        return;
+    }
+
+    if (target.matches("fluent-textarea, fluent-text-input")) {
+        const inner = target.shadowRoot?.querySelector("textarea, input");
+        if (inner && typeof inner.focus === "function") {
+            inner.focus();
+            return;
+        }
+    }
+
+    if (typeof target.focus === "function") {
+        target.focus();
+    }
+};
+
+window.HexalithChatBot.focusFirstSelector = (selector) => {
+    if (!selector) {
+        return;
+    }
+
+    const target = document.querySelector(selector);
     if (target && typeof target.focus === "function") {
         target.focus();
     }
 };
 
 // Fluent v5 keeps custom ARIA attributes on its host. The focused textbox is
-// inside a shadow root and cannot resolve an ID in the surrounding document.
+// inside a shadow root and cannot resolve an ID or host aria-label in the surrounding document.
 window.HexalithChatBot.syncAssociationErrors = (focusNote) => {
     for (const host of document.querySelectorAll(".chatbot-association-review :is(fluent-text-input, fluent-textarea)")) {
         const input = host.shadowRoot?.querySelector("input, textarea");
         if (!input) {
             continue;
+        }
+
+        const label = host.getAttribute("aria-label");
+        if (label) {
+            input.setAttribute("aria-label", label);
         }
 
         const errorId = host.getAttribute("aria-describedby")?.split(" ")[0];

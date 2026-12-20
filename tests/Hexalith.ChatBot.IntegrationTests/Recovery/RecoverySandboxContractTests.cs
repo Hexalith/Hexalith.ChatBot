@@ -259,6 +259,7 @@ public sealed class RecoverySandboxContractTests
             string associationId,
             string? correlationId = null,
             string? taskId = null,
+            string? intakeId = null,
             CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 

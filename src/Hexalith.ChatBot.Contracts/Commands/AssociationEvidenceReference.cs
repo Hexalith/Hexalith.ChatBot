@@ -17,4 +17,14 @@ public sealed record AssociationEvidenceReference(
     /// <summary>Retention policy applied to this reference, absent on historical evidence.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? RetentionClass { get; init; }
+
+    /// <summary>UTC timestamp when this evidence reference snapshot was observed, absent on historical evidence.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    [System.Text.Json.Serialization.JsonPropertyName("observedAt")]
+    public DateTimeOffset? ObservedAtUtc { get; init; }
+
+    /// <summary>UTC timestamp when this evidence reference expires, absent on historical evidence.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    [System.Text.Json.Serialization.JsonPropertyName("expiresAt")]
+    public DateTimeOffset? ExpiresAtUtc { get; init; }
 }

@@ -1,5 +1,7 @@
 @namespace Hexalith.ChatBot.UI.Components.Governed
+@using Hexalith.FrontComposer.Shell.Components.Badges
 @inject ChatBotUiTextLocalizer UiText
+@inject ChatBotCultureFormatter Formatter
 
 @if (CanOpenEvidence && !IsUnavailable)
 {
@@ -12,7 +14,6 @@
                   Class="chatbot-chip chatbot-chip--evidence"
                   data-chatbot-evidence-state="@State"
                   data-chatbot-off-surface-kind="@OffSurfaceKind"
-                  aria-label="@AccessibleLabel"
                   aria-disabled="@AriaDisabled"
                   aria-describedby="@ReasonElementId"
                   OnClick="ActivateAsync">
@@ -22,8 +23,8 @@
                      aria-hidden="true">
             EV
         </FluentBadge>
-        <FluentText As="TextTag.Span" Class="chatbot-chip__label">@ResolvedText</FluentText>
         <FluentText As="TextTag.Span" Class="chatbot-chip__status">@UiText.EvidenceStateLabel(State)</FluentText>
+        <FluentText As="TextTag.Span" Class="chatbot-chip__label">@ResolvedText</FluentText>
     </FluentButton>
 }
 else
@@ -42,9 +43,19 @@ else
                      aria-hidden="true">
             EV
         </FluentBadge>
-        <FluentText As="TextTag.Span" Class="chatbot-chip__label">@ResolvedText</FluentText>
         <FluentText As="TextTag.Span" Class="chatbot-chip__status">@UiText.EvidenceStateLabel(State)</FluentText>
+        <FluentText As="TextTag.Span" Class="chatbot-chip__label">@ResolvedText</FluentText>
     </FluentStack>
+}
+
+@if (ShowFreshnessBadge)
+{
+    <span class="chatbot-evidence-freshness"
+          data-chatbot-evidence-freshness="@FreshnessState"
+          data-chatbot-evidence-freshness-ref="@StableId">
+        <FcStatusBadge Slot="@AssociationReviewRendering.FreshnessBadgeSlot(FreshnessState)"
+                       Label="@FreshnessDisplayText" />
+    </span>
 }
 
 @if (IsUnavailable && !string.IsNullOrWhiteSpace(UnavailableReason))
@@ -83,8 +94,35 @@ else
     [Parameter]
     public string? PanelId { get; set; }
 
+    /// <summary>Gets or sets the canonical wire freshness state (<c>fresh</c>, <c>stale</c>, or <c>expired</c>).</summary>
+    [Parameter]
+    public string? FreshnessState { get; set; }
+
+    /// <summary>Gets or sets the UTC observation timestamp displayed with the freshness indicator.</summary>
+    [Parameter]
+    public DateTimeOffset? ObservedAtUtc { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether this chip renders the single timestamped freshness indicator
+    /// for the reference. Keep <see langword="false"/> on secondary/comparison echoes so each reference renders
+    /// exactly one indicator.
+    /// </summary>
+    [Parameter]
+    public bool ShowFreshnessIndicator { get; set; }
+
     [Parameter]
     public EventCallback OnActivate { get; set; }
+
+    private bool ShowFreshnessBadge
+        => ShowFreshnessIndicator && FreshnessState is "fresh" or "stale" or "expired";
+
+    private string FreshnessDisplayText
+        => ObservedAtUtc is { } observed
+            ? UiText.Get(
+                ChatBotUiTextKey.AssociationReviewFreshnessTimestampTemplate,
+                UiText.EvidenceFreshnessLabel(FreshnessState),
+                Formatter.FormatDateTime(observed))
+            : UiText.EvidenceFreshnessLabel(FreshnessState);
 
     private string? ExpandedState => IsExpanded switch { true => "true", false => "false", _ => null };
 

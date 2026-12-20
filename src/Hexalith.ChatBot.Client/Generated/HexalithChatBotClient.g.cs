@@ -221,11 +221,12 @@ namespace Hexalith.ChatBot.Client.Generated
         /// Returns tenant-scoped, metadata-only association routing status for the S2 review surface. The response carries only authorized candidates, safe evidence references, lifecycle/status codes, and safe next-action reasons; unknown, invalid, or cross-tenant identifiers collapse to the same safe authorization denial.
         /// </remarks>
         /// <param name="associationId">Opaque association workflow identifier.</param>
+        /// <param name="intakeId">Optional mailbox message intake identifier for authorized revision-zero Received review before an association stream exists.</param>
         /// <param name="x_Correlation_Id">Opaque caller-supplied or client-generated correlation identifier.</param>
         /// <param name="x_Hexalith_Task_Id">Opaque caller-supplied task identifier for long-running operation tracking.</param>
         /// <returns>Metadata-only association routing status.</returns>
         /// <exception cref="HexalithChatBotApiException">A server side error occurred.</exception>
-        System.Threading.Tasks.Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? x_Correlation_Id, string? x_Hexalith_Task_Id);
+        System.Threading.Tasks.Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? intakeId, string? x_Correlation_Id, string? x_Hexalith_Task_Id);
 
         /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
         /// <summary>
@@ -235,11 +236,12 @@ namespace Hexalith.ChatBot.Client.Generated
         /// Returns tenant-scoped, metadata-only association routing status for the S2 review surface. The response carries only authorized candidates, safe evidence references, lifecycle/status codes, and safe next-action reasons; unknown, invalid, or cross-tenant identifiers collapse to the same safe authorization denial.
         /// </remarks>
         /// <param name="associationId">Opaque association workflow identifier.</param>
+        /// <param name="intakeId">Optional mailbox message intake identifier for authorized revision-zero Received review before an association stream exists.</param>
         /// <param name="x_Correlation_Id">Opaque caller-supplied or client-generated correlation identifier.</param>
         /// <param name="x_Hexalith_Task_Id">Opaque caller-supplied task identifier for long-running operation tracking.</param>
         /// <returns>Metadata-only association routing status.</returns>
         /// <exception cref="HexalithChatBotApiException">A server side error occurred.</exception>
-        System.Threading.Tasks.Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? x_Correlation_Id, string? x_Hexalith_Task_Id, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? intakeId, string? x_Correlation_Id, string? x_Hexalith_Task_Id, System.Threading.CancellationToken cancellationToken);
 
         /// <summary>
         /// Read metadata-only project conversation context.
@@ -1391,13 +1393,14 @@ namespace Hexalith.ChatBot.Client.Generated
         /// Returns tenant-scoped, metadata-only association routing status for the S2 review surface. The response carries only authorized candidates, safe evidence references, lifecycle/status codes, and safe next-action reasons; unknown, invalid, or cross-tenant identifiers collapse to the same safe authorization denial.
         /// </remarks>
         /// <param name="associationId">Opaque association workflow identifier.</param>
+        /// <param name="intakeId">Optional mailbox message intake identifier for authorized revision-zero Received review before an association stream exists.</param>
         /// <param name="x_Correlation_Id">Opaque caller-supplied or client-generated correlation identifier.</param>
         /// <param name="x_Hexalith_Task_Id">Opaque caller-supplied task identifier for long-running operation tracking.</param>
         /// <returns>Metadata-only association routing status.</returns>
         /// <exception cref="HexalithChatBotApiException">A server side error occurred.</exception>
-        public virtual System.Threading.Tasks.Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? x_Correlation_Id, string? x_Hexalith_Task_Id)
+        public virtual System.Threading.Tasks.Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? intakeId, string? x_Correlation_Id, string? x_Hexalith_Task_Id)
         {
-            return GetAssociationRoutingStatusAsync(associationId, x_Correlation_Id, x_Hexalith_Task_Id, System.Threading.CancellationToken.None);
+            return GetAssociationRoutingStatusAsync(associationId, intakeId, x_Correlation_Id, x_Hexalith_Task_Id, System.Threading.CancellationToken.None);
         }
 
         /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
@@ -1408,11 +1411,12 @@ namespace Hexalith.ChatBot.Client.Generated
         /// Returns tenant-scoped, metadata-only association routing status for the S2 review surface. The response carries only authorized candidates, safe evidence references, lifecycle/status codes, and safe next-action reasons; unknown, invalid, or cross-tenant identifiers collapse to the same safe authorization denial.
         /// </remarks>
         /// <param name="associationId">Opaque association workflow identifier.</param>
+        /// <param name="intakeId">Optional mailbox message intake identifier for authorized revision-zero Received review before an association stream exists.</param>
         /// <param name="x_Correlation_Id">Opaque caller-supplied or client-generated correlation identifier.</param>
         /// <param name="x_Hexalith_Task_Id">Opaque caller-supplied task identifier for long-running operation tracking.</param>
         /// <returns>Metadata-only association routing status.</returns>
         /// <exception cref="HexalithChatBotApiException">A server side error occurred.</exception>
-        public virtual async System.Threading.Tasks.Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? x_Correlation_Id, string? x_Hexalith_Task_Id, System.Threading.CancellationToken cancellationToken)
+        public virtual async System.Threading.Tasks.Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? intakeId, string? x_Correlation_Id, string? x_Hexalith_Task_Id, System.Threading.CancellationToken cancellationToken)
         {
             if (associationId == null)
                 throw new System.ArgumentNullException("associationId");
@@ -1438,6 +1442,12 @@ namespace Hexalith.ChatBot.Client.Generated
                     urlBuilder_.Append("api/v1/associations/");
                     urlBuilder_.Append(System.Uri.EscapeDataString(ConvertToString(associationId, System.Globalization.CultureInfo.InvariantCulture)));
                     urlBuilder_.Append("/routing-status");
+                    urlBuilder_.Append('?');
+                    if (intakeId != null)
+                    {
+                        urlBuilder_.Append(System.Uri.EscapeDataString("intakeId")).Append('=').Append(System.Uri.EscapeDataString(ConvertToString(intakeId, System.Globalization.CultureInfo.InvariantCulture))).Append('&');
+                    }
+                    urlBuilder_.Length--;
 
                     PrepareRequest(client_, request_, urlBuilder_);
 
@@ -9456,6 +9466,18 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
         public AssociationEvidenceReferenceFreshnessState? FreshnessState { get; set; } = default!;
 
+        /// <summary>
+        /// Optional UTC timestamp when this evidence reference snapshot was observed.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("observedAt", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTimeOffset? ObservedAt { get; set; } = default!;
+
+        /// <summary>
+        /// Optional UTC timestamp when this evidence reference expires.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("expiresAt", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTimeOffset? ExpiresAt { get; set; } = default!;
+
         [Newtonsoft.Json.JsonProperty("retentionClass", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string? RetentionClass { get; set; } = default!;
 
@@ -12650,8 +12672,11 @@ namespace Hexalith.ChatBot.Client.Generated
         [System.Runtime.Serialization.EnumMember(Value = @"stale")]
         Stale = 1,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"expired")]
+        Expired = 2,
+
         [System.Runtime.Serialization.EnumMember(Value = @"unavailable")]
-        Unavailable = 2,
+        Unavailable = 3,
 
     }
 

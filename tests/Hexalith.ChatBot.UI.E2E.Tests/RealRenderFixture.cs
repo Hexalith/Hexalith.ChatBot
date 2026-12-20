@@ -57,10 +57,15 @@ public sealed class RealRenderFixture : IAsyncLifetime
     }
 
     /// <summary>Creates a fresh browser context (reduced motion); culture/color-mode are applied per page/navigation.</summary>
-    public async Task<IBrowserContext> NewContextAsync()
+    public Task<IBrowserContext> NewContextAsync()
+        => NewContextAsync(new BrowserNewContextOptions { ReducedMotion = ReducedMotion.Reduce });
+
+    /// <summary>Creates a fresh browser context with explicit viewport, color scheme, forced colors, and motion options.</summary>
+    public async Task<IBrowserContext> NewContextAsync(BrowserNewContextOptions options)
     {
+        ArgumentNullException.ThrowIfNull(options);
         IBrowser browser = _browser ?? throw new InvalidOperationException("No browser available.");
-        return await browser.NewContextAsync(new() { ReducedMotion = ReducedMotion.Reduce }).ConfigureAwait(false);
+        return await browser.NewContextAsync(options).ConfigureAwait(false);
     }
 
     public async ValueTask DisposeAsync()

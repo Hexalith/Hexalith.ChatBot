@@ -341,6 +341,12 @@ paths:
           description: Opaque association workflow identifier.
           schema:
             $ref: "#/components/schemas/AssociationWorkflowId"
+        - name: intakeId
+          in: query
+          required: false
+          description: Optional mailbox message intake identifier for authorized revision-zero Received review before an association stream exists.
+          schema:
+            $ref: "#/components/schemas/MailboxMessageIntakeId"
         - $ref: "#/components/parameters/CorrelationId"
         - $ref: "#/components/parameters/TaskId"
       responses:
@@ -8235,7 +8241,16 @@ components:
           enum:
             - fresh
             - stale
+            - expired
             - unavailable
+        observedAt:
+          type: string
+          format: date-time
+          description: Optional UTC timestamp when this evidence reference snapshot was observed.
+        expiresAt:
+          type: string
+          format: date-time
+          description: Optional UTC timestamp when this evidence reference expires.
         retentionClass:
           type: string
           maxLength: 80
