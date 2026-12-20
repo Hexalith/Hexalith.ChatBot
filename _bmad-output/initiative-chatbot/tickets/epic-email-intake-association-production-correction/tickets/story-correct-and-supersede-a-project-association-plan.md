@@ -148,3 +148,42 @@ context:
 - `dotnet test --project tests/Hexalith.ChatBot.UI.Tests/Hexalith.ChatBot.UI.Tests.csproj --configuration Release --no-build --no-restore` -- expected: all pass, 0 skipped.
 - `.github/scripts/run-merge-test-lanes.sh` -- expected: all 13 ordinary CI lanes pass with 0 failures.
 - `XUNIT_REQUIRE_ZERO_SKIPS=1 dotnet tests/Hexalith.ChatBot.UI.E2E.Tests/bin/Release/net11.0/Hexalith.ChatBot.UI.E2E.Tests.dll -class Hexalith.ChatBot.UI.E2E.Tests.AssociationReviewSurfaceAcceptanceE2ETests` -- expected: live Kestrel + Chromium EN/FR correction entry tests pass with 0 axe-core violations and 0 skipped.
+
+## Code Review
+
+### 2026-12-20 — Commit `aad8f082` (Chunk 1: Contracts, OpenAPI, Policy, Client & M1 Learned-Signal Scoring)
+
+**Code review complete.** 0 `decision-needed` (4 resolved to `patch`), 26 `patch`, 0 `defer`, 1 rejected.
+
+#### Patch
+
+- [ ] [Review][Patch] OpenAPI and generated client omit `association.correction-evidence-enabled` knob enum value [`src/Hexalith.ChatBot.Contracts/openapi/hexalith.chatbot.v1.yaml:5446`, `src/Hexalith.ChatBot.Client/Generated/HexalithChatBotClient.g.cs:1`]
+- [ ] [Review][Patch] Learned-only M1 candidates fail aggregate commit validation (`DeterministicSignals.Count == 0`) and retain contradictory `NoAuthorizedCandidate` [`src/Hexalith.ChatBot.Server/Operations/GovernedOperationAggregate.cs:3133`, `src/Hexalith.ChatBot.Server/Association/Scoring/CorrectionLearnedSignalScorer.cs:284`]
+- [ ] [Review][Patch] Cross-tenant, unauthorized, and unvalidated/unredacted signal metadata leaks into `metadata_only` `LearnedSignalEvaluations` and emits invalid `"unavailable"` ULID [`src/Hexalith.ChatBot.Server/Association/Scoring/CorrectionLearnedSignalScorer.cs:43`]
+- [ ] [Review][Patch] Fail-closed guard in `CorrectionLearnedSignalScorer.Apply` omits `ConflictingDeterministicEvidence` [`src/Hexalith.ChatBot.Server/Association/Scoring/CorrectionLearnedSignalScorer.cs:70`]
+- [ ] [Review][Patch] `CorrectionLearnedSignalRecord.HasValidProvenance()` omits validation of `CalibrationRunReference`, tenant-scoped `PriorProjectId`, ULID `SourceAssociationId`, OpenAPI max lengths, and `@` rejection [`src/Hexalith.ChatBot.Server/Association/Scoring/CorrectionLearnedSignalRecord.cs:58`]
+- [ ] [Review][Patch] `AssociationScoringOrchestrator` admits archived/excluded or unverified learned target projects into `authorizedProjects` [`src/Hexalith.ChatBot.Server/Gateway/Stages/AssociationScoringOrchestrator.cs:301`]
+- [ ] [Review][Patch] `AssociationPolicyChangeWorkflow.SubmitAsync` accepts `M1Preview` knob `AssociationCorrectionEvidenceEnabled` under `M0` schema and crashes `ApproveAsync` [`src/Hexalith.ChatBot.Server/Governance/Policy/AssociationPolicyChangeWorkflow.cs:58`]
+- [ ] [Review][Patch] Activating `AssociationCorrectionEvidenceEnabled` (`M1Preview`) creates a one-way schema trap permanently blocking rollback to `M0` [`src/Hexalith.ChatBot.Server/Governance/Policy/AssociationPolicyChangeWorkflow.cs:58`, `src/Hexalith.ChatBot.Server/Governance/Policy/TenantPolicySnapshotHistory.cs:73`]
+- [ ] [Review][Patch] `AssociationPolicyValues.Fingerprint` breaks compatibility with all pre-existing `M0` policy snapshots [`src/Hexalith.ChatBot.Server/Governance/Policy/AssociationPolicyValues.cs:28`]
+- [ ] [Review][Patch] Null elements in `learnedSignals` throw `NullReferenceException` in disabled and fail-closed paths [`src/Hexalith.ChatBot.Server/Association/Scoring/CorrectionLearnedSignalScorer.cs:45`]
+- [ ] [Review][Patch] `AssociationScoringOrchestrator` runs unused authority RPCs (and risks store exceptions degrading M0) when `CorrectionEvidenceEnabled` is `false` [`src/Hexalith.ChatBot.Server/Gateway/Stages/AssociationScoringOrchestrator.cs:268`]
+- [ ] [Review][Patch] (Resolved D1 -> Option A) Stop emitting `CorrectionLearnedSignalApplied` in `extraReasons` / bumping `KernelVersion` on `0.0` contribution no-ops, and pre-scan `AutoAssociated` deterministic conflicts before same-project evaluation [`src/Hexalith.ChatBot.Server/Association/Scoring/CorrectionLearnedSignalScorer.cs:163`]
+- [ ] [Review][Patch] M1 `MergeReasons` and candidate re-ranking drop `DeterministicAssociationScorer.ReasonPrecedence` [`src/Hexalith.ChatBot.Server/Association/Scoring/CorrectionLearnedSignalScorer.cs:262`]
+- [ ] [Review][Patch] (Resolved D2 -> Option A) Derive `requiredDeterministicProjects` from candidates with `RequiredEvidenceComplete == true` plus `RequiredForAutoAssociation` signals so default-M0 deterministic conflicts fail closed [`src/Hexalith.ChatBot.Server/Association/Scoring/CorrectionLearnedSignalScorer.cs:90`]
+- [ ] [Review][Patch] `AssociationLearnedSignalProvenance.CalibrationRunReference` serializes `null` against non-nullable OpenAPI string [`src/Hexalith.ChatBot.Contracts/Commands/AssociationLearnedSignalProvenance.cs:34`]
+- [ ] [Review][Patch] OpenAPI `CorrectEmailProjectAssociation` omits `decisionSlotId` and `expectedRevision` from `required` [`src/Hexalith.ChatBot.Contracts/openapi/hexalith.chatbot.v1.yaml:5322`]
+- [ ] [Review][Patch] (Resolved D3 -> Option A) Bind policy calibration validation and activation audit `ScorerVersion` to `CorrectionLearnedSignalScorer.CurrentM1KernelVersion` when `effective.CorrectionEvidenceEnabled` is `true` (and `m0.v3` otherwise) [`src/Hexalith.ChatBot.Server/Governance/Policy/AssociationPolicyChangeWorkflow.cs:220`, `src/Hexalith.ChatBot.Server/Governance/Policy/AssociationPolicyActivationAudit.cs:55`]
+- [ ] [Review][Patch] Learned-signal stores overwrite immutable records and omit `DatasetVersion`/`SourceMailboxId` validation [`src/Hexalith.ChatBot.Server/Association/Scoring/ReadModelCorrectionLearnedSignalStore.cs:14`, `src/Hexalith.ChatBot.Server/Association/Scoring/InMemoryCorrectionLearnedSignalStore.cs:15`]
+- [ ] [Review][Patch] Unbounded mailbox index and sequential N+1 reads in `ReadModelCorrectionLearnedSignalStore` risk exhausting `ScoringBudget` [`src/Hexalith.ChatBot.Server/Association/Scoring/ReadModelCorrectionLearnedSignalStore.cs:34`]
+- [ ] [Review][Patch] (Resolved D4 -> Option A) Render compact `LearnedSignalEvaluations` and `LearnedProvenance` metadata rows in Blazor UI (`ChatBotWhyProjectPanel.razor` / S2 review) with EN/FR localization and bUnit tests [`src/Hexalith.ChatBot.UI/Components/Governed/ChatBotWhyProjectPanel.razor:75`, `src/Hexalith.ChatBot.UI/Services/AssociationReviewService.cs:47`]
+- [ ] [Review][Patch] Verification gap: fail-closed M0 scorer, authenticity, and authority blocks with learned signals are untested [`src/Hexalith.ChatBot.Server/Association/Scoring/CorrectionLearnedSignalScorer.cs:70`]
+- [ ] [Review][Patch] Verification gap: deterministic conflict outside `AutoAssociated` is not verified [`src/Hexalith.ChatBot.Server/Association/Scoring/CorrectionLearnedSignalScorer.cs:90`]
+- [ ] [Review][Patch] Verification gap: per-target learned-authority fallback and unauthorized learned-target denial are untested [`src/Hexalith.ChatBot.Server/Gateway/Stages/AssociationScoringOrchestrator.cs:275`]
+- [ ] [Review][Patch] Verification gap: `AssociationCorrectionEvidenceEnabled` knob classification and `M0 -> M1Preview` workflow activation lack non-tautological tests [`src/Hexalith.ChatBot.Contracts/Commands/TenantPolicySchema.cs:10`, `src/Hexalith.ChatBot.Server/Governance/Policy/AssociationPolicyChangeWorkflow.cs:58`]
+- [ ] [Review][Patch] Verification gap: wire parity and generated-client deserialization for M1 learned-signal provenance and reason codes are untested [`src/Hexalith.ChatBot.Contracts/Commands/AssociationLearnedSignalProvenance.cs:23`, `src/Hexalith.ChatBot.Client/Generated/HexalithChatBotClient.g.cs:9519`]
+- [ ] [Review][Patch] All-null or skipped `learnedSignals` on non-`AutoAssociated` M0 result upgrades `KernelVersion` to M1 with empty `LearnedSignalEvaluations` [`src/Hexalith.ChatBot.Server/Association/Scoring/CorrectionLearnedSignalScorer.cs:253`]
+
+#### Rejected
+
+- `R39` (`false` — out of Chunk 1 scope / intentional design): `AssociationProjectionHandler.RecordCorrectionLearnedSignalAsync` lives in Chunk 2, and recording fail-closed `IsCalibrated: false` pending A9a calibration is explicitly documented as intentional in the plan's Implementation Notes.
