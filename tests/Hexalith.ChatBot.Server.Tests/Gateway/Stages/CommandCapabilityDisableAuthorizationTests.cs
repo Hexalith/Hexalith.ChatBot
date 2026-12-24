@@ -18,8 +18,10 @@ public sealed class CommandCapabilityDisableAuthorizationTests
 {
     private const string Tenant = "tenant-alpha";
 
-    // The disabled command-capability subject is a sibling first-party command type, NOT an FR74 governance command.
-    private const string DisabledCapability = nameof(Hexalith.ChatBot.Contracts.Commands.AssociateEmailToProject);
+    // A governed note lets human, service and AI actors reach the same capability controls.
+    // Association decisions require specific actors and origins before these controls run.
+    private static readonly Hexalith.ChatBot.Contracts.Commands.RecordGovernedNote Note = new("01ARZ3NDEKTSV4RRFFQ69G5FAX");
+    private const string DisabledCapability = nameof(Hexalith.ChatBot.Contracts.Commands.RecordGovernedNote);
 
     [Fact]
     public async Task DisableProposalShouldRequireHumanPolicyAdmin()
@@ -187,7 +189,7 @@ public sealed class CommandCapabilityDisableAuthorizationTests
                  })
         {
             ChatBotAuthorizationResult denied = await stage.AuthorizeAsync(
-                Submission(new { AssociationId = "association-test", ProjectId = "project-test" }, DisabledCapability),
+                Submission(Note),
                 actor,
                 new ChatBotTenantBinding(Tenant),
                 TestContext.Current.CancellationToken);
@@ -210,7 +212,7 @@ public sealed class CommandCapabilityDisableAuthorizationTests
 
         // A sibling, still-Active command type for the same tenant is unaffected (isolation).
         ChatBotAuthorizationResult sibling = await stage.AuthorizeAsync(
-            Submission(new { AssociationId = "association-test", ProjectId = "project-test" }, nameof(Hexalith.ChatBot.Contracts.Commands.MarkEmailAssociationNeedsReview)),
+            Submission(new { ProjectId = "project-test" }, nameof(Hexalith.ChatBot.Contracts.Commands.RecordProjectConversationMessage)),
             Actor("human", "tenant-admin"),
             new ChatBotTenantBinding(Tenant),
             TestContext.Current.CancellationToken);
@@ -218,7 +220,7 @@ public sealed class CommandCapabilityDisableAuthorizationTests
 
         // The SAME command type under a DIFFERENT tenant is unaffected (per-tenant isolation).
         ChatBotAuthorizationResult otherTenant = await stage.AuthorizeAsync(
-            Submission(new { AssociationId = "association-test", ProjectId = "project-test" }, DisabledCapability),
+            Submission(Note),
             Actor("human", "tenant-admin", "tenant-beta"),
             new ChatBotTenantBinding("tenant-beta"),
             TestContext.Current.CancellationToken);

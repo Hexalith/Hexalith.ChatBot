@@ -19,9 +19,11 @@ public sealed class CommandCapabilityRateLimitAuthorizationTests
 {
     private const string Tenant = "tenant-alpha";
 
-    // The rate-limited command-capability subject is a sibling first-party command type, NOT an FR74 governance command.
-    private const string RateLimitedCapability = nameof(Hexalith.ChatBot.Contracts.Commands.AssociateEmailToProject);
-    private const string SiblingCapability = nameof(Hexalith.ChatBot.Contracts.Commands.MarkEmailAssociationNeedsReview);
+    // A governed note lets human, service and AI actors reach the same capability controls.
+    // Association decisions require specific actors and origins before these controls run.
+    private static readonly Hexalith.ChatBot.Contracts.Commands.RecordGovernedNote Note = new("01ARZ3NDEKTSV4RRFFQ69G5FAX");
+    private const string RateLimitedCapability = nameof(Hexalith.ChatBot.Contracts.Commands.RecordGovernedNote);
+    private const string SiblingCapability = nameof(Hexalith.ChatBot.Contracts.Commands.RecordProjectConversationMessage);
 
     private static readonly DateTimeOffset FixedNow = new(2026, 6, 3, 12, 0, 0, TimeSpan.Zero);
     private static readonly FixedClock Clock = new(FixedNow);
@@ -163,7 +165,7 @@ public sealed class CommandCapabilityRateLimitAuthorizationTests
                  })
         {
             ChatBotAuthorizationResult denied = await stage.AuthorizeAsync(
-                Submission(new { AssociationId = "association-test", ProjectId = "project-test" }, RateLimitedCapability),
+                Submission(Note),
                 actor,
                 new ChatBotTenantBinding(Tenant),
                 TestContext.Current.CancellationToken);
@@ -202,7 +204,7 @@ public sealed class CommandCapabilityRateLimitAuthorizationTests
             commandHistory: history, requestAuthorizer: Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.StageAuthorizer(Clock));
 
         ChatBotAuthorizationResult allowed = await stage.AuthorizeAsync(
-            Submission(new { AssociationId = "association-test", ProjectId = "project-test" }, RateLimitedCapability),
+            Submission(Note),
             Actor("human", "tenant-admin"),
             new ChatBotTenantBinding(Tenant),
             TestContext.Current.CancellationToken);
@@ -223,7 +225,7 @@ public sealed class CommandCapabilityRateLimitAuthorizationTests
 
         // The rate-limited type for this tenant is at budget → denied.
         ChatBotAuthorizationResult throttled = await stage.AuthorizeAsync(
-            Submission(new { AssociationId = "association-test", ProjectId = "project-test" }, RateLimitedCapability),
+            Submission(Note),
             Actor("human", "tenant-admin"),
             new ChatBotTenantBinding(Tenant),
             TestContext.Current.CancellationToken);
@@ -232,7 +234,7 @@ public sealed class CommandCapabilityRateLimitAuthorizationTests
 
         // A sibling un-throttled command type for the same tenant is unaffected (no configured budget).
         ChatBotAuthorizationResult sibling = await stage.AuthorizeAsync(
-            Submission(new { AssociationId = "association-test", ProjectId = "project-test" }, SiblingCapability),
+            Submission(new { ProjectId = "project-test" }, SiblingCapability),
             Actor("human", "tenant-admin"),
             new ChatBotTenantBinding(Tenant),
             TestContext.Current.CancellationToken);
@@ -240,7 +242,7 @@ public sealed class CommandCapabilityRateLimitAuthorizationTests
 
         // The SAME command type under a DIFFERENT tenant is unaffected (per-tenant isolation, NFR30).
         ChatBotAuthorizationResult otherTenant = await stage.AuthorizeAsync(
-            Submission(new { AssociationId = "association-test", ProjectId = "project-test" }, RateLimitedCapability),
+            Submission(Note),
             Actor("human", "tenant-admin", "tenant-beta"),
             new ChatBotTenantBinding("tenant-beta"),
             TestContext.Current.CancellationToken);
@@ -293,7 +295,7 @@ public sealed class CommandCapabilityRateLimitAuthorizationTests
             commandHistory: history, requestAuthorizer: Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.StageAuthorizer(Clock));
 
         ChatBotAuthorizationResult disabledResult = await disabledStage.AuthorizeAsync(
-            Submission(new { AssociationId = "association-test", ProjectId = "project-test" }, RateLimitedCapability),
+            Submission(Note),
             Actor("human", "tenant-admin"),
             new ChatBotTenantBinding(Tenant),
             TestContext.Current.CancellationToken);
@@ -309,7 +311,7 @@ public sealed class CommandCapabilityRateLimitAuthorizationTests
             commandHistory: history, requestAuthorizer: Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.StageAuthorizer(Clock));
 
         ChatBotAuthorizationResult quarantinedResult = await quarantinedStage.AuthorizeAsync(
-            Submission(new { AssociationId = "association-test", ProjectId = "project-test" }, RateLimitedCapability),
+            Submission(Note),
             Actor("human", "tenant-admin"),
             new ChatBotTenantBinding(Tenant),
             TestContext.Current.CancellationToken);
@@ -345,7 +347,7 @@ public sealed class CommandCapabilityRateLimitAuthorizationTests
             commandHistory: history, requestAuthorizer: Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.StageAuthorizer(Clock));
 
         ChatBotAuthorizationResult allowed = await stage.AuthorizeAsync(
-            Submission(new { AssociationId = "association-test", ProjectId = "project-test" }, RateLimitedCapability),
+            Submission(Note),
             Actor("human", "tenant-admin"),
             new ChatBotTenantBinding(Tenant),
             TestContext.Current.CancellationToken);
@@ -363,7 +365,7 @@ public sealed class CommandCapabilityRateLimitAuthorizationTests
             FixedNow.AddHours(-2),      // aged out
             FixedNow.AddMinutes(30));   // future → ignored
         ChatBotAuthorizationResult throttled = await stage.AuthorizeAsync(
-            Submission(new { AssociationId = "association-test", ProjectId = "project-test" }, RateLimitedCapability),
+            Submission(Note),
             Actor("human", "tenant-admin"),
             new ChatBotTenantBinding(Tenant),
             TestContext.Current.CancellationToken);

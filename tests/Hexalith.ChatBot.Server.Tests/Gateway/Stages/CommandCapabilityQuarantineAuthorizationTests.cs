@@ -18,8 +18,10 @@ public sealed class CommandCapabilityQuarantineAuthorizationTests
 {
     private const string Tenant = "tenant-alpha";
 
-    // The quarantined command-capability subject is a sibling first-party command type, NOT an FR74 governance command.
-    private const string QuarantinedCapability = nameof(Hexalith.ChatBot.Contracts.Commands.AssociateEmailToProject);
+    // A governed note lets human, service and AI actors reach the same capability controls.
+    // Association decisions require specific actors and origins before these controls run.
+    private static readonly Hexalith.ChatBot.Contracts.Commands.RecordGovernedNote Note = new("01ARZ3NDEKTSV4RRFFQ69G5FAX");
+    private const string QuarantinedCapability = nameof(Hexalith.ChatBot.Contracts.Commands.RecordGovernedNote);
 
     [Fact]
     public async Task QuarantineProposalShouldRequireHumanPolicyAdmin()
@@ -190,7 +192,7 @@ public sealed class CommandCapabilityQuarantineAuthorizationTests
                  })
         {
             ChatBotAuthorizationResult denied = await stage.AuthorizeAsync(
-                Submission(new { AssociationId = "association-test", ProjectId = "project-test" }, QuarantinedCapability),
+                Submission(Note),
                 actor,
                 new ChatBotTenantBinding(Tenant),
                 TestContext.Current.CancellationToken);
@@ -220,7 +222,7 @@ public sealed class CommandCapabilityQuarantineAuthorizationTests
 
         // A sibling, still-Active command type for the same tenant is unaffected (isolation).
         ChatBotAuthorizationResult sibling = await stage.AuthorizeAsync(
-            Submission(new { AssociationId = "association-test", ProjectId = "project-test" }, nameof(Hexalith.ChatBot.Contracts.Commands.MarkEmailAssociationNeedsReview)),
+            Submission(new { ProjectId = "project-test" }, nameof(Hexalith.ChatBot.Contracts.Commands.RecordProjectConversationMessage)),
             Actor("human", "tenant-admin"),
             new ChatBotTenantBinding(Tenant),
             TestContext.Current.CancellationToken);
@@ -228,7 +230,7 @@ public sealed class CommandCapabilityQuarantineAuthorizationTests
 
         // The SAME command type under a DIFFERENT tenant is unaffected (per-tenant isolation).
         ChatBotAuthorizationResult otherTenant = await stage.AuthorizeAsync(
-            Submission(new { AssociationId = "association-test", ProjectId = "project-test" }, QuarantinedCapability),
+            Submission(Note),
             Actor("human", "tenant-admin", "tenant-beta"),
             new ChatBotTenantBinding("tenant-beta"),
             TestContext.Current.CancellationToken);
@@ -259,12 +261,12 @@ public sealed class CommandCapabilityQuarantineAuthorizationTests
         // Both control-state branches coexist off a SINGLE provider read (the Story 7.22 switch). A Disabled subject
         // still returns command_capability_disabled; a Quarantined subject returns command_capability_quarantined.
         FakeCommandCapabilityControlStateProvider provider = new();
-        provider.Disable(Tenant, nameof(Hexalith.ChatBot.Contracts.Commands.MarkEmailAssociationNeedsReview));
+        provider.Disable(Tenant, nameof(Hexalith.ChatBot.Contracts.Commands.RecordProjectConversationMessage));
         provider.Quarantine(Tenant, QuarantinedCapability);
         ParticipantAuthorizationStage stage = new(commandCapabilityControlStateProvider: provider, requestAuthorizer: Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.StageAuthorizer());
 
         ChatBotAuthorizationResult disabled = await stage.AuthorizeAsync(
-            Submission(new { AssociationId = "association-test", ProjectId = "project-test" }, nameof(Hexalith.ChatBot.Contracts.Commands.MarkEmailAssociationNeedsReview)),
+            Submission(new { ProjectId = "project-test" }, nameof(Hexalith.ChatBot.Contracts.Commands.RecordProjectConversationMessage)),
             Actor("human", "tenant-admin"),
             new ChatBotTenantBinding(Tenant),
             TestContext.Current.CancellationToken);
@@ -272,7 +274,7 @@ public sealed class CommandCapabilityQuarantineAuthorizationTests
         disabled.ReasonCode.ShouldBe(ChatBotAuthorizationReasonCodes.CommandCapabilityDisabled);
 
         ChatBotAuthorizationResult quarantined = await stage.AuthorizeAsync(
-            Submission(new { AssociationId = "association-test", ProjectId = "project-test" }, QuarantinedCapability),
+            Submission(Note),
             Actor("human", "tenant-admin"),
             new ChatBotTenantBinding(Tenant),
             TestContext.Current.CancellationToken);
