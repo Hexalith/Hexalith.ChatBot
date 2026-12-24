@@ -551,6 +551,24 @@ public static class AppHostTopologyTests
         mappers.ShouldContain("global_admin");
     }
 
+    [Theory]
+    [InlineData("hexalith-eventstore")]
+    [InlineData("hexalith-tenants")]
+    public static void GlobalAdministratorClaimShouldBeASignedBoolean(string clientId)
+    {
+        string realmPath = Path.Combine(RepositoryRoot(), "src", "Hexalith.ChatBot.AppHost", "KeycloakRealms", "hexalith-realm.json");
+        using JsonDocument document = JsonDocument.Parse(File.ReadAllText(realmPath));
+        JsonElement client = document.RootElement.GetProperty("clients").EnumerateArray()
+            .Single(candidate => candidate.GetProperty("clientId").GetString() == clientId);
+        JsonElement mapper = client.GetProperty("protocolMappers").EnumerateArray()
+            .Single(candidate => candidate.GetProperty("name").GetString() == "global-admin-mapper");
+        JsonElement config = mapper.GetProperty("config");
+        config.GetProperty("claim.name").GetString().ShouldBe("global_admin");
+        config.GetProperty("jsonType.label").GetString().ShouldBe("boolean");
+        config.GetProperty("multivalued").GetString().ShouldBe("false");
+        config.GetProperty("access.token.claim").GetString().ShouldBe("true");
+    }
+
     private static string RepositoryRoot()
     {
         DirectoryInfo? directory = new(AppContext.BaseDirectory);
