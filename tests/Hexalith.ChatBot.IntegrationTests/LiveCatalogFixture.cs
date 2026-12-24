@@ -28,6 +28,8 @@ namespace Hexalith.ChatBot.IntegrationTests;
 internal sealed class LiveCatalogFixture : IAsyncDisposable
 {
     internal const string MemoriesOwnerResourceName = "memories-domain-service";
+    internal const string MemoriesProbeIssuer = "chatbot-topology-probe";
+    internal const string MemoriesProvisioner = "chatbot-test-tenant-provisioner";
 
     private readonly string _directory;
     private readonly string _runId;
@@ -128,6 +130,7 @@ internal sealed class LiveCatalogFixture : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(builder);
         IResourceBuilder<ProjectResource> memoriesOwner = AddMemoriesOwner(builder);
+        await ConfigureMemoriesProvisionerAsync(builder, cancellationToken).ConfigureAwait(false);
         foreach (ProjectResource project in builder.Resources.OfType<ProjectResource>())
         {
             foreach (DaprSidecarAnnotation sidecar in project.Annotations.OfType<DaprSidecarAnnotation>())
@@ -136,6 +139,13 @@ internal sealed class LiveCatalogFixture : IAsyncDisposable
                 string source = options.Options.Config ?? throw new InvalidOperationException("The selected sidecar lacks its configuration.");
                 JsonObject configuration = PrepareSidecarConfiguration(
                     File.ReadAllText(source), Path.Combine(_directory, "discovery.db"));
+                if (project.Name == "memories")
+                {
+                    configuration["spec"]!["secrets"] = JsonSerializer.SerializeToNode(new
+                    {
+                        scopes = new[] { new { storeName = "operator-secrets", defaultAccess = "deny", allowedSecrets = new[] { "operator-identity-artifact" } } },
+                    });
+                }
                 string path = Path.Combine(_directory, project.Name + ".configuration.json");
                 await WritePrivateAsync(path, JsonSerializer.SerializeToUtf8Bytes(configuration), cancellationToken).ConfigureAwait(false);
                 sidecar.Sidecar.Annotations[sidecar.Sidecar.Annotations.IndexOf(options)] = new DaprSidecarOptionsAnnotation(options.Options with { Config = path });
@@ -257,6 +267,46 @@ internal sealed class LiveCatalogFixture : IAsyncDisposable
         _catalog = builder.AddEventStoreDevelopmentRouteCatalog(gateway, _owners.Select(owner => owner.Owner).ToArray(), receivers, component, custody);
         tenants.WithEnvironment("Tenants__BootstrapBoundWorkloadReceiptPath", BootstrapReceiptPath);
         builder.Services.AddSingleton<LiveCatalogFixture>(_ => this);
+    }
+
+    // Memories' live fixture uses a private, read-only operator artifact. Its test issuer is
+    // trusted only by this run's Memories server. No service or tenant principal is an operator.
+    private async Task ConfigureMemoriesProvisionerAsync(IDistributedApplicationTestingBuilder builder, CancellationToken cancellationToken)
+    {
+        var memories = builder.Resources.OfType<ProjectResource>().Single(project => project.Name == "memories");
+        var sidecar = memories.Annotations.OfType<DaprSidecarAnnotation>().Single().Sidecar;
+        var appId = sidecar.Annotations.OfType<DaprSidecarOptionsAnnotation>().Single().Options.AppId ?? memories.Name;
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        string artifact = JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1, revision = 1, revocationMaxAgeSeconds = 60,
+            publishedAtUtc = now, expiresAtUtc = now.AddHours(1),
+            publishedBy = new { issuer = MemoriesProbeIssuer, subject = "chatbot-test-fixture" },
+            review = new { changeId = "chatbot-live-test", approvedBy = "integration-tests", approvedAtUtc = now, summary = "Provision isolated test tenants." },
+            workloads = Array.Empty<object>(),
+            humanOperators = new[]
+            {
+                new
+                {
+                    issuer = MemoriesProbeIssuer, subject = MemoriesProvisioner,
+                    canonicalPrincipal = "system:" + MemoriesProvisioner, operatorScoped = true,
+                    allowedLifecycleOperations = new[] { "TenantProvisioning" },
+                },
+            },
+            channelRoutes = Array.Empty<object>(),
+        });
+        string store = Path.Combine(_directory, "memories-operator.json");
+        await WritePrivateAsync(store, JsonSerializer.SerializeToUtf8Bytes(
+            new Dictionary<string, string> { ["operator-identity-artifact"] = artifact }), cancellationToken).ConfigureAwait(false);
+        string manifest = Path.Combine(_directory, "operator-secrets.yaml");
+        await WritePrivateAsync(manifest, JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            apiVersion = "dapr.io/v1alpha1", kind = "Component", metadata = new { name = "operator-secrets" },
+            spec = new { type = "secretstores.local.file", version = "v1", metadata = new[] { new { name = "secretsFile", value = store } } },
+            scopes = new[] { appId },
+        }), cancellationToken).ConfigureAwait(false);
+        var component = builder.AddDaprComponent("operator-secrets", "secretstores.local.file", new DaprComponentOptions { LocalPath = manifest });
+        builder.CreateResourceBuilder(sidecar).WithReference(component);
     }
 
     private static IResourceBuilder<ProjectResource> AddMemoriesOwner(IDistributedApplicationTestingBuilder builder)

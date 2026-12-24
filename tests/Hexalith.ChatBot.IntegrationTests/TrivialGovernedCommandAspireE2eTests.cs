@@ -69,7 +69,7 @@ public sealed class TrivialGovernedCommandAspireE2eTests
     private const string PartiesResourceName = "parties";
     private const string ProjectsResourceName = "projects";
     private const string MemoriesResourceName = "memories";
-    private const string MemoriesProbeIssuer = "chatbot-topology-probe";
+    private const string MemoriesProbeIssuer = LiveCatalogFixture.MemoriesProbeIssuer;
     private const string MemoriesProbeAudience = "memories-topology-probe";
 
     // Fresh process-local signing material for the bounded two-tenant diagnostic service fixture. It is never
@@ -2795,24 +2795,28 @@ public sealed class TrivialGovernedCommandAspireE2eTests
         // mixes a static token with OwnerAuthentication and ChatBot refuses to start.
     }
 
-    private static string CreateMemoriesProbeServiceToken()
+    private static string CreateMemoriesProbeToken(bool provisioner)
     {
         static string Encode(byte[] value) => Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
         long issuedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         string header = Encode(JsonSerializer.SerializeToUtf8Bytes(new { alg = "HS256", typ = "JWT" }));
-        string payload = Encode(JsonSerializer.SerializeToUtf8Bytes(new
+        var claims = new Dictionary<string, object>
         {
-            iss = MemoriesProbeIssuer,
-            aud = MemoriesProbeAudience,
-            sub = "chatbot-local-isolation-probe",
-            // Both owners normalize the first source claim. A space-delimited scalar preserves both tenants
-            // through JWT validation; a JSON claim array is expanded into multiple claims before normalization.
-            tenants = string.Join(' ', MemoriesProbeCommandGateway.ProvisionedTenants),
-            iat = issuedAt,
-            nbf = issuedAt,
-            exp = issuedAt + 3600,
-        }));
+            ["iss"] = MemoriesProbeIssuer,
+            ["aud"] = MemoriesProbeAudience,
+            ["sub"] = provisioner ? LiveCatalogFixture.MemoriesProvisioner : "chatbot-local-isolation-probe",
+            ["iat"] = issuedAt,
+            ["nbf"] = issuedAt,
+            ["exp"] = issuedAt + 3600,
+        };
+        if (!provisioner)
+        {
+            // The operator must be tenant-free. The ordinary probe uses a single scalar so both
+            // tenant IDs survive the owner's first-claim normalization.
+            claims["tenants"] = string.Join(' ', MemoriesProbeCommandGateway.ProvisionedTenants);
+        }
+        string payload = Encode(JsonSerializer.SerializeToUtf8Bytes(claims));
         string unsignedToken = $"{header}.{payload}";
         byte[] signature = HMACSHA256.HashData(Encoding.UTF8.GetBytes(MemoriesProbeSigningKey), Encoding.UTF8.GetBytes(unsignedToken));
         return $"{unsignedToken}.{Encode(signature)}";
@@ -2871,7 +2875,7 @@ public sealed class TrivialGovernedCommandAspireE2eTests
             unauthenticated.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
         }
 
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CreateMemoriesProbeServiceToken());
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CreateMemoriesProbeToken(provisioner: false));
         using (HttpResponseMessage forbidden = await client.GetAsync(
             "/api/v1/tenants/tenant-outside-probe", cancellationToken).ConfigureAwait(true))
         {
@@ -2891,10 +2895,15 @@ public sealed class TrivialGovernedCommandAspireE2eTests
         {
             // Use the owner's supported provisioning workflow. A raw Redis registry seed would conceal the
             // same owner guard that correctly rejected the previous incomplete isolation probe.
-            using HttpResponseMessage submitted = await client.PostAsJsonAsync(
-                "/api/v1/tenants",
-                new { tenantId = tenant, displayName = tenant, vectorDimensions = 3 },
-                cancellationToken).ConfigureAwait(true);
+            var input = new { tenantId = tenant, displayName = tenant, vectorDimensions = 3 };
+            using HttpResponseMessage denied = await client.PostAsJsonAsync(
+                "/api/v1/tenants", input, cancellationToken).ConfigureAwait(true);
+            denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden, "The tenant-scoped service must not provision tenants.");
+
+            // Only the provisioning call uses the isolated operator. Reads retain the service identity.
+            using HttpRequestMessage provision = new(HttpMethod.Post, "/api/v1/tenants") { Content = JsonContent.Create(input) };
+            provision.Headers.Authorization = new AuthenticationHeaderValue("Bearer", CreateMemoriesProbeToken(provisioner: true));
+            using HttpResponseMessage submitted = await client.SendAsync(provision, cancellationToken).ConfigureAwait(true);
             submitted.StatusCode.ShouldBe(HttpStatusCode.Accepted, "The Memories owner must accept the fixture provisioning workflow.");
             using JsonDocument submittedBody = JsonDocument.Parse(
                 await submitted.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(true));
