@@ -84,7 +84,6 @@ jobs:
     env:
       HEXALITH_CHATBOT_TIER3: "1"
       HEXALITH_CHATBOT_TIER3_REQUIRED: "1"
-      CHROME_EXECUTABLE_PATH: /usr/bin/google-chrome
       ChatBotServiceGrants__LifetimeDays: "90"
     steps:
       - name: Checkout
@@ -103,6 +102,8 @@ jobs:
         run: |
           dotnet restore Hexalith.ChatBot.slnx -p:Configuration=Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
           dotnet build Hexalith.ChatBot.slnx --no-restore --configuration Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
+      - name: Install the Chromium revision required by the integration tests
+        run: pwsh tests/Hexalith.ChatBot.IntegrationTests/bin/Release/net11.0/playwright.ps1 install --with-deps chromium
       - name: Setup DAPR CLI
         run: wget -q https://raw.githubusercontent.com/dapr/cli/master/install/install.sh -O - | /bin/bash -s 1.19.1
       - name: Initialize DAPR runtime
@@ -157,6 +158,8 @@ jobs:
         run: |
           dotnet restore Hexalith.ChatBot.slnx -p:Configuration=Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
           dotnet build Hexalith.ChatBot.slnx --no-restore --configuration Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
+      - name: Install the Chromium revision required by the integration tests
+        run: pwsh tests/Hexalith.ChatBot.IntegrationTests/bin/Release/net11.0/playwright.ps1 install --with-deps chromium
       - name: Setup DAPR CLI
         run: wget -q https://raw.githubusercontent.com/dapr/cli/master/install/install.sh -O - | /bin/bash -s 1.19.1
       - name: Initialize DAPR runtime

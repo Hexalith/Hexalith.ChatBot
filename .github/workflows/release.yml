@@ -49,16 +49,23 @@ jobs:
         run: |
           dotnet restore Hexalith.ChatBot.slnx -p:Configuration=Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
           dotnet build Hexalith.ChatBot.slnx --no-restore --configuration Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
+      - name: Install the Chromium revision required by the integration tests
+        run: pwsh tests/Hexalith.ChatBot.IntegrationTests/bin/Release/net11.0/playwright.ps1 install --with-deps chromium
       - name: Setup DAPR CLI
         run: wget -q https://raw.githubusercontent.com/dapr/cli/master/install/install.sh -O - | /bin/bash -s 1.19.1
       - name: Initialize DAPR runtime
         run: dapr init --runtime-version 1.19.3
-      - name: Require live prerequisites and run positive-state release gate
-        shell: bash
-        run: |
-          set -euo pipefail
-          eval "$(python3 .github/actions/after-unit-tests/require-runtime.py)"
-          python3 .github/actions/nightly/run-release.py
+      - name: Require live prerequisites
+        id: runtime
+        run: python3 .github/actions/after-unit-tests/require-runtime.py
+      - name: Run positive-state release gate
+        env:
+          Configuration: Release
+          CHROME_EXECUTABLE_PATH: ${{ steps.runtime.outputs.chrome_executable_path }}
+          HexalithBuildsPublishedToolRoot: ${{ steps.runtime.outputs.published_tool_root }}
+          Hexalith1BuildPackageProps: ${{ steps.runtime.outputs.catalog_package_props }}
+          Hexalith2BuildPackageProps: ${{ steps.runtime.outputs.catalog_package_props }}
+        run: python3 .github/actions/nightly/run-release.py
       - name: Stop DAPR runtime
         if: always()
         run: dapr uninstall --all
