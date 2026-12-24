@@ -26,14 +26,15 @@ internal static class CompiledOwnerBuildCatalog
             throw new InvalidOperationException("The compiled owners require the package-mode AppHost's EventStore version and Builds catalog.");
         }
 
-        // ProjectReference.AdditionalProperties apply to the AppHost build graph, not to
-        // the independent dotnet build that EventStore runs for a selected owner.
+        // EventStore builds each owner independently of ProjectReference.AdditionalProperties.
+        // Let Builds select the SDK from the same catalog. Passing HexalithEventStoreVersion
+        // explicitly loses catalog provenance and Tenants rejects the resulting SDK.
         Dictionary<string, string> inputs = new(StringComparer.Ordinal)
         {
             ["UseHexalithProjectReferences"] = "false",
+            ["CentralPackageTransitivePinningEnabled"] = "true",
             ["Hexalith1BuildPackageProps"] = catalog,
             ["Hexalith2BuildPackageProps"] = catalog,
-            ["HexalithEventStoreVersion"] = package.Value,
         };
 #pragma warning disable ASPIREEXTENSION001
         foreach (IResourceBuilder<ProjectResource> owner in owners)
