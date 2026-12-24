@@ -189,13 +189,15 @@ internal sealed class LiveCatalogFixture : IAsyncDisposable
         // one of SupportedReads or IsolatedLiveFixtures; this umbrella enrolls Projects as a catalog owner.
         Project("projects").WithEnvironment("Projects__SupportedReads__Enabled", "true");
 
+        // The gateway probes owner directories in registration order. Resolve Memories' compiled
+        // commands against their matching contracts before another owner supplies its NuGet copy.
         foreach ((string name, string? declarations, string? adapters) in new[]
         {
+            (MemoriesOwnerResourceName, "Hexalith.Memories.EventStore.dll", "Hexalith.Memories.EventStoreExtensions.dll"),
             ("tenants", "Hexalith.Tenants.Contracts.dll", "Hexalith.Tenants.Server.dll"),
             ("parties", "Hexalith.Parties.Contracts.dll", "Hexalith.Parties.EventStoreExtensions.dll"),
             ("projects", "Hexalith.Projects.Contracts.dll", "Hexalith.Projects.EventStoreExtensions.dll"),
             ("chatbot", (string?)null, (string?)null),
-            (MemoriesOwnerResourceName, "Hexalith.Memories.EventStore.dll", "Hexalith.Memories.EventStoreExtensions.dll"),
         })
         {
             // The sibling owners enroll their declarations/adapters in separate real runtime
