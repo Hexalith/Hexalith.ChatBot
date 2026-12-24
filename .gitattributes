@@ -80,3 +80,4 @@ tests/Hexalith.ChatBot.Server.Tests/TrustedAuthorityReviewTests.cs whitespace=cr
 _bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/tickets.toml whitespace=cr-at-eol
 tests/Hexalith.ChatBot.Server.Tests/Gateway/SyntheticCommittedReceiptReader.cs whitespace=cr-at-eol
 tests/Hexalith.ChatBot.Server.Tests/TrustedAuthorityTests.cs whitespace=cr-at-eol
+tests/Hexalith.ChatBot.Server.Tests/Adapters/OwnerServices/OwnerServiceAuthenticationTests.cs whitespace=cr-at-eol

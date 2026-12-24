@@ -112,7 +112,8 @@ public sealed class OwnerServiceAuthenticationTests
     [InlineData("missing-subject", "sub")]
     [InlineData("permission", "eventstore:permission")]
     [InlineData("eventstore-tenant", "eventstore:tenant")]
-    [InlineData("out-of-range-exp", "ArgumentOutOfRangeException")]
+    // The SDK rejects an invalid lifetime before handing a token to the owner adapter.
+    [InlineData("out-of-range-exp", "sdk-acquisition")]
     public async Task RejectionDiagnosticsNameOnlyTheOwnerAndFailedCheck(string failure, string check)
     {
         OwnerServiceAuthenticationOptions options = Load();

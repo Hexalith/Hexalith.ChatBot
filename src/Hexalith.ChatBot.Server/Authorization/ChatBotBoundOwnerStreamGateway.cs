@@ -1,6 +1,5 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -42,7 +41,7 @@ internal sealed class ChatBotBoundOwnerStreamGateway(
             Content = JsonContent.Create(request, options: JsonOptions),
         };
         message.Headers.TryAddWithoutValidation(EventStoreWorkloadAuthenticationDefaults.AssertionHeaderName, assertion);
-        message.Headers.TryAddWithoutValidation("X-Hexalith-Bound-Stream-Read-Proof", proof);
+        message.Headers.TryAddWithoutValidation(BoundStreamReadProof.HeaderName, proof);
         using HttpResponseMessage response = await http.SendAsync(message, cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         StreamReadPage? page = await response.Content.ReadFromJsonAsync<StreamReadPage>(JsonOptions, cancellationToken).ConfigureAwait(false);
@@ -61,9 +60,7 @@ internal sealed class ChatBotBoundOwnerStreamGateway(
         ArgumentNullException.ThrowIfNull(query);
         ArgumentException.ThrowIfNullOrWhiteSpace(principalId);
         var bound = new BoundOwnerQueryRequest(query, principalId);
-        byte[] canonical = JsonSerializer.SerializeToUtf8Bytes(bound, JsonOptions);
-        string digest = Convert.ToHexString(SHA256.HashData(canonical));
-        string? proof = proofSource.Issue(new StreamReadRequest(query.Tenant, query.Domain, digest));
+        string? proof = proofSource.Issue(bound);
         string? assertion = proof is null ? null : await issuer.IssueAsync(
             new WorkloadAssertionRequest("eventstore", "eventstore:owner-authority-query"), cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(proof) || string.IsNullOrWhiteSpace(assertion))
@@ -76,7 +73,7 @@ internal sealed class ChatBotBoundOwnerStreamGateway(
             Content = JsonContent.Create(bound, options: JsonOptions),
         };
         message.Headers.TryAddWithoutValidation(EventStoreWorkloadAuthenticationDefaults.AssertionHeaderName, assertion);
-        message.Headers.TryAddWithoutValidation("X-Hexalith-Bound-Owner-Query-Proof", proof);
+        message.Headers.TryAddWithoutValidation(BoundOwnerQueryProof.HeaderName, proof);
         if (humanCaller && configuration?.GetValue<bool>("ChatBot:OwnerAuthority:ForwardHumanBearer") == true)
         {
             HttpContext? context = requestContext?.HttpContext;
@@ -119,6 +116,4 @@ internal sealed class ChatBotBoundOwnerStreamGateway(
     /// <inheritdoc/>
     public Task<EventStoreQueryResult<T>> SubmitQueryAsync<T>(SubmitQueryRequest request, string? ifNoneMatch = null, CancellationToken cancellationToken = default)
         => Task.FromException<EventStoreQueryResult<T>>(new NotSupportedException("Authority reader is read only."));
-
-    private sealed record BoundOwnerQueryRequest(SubmitQueryRequest Query, string PrincipalId);
 }

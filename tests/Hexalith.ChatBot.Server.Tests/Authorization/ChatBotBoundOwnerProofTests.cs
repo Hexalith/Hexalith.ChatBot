@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Authorization;
@@ -38,15 +37,19 @@ public sealed class ChatBotBoundOwnerProofTests
                 actorClass = "human",
                 origin = "Api",
             })), "actor-alpha");
-        JsonSerializerOptions wireOptions = new(JsonSerializerDefaults.Web)
-        {
-            Converters = { new JsonStringEnumConverter() },
-        };
-        string digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request, wireOptions)));
-        string? proof = source.Issue(new StreamReadRequest(request.Query.Tenant, request.Query.Domain, digest));
+        string? proof = source.Issue(request);
 
         proof.ShouldNotBeNull();
         BoundOwnerQueryProof.Verify(request, proof, "chatbot", publicKey, now).ShouldBeTrue();
+
+        var stream = new StreamReadRequest(request.Query.Tenant, request.Query.Domain, request.Query.AggregateId);
+        string? streamProof = source.Issue(stream);
+        streamProof.ShouldNotBeNull();
+        BoundStreamReadProof.Verify(streamProof, stream, "chatbot", publicKey, now).ShouldBeTrue();
+        BoundOwnerQueryProof.Verify(request, streamProof, "chatbot", publicKey, now).ShouldBeFalse();
+        BoundStreamReadProof.Verify(proof, stream, "chatbot", publicKey, now).ShouldBeFalse();
+        source.Issue(stream with { Domain = "other" }).ShouldBeNull();
+        source.Issue(request with { Query = request.Query with { Domain = "other" } }).ShouldBeNull();
     }
 
     private sealed record FixedClock(DateTimeOffset UtcNow) : ISystemClock;
