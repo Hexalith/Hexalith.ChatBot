@@ -8,14 +8,14 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(UseHexalithProjectReferences)' != 'true'">
     <ProjectReference Update="@(ProjectReference)"
-                      AdditionalProperties="%(ProjectReference.AdditionalProperties);HexalithBuildsPublishedToolRoot=$(_ChatBotPublishedToolRoot);Hexalith1BuildPackageProps=$(_ChatBotCatalogPackageProps);Hexalith2BuildPackageProps=$(_ChatBotCatalogPackageProps);ShouldUnsetParentConfigurationAndPlatform=false" />
+                      AdditionalProperties="%(ProjectReference.AdditionalProperties);HexalithBuildsPublishedToolRoot=$(_ChatBotPublishedToolRoot);Hexalith1BuildPackageProps=$(_ChatBotCatalogPackageProps);Hexalith2BuildPackageProps=$(_ChatBotCatalogPackageProps);CentralPackageTransitivePinningEnabled=true;ShouldUnsetParentConfigurationAndPlatform=false" />
   </ItemGroup>
   <Target Name="PreserveChatBotCompositionInputs"
           AfterTargets="IncludeTransitiveProjectReferences"
           Condition="'$(UseHexalithProjectReferences)' != 'true'">
     <ItemGroup>
       <ProjectReference Update="@(ProjectReference)"
-                        AdditionalProperties="%(ProjectReference.AdditionalProperties);HexalithBuildsPublishedToolRoot=$(_ChatBotPublishedToolRoot);Hexalith1BuildPackageProps=$(_ChatBotCatalogPackageProps);Hexalith2BuildPackageProps=$(_ChatBotCatalogPackageProps);ShouldUnsetParentConfigurationAndPlatform=false" />
+                        AdditionalProperties="%(ProjectReference.AdditionalProperties);HexalithBuildsPublishedToolRoot=$(_ChatBotPublishedToolRoot);Hexalith1BuildPackageProps=$(_ChatBotCatalogPackageProps);Hexalith2BuildPackageProps=$(_ChatBotCatalogPackageProps);CentralPackageTransitivePinningEnabled=true;ShouldUnsetParentConfigurationAndPlatform=false" />
     </ItemGroup>
   </Target>
 
