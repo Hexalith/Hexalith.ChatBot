@@ -33,6 +33,66 @@ public sealed class AssociationReviewServiceTests
     }
 
     [Fact]
+    public async Task ServicesShouldMapLearnedSignalEvaluationsAndCandidateLearnedProvenance()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        AssociationLearnedSignalProvenance learnedProvenance = new()
+        {
+            DatasetVersion = "association-learned.dataset.m1.v1",
+            SourceCorrectionId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ:correction:3",
+            SourceAssociationId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+            PolicySnapshotVersion = "policy-m1-v1",
+            AuthorizationEvidenceRef = "correction-decision:01ARZ3NDEKTSV4RRFFQ69G5FB1",
+            FeatureKind = "conversation-thread-correction",
+            FeatureKey = "thread-001",
+            WeightClass = "bounded-m1-candidate",
+            RawWeight = 0.20,
+            AppliedContribution = 0.15,
+            CalibrationRunReference = "eval-run-m1-2026-06",
+            RedactionState = AssociationLearnedSignalProvenanceRedactionState.Metadata_only,
+            ReasonCode = AssociationReasonCode.CorrectionLearnedSignalApplied,
+            RecordedAtUtc = new DateTimeOffset(2026, 5, 31, 9, 0, 0, TimeSpan.Zero),
+            ExpiresAtUtc = new DateTimeOffset(2026, 6, 30, 9, 0, 0, TimeSpan.Zero),
+        };
+        FakeChatBotClient client = new()
+        {
+            ConfigureAssociationRead = status =>
+            {
+                status.LearnedSignalEvaluations = [learnedProvenance];
+                status.Candidates.Single().ConfidenceInputs =
+                [
+                    new AssociationConfidenceInput
+                    {
+                        SignalClass = AssociationSignalClass.Correction,
+                        ReasonCode = AssociationReasonCode.CorrectionLearnedSignalApplied,
+                        Weight = 0.15,
+                        EvidenceReference = "correction-learned:01ARZ3NDEKTSV4RRFFQ69G5FAZ:correction:3",
+                        EvidenceFingerprint = "fp-learned-1",
+                        LearnedProvenance = learnedProvenance,
+                    },
+                ];
+            },
+        };
+        AssociationReviewService reviewService = new(client, AssociationReviewTestText.Create());
+        ProjectConversationService conversationService = new(client);
+
+        AssociationReviewModel review = await reviewService.GetAssociationReviewAsync("01ARZ3NDEKTSV4RRFFQ69G5FAZ", token);
+        AssociationLearnedSignalModel reviewLearned = review.LearnedSignalEvaluations.ShouldHaveSingleItem();
+        reviewLearned.DatasetVersion.ShouldBe("association-learned.dataset.m1.v1");
+        reviewLearned.SourceCorrectionId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAZ:correction:3");
+        reviewLearned.AppliedContribution.ShouldBe(0.15);
+        reviewLearned.CalibrationRunReference.ShouldBe("eval-run-m1-2026-06");
+        reviewLearned.ReasonCode.ShouldBe("correction-learned-signal-applied");
+
+        AssociationLearnedSignalModel candidateLearned = review.Candidates.ShouldHaveSingleItem().LearnedSignals.ShouldHaveSingleItem();
+        candidateLearned.ShouldBe(reviewLearned);
+
+        Hexalith.ChatBot.UI.State.ProjectConversation.ProjectAssociationWhyPanelModel whyPanel = await conversationService
+            .GetAssociationWhyPanelAsync("01ARZ3NDEKTSV4RRFFQ69G5FBB", "01ARZ3NDEKTSV4RRFFQ69G5FAZ", token);
+        whyPanel.LearnedSignalEvaluations.ShouldHaveSingleItem().ShouldBe(reviewLearned);
+    }
+
+    [Fact]
     public async Task ServiceShouldSubmitChooseCandidateThroughClientAndRefreshRoutingStatus()
     {
         FakeChatBotClient client = new();

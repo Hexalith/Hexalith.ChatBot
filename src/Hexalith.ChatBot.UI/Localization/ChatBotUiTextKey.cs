@@ -1079,6 +1079,16 @@ public static class ChatBotUiTextKey
     public const string AssociationReviewComparisonSelectedLabel = "AssociationReview_Comparison_SelectedLabel";
     public const string AssociationReviewComparisonRequiredEvidenceComplete = "AssociationReview_Comparison_RequiredEvidenceComplete";
     public const string AssociationReviewComparisonRequiredEvidenceIncomplete = "AssociationReview_Comparison_RequiredEvidenceIncomplete";
+    /// <summary>Localized title for M1 correction-derived learned-signal provenance rows.</summary>
+    public const string WhyProjectLearnedSignalsTitle = "WhyProject_LearnedSignals_Title";
+    /// <summary>Localized label for the M1 learned-signal dataset version.</summary>
+    public const string WhyProjectLearnedSignalDatasetLabel = "WhyProject_LearnedSignal_Dataset_Label";
+    /// <summary>Localized label for the M1 learned-signal feature kind.</summary>
+    public const string WhyProjectLearnedSignalFeatureLabel = "WhyProject_LearnedSignal_Feature_Label";
+    /// <summary>Localized label for the M1 learned-signal calibration run reference.</summary>
+    public const string WhyProjectLearnedSignalCalibrationLabel = "WhyProject_LearnedSignal_Calibration_Label";
+    /// <summary>Localized label for the M1 learned-signal outcome reason code.</summary>
+    public const string WhyProjectLearnedSignalReasonLabel = "WhyProject_LearnedSignal_Reason_Label";
 
     public static IReadOnlyList<string> All { get; } =
     [
@@ -2108,5 +2118,10 @@ public static class ChatBotUiTextKey
         AssociationReviewComparisonSelectedLabel,
         AssociationReviewComparisonRequiredEvidenceComplete,
         AssociationReviewComparisonRequiredEvidenceIncomplete,
+        WhyProjectLearnedSignalsTitle,
+        WhyProjectLearnedSignalDatasetLabel,
+        WhyProjectLearnedSignalFeatureLabel,
+        WhyProjectLearnedSignalCalibrationLabel,
+        WhyProjectLearnedSignalReasonLabel,
     ];
 }

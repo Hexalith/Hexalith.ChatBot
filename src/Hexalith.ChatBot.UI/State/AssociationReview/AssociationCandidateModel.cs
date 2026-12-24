@@ -9,4 +9,8 @@ public sealed record AssociationCandidateModel(
     int Rank,
     IReadOnlyList<string> ReasonCodes,
     IReadOnlyList<AssociationEvidenceModel> Evidence,
-    bool RequiredEvidenceComplete);
+    bool RequiredEvidenceComplete)
+{
+    /// <summary>Metadata-only M1 learned-signal provenance applied to this candidate.</summary>
+    public IReadOnlyList<AssociationLearnedSignalModel> LearnedSignals { get; init; } = [];
+}

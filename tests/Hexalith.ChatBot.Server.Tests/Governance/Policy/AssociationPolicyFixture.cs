@@ -19,8 +19,9 @@ internal static class AssociationPolicyFixture
             definition.SchemaVersion == TenantPolicySchemaVersions.M1Preview)
             ? TenantPolicySchemaVersions.M1Preview
             : TenantPolicySchemaVersions.M0;
+        EffectiveAssociationPolicy effective = AssociationPolicyValues.Read(values, snapshotId, null);
         var intent = new AssociationPolicyApprovalIntent(tenantId, "synthetic-proposal", 0, defaultId, snapshotId, null,
-            AssociationPolicyValues.Fingerprint(values), schemaVersion, DeterministicAssociationScorer.CurrentKernelVersion,
+            AssociationPolicyValues.Fingerprint(values), schemaVersion, AssociationPolicyValues.ExpectedScorerVersion(effective),
             "synthetic-initiator", "synthetic-approver", "synthetic-admin-grant", "synthetic-approval-grant", "synthetic-scope",
             null, "synthetic-approval", "Approved the controlled fixture.", effectiveAtUtc.AddMinutes(5), "synthetic-correlation",
             "synthetic-initiator-tenant-grant", "synthetic-approver-tenant-grant", "ui", WormAuditChainHasher.GenesisPredecessorHash,

@@ -118,6 +118,7 @@ public sealed class ProjectConversationService(IChatBotClient client)
             string.IsNullOrWhiteSpace(status.SafeNextAction) ? "none" : status.SafeNextAction)
         {
             MailboxAssociationContext = MailboxAssociationReviewStatus.FromRouting(status),
+            LearnedSignalEvaluations = AssociationReviewService.MapLearnedSignals(status.LearnedSignalEvaluations),
         };
     }
 

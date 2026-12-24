@@ -18,6 +18,8 @@ internal static class CorrectionLearnedSignalScorer
     /// <summary>Safety margin keeping learned-only or learned-boosted non-auto candidates strictly below T_high.</summary>
     internal const double AutoAssociationSafetyMargin = 0.01;
 
+    private const string RedactedToken = "redacted";
+
     /// <summary>
     /// Applies M1 correction-derived learned signals on top of an M0 deterministic computation.
     /// Preserves the M0 output verbatim when policy disables learned evidence and no signals require explanation.
@@ -40,10 +42,18 @@ internal static class CorrectionLearnedSignalScorer
             return deterministic;
         }
 
+        CorrectionLearnedSignalRecord[] nonNullSignals = learnedSignals
+            .Where(static signal => signal is not null)
+            .ToArray();
+        if (nonNullSignals.Length == 0)
+        {
+            return deterministic;
+        }
+
         if (!correctionEvidenceEnabled)
         {
-            AssociationLearnedSignalProvenance[] disabledEvaluations = learnedSignals
-                .Select(signal => BuildProvenance(signal, 0.0, AssociationReasonCode.CorrectionLearnedSignalDisabled))
+            AssociationLearnedSignalProvenance[] disabledEvaluations = nonNullSignals
+                .Select(signal => BuildProvenance(signal, input, tenantId, authorizedProjectIds, 0.0, AssociationReasonCode.CorrectionLearnedSignalDisabled))
                 .ToArray();
             if (deterministic.Result.Outcome == AssociationScoringOutcome.AutoAssociated)
             {
@@ -66,15 +76,16 @@ internal static class CorrectionLearnedSignalScorer
             };
         }
 
-        // Preserve fail-closed M0 scorer errors, authenticity blocks, and authority outages.
+        // Preserve fail-closed M0 scorer errors, authenticity blocks, authority outages, and deterministic conflicts.
         if (deterministic.Result.ReasonCodes.Any(static code => code is
             AssociationReasonCode.ScorerError or
             AssociationReasonCode.AuthorizationEvidenceUnavailable or
             AssociationReasonCode.ExternalSenderParanoidFailClosed or
-            AssociationReasonCode.AuthenticityParanoidFailClosed))
+            AssociationReasonCode.AuthenticityParanoidFailClosed or
+            AssociationReasonCode.ConflictingDeterministicEvidence))
         {
-            AssociationLearnedSignalProvenance[] withheld = learnedSignals
-                .Select(signal => BuildProvenance(signal, 0.0, AssociationReasonCode.CorrectionLearnedSignalUnexplained))
+            AssociationLearnedSignalProvenance[] withheld = nonNullSignals
+                .Select(signal => BuildProvenance(signal, input, tenantId, authorizedProjectIds, 0.0, AssociationReasonCode.CorrectionLearnedSignalUnexplained))
                 .ToArray();
             return deterministic with
             {
@@ -90,69 +101,74 @@ internal static class CorrectionLearnedSignalScorer
         HashSet<string> requiredDeterministicProjects = deterministic.Signals
             .Where(static signal => signal.RequiredForAutoAssociation)
             .Select(static signal => signal.ProjectId)
+            .Concat(deterministic.Candidates
+                .Where(static candidate => candidate.RequiredEvidenceComplete)
+                .Select(static candidate => candidate.ProjectId))
             .ToHashSet(StringComparer.Ordinal);
         string? autoAssociatedProject = deterministic.Result.Outcome == AssociationScoringOutcome.AutoAssociated &&
             deterministic.Candidates.Count == 1
                 ? deterministic.Candidates[0].ProjectId
                 : null;
 
+        bool ConflictsWithRequired(string targetProjectId)
+            => (requiredDeterministicProjects.Count > 0 && !requiredDeterministicProjects.Contains(targetProjectId)) ||
+                (autoAssociatedProject is not null &&
+                 !string.Equals(autoAssociatedProject, targetProjectId, StringComparison.Ordinal));
+
+        bool wasDeterministicAutoAssociated = deterministic.Result.Outcome == AssociationScoringOutcome.AutoAssociated;
+        bool preScannedAutoConflict = wasDeterministicAutoAssociated && nonNullSignals.Any(signal =>
+            signal.HasValidProvenance() &&
+            IsAuthorized(signal, tenantId, authorizedProjectIds) &&
+            signal.ExpiresAtUtc > now &&
+            signal.RecordedAtUtc <= now &&
+            signal.IsCalibrated &&
+            !string.IsNullOrWhiteSpace(signal.CalibrationRunReference) &&
+            ConflictsWithRequired(signal.TargetProjectId));
+
         Dictionary<string, AssociationCandidate> candidateMap = deterministic.Candidates
             .ToDictionary(static candidate => candidate.ProjectId, StringComparer.Ordinal);
-        bool wasDeterministicAutoAssociated = deterministic.Result.Outcome == AssociationScoringOutcome.AutoAssociated;
         bool hadDeterministicConflict = false;
+        bool anyContributionApplied = false;
         List<AssociationLearnedSignalProvenance> evaluations = [];
         List<AssociationReasonCode> extraReasons = [];
         HashSet<(string TargetProjectId, string SourceCorrectionId)> seenCorrectionKeys = [];
         HashSet<string> seenFingerprints = new(StringComparer.Ordinal);
         Dictionary<string, double> cumulativeByProject = new(StringComparer.Ordinal);
 
-        foreach (CorrectionLearnedSignalRecord signal in learnedSignals)
+        foreach (CorrectionLearnedSignalRecord signal in nonNullSignals)
         {
-            if (signal is null)
+            if (!signal.HasValidProvenance())
             {
+                evaluations.Add(BuildRedactedProvenance(input, AssociationReasonCode.CorrectionLearnedSignalUnexplained));
+                extraReasons.Add(AssociationReasonCode.CorrectionLearnedSignalUnexplained);
                 continue;
             }
 
-            if (!signal.HasValidProvenance())
+            if (!IsAuthorized(signal, tenantId, authorizedProjectIds))
             {
-                evaluations.Add(BuildProvenance(signal, 0.0, AssociationReasonCode.CorrectionLearnedSignalUnexplained));
-                extraReasons.Add(AssociationReasonCode.CorrectionLearnedSignalUnexplained);
+                evaluations.Add(BuildRedactedProvenance(input, AssociationReasonCode.CorrectionLearnedSignalUnauthorized));
+                extraReasons.Add(AssociationReasonCode.CorrectionLearnedSignalUnauthorized);
                 continue;
             }
 
             if (signal.ExpiresAtUtc <= now || signal.RecordedAtUtc > now)
             {
-                evaluations.Add(BuildProvenance(signal, 0.0, AssociationReasonCode.CorrectionLearnedSignalStale));
+                evaluations.Add(BuildDisclosableProvenance(signal, 0.0, AssociationReasonCode.CorrectionLearnedSignalStale));
                 extraReasons.Add(AssociationReasonCode.CorrectionLearnedSignalStale);
                 continue;
             }
 
             if (!signal.IsCalibrated || string.IsNullOrWhiteSpace(signal.CalibrationRunReference))
             {
-                evaluations.Add(BuildProvenance(signal, 0.0, AssociationReasonCode.CorrectionLearnedSignalUncalibrated));
+                evaluations.Add(BuildDisclosableProvenance(signal, 0.0, AssociationReasonCode.CorrectionLearnedSignalUncalibrated));
                 extraReasons.Add(AssociationReasonCode.CorrectionLearnedSignalUncalibrated);
                 continue;
             }
 
-            bool authorized = string.Equals(signal.TenantId, tenantId, StringComparison.Ordinal) &&
-                AssociationScoringInput.IsTenantProject(signal.TargetProjectId, tenantId) &&
-                authorizedProjectIds is not null &&
-                authorizedProjectIds.Contains(signal.TargetProjectId);
-            if (!authorized)
-            {
-                evaluations.Add(BuildProvenance(signal, 0.0, AssociationReasonCode.CorrectionLearnedSignalUnauthorized));
-                extraReasons.Add(AssociationReasonCode.CorrectionLearnedSignalUnauthorized);
-                continue;
-            }
-
-            bool conflictsWithRequired = (requiredDeterministicProjects.Count > 0 &&
-                !requiredDeterministicProjects.Contains(signal.TargetProjectId)) ||
-                (autoAssociatedProject is not null &&
-                 !string.Equals(autoAssociatedProject, signal.TargetProjectId, StringComparison.Ordinal));
-            if (conflictsWithRequired)
+            if (ConflictsWithRequired(signal.TargetProjectId))
             {
                 hadDeterministicConflict = true;
-                evaluations.Add(BuildProvenance(signal, 0.0, AssociationReasonCode.CorrectionLearnedSignalDeterministicConflict));
+                evaluations.Add(BuildDisclosableProvenance(signal, 0.0, AssociationReasonCode.CorrectionLearnedSignalDeterministicConflict));
                 extraReasons.Add(AssociationReasonCode.CorrectionLearnedSignalDeterministicConflict);
                 continue;
             }
@@ -163,10 +179,10 @@ internal static class CorrectionLearnedSignalScorer
                 continue;
             }
 
-            if (wasDeterministicAutoAssociated)
+            if (wasDeterministicAutoAssociated && !preScannedAutoConflict)
             {
                 // Keep deterministic M0 AutoAssociated candidates, kernel version, and reason codes untouched.
-                evaluations.Add(BuildProvenance(signal, 0.0, AssociationReasonCode.CorrectionLearnedSignalApplied));
+                evaluations.Add(BuildDisclosableProvenance(signal, 0.0, AssociationReasonCode.CorrectionLearnedSignalApplied));
                 continue;
             }
 
@@ -188,17 +204,19 @@ internal static class CorrectionLearnedSignalScorer
             double appliedContribution = Math.Round(Math.Max(0.0, nextScore - baseScore), 6, MidpointRounding.AwayFromZero);
             cumulativeByProject[signal.TargetProjectId] = Math.Round(usedForProject + appliedContribution, 6, MidpointRounding.AwayFromZero);
 
-            AssociationLearnedSignalProvenance provenance = BuildProvenance(
+            AssociationLearnedSignalProvenance provenance = BuildDisclosableProvenance(
                 signal,
                 appliedContribution,
                 AssociationReasonCode.CorrectionLearnedSignalApplied);
             evaluations.Add(provenance);
-            extraReasons.Add(AssociationReasonCode.CorrectionLearnedSignalApplied);
 
             if (appliedContribution <= 0.0)
             {
                 continue;
             }
+
+            anyContributionApplied = true;
+            extraReasons.Add(AssociationReasonCode.CorrectionLearnedSignalApplied);
 
             string evidenceRef = $"correction-learned:{signal.SourceCorrectionId}";
             AssociationEvidenceReference learnedEvidence = new(
@@ -248,7 +266,13 @@ internal static class CorrectionLearnedSignalScorer
             }
         }
 
-        if (wasDeterministicAutoAssociated && !hadDeterministicConflict)
+        if (evaluations.Count == 0)
+        {
+            return deterministic;
+        }
+
+        if ((wasDeterministicAutoAssociated && !hadDeterministicConflict) ||
+            (!anyContributionApplied && !hadDeterministicConflict && extraReasons.Count == 0))
         {
             return deterministic with
             {
@@ -262,6 +286,7 @@ internal static class CorrectionLearnedSignalScorer
         AssociationCandidate[] ranked = candidateMap.Values
             .OrderByDescending(static candidate => candidate.ConfidenceScore)
             .ThenByDescending(static candidate => candidate.RequiredEvidenceComplete)
+            .ThenBy(static candidate => DeterministicAssociationScorer.ReasonPrecedence(candidate.ReasonCodes))
             .ThenBy(static candidate => candidate.ProjectId, StringComparer.Ordinal)
             .Select(static (candidate, index) => candidate with { Rank = index + 1 })
             .ToArray();
@@ -285,7 +310,10 @@ internal static class CorrectionLearnedSignalScorer
                     ? AssociationScoringOutcome.CandidatesGenerated
                     : deterministic.Result.Outcome;
 
-        AssociationReasonCode[] finalReasons = MergeReasons(deterministic.Result.ReasonCodes, extraReasons);
+        IEnumerable<AssociationReasonCode> baseReasons = ranked.Length > 0
+            ? deterministic.Result.ReasonCodes.Where(static code => code != AssociationReasonCode.NoAuthorizedCandidate)
+            : deterministic.Result.ReasonCodes;
+        AssociationReasonCode[] finalReasons = MergeReasons(baseReasons, extraReasons);
         if (ranked.Length > 1)
         {
             finalReasons = MergeReasons(finalReasons, [AssociationReasonCode.MultipleAuthorizedCandidates]);
@@ -306,29 +334,71 @@ internal static class CorrectionLearnedSignalScorer
         };
     }
 
+    private static bool IsAuthorized(
+        CorrectionLearnedSignalRecord signal,
+        string tenantId,
+        IReadOnlySet<string>? authorizedProjectIds)
+        => string.Equals(signal.TenantId, tenantId, StringComparison.Ordinal) &&
+            AssociationScoringInput.IsTenantProject(signal.TargetProjectId, tenantId) &&
+            authorizedProjectIds is not null &&
+            authorizedProjectIds.Contains(signal.TargetProjectId);
+
     private static AssociationLearnedSignalProvenance BuildProvenance(
+        CorrectionLearnedSignalRecord signal,
+        AssociationScoringInput input,
+        string tenantId,
+        IReadOnlySet<string>? authorizedProjectIds,
+        double appliedContribution,
+        AssociationReasonCode reasonCode)
+        => signal.HasValidProvenance() && IsAuthorized(signal, tenantId, authorizedProjectIds)
+            ? BuildDisclosableProvenance(signal, appliedContribution, reasonCode)
+            : BuildRedactedProvenance(input, reasonCode);
+
+    private static AssociationLearnedSignalProvenance BuildDisclosableProvenance(
         CorrectionLearnedSignalRecord signal,
         double appliedContribution,
         AssociationReasonCode reasonCode)
         => new(
-            string.IsNullOrWhiteSpace(signal.DatasetVersion) ? CorrectionLearnedSignalRecord.CurrentDatasetVersion : signal.DatasetVersion,
-            string.IsNullOrWhiteSpace(signal.SourceCorrectionId) ? "unavailable" : signal.SourceCorrectionId,
-            string.IsNullOrWhiteSpace(signal.SourceAssociationId) ? "unavailable" : signal.SourceAssociationId,
-            string.IsNullOrWhiteSpace(signal.PolicySnapshotVersion) ? "unavailable" : signal.PolicySnapshotVersion,
-            string.IsNullOrWhiteSpace(signal.AuthorizationEvidenceRef) ? "unavailable" : signal.AuthorizationEvidenceRef,
-            string.IsNullOrWhiteSpace(signal.FeatureKind) ? "unavailable" : signal.FeatureKind,
-            string.IsNullOrWhiteSpace(signal.FeatureKey) ? "unavailable" : signal.FeatureKey,
-            string.IsNullOrWhiteSpace(signal.WeightClass) ? "unavailable" : signal.WeightClass,
+            signal.DatasetVersion,
+            signal.SourceCorrectionId,
+            signal.SourceAssociationId,
+            signal.PolicySnapshotVersion,
+            signal.AuthorizationEvidenceRef,
+            signal.FeatureKind,
+            signal.FeatureKey,
+            signal.WeightClass,
             double.IsFinite(signal.Weight) ? Math.Clamp(signal.Weight, 0.0, 1.0) : 0.0,
             Math.Clamp(appliedContribution, 0.0, 1.0),
             string.IsNullOrWhiteSpace(signal.CalibrationRunReference) ? null : signal.CalibrationRunReference,
             DeterministicAssociationScorer.MetadataOnlyRedactionState,
             reasonCode,
-            signal.RecordedAtUtc == default ? DateTimeOffset.UnixEpoch : signal.RecordedAtUtc,
-            signal.ExpiresAtUtc == default ? DateTimeOffset.UnixEpoch : signal.ExpiresAtUtc);
+            signal.RecordedAtUtc,
+            signal.ExpiresAtUtc);
+
+    private static AssociationLearnedSignalProvenance BuildRedactedProvenance(
+        AssociationScoringInput input,
+        AssociationReasonCode reasonCode)
+        => new(
+            CorrectionLearnedSignalRecord.CurrentDatasetVersion,
+            RedactedToken,
+            input.AssociationId,
+            CorrectionLearnedSignalRecord.IsSafeLearnedToken(input.ThresholdPolicy.PolicyVersion, 160)
+                ? input.ThresholdPolicy.PolicyVersion
+                : RedactedToken,
+            RedactedToken,
+            RedactedToken,
+            RedactedToken,
+            RedactedToken,
+            0.0,
+            0.0,
+            null,
+            DeterministicAssociationScorer.MetadataOnlyRedactionState,
+            reasonCode,
+            DateTimeOffset.UnixEpoch,
+            DateTimeOffset.UnixEpoch);
 
     private static AssociationReasonCode[] MergeReasons(
-        IReadOnlyList<AssociationReasonCode> existing,
-        IReadOnlyList<AssociationReasonCode> additions)
-        => existing.Concat(additions).Distinct().ToArray();
+        IEnumerable<AssociationReasonCode> existing,
+        IEnumerable<AssociationReasonCode> additions)
+        => DeterministicAssociationScorer.DistinctReasons(existing.Concat(additions));
 }

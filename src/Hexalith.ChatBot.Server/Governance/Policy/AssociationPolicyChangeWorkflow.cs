@@ -59,7 +59,9 @@ internal sealed class AssociationPolicyChangeWorkflow(
         bool validSchema = command.SchemaVersion == expectedSchema ||
             (expectedSchema == TenantPolicySchemaVersions.M0 &&
              command.SchemaVersion == TenantPolicySchemaVersions.M1Preview &&
-             command.ChangedKnobIds?.Contains(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled, StringComparer.Ordinal) == true);
+             command.ChangedKnobIds?.Contains(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled, StringComparer.Ordinal) == true) ||
+            (expectedSchema == TenantPolicySchemaVersions.M1Preview &&
+             command.SchemaVersion == TenantPolicySchemaVersions.M0);
         if (started.Offset != TimeSpan.Zero || expiry.Offset != TimeSpan.Zero || expiry <= started || expiry - started > MaximumLifetime ||
             !validSchema ||
             !Safe(command.PolicyChangeId, command.ProposedPolicySnapshotId, command.ReasonCode, command.CorrelationId) ||
@@ -70,6 +72,7 @@ internal sealed class AssociationPolicyChangeWorkflow(
             command.ChangedKnobIds.Any(static id => !TenantPolicySchema.IsAssociationKnob(id)) ||
             !TenantPolicySchema.Validate(command.ChangeSet).IsValid ||
             !SameKnobs(command.ChangedKnobIds, command.ChangeSet.Values.Select(static value => value.KnobId)) ||
+            !AreChangedKnobsAllowedForSchema(expectedSchema, command.SchemaVersion, command.ChangeSet) ||
             before.Snapshots.Any(snapshot => snapshot.SnapshotId == command.ProposedPolicySnapshotId) ||
             before.Proposals.Any(proposal => proposal.Command.PolicyChangeId == command.PolicyChangeId ||
                 proposal.Command.ProposedPolicySnapshotId == command.ProposedPolicySnapshotId))
@@ -135,6 +138,20 @@ internal sealed class AssociationPolicyChangeWorkflow(
         string[] changed = [.. command.ChangedKnobIds.Order(StringComparer.Ordinal)];
         TenantPolicyChangeSet merged = new(Array.AsReadOnly(current.Values
             .Where(value => !changed.Contains(value.KnobId, StringComparer.Ordinal)).Concat(changes.Values).ToArray()));
+        EffectiveAssociationPolicy currentPolicy = AssociationPolicyValues.Read(current, command.SourcePolicySnapshotId, null);
+        EffectiveAssociationPolicy effective = AssociationPolicyValues.Read(merged, command.ProposedPolicySnapshotId, command.EvaluationRunReference);
+        if (command.SchemaVersion == TenantPolicySchemaVersions.M0)
+        {
+            if (effective.CorrectionEvidenceEnabled)
+            {
+                return null;
+            }
+
+            merged = new(Array.AsReadOnly(merged.Values
+                .Where(static value => value.KnobId != TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled)
+                .ToArray()));
+        }
+
         string fingerprint = AssociationPolicyValues.Fingerprint(merged);
         if (fingerprint != command.NewValueFingerprint || fingerprint == command.OldValueFingerprint ||
             command.RollbackPolicySnapshotId is { } rollbackSource &&
@@ -143,8 +160,6 @@ internal sealed class AssociationPolicyChangeWorkflow(
             return null;
         }
 
-        EffectiveAssociationPolicy currentPolicy = AssociationPolicyValues.Read(current, command.SourcePolicySnapshotId, null);
-        EffectiveAssociationPolicy effective = AssociationPolicyValues.Read(merged, command.ProposedPolicySnapshotId, command.EvaluationRunReference);
         bool needsEvaluation = AssociationPolicyValues.RequiresCalibration(currentPolicy, effective);
         if (needsEvaluation && command.EvaluationRunReference is null)
         {
@@ -211,16 +226,17 @@ internal sealed class AssociationPolicyChangeWorkflow(
             return InvalidApproval;
         }
 
+        string expectedScorerVersion = AssociationPolicyValues.ExpectedScorerVersion(effective);
         string? runReference = pending.Command.EvaluationRunReference;
         AssociationCalibrationRun? run = runReference is null ? null : await calibration.ResolveAsync(tenantId, runReference, token).ConfigureAwait(false);
-        if ((pending.RequiresCalibration || runReference is not null) && !ValidRun(run, pending, clock.UtcNow))
+        if ((pending.RequiresCalibration || runReference is not null) && !ValidRun(run, pending, expectedScorerVersion, clock.UtcNow))
         {
             return InvalidEvaluation;
         }
 
         var intent = new AssociationPolicyApprovalIntent(tenantId, command.PolicyChangeId, command.SourceVersion,
             pending.Command.SourcePolicySnapshotId, command.ActivatedPolicySnapshotId, pending.Command.RollbackPolicySnapshotId,
-            pending.Command.NewValueFingerprint, command.SchemaVersion, DeterministicAssociationScorer.CurrentKernelVersion,
+            pending.Command.NewValueFingerprint, command.SchemaVersion, expectedScorerVersion,
             initiator.PrincipalId, approver.PrincipalId, GrantReference(currentInitiator), GrantReference(currentApprover),
             exactScope.Fingerprint, runReference, command.ReasonCode, command.Justification!, pending.ExpiresAtUtc, command.CorrelationId,
             GrantReference(currentInitiatorTenant), GrantReference(currentApproverTenant), ChatBotSurfaceOrigins.ToWireValue(actor.Origin),
@@ -243,7 +259,7 @@ internal sealed class AssociationPolicyChangeWorkflow(
             return Unavailable;
         }
 
-        if (runReference is not null && !ValidRun(run, pending, now))
+        if (runReference is not null && !ValidRun(run, pending, expectedScorerVersion, now))
         {
             return InvalidEvaluation;
         }
@@ -260,10 +276,42 @@ internal sealed class AssociationPolicyChangeWorkflow(
             ? null : Conflict;
     }
 
-    private bool ValidRun(AssociationCalibrationRun? run, AssociationPolicyProposal pending, DateTimeOffset now)
+    private bool ValidRun(AssociationCalibrationRun? run, AssociationPolicyProposal pending, string scorerVersion, DateTimeOffset now)
         => pending.Command.EvaluationRunReference is { } reference &&
             AssociationCalibrationValidator.IsValid(run, tenantId, reference, pending.Command.NewValueFingerprint,
-                pending.Command.SchemaVersion, DeterministicAssociationScorer.CurrentKernelVersion, now);
+                pending.Command.SchemaVersion, scorerVersion, now);
+
+    private static bool AreChangedKnobsAllowedForSchema(string activeSchema, string targetSchema, TenantPolicyChangeSet changeSet)
+    {
+        if (targetSchema != TenantPolicySchemaVersions.M0)
+        {
+            return true;
+        }
+
+        foreach (TenantPolicyValue value in changeSet.Values)
+        {
+            if (!TenantPolicySchema.TryGetDefinition(value.KnobId, out TenantPolicyKnobDefinition definition))
+            {
+                return false;
+            }
+
+            if (definition.SchemaVersion == TenantPolicySchemaVersions.M0)
+            {
+                continue;
+            }
+
+            if (activeSchema == TenantPolicySchemaVersions.M1Preview &&
+                value.KnobId == TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled &&
+                value.BoolValue == false)
+            {
+                continue;
+            }
+
+            return false;
+        }
+
+        return true;
+    }
 
     private bool TryCommit(TenantPolicySnapshotHistory before, TenantPolicySnapshotHistory after)
         => ReferenceEquals(Interlocked.CompareExchange(ref _history, after, before), before);

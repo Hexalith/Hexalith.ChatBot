@@ -1,4 +1,5 @@
 using Hexalith.ChatBot.Client.Generated;
+using Hexalith.ChatBot.UI.State.AssociationReview;
 
 namespace Hexalith.ChatBot.UI.State.ProjectConversation;
 
@@ -40,6 +41,9 @@ public sealed record ProjectAssociationWhyPanelModel(
 {
     /// <summary>Freshness from the typed, authorized mailbox association status read.</summary>
     public MailboxAssociationContextStatus? MailboxAssociationContext { get; init; }
+
+    /// <summary>Metadata-only M1 correction-derived learned-signal evaluations.</summary>
+    public IReadOnlyList<AssociationLearnedSignalModel> LearnedSignalEvaluations { get; init; } = [];
 
     /// <summary>Indicates that context-dependent evidence must not be shown.</summary>
     public bool IsMailboxContextBlocked => MailboxAssociationContext is { State: not MailboxAssociationContextState.Current };

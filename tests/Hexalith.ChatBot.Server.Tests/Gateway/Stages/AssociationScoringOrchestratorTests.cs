@@ -752,9 +752,9 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
         AssociationPolicyResolution enabledNoRulePolicy = Policy(
             new TenantPolicyValue(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled, BoolValue: true));
         List<ChatBotOwnerAuthorityRequest> authorityChecks = [];
-        RecordingProjectDirectory emptyDirectory = new(_ => new ProjectDirectoryAssociationResult(true, [], []));
+        RecordingProjectDirectory activeDirectory = new(EchoVerified);
         AssociationScoringOrchestrator extraOrchestrator = Create(
-            emptyDirectory,
+            activeDirectory,
             allows: req =>
             {
                 authorityChecks.Add(req);
@@ -769,6 +769,198 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
         extraScored.Result.KernelVersion.ShouldBe(CorrectionLearnedSignalScorer.CurrentM1KernelVersion);
         extraScored.Candidates.ShouldHaveSingleItem().ProjectId.ShouldBe("project-009");
         authorityChecks.ShouldContain(req => req.Owner == "Projects" && req.ResourceId == "project-009");
+    }
+
+    [Fact]
+    public async Task DisabledPolicySkipsLearnedAuthorityRpcsAndIsolatesM0FromLearnedStoreExceptions()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        InMemoryCorrectionLearnedSignalStore learnedStore = new();
+        await learnedStore.RecordAsync(new CorrectionLearnedSignalRecord(
+            "sig-disabled-extra",
+            Tenant,
+            "project-unseen-009",
+            "project-001",
+            $"{AssociationId}:correction:7",
+            AssociationId,
+            "controlled-mailbox-001",
+            "thread-001",
+            CorrectionLearnedSignalRecord.CurrentDatasetVersion,
+            "approved-policy-v2",
+            "correction-decision:01ARZ3NDEKTSV4RRFFQ69G5FB7",
+            "conversation-thread-correction",
+            "thread-001",
+            "bounded-m1-candidate",
+            0.20,
+            "eval-run-m1-2026-06",
+            IsCalibrated: true,
+            DeterministicAssociationScorer.MetadataOnlyRedactionState,
+            "human-project-reassignment",
+            DetectedAt.AddDays(-1),
+            DetectedAt.AddDays(30),
+            "fp-sig-disabled-extra"), token);
+
+        List<ChatBotOwnerAuthorityRequest> authorityChecks = [];
+        RecordingProjectDirectory directory = new(EchoVerified);
+        AssociationScoringOrchestrator disabledOrchestrator = Create(
+            directory,
+            allows: req =>
+            {
+                authorityChecks.Add(req);
+                return true;
+            },
+            learnedSignalStore: learnedStore);
+        ScoreMailboxMessageAssociation scored = await disabledOrchestrator.ScoreAsync(
+            Command(null), await AdmittedContextAsync(), token);
+
+        scored.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.AutoAssociated);
+        scored.Result.KernelVersion.ShouldBe(DeterministicAssociationScorer.CurrentKernelVersion);
+        authorityChecks.ShouldNotContain(req => req.Owner == "Projects" && req.ResourceId == "project-unseen-009");
+
+        // Throwing learned-signal store must not degrade M0 scoring when CorrectionEvidenceEnabled is false.
+        AssociationScoringOrchestrator throwingStoreOrchestrator = Create(
+            new RecordingProjectDirectory(EchoVerified),
+            learnedSignalStore: new ThrowingCorrectionLearnedSignalStore());
+        ScoreMailboxMessageAssociation insulated = await throwingStoreOrchestrator.ScoreAsync(
+            Command(null), await AdmittedContextAsync(), token);
+        insulated.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.AutoAssociated);
+        insulated.Result.KernelVersion.ShouldBe(DeterministicAssociationScorer.CurrentKernelVersion);
+    }
+
+    [Fact]
+    public async Task LearnedAuthorityFallbackAndDirectoryVerificationExcludeUnauthorizedAndArchivedTargets()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        InMemoryCorrectionLearnedSignalStore store = new();
+        // Three learned targets not in initial authority:
+        // - project-allowed-active: authorized by per-target fallback AND active in directory -> applied
+        // - project-denied-auth: denied by authority -> CorrectionLearnedSignalUnauthorized (redacted)
+        // - project-archived: authorized by authority BUT archived in directory -> CorrectionLearnedSignalUnauthorized (redacted)
+        await store.RecordAsync(new CorrectionLearnedSignalRecord(
+            "sig-allowed",
+            Tenant,
+            "project-allowed-active",
+            "project-001",
+            $"{AssociationId}:correction:10",
+            AssociationId,
+            "controlled-mailbox-001",
+            "thread-001",
+            CorrectionLearnedSignalRecord.CurrentDatasetVersion,
+            "approved-policy-v2",
+            "correction-decision:01ARZ3NDEKTSV4RRFFQ69G5FC1",
+            "conversation-thread-correction",
+            "thread-001",
+            "bounded-m1-candidate",
+            0.20,
+            "eval-run-m1-2026-06",
+            IsCalibrated: true,
+            DeterministicAssociationScorer.MetadataOnlyRedactionState,
+            "human-project-reassignment",
+            DetectedAt.AddDays(-1),
+            DetectedAt.AddDays(30),
+            "fp-sig-allowed"), token);
+        await store.RecordAsync(new CorrectionLearnedSignalRecord(
+            "sig-denied",
+            Tenant,
+            "project-denied-auth",
+            "project-001",
+            $"{AssociationId}:correction:11",
+            AssociationId,
+            "controlled-mailbox-001",
+            "thread-001",
+            CorrectionLearnedSignalRecord.CurrentDatasetVersion,
+            "approved-policy-v2",
+            "correction-decision:01ARZ3NDEKTSV4RRFFQ69G5FC2",
+            "conversation-thread-correction",
+            "thread-001",
+            "bounded-m1-candidate",
+            0.20,
+            "eval-run-m1-2026-06",
+            IsCalibrated: true,
+            DeterministicAssociationScorer.MetadataOnlyRedactionState,
+            "human-project-reassignment",
+            DetectedAt.AddDays(-1),
+            DetectedAt.AddDays(30),
+            "fp-sig-denied"), token);
+        await store.RecordAsync(new CorrectionLearnedSignalRecord(
+            "sig-archived",
+            Tenant,
+            "project-archived",
+            "project-001",
+            $"{AssociationId}:correction:12",
+            AssociationId,
+            "controlled-mailbox-001",
+            "thread-001",
+            CorrectionLearnedSignalRecord.CurrentDatasetVersion,
+            "approved-policy-v2",
+            "correction-decision:01ARZ3NDEKTSV4RRFFQ69G5FC3",
+            "conversation-thread-correction",
+            "thread-001",
+            "bounded-m1-candidate",
+            0.20,
+            "eval-run-m1-2026-06",
+            IsCalibrated: true,
+            DeterministicAssociationScorer.MetadataOnlyRedactionState,
+            "human-project-reassignment",
+            DetectedAt.AddDays(-1),
+            DetectedAt.AddDays(30),
+            "fp-sig-archived"), token);
+
+        AssociationPolicyResolution enabledPolicy = Policy(
+            new TenantPolicyValue(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled, BoolValue: true));
+        RecordingProjectDirectory directory = new(request =>
+        {
+            List<ProjectAssociationCandidateEvidence> candidates = [];
+            List<AssociationExclusion> exclusions = [];
+            foreach (IGrouping<string, AssociationDeterministicSignal> group in request.Signals.GroupBy(static s => s.ProjectId, StringComparer.Ordinal))
+            {
+                if (group.Key == "project-archived")
+                {
+                    AssociationDeterministicSignal first = group.First();
+                    exclusions.Add(new AssociationExclusion(group.Key, AssociationExclusionState.Archived, AssociationReasonCode.NoAuthorizedCandidate, first.EvidenceReference, first.EvidenceFingerprint));
+                }
+                else
+                {
+                    candidates.Add(new ProjectAssociationCandidateEvidence(group.Key, "Active", [.. group]));
+                }
+            }
+
+            return new ProjectDirectoryAssociationResult(true, candidates, exclusions);
+        });
+
+        AssociationScoringOrchestrator orchestrator = Create(
+            directory,
+            allows: req => !(req.Owner == "Projects" && req.ResourceId == "project-denied-auth"),
+            policy: enabledPolicy,
+            learnedSignalStore: store);
+
+        ScoreMailboxMessageAssociation emptyCommand = Command(null) with { DeterministicSignals = [] };
+        ScoreMailboxMessageAssociation scored = await orchestrator.ScoreAsync(
+            emptyCommand, await AdmittedContextAsync("service", emptyCommand), token);
+
+        scored.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.CandidatesGenerated);
+        scored.Candidates.ShouldHaveSingleItem().ProjectId.ShouldBe("project-allowed-active");
+        IReadOnlyList<AssociationLearnedSignalProvenance> evals = scored.Result.LearnedSignalEvaluations.ShouldNotBeNull();
+        evals.Count.ShouldBe(3);
+        evals.Count(static e => e.ReasonCode == AssociationReasonCode.CorrectionLearnedSignalApplied && e.AppliedContribution > 0.0).ShouldBe(1);
+        AssociationLearnedSignalProvenance[] denied = evals
+            .Where(static e => e.ReasonCode == AssociationReasonCode.CorrectionLearnedSignalUnauthorized)
+            .ToArray();
+        denied.Length.ShouldBe(2);
+        denied.ShouldAllBe(static e => e.AppliedContribution == 0.0 && e.SourceCorrectionId == "redacted" && e.FeatureKey == "redacted");
+    }
+
+    private sealed class ThrowingCorrectionLearnedSignalStore : ICorrectionLearnedSignalStore
+    {
+        public ValueTask RecordAsync(CorrectionLearnedSignalRecord record, CancellationToken cancellationToken = default)
+            => ValueTask.CompletedTask;
+
+        public ValueTask<IReadOnlyList<CorrectionLearnedSignalRecord>> FindMatchingAsync(
+            string tenantId,
+            string sourceMailboxId,
+            string? sourceThreadId,
+            CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("Simulated M1 store outage.");
     }
 
     private sealed class FixedClock : ISystemClock

@@ -559,6 +559,8 @@ public static class AssociationContractTests
                     "predecessorAssociationId",
                     "candidateEvidenceFingerprint",
                     "sourceVersion",
+                    "decisionSlotId",
+                    "expectedRevision",
                     "schemaVersion",
                 ],
                 ignoreOrder: false);
@@ -571,6 +573,42 @@ public static class AssociationContractTests
         Sequence(Mapping(schemas, nameof(AssociationCorrectionKind)), "enum").Children.OfType<YamlScalarNode>()
             .Select(static node => node.Value.ShouldNotBeNull())
             .ShouldBe(["project-reassignment"], ignoreOrder: false);
+    }
+
+    [Fact]
+    public static void LearnedSignalProvenanceShouldOmitNullCalibrationRunReferenceAndRoundTripNonNull()
+    {
+        DateTimeOffset recorded = new(2026, 6, 1, 10, 0, 0, TimeSpan.Zero);
+        AssociationLearnedSignalProvenance uncalibrated = new(
+            "association-learned.dataset.m1.v1",
+            "01ARZ3NDEKTSV4RRFFQ69G5FAV:correction:3",
+            "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "policy-m1-v1",
+            "correction-decision:01ARZ3NDEKTSV4RRFFQ69G5FB1",
+            "conversation-thread-correction",
+            "thread-001",
+            "bounded-m1-candidate",
+            0.15,
+            0.0,
+            null,
+            "metadata_only",
+            AssociationReasonCode.CorrectionLearnedSignalUncalibrated,
+            recorded,
+            recorded.AddDays(30));
+
+        string nullJson = JsonSerializer.Serialize(uncalibrated, JsonSerializerOptions.Web);
+        nullJson.ShouldNotContain("calibrationRunReference", Case.Insensitive);
+        nullJson.ShouldContain("\"reasonCode\":\"correction-learned-signal-uncalibrated\"");
+
+        AssociationLearnedSignalProvenance calibrated = uncalibrated with
+        {
+            AppliedContribution = 0.15,
+            CalibrationRunReference = "eval-run-m1-2026-06",
+            ReasonCode = AssociationReasonCode.CorrectionLearnedSignalApplied,
+        };
+        string calibratedJson = JsonSerializer.Serialize(calibrated, JsonSerializerOptions.Web);
+        calibratedJson.ShouldContain("\"calibrationRunReference\":\"eval-run-m1-2026-06\"");
+        calibratedJson.ShouldContain("\"reasonCode\":\"correction-learned-signal-applied\"");
     }
 
     private static string WireValue<T>(T enumValue)

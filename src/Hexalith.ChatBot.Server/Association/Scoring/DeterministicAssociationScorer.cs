@@ -427,19 +427,20 @@ internal sealed class DeterministicAssociationScorer
             _ => "unknown",
         };
 
-    private static int ReasonPrecedence(IReadOnlyList<AssociationReasonCode> reasons)
+    internal static int ReasonPrecedence(IReadOnlyList<AssociationReasonCode> reasons)
         => reasons
             .Select(static reason => reason switch
             {
                 AssociationReasonCode.ExplicitProjectIdentifierMatched => 0,
                 AssociationReasonCode.MailboxRoutingRuleMatched => 1,
                 AssociationReasonCode.ConversationThreadMatched => 2,
+                AssociationReasonCode.CorrectionLearnedSignalApplied => 3,
                 _ => 100,
             })
             .DefaultIfEmpty(100)
             .Min();
 
-    private static AssociationReasonCode[] DistinctReasons(IEnumerable<AssociationReasonCode> reasons)
+    internal static AssociationReasonCode[] DistinctReasons(IEnumerable<AssociationReasonCode> reasons)
         => reasons
             .Distinct()
             .OrderBy(static reason => ReasonPrecedence(reason))

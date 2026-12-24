@@ -28,6 +28,17 @@ internal static class AssociationPolicyValues
     internal static string Fingerprint(TenantPolicyChangeSet values)
     {
         EffectiveAssociationPolicy policy = Read(values, AssociationThresholdPolicySnapshot.DefaultM0.PolicyVersion, null);
+        if (!policy.CorrectionEvidenceEnabled)
+        {
+            return EventStorePayloadFingerprint.Compute(JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                policy.Thresholds.THigh,
+                policy.Thresholds.TLow,
+                Rules = policy.Rules.OrderBy(static rule => rule.RoutingRuleId, StringComparer.Ordinal),
+                RequiredEvidence = policy.RequiredEvidence.Order(),
+            }));
+        }
+
         return EventStorePayloadFingerprint.Compute(JsonSerializer.SerializeToUtf8Bytes(new
         {
             policy.Thresholds.THigh,
@@ -37,6 +48,12 @@ internal static class AssociationPolicyValues
             policy.CorrectionEvidenceEnabled,
         }));
     }
+
+    /// <summary>Selects the scorer kernel version bound to calibration and activation audit for the effective policy.</summary>
+    internal static string ExpectedScorerVersion(EffectiveAssociationPolicy policy)
+        => policy.CorrectionEvidenceEnabled
+            ? CorrectionLearnedSignalScorer.CurrentM1KernelVersion
+            : DeterministicAssociationScorer.CurrentKernelVersion;
 
     /// <summary>Rejects restrictions that lower a threshold, enable M1 correction evidence, or change deterministic evidence without calibration.</summary>
     internal static bool RequiresCalibration(EffectiveAssociationPolicy current, EffectiveAssociationPolicy proposed)

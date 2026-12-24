@@ -424,6 +424,27 @@
                                 @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.ReasonCodesLabel], string.Join(", ", review.ReasonCodes))
                                 @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.SafeNextActionsLabel], string.Join(", ", review.NextActionReasonCodes))
                                 @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewMetadata], $"{review.SourceProvenance} · {review.SchemaVersion}")
+                                @if (review.LearnedSignalEvaluations.Count > 0)
+                                {
+                                    <FluentStack Orientation="Orientation.Vertical"
+                                                 VerticalGap="0.25rem"
+                                                 data-chatbot-review-learned-signals="metadata-only">
+                                        <FluentText Weight="TextWeight.Semibold">@UiText[ChatBotUiTextKey.WhyProjectLearnedSignalsTitle]</FluentText>
+                                        @foreach (AssociationLearnedSignalModel learned in review.LearnedSignalEvaluations)
+                                        {
+                                            @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalReasonLabel], learned.ReasonCode)
+                                            @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.WhyProjectConfidenceContributionLabel], learned.AppliedContribution.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture))
+                                            @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalDatasetLabel], learned.DatasetVersion)
+                                            @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewCorrectionSuccessor], learned.SourceCorrectionId)
+                                            @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalFeatureLabel], learned.FeatureKind)
+                                            @if (!string.IsNullOrWhiteSpace(learned.CalibrationRunReference))
+                                            {
+                                                @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalCalibrationLabel], learned.CalibrationRunReference)
+                                            }
+                                            @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.RedactionStateLabel], learned.RedactionState)
+                                        }
+                                    </FluentStack>
+                                }
                                 @{
                                     AssociationEvidenceModel[] topLevelOnly = TopLevelOnlyEvidence(review);
                                 }

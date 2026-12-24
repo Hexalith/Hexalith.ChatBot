@@ -99,6 +99,9 @@ public sealed record AssociationReviewModel(
     /// <summary>Superseded-by association identifier when recorded.</summary>
     public string? SupersededByAssociationId { get; init; }
 
+    /// <summary>Metadata-only M1 correction-derived learned-signal evaluations.</summary>
+    public IReadOnlyList<AssociationLearnedSignalModel> LearnedSignalEvaluations { get; init; } = [];
+
     /// <summary>A current reread of the same round after stale confirmation or deferral permits only rejection.</summary>
     internal bool RejectOnly { get; init; }
 

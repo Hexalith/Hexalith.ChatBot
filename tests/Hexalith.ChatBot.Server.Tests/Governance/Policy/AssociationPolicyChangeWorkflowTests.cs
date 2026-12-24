@@ -198,6 +198,111 @@ public sealed class AssociationPolicyChangeWorkflowTests
         fixture.Workflow.History.Snapshots.Single().AssociationAudit!.Intent.RuleScopeFingerprint.Length.ShouldBe(64);
     }
 
+    [Fact]
+    public async Task M0RejectsM1CorrectionEvidenceKnobAtSubmitAndM0ToM1PreviewActivatesWithM1CalibrationAndRollsBackToM0()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        Fixture fixture = new();
+
+        // Pre-existing M0 fingerprint compatibility: DefaultM0Values must hash identically to the legacy 4-field shape.
+        string legacyM0Fingerprint = Hexalith.EventStore.Client.Subscriptions.EventStorePayloadFingerprint.Compute(
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                THigh = AssociationThresholdPolicySnapshot.DefaultM0High,
+                TLow = AssociationThresholdPolicySnapshot.DefaultM0Low,
+                Rules = Array.Empty<MailboxRoutingRule>(),
+                RequiredEvidence = Array.Empty<AssociationSignalClass>(),
+            }));
+        AssociationPolicyValues.Fingerprint(new(TenantPolicySchema.DefaultM0Values)).ShouldBe(legacyM0Fingerprint);
+
+        // First activate a baseline M0 snapshot so we can verify rollback to both a historical M0 snapshot and DefaultM0.
+        SubmitTenantPolicyChange m0Baseline = fixture.Proposal("m0-baseline",
+            [new(TenantPolicyKnobIds.AssociationTHigh, NumberValue: 0.94)]);
+        (await fixture.ActivateAsync(m0Baseline)).ShouldBeNull();
+        ImmutableTenantPolicySnapshot baselineSnapshot = fixture.Workflow.History.Snapshots.Single();
+        fixture.Advance();
+
+        // Submitting the M1Preview knob under M0 schema must fail cleanly at SubmitAsync (never crashing ApproveAsync).
+        SubmitTenantPolicyChange illegalUnderM0 = fixture.Proposal(
+            "illegal-m0",
+            [new(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled, BoolValue: true)],
+            evaluation: "eval-m1-illegal",
+            schemaVersion: TenantPolicySchemaVersions.M0);
+        (await fixture.Workflow.SubmitAsync(illegalUnderM0, Initiator, token)).ShouldBe("invalid_tenant_policy_change");
+
+        // Upgrade M0 -> M1Preview activating AssociationCorrectionEvidenceEnabled = true.
+        SubmitTenantPolicyChange m1Enable = fixture.Proposal(
+            "m1-enable",
+            [new(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled, BoolValue: true)],
+            evaluation: "eval-m1-enable",
+            schemaVersion: TenantPolicySchemaVersions.M1Preview);
+        (await fixture.Workflow.SubmitAsync(m1Enable, Initiator, token)).ShouldBeNull();
+
+        // An M0 scorer calibration run must be rejected when enabling M1 correction evidence.
+        fixture.Run = fixture.PassingRun(m1Enable, DeterministicAssociationScorer.CurrentKernelVersion);
+        (await fixture.Workflow.ApproveAsync(fixture.Approval(m1Enable), Approver, token))
+            .ShouldBe("association_calibration_unavailable");
+
+        // An M1 scorer calibration run activates cleanly and binds ScorerVersion = CurrentM1KernelVersion.
+        fixture.Run = fixture.PassingRun(m1Enable, CorrectionLearnedSignalScorer.CurrentM1KernelVersion);
+        (await fixture.Workflow.ApproveAsync(fixture.Approval(m1Enable), Approver, token)).ShouldBeNull();
+        ImmutableTenantPolicySnapshot m1Snapshot = fixture.Workflow.History.Snapshots[^1];
+        m1Snapshot.SchemaVersion.ShouldBe(TenantPolicySchemaVersions.M1Preview);
+        m1Snapshot.AssociationAudit.ShouldNotBeNull().Intent.ScorerVersion
+            .ShouldBe(CorrectionLearnedSignalScorer.CurrentM1KernelVersion);
+        AssociationPolicyResolver resolver = new(new SingleSnapshotPolicySource(m1Snapshot), fixture);
+        EffectiveAssociationPolicy? resolvedM1 = await resolver.ResolveAsync(Tenant, token);
+        resolvedM1.ShouldNotBeNull().CorrectionEvidenceEnabled.ShouldBeTrue();
+
+        // Roll back from M1Preview back to the historical M0 baseline snapshot (no one-way schema trap).
+        fixture.Advance();
+        SubmitTenantPolicyChange rollbackToBaseline = fixture.Proposal(
+            "rollback-m0-baseline",
+            [new(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled, BoolValue: false)],
+            rollback: baselineSnapshot.SnapshotId,
+            schemaVersion: TenantPolicySchemaVersions.M0);
+        (await fixture.ActivateAsync(rollbackToBaseline)).ShouldBeNull();
+        ImmutableTenantPolicySnapshot restoredBaseline = fixture.Workflow.History.Snapshots[^1];
+        restoredBaseline.SchemaVersion.ShouldBe(TenantPolicySchemaVersions.M0);
+        restoredBaseline.RollbackSnapshotId.ShouldBe(baselineSnapshot.SnapshotId);
+        restoredBaseline.AssociationAudit!.Intent.ScorerVersion.ShouldBe(DeterministicAssociationScorer.CurrentKernelVersion);
+        AssociationPolicyValues.Fingerprint(restoredBaseline.Values)
+            .ShouldBe(AssociationPolicyValues.Fingerprint(baselineSnapshot.Values));
+
+        // Re-enable M1Preview, then roll back all the way to revision-zero DefaultM0.
+        fixture.Advance();
+        SubmitTenantPolicyChange m1EnableAgain = fixture.Proposal(
+            "m1-enable-again",
+            [new(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled, BoolValue: true)],
+            evaluation: "eval-m1-again",
+            schemaVersion: TenantPolicySchemaVersions.M1Preview);
+        fixture.Run = fixture.PassingRun(m1EnableAgain, CorrectionLearnedSignalScorer.CurrentM1KernelVersion);
+        (await fixture.ActivateAsync(m1EnableAgain)).ShouldBeNull();
+
+        fixture.Advance();
+        SubmitTenantPolicyChange rollbackToDefaultM0 = fixture.Proposal(
+            "rollback-default-m0",
+            [
+                new(TenantPolicyKnobIds.AssociationTHigh, NumberValue: AssociationThresholdPolicySnapshot.DefaultM0High),
+                new(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled, BoolValue: false),
+            ],
+            evaluation: "eval-default-m0",
+            rollback: AssociationThresholdPolicySnapshot.DefaultM0.PolicyVersion,
+            schemaVersion: TenantPolicySchemaVersions.M0);
+        fixture.Run = fixture.PassingRun(rollbackToDefaultM0, DeterministicAssociationScorer.CurrentKernelVersion);
+        (await fixture.ActivateAsync(rollbackToDefaultM0)).ShouldBeNull();
+        ImmutableTenantPolicySnapshot restoredDefault = fixture.Workflow.History.Snapshots[^1];
+        restoredDefault.SchemaVersion.ShouldBe(TenantPolicySchemaVersions.M0);
+        restoredDefault.RollbackSnapshotId.ShouldBe(AssociationThresholdPolicySnapshot.DefaultM0.PolicyVersion);
+        AssociationPolicyValues.Fingerprint(restoredDefault.Values).ShouldBe(legacyM0Fingerprint);
+    }
+
+    private sealed class SingleSnapshotPolicySource(ImmutableTenantPolicySnapshot snapshot) : IAssociationPolicySource
+    {
+        public ValueTask<AssociationPolicyResolution> ReadAsync(string tenantId, CancellationToken cancellationToken)
+            => ValueTask.FromResult(new AssociationPolicyResolution(true, snapshot));
+    }
+
     private static ChatBotRequestContext Actor(string subject, string actorClass = "human", string tenant = Tenant)
         => new(subject, tenant, actorClass, null, ChatBotSurfaceOrigin.Ui, new(new ClaimsIdentity("synthetic")));
 
@@ -226,7 +331,7 @@ public sealed class AssociationPolicyChangeWorkflowTests
 
         internal void Advance() => UtcNow = UtcNow.AddSeconds(1);
 
-        internal SubmitTenantPolicyChange Proposal(string id, IReadOnlyList<TenantPolicyValue> changes, string? evaluation = null, string? rollback = null)
+        internal SubmitTenantPolicyChange Proposal(string id, IReadOnlyList<TenantPolicyValue> changes, string? evaluation = null, string? rollback = null, string? schemaVersion = null)
         {
             var active = Workflow.History.Snapshots.LastOrDefault();
             TenantPolicyChangeSet source = active?.Values ?? new(TenantPolicySchema.DefaultM0Values);
@@ -234,7 +339,7 @@ public sealed class AssociationPolicyChangeWorkflowTests
             TenantPolicyChangeSet next = new([.. source.Values.Where(value => !changed.Contains(value.KnobId)), .. changes]);
             return new("proposal-" + id, active?.SnapshotId ?? AssociationThresholdPolicySnapshot.DefaultM0.PolicyVersion,
                 "snapshot-" + id, active?.PolicyVersion ?? 0, changed, new(changes), "policy-review", Initiator.SubjectId,
-                TenantPolicySchemaVersions.M0, "test-correlation", AssociationPolicyValues.Fingerprint(source),
+                schemaVersion ?? active?.SchemaVersion ?? TenantPolicySchemaVersions.M0, "test-correlation", AssociationPolicyValues.Fingerprint(source),
                 AssociationPolicyValues.Fingerprint(next), rollback, evaluation);
         }
 
@@ -245,9 +350,9 @@ public sealed class AssociationPolicyChangeWorkflowTests
                 Workflow.History.Proposals.Single(item => item.Command.PolicyChangeId == proposal.PolicyChangeId).ExpiresAtUtc,
                 proposal.RollbackPolicySnapshotId, proposal.EvaluationRunReference, "Reviewed the exact frozen policy.");
 
-        internal AssociationCalibrationRun PassingRun(SubmitTenantPolicyChange proposal)
+        internal AssociationCalibrationRun PassingRun(SubmitTenantPolicyChange proposal, string? scorerVersion = null)
             => AssociationCalibrationRunFixture.Create(Tenant, proposal.EvaluationRunReference!, proposal.NewValueFingerprint,
-                proposal.SchemaVersion, DeterministicAssociationScorer.CurrentKernelVersion, UtcNow);
+                proposal.SchemaVersion, scorerVersion ?? DeterministicAssociationScorer.CurrentKernelVersion, UtcNow);
 
         internal async Task<string?> ActivateAsync(SubmitTenantPolicyChange proposal)
         {

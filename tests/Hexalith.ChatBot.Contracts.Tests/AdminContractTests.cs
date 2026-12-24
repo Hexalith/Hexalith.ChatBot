@@ -312,6 +312,7 @@ public static class AdminContractTests
             TenantPolicyKnobIds.ClassifierExplanationLayerEnabled,
             TenantPolicyKnobIds.InboundAuthenticityStrictness,
             TenantPolicyKnobIds.AssociationRequiredEvidence,
+            TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled,
             TenantPolicyKnobIds.MailboxRoutingRules,
         ];
         string[] standardKnobs =
@@ -324,6 +325,18 @@ public static class AdminContractTests
 
         sensitiveKnobs.ShouldAllBe(static knob => TenantPolicySchema.IsSensitive(knob));
         standardKnobs.ShouldAllBe(static knob => !TenantPolicySchema.IsSensitive(knob));
+
+        TenantPolicySchema.IsAssociationKnob(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled).ShouldBeTrue();
+        TenantPolicySchema.TryGetDefinition(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled, out TenantPolicyKnobDefinition definition)
+            .ShouldBeTrue();
+        definition.Type.ShouldBe(TenantPolicyKnobType.Boolean);
+        definition.Sensitivity.ShouldBe(TenantPolicyKnobSensitivity.SecuritySensitive);
+        definition.SchemaVersion.ShouldBe(TenantPolicySchemaVersions.M1Preview);
+        TenantPolicySchema.Validate(new TenantPolicyChangeSet(
+            [new(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled, BoolValue: true)])).IsValid.ShouldBeTrue();
+        TenantPolicySchema.Validate(new TenantPolicyChangeSet(
+            [new(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled, StringValue: "true")]))
+            .Errors.ShouldContain($"wrong_value_type:{TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled}");
     }
 
     [Fact]

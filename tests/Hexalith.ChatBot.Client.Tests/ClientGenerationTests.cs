@@ -71,6 +71,110 @@ public static class ClientGenerationTests
     }
 
     [Fact]
+    public static void GeneratedClientShouldMaintainWireParityForM1LearnedSignalProvenanceReasonCodesAndKnobs()
+    {
+        DateTimeOffset recorded = new(2026, 6, 1, 10, 0, 0, TimeSpan.Zero);
+        Hexalith.ChatBot.Contracts.Commands.AssociationLearnedSignalProvenance calibrated = new(
+            "association-learned.dataset.m1.v1",
+            "01ARZ3NDEKTSV4RRFFQ69G5FAV:correction:3",
+            "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "policy-m1-v1",
+            "correction-decision:01ARZ3NDEKTSV4RRFFQ69G5FB1",
+            "conversation-thread-correction",
+            "thread-001",
+            "bounded-m1-candidate",
+            0.20,
+            0.15,
+            "eval-run-m1-2026-06",
+            "metadata_only",
+            Hexalith.ChatBot.Contracts.Enums.AssociationReasonCode.CorrectionLearnedSignalApplied,
+            recorded,
+            recorded.AddDays(30));
+        Hexalith.ChatBot.Contracts.Commands.AssociationLearnedSignalProvenance excludedNullCal = calibrated with
+        {
+            AppliedContribution = 0.0,
+            CalibrationRunReference = null,
+            ReasonCode = Hexalith.ChatBot.Contracts.Enums.AssociationReasonCode.CorrectionLearnedSignalUncalibrated,
+        };
+
+        string nullCalJson = JsonSerializer.Serialize(excludedNullCal, JsonSerializerOptions.Web);
+        nullCalJson.ShouldNotContain("calibrationRunReference", Case.Insensitive);
+        Generated.AssociationLearnedSignalProvenance deserializedNullCal = Newtonsoft.Json.JsonConvert
+            .DeserializeObject<Generated.AssociationLearnedSignalProvenance>(nullCalJson)
+            .ShouldNotBeNull();
+        deserializedNullCal.CalibrationRunReference.ShouldBeNull();
+        deserializedNullCal.ReasonCode.ShouldBe(Generated.AssociationReasonCode.CorrectionLearnedSignalUncalibrated);
+        deserializedNullCal.RedactionState.ShouldBe(Generated.AssociationLearnedSignalProvenanceRedactionState.Metadata_only);
+
+        string calibratedJson = JsonSerializer.Serialize(calibrated, JsonSerializerOptions.Web);
+        Generated.AssociationLearnedSignalProvenance deserializedCal = Newtonsoft.Json.JsonConvert
+            .DeserializeObject<Generated.AssociationLearnedSignalProvenance>(calibratedJson)
+            .ShouldNotBeNull();
+        deserializedCal.DatasetVersion.ShouldBe(calibrated.DatasetVersion);
+        deserializedCal.SourceCorrectionId.ShouldBe(calibrated.SourceCorrectionId);
+        deserializedCal.SourceAssociationId.ShouldBe(calibrated.SourceAssociationId);
+        deserializedCal.PolicySnapshotVersion.ShouldBe(calibrated.PolicySnapshotVersion);
+        deserializedCal.AuthorizationEvidenceRef.ShouldBe(calibrated.AuthorizationEvidenceRef);
+        deserializedCal.FeatureKind.ShouldBe(calibrated.FeatureKind);
+        deserializedCal.FeatureKey.ShouldBe(calibrated.FeatureKey);
+        deserializedCal.WeightClass.ShouldBe(calibrated.WeightClass);
+        deserializedCal.RawWeight.ShouldBe(calibrated.RawWeight);
+        deserializedCal.AppliedContribution.ShouldBe(calibrated.AppliedContribution);
+        deserializedCal.CalibrationRunReference.ShouldBe(calibrated.CalibrationRunReference);
+        deserializedCal.ReasonCode.ShouldBe(Generated.AssociationReasonCode.CorrectionLearnedSignalApplied);
+
+        foreach (Hexalith.ChatBot.Contracts.Enums.AssociationReasonCode code in new[]
+        {
+            Hexalith.ChatBot.Contracts.Enums.AssociationReasonCode.CorrectionLearnedSignalApplied,
+            Hexalith.ChatBot.Contracts.Enums.AssociationReasonCode.CorrectionLearnedSignalDisabled,
+            Hexalith.ChatBot.Contracts.Enums.AssociationReasonCode.CorrectionLearnedSignalStale,
+            Hexalith.ChatBot.Contracts.Enums.AssociationReasonCode.CorrectionLearnedSignalUnauthorized,
+            Hexalith.ChatBot.Contracts.Enums.AssociationReasonCode.CorrectionLearnedSignalUncalibrated,
+            Hexalith.ChatBot.Contracts.Enums.AssociationReasonCode.CorrectionLearnedSignalUnexplained,
+            Hexalith.ChatBot.Contracts.Enums.AssociationReasonCode.CorrectionLearnedSignalDeterministicConflict,
+        })
+        {
+            string wire = JsonSerializer.Serialize(code, JsonSerializerOptions.Web);
+            Generated.AssociationReasonCode generatedCode = Newtonsoft.Json.JsonConvert
+                .DeserializeObject<Generated.AssociationReasonCode>(wire);
+            GetWireValue(generatedCode).ShouldBe(JsonSerializer.Deserialize<string>(wire));
+        }
+
+        string correctionSignalWire = JsonSerializer.Serialize(
+            Hexalith.ChatBot.Contracts.Enums.AssociationSignalClass.Correction,
+            JsonSerializerOptions.Web);
+        Generated.AssociationSignalClass generatedSignalClass = Newtonsoft.Json.JsonConvert
+            .DeserializeObject<Generated.AssociationSignalClass>(correctionSignalWire);
+        GetWireValue(generatedSignalClass).ShouldBe("correction");
+
+        Generated.TenantPolicyValueKnobId knob = Newtonsoft.Json.JsonConvert
+            .DeserializeObject<Generated.TenantPolicyValueKnobId>($"\"{TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled}\"");
+        GetWireValue(knob).ShouldBe(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled);
+        Generated.ChangedKnobIds submitKnob = Newtonsoft.Json.JsonConvert
+            .DeserializeObject<Generated.ChangedKnobIds>($"\"{TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled}\"");
+        GetWireValue(submitKnob).ShouldBe(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled);
+        Generated.ChangedKnobIds2 approveKnob = Newtonsoft.Json.JsonConvert
+            .DeserializeObject<Generated.ChangedKnobIds2>($"\"{TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled}\"");
+        GetWireValue(approveKnob).ShouldBe(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled);
+
+        Should.Throw<Newtonsoft.Json.JsonSerializationException>(() => Newtonsoft.Json.JsonConvert
+            .DeserializeObject<Generated.CorrectEmailProjectAssociation>(
+                """
+                {
+                  "associationId": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                  "intakeId": "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+                  "priorProjectId": "project-001",
+                  "targetProjectId": "project-002",
+                  "correctionKind": "project-reassignment",
+                  "predecessorAssociationId": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                  "candidateEvidenceFingerprint": "fp-001",
+                  "sourceVersion": 2,
+                  "schemaVersion": "chatbot.association-correction-command.v1"
+                }
+                """));
+    }
+
+    [Fact]
     public static void GeneratedOutputHashShouldMatchCheckedInFreshnessFixture()
     {
         string expected = File.ReadAllText(Path.Combine(RepositoryRoot, "tests", "fixtures", "hexalith-chatbot-generated-client.sha256")).Trim();

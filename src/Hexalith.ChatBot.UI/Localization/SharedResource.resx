@@ -1255,4 +1255,9 @@
   <data name="AssociationReview_Comparison_SelectedLabel" xml:space="preserve"><value>Currently selected</value></data>
   <data name="AssociationReview_Comparison_RequiredEvidenceComplete" xml:space="preserve"><value>Required evidence complete</value></data>
   <data name="AssociationReview_Comparison_RequiredEvidenceIncomplete" xml:space="preserve"><value>Required evidence incomplete</value></data>
+  <data name="WhyProject_LearnedSignals_Title" xml:space="preserve"><value>Correction-derived learned signals</value></data>
+  <data name="WhyProject_LearnedSignal_Dataset_Label" xml:space="preserve"><value>Learned dataset version</value></data>
+  <data name="WhyProject_LearnedSignal_Feature_Label" xml:space="preserve"><value>Learned feature</value></data>
+  <data name="WhyProject_LearnedSignal_Calibration_Label" xml:space="preserve"><value>Calibration run</value></data>
+  <data name="WhyProject_LearnedSignal_Reason_Label" xml:space="preserve"><value>Learned signal outcome</value></data>
 </root>

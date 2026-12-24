@@ -3130,7 +3130,9 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             command.Exclusions is null ||
             command.Result is null ||
             command.ThresholdPolicy is null ||
-            (command.DeterministicSignals.Count == 0 && command.Result.Outcome != AssociationScoringOutcome.FailedClosed) ||
+            (command.DeterministicSignals.Count == 0 &&
+                command.Result.Outcome != AssociationScoringOutcome.FailedClosed &&
+                !IsLearnedOnlyM1CandidatesGenerated(command)) ||
             string.IsNullOrWhiteSpace(command.SourceMailboxId) ||
             string.IsNullOrWhiteSpace(command.SourceConversationId) ||
             string.IsNullOrWhiteSpace(command.ScoringKernelVersion) ||
@@ -4241,6 +4243,17 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         => LifecycleTransitionValidator
             .Validate(new LifecycleTransitionDefinition(LifecycleStates.Received, LifecycleStates.NeedsReview))
             .IsValid;
+
+    private static bool IsLearnedOnlyM1CandidatesGenerated(ScoreMailboxMessageAssociation command)
+        => command.Result is { Outcome: AssociationScoringOutcome.CandidatesGenerated } &&
+            command.ScoringKernelVersion == CorrectionLearnedSignalScorer.CurrentM1KernelVersion &&
+            command.Candidates is { Count: > 0 } &&
+            command.Candidates.All(static candidate => candidate is not null &&
+                !candidate.RequiredEvidenceComplete &&
+                candidate.ConfidenceInputs is { Count: > 0 } &&
+                candidate.ConfidenceInputs.All(static input =>
+                    input.SignalClass == AssociationSignalClass.Correction &&
+                    input.LearnedProvenance is not null));
 
     private static bool IsAutoAssociatedButInvalid(
         ScoreMailboxMessageAssociation command,

@@ -11,6 +11,7 @@ using Hexalith.ChatBot.UI.State.AssociationReview;
 
 using GeneratedAssociationCandidate = Hexalith.ChatBot.Client.Generated.AssociationCandidate;
 using GeneratedAssociationEvidenceReference = Hexalith.ChatBot.Client.Generated.AssociationEvidenceReference;
+using GeneratedAssociationLearnedSignalProvenance = Hexalith.ChatBot.Client.Generated.AssociationLearnedSignalProvenance;
 using ContractAssociationDecisionKind = Hexalith.ChatBot.Contracts.Enums.AssociationDecisionKind;
 using ContractAssociationCorrectionKind = Hexalith.ChatBot.Contracts.Enums.AssociationCorrectionKind;
 using ContractAssociateEmailToProject = Hexalith.ChatBot.Contracts.Commands.AssociateEmailToProject;
@@ -102,6 +103,7 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
             SupersedingCorrectionId = status.SupersedingCorrectionId,
             SupersedingCorrectionLink = status.SupersedingCorrectionLink,
             SupersededByAssociationId = status.SupersededByAssociationId,
+            LearnedSignalEvaluations = MapLearnedSignals(status.LearnedSignalEvaluations),
         };
     }
 
@@ -348,6 +350,11 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
             .Select(item => MapEvidence(item, detectedAt))
             .ToArray();
 
+        AssociationLearnedSignalModel[] learnedSignals = candidate.ConfidenceInputs?
+            .Where(static input => input?.LearnedProvenance is not null)
+            .Select(static input => MapLearnedSignal(input.LearnedProvenance!))
+            .ToArray() ?? [];
+
         return new AssociationCandidateModel(
             candidate.ProjectId,
             string.IsNullOrWhiteSpace(candidate.DisplayName)
@@ -359,8 +366,34 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
             candidate.Rank,
             candidate.ReasonCodes.Select(WireValue).ToArray(),
             evidence,
-            candidate.RequiredEvidenceComplete);
+            candidate.RequiredEvidenceComplete)
+        {
+            LearnedSignals = learnedSignals,
+        };
     }
+
+    internal static AssociationLearnedSignalModel[] MapLearnedSignals(
+        IEnumerable<GeneratedAssociationLearnedSignalProvenance>? evaluations)
+        => evaluations is null
+            ? []
+            : evaluations
+                .Where(static item => item is not null)
+                .Select(MapLearnedSignal)
+                .ToArray();
+
+    internal static AssociationLearnedSignalModel MapLearnedSignal(GeneratedAssociationLearnedSignalProvenance provenance)
+        => new(
+            provenance.DatasetVersion,
+            provenance.SourceCorrectionId,
+            provenance.SourceAssociationId,
+            provenance.PolicySnapshotVersion,
+            provenance.FeatureKind,
+            provenance.WeightClass,
+            provenance.RawWeight,
+            provenance.AppliedContribution,
+            string.IsNullOrWhiteSpace(provenance.CalibrationRunReference) ? null : provenance.CalibrationRunReference,
+            WireValue(provenance.RedactionState),
+            WireValue(provenance.ReasonCode));
 
     private AssociationEvidenceModel MapEvidence(GeneratedAssociationEvidenceReference evidence, DateTimeOffset detectedAt)
     {

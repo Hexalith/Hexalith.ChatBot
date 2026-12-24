@@ -51,7 +51,8 @@ internal sealed record AssociationPolicyActivationAudit(AssociationPolicyApprova
             Intent.TenantId == snapshot.TenantId && Intent.ActivatedSnapshotId == snapshot.SnapshotId &&
             Intent.ExpectedRevision == snapshot.PolicyVersion - 1 && Intent.ApproverId == snapshot.ActorId &&
             Intent.InitiatorId != Intent.ApproverId && Intent.SchemaVersion == snapshot.SchemaVersion &&
-            Intent.ScorerVersion == DeterministicAssociationScorer.CurrentKernelVersion &&
+            Intent.ScorerVersion == AssociationPolicyValues.ExpectedScorerVersion(
+                AssociationPolicyValues.Read(snapshot.Values, snapshot.SnapshotId, Intent.EvaluationRunReference)) &&
             Intent.SourceSnapshotId == snapshot.SupersedesSnapshotId && Intent.RollbackSnapshotId == snapshot.RollbackSnapshotId &&
             Envelope.Timestamp <= snapshot.EffectiveAtUtc && snapshot.EffectiveAtUtc < Intent.ProposalExpiresAtUtc &&
             Intent.EffectivePolicyFingerprint == AssociationPolicyValues.Fingerprint(snapshot.Values) &&

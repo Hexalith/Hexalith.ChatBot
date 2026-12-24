@@ -7153,14 +7153,14 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("sourceVersion", Required = Newtonsoft.Json.Required.Always)]
         public long SourceVersion { get; set; } = default!;
 
-        [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
-        public string? DecisionSlotId { get; set; } = default!;
+        [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Always)]
+        public string DecisionSlotId { get; set; } = default!;
 
         /// <summary>
         /// Expected association stream revision.
         /// </summary>
-        [Newtonsoft.Json.JsonProperty("expectedRevision", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
-        public long? ExpectedRevision { get; set; } = default!;
+        [Newtonsoft.Json.JsonProperty("expectedRevision", Required = Newtonsoft.Json.Required.Always)]
+        public long ExpectedRevision { get; set; } = default!;
 
         [Newtonsoft.Json.JsonProperty("schemaVersion", Required = Newtonsoft.Json.Required.Always)]
         public string SchemaVersion { get; set; } = default!;
@@ -12089,6 +12089,9 @@ namespace Hexalith.ChatBot.Client.Generated
         [System.Runtime.Serialization.EnumMember(Value = @"association.required-evidence")]
         Association_requiredEvidence = 10,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"association.correction-evidence-enabled")]
+        Association_correctionEvidenceEnabled = 11,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -12140,6 +12143,9 @@ namespace Hexalith.ChatBot.Client.Generated
         [System.Runtime.Serialization.EnumMember(Value = @"association.required-evidence")]
         Association_requiredEvidence = 10,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"association.correction-evidence-enabled")]
+        Association_correctionEvidenceEnabled = 11,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -12190,6 +12196,9 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [System.Runtime.Serialization.EnumMember(Value = @"association.required-evidence")]
         Association_requiredEvidence = 10,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"association.correction-evidence-enabled")]
+        Association_correctionEvidenceEnabled = 11,
 
     }
 

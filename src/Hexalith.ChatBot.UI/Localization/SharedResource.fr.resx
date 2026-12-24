@@ -1255,4 +1255,9 @@
   <data name="AssociationReview_Comparison_SelectedLabel" xml:space="preserve"><value>Actuellement sélectionné</value></data>
   <data name="AssociationReview_Comparison_RequiredEvidenceComplete" xml:space="preserve"><value>Preuves requises complètes</value></data>
   <data name="AssociationReview_Comparison_RequiredEvidenceIncomplete" xml:space="preserve"><value>Preuves requises incomplètes</value></data>
+  <data name="WhyProject_LearnedSignals_Title" xml:space="preserve"><value>Signaux appris issus des corrections</value></data>
+  <data name="WhyProject_LearnedSignal_Dataset_Label" xml:space="preserve"><value>Version du jeu appris</value></data>
+  <data name="WhyProject_LearnedSignal_Feature_Label" xml:space="preserve"><value>Caractéristique apprise</value></data>
+  <data name="WhyProject_LearnedSignal_Calibration_Label" xml:space="preserve"><value>Exécution de calibration</value></data>
+  <data name="WhyProject_LearnedSignal_Reason_Label" xml:space="preserve"><value>Résultat du signal appris</value></data>
 </root>

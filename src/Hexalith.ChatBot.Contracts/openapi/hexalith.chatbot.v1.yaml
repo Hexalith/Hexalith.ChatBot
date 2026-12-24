@@ -5331,6 +5331,8 @@ components:
         - predecessorAssociationId
         - candidateEvidenceFingerprint
         - sourceVersion
+        - decisionSlotId
+        - expectedRevision
         - schemaVersion
       properties:
         associationId:
@@ -5460,6 +5462,7 @@ components:
               - classifier.explanation-layer-enabled
               - inbound-authenticity.strictness
               - association.required-evidence
+              - association.correction-evidence-enabled
         changeSet:
           $ref: "#/components/schemas/TenantPolicyChangeSet"
         reasonCode:
@@ -5547,6 +5550,7 @@ components:
               - classifier.explanation-layer-enabled
               - inbound-authenticity.strictness
               - association.required-evidence
+              - association.correction-evidence-enabled
         reasonCode:
           type: string
           minLength: 1
@@ -5621,6 +5625,7 @@ components:
             - classifier.explanation-layer-enabled
             - inbound-authenticity.strictness
             - association.required-evidence
+            - association.correction-evidence-enabled
         numberValue:
           type: number
           format: double

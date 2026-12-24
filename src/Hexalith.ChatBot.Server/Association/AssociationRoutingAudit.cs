@@ -87,7 +87,9 @@ public sealed record AssociationRoutingAudit(
 
     /// <summary>Exact policy facts checked when restoring thresholds from an earlier scoring event.</summary>
     internal static object PolicyFacts(EffectiveAssociationPolicy policy)
-        => new { policy.Thresholds, policy.Rules, policy.RuleBindings, policy.RequiredEvidence, policy.CorrectionEvidenceEnabled };
+        => policy.CorrectionEvidenceEnabled
+            ? new { policy.Thresholds, policy.Rules, policy.RuleBindings, policy.RequiredEvidence, policy.CorrectionEvidenceEnabled }
+            : new { policy.Thresholds, policy.Rules, policy.RuleBindings, policy.RequiredEvidence };
 
     /// <summary>Derives a bounded reason when a specialized scorer route is absent.</summary>
     internal static string ReasonFor(AssociationScoringResult result)

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 using Hexalith.ChatBot.Contracts.Enums;
 
 namespace Hexalith.ChatBot.Contracts.Commands;
@@ -31,6 +33,7 @@ public sealed record AssociationLearnedSignalProvenance(
     string WeightClass,
     double RawWeight,
     double AppliedContribution,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     string? CalibrationRunReference,
     string RedactionState,
     AssociationReasonCode ReasonCode,

@@ -1,3 +1,4 @@
+using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.Server.Audit;
 
 namespace Hexalith.ChatBot.Server.Association.Scoring;
@@ -55,32 +56,41 @@ internal sealed record CorrectionLearnedSignalRecord(
     /// <summary>Version identifier separating M1 correction-derived datasets from M0 deterministic signals.</summary>
     internal const string CurrentDatasetVersion = "association-learned.dataset.m1.v1";
 
-    /// <summary>Checks structural metadata safety and required provenance fields.</summary>
+    /// <summary>Checks structural metadata safety, OpenAPI field bounds, and required provenance fields.</summary>
     internal bool HasValidProvenance()
-        => AuditMetadata.IsSafeStableIdentifier(SignalId) &&
-            AuditMetadata.IsSafeStableIdentifier(TenantId) &&
+        => IsSafeLearnedToken(SignalId, 200) &&
+            IsSafeLearnedToken(TenantId, 160) &&
             AssociationScoringInput.IsTenantProject(TargetProjectId, TenantId) &&
-            AuditMetadata.IsSafeStableIdentifier(PriorProjectId) &&
+            !TargetProjectId.Contains('@') &&
+            AssociationScoringInput.IsTenantProject(PriorProjectId, TenantId) &&
+            !PriorProjectId.Contains('@') &&
             !string.Equals(PriorProjectId, TargetProjectId, StringComparison.Ordinal) &&
-            AuditMetadata.IsSafeStableIdentifier(SourceCorrectionId) &&
-            AuditMetadata.IsSafeStableIdentifier(SourceAssociationId) &&
-            AuditMetadata.IsSafeStableIdentifier(SourceMailboxId) &&
-            (SourceThreadId is null || (AuditMetadata.IsSafeStableIdentifier(SourceThreadId) && !SourceThreadId.Contains('@'))) &&
+            IsSafeLearnedToken(SourceCorrectionId, 256) &&
+            AssociationWorkflowId.TryParse(SourceAssociationId, out _) &&
+            IsSafeLearnedToken(SourceMailboxId, 200) &&
+            (SourceThreadId is null || IsSafeLearnedToken(SourceThreadId, 200)) &&
             string.Equals(DatasetVersion, CurrentDatasetVersion, StringComparison.Ordinal) &&
-            AuditMetadata.IsSafeStableIdentifier(PolicySnapshotVersion) &&
-            AuditMetadata.IsSafeStableIdentifier(AuthorizationEvidenceRef) &&
-            AuditMetadata.IsSafeStableIdentifier(FeatureKind) &&
-            AuditMetadata.IsSafeStableIdentifier(FeatureKey) &&
-            !FeatureKey.Contains('@') &&
-            AuditMetadata.IsSafeStableIdentifier(WeightClass) &&
+            IsSafeLearnedToken(PolicySnapshotVersion, 160) &&
+            IsSafeLearnedToken(AuthorizationEvidenceRef, 256) &&
+            IsSafeLearnedToken(FeatureKind, 120) &&
+            IsSafeLearnedToken(FeatureKey, 256) &&
+            IsSafeLearnedToken(WeightClass, 120) &&
             double.IsFinite(Weight) && Weight is > 0.0 and <= 1.0 &&
+            (CalibrationRunReference is null || IsSafeLearnedToken(CalibrationRunReference, 160)) &&
             string.Equals(RedactionState, DeterministicAssociationScorer.MetadataOnlyRedactionState, StringComparison.Ordinal) &&
             !string.IsNullOrWhiteSpace(ExplanationSummary) &&
+            ExplanationSummary.Length <= 256 &&
             !ExplanationSummary.Contains('@') &&
-            AuditMetadata.IsSafeStableIdentifier(EvidenceFingerprint) &&
+            !ExplanationSummary.Any(char.IsControl) &&
+            IsSafeLearnedToken(EvidenceFingerprint, 128) &&
             RecordedAtUtc != default &&
             RecordedAtUtc.Offset == TimeSpan.Zero &&
             ExpiresAtUtc != default &&
             ExpiresAtUtc.Offset == TimeSpan.Zero &&
             ExpiresAtUtc > RecordedAtUtc;
+
+    internal static bool IsSafeLearnedToken(string? value, int maxLength)
+        => AuditMetadata.IsSafeStableIdentifier(value) &&
+            value!.Length <= maxLength &&
+            !value.Contains('@');
 }

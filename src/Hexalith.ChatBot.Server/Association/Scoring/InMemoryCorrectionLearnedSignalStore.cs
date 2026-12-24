@@ -3,7 +3,7 @@ using System.Collections.Concurrent;
 namespace Hexalith.ChatBot.Server.Association.Scoring;
 
 /// <summary>
-/// In-memory tenant-partitioned store for M1 correction-derived learned signals.
+/// In-memory tenant-partitioned store for immutable M1 correction-derived learned signals.
 /// </summary>
 internal sealed class InMemoryCorrectionLearnedSignalStore : ICorrectionLearnedSignalStore
 {
@@ -15,10 +15,20 @@ internal sealed class InMemoryCorrectionLearnedSignalStore : ICorrectionLearnedS
         ArgumentNullException.ThrowIfNull(record);
         ArgumentException.ThrowIfNullOrWhiteSpace(record.TenantId);
         ArgumentException.ThrowIfNullOrWhiteSpace(record.SignalId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(record.DatasetVersion);
+        ArgumentException.ThrowIfNullOrWhiteSpace(record.SourceMailboxId);
+        if (!CorrectionLearnedSignalRecord.IsSafeLearnedToken(record.TenantId, 160) ||
+            !CorrectionLearnedSignalRecord.IsSafeLearnedToken(record.SignalId, 200) ||
+            !CorrectionLearnedSignalRecord.IsSafeLearnedToken(record.DatasetVersion, 120) ||
+            !CorrectionLearnedSignalRecord.IsSafeLearnedToken(record.SourceMailboxId, 200))
+        {
+            throw new ArgumentException("Learned-signal key components must be safe metadata tokens.", nameof(record));
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
 
         string key = $"{record.TenantId}:learned-signal:{record.DatasetVersion}:{record.SignalId}";
-        _records[key] = record;
+        _ = _records.TryAdd(key, record);
         return ValueTask.CompletedTask;
     }
 

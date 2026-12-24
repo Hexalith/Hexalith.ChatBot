@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
 
@@ -6,6 +7,7 @@ using Hexalith.ChatBot.UI.Design;
 using Hexalith.ChatBot.UI.Localization;
 using Hexalith.ChatBot.UI.Services;
 using Hexalith.ChatBot.UI.State.AssociationReview;
+using Hexalith.ChatBot.UI.State.ProjectConversation;
 
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
@@ -484,6 +486,146 @@ public sealed class AssociationReviewRenderingTests
         });
         rationaleInvalidHtml.ShouldContain("data-chatbot-validation-summary=\"true\"");
         rationaleInvalidHtml.ShouldContain("aria-invalid=\"true\"");
+    }
+
+    [Theory]
+    [InlineData("en-US", "Correction-derived learned signals", "Learned dataset version", "Calibration run", "Learned signal outcome")]
+    [InlineData("fr-FR", "Signaux appris issus des corrections", "Version du jeu appris", "Exécution de calibration", "Résultat du signal appris")]
+    public async Task WhyProjectPanelAndComparisonRenderCompactM1LearnedSignalMetadataInEnAndFr(
+        string cultureName,
+        string expectedTitle,
+        string expectedDatasetLabel,
+        string expectedCalibrationLabel,
+        string expectedReasonLabel)
+    {
+        CultureInfo previousCulture = CultureInfo.CurrentCulture;
+        CultureInfo previousUiCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo target = CultureInfo.GetCultureInfo(cultureName);
+            CultureInfo.CurrentCulture = target;
+            CultureInfo.CurrentUICulture = target;
+
+            AssociationLearnedSignalModel learned = new(
+                "association-learned.dataset.m1.v1",
+                "01ARZ3NDEKTSV4RRFFQ69G5FAV:correction:3",
+                "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                "policy-m1-v1",
+                "conversation-thread-correction",
+                "bounded-m1-candidate",
+                0.20,
+                0.15,
+                "eval-run-m1-2026-06",
+                "metadata_only",
+                "correction-learned-signal-applied");
+
+            ProjectAssociationWhyPanelModel whyModel = new(
+                "project-002",
+                "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+                "mailbox-001",
+                "conv-001",
+                "thread-001",
+                "NeedsReview",
+                "candidates-generated",
+                "ambiguous",
+                0.79,
+                "policy-m1-v1",
+                "association-learned.kernel.m1.v1",
+                new DateTimeOffset(2026, 6, 1, 10, 0, 0, TimeSpan.Zero),
+                "system-scorer",
+                "system",
+                "m365-mailbox-intake",
+                "metadata_only",
+                "chatbot.association-routing-status.v1",
+                1,
+                "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+                ["correction-learned-signal-applied"],
+                [],
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                false,
+                null,
+                null,
+                false,
+                "review")
+            {
+                LearnedSignalEvaluations = [learned],
+            };
+
+            string whyHtml = WebUtility.HtmlDecode(await RenderSingleAsync<ChatBotWhyProjectPanel>(new()
+            {
+                [nameof(ChatBotWhyProjectPanel.Panel)] = whyModel,
+            }));
+
+            whyHtml.ShouldContain("data-chatbot-learned-signals=\"metadata-only\"");
+            whyHtml.ShouldContain("data-chatbot-learned-signal-reason=\"correction-learned-signal-applied\"");
+            whyHtml.ShouldContain(expectedTitle);
+            whyHtml.ShouldContain(expectedDatasetLabel);
+            whyHtml.ShouldContain(expectedCalibrationLabel);
+            whyHtml.ShouldContain(expectedReasonLabel);
+            whyHtml.ShouldContain("association-learned.dataset.m1.v1");
+            whyHtml.ShouldContain("01ARZ3NDEKTSV4RRFFQ69G5FAV:correction:3");
+            whyHtml.ShouldContain("eval-run-m1-2026-06");
+            whyHtml.ShouldContain("0.15");
+
+            AssociationCandidateModel candidate = new(
+                "project-002",
+                "Project Beta",
+                0.79,
+                1,
+                ["correction-learned-signal-applied"],
+                [],
+                false)
+            {
+                LearnedSignals = [learned],
+            };
+
+            string comparisonHtml = WebUtility.HtmlDecode(await RenderSingleAsync<ChatBotAssociationEvidenceComparison>(new()
+            {
+                [nameof(ChatBotAssociationEvidenceComparison.Candidate)] = candidate,
+                [nameof(ChatBotAssociationEvidenceComparison.ThresholdBand)] = "ambiguous",
+            }));
+
+            comparisonHtml.ShouldContain("data-chatbot-candidate-learned-provenance=\"metadata-only\"");
+            comparisonHtml.ShouldContain(expectedTitle);
+            comparisonHtml.ShouldContain(expectedDatasetLabel);
+            comparisonHtml.ShouldContain(expectedCalibrationLabel);
+            comparisonHtml.ShouldContain("association-learned.dataset.m1.v1");
+            comparisonHtml.ShouldContain("01ARZ3NDEKTSV4RRFFQ69G5FAV:correction:3");
+            comparisonHtml.ShouldContain("eval-run-m1-2026-06");
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previousCulture;
+            CultureInfo.CurrentUICulture = previousUiCulture;
+        }
+    }
+
+    private static async Task<string> RenderSingleAsync<T>(Dictionary<string, object?> parameters)
+        where T : IComponent
+    {
+        ServiceCollection services = new();
+        services.AddLogging();
+        services.AddLocalization();
+        services.AddFluentUIComponents();
+        services.AddSingleton<IJSRuntime, AssociationRenderJsRuntime>();
+        services.AddSingleton<ChatBotUiTextLocalizer>();
+        services.AddSingleton<ChatBotCultureFormatter>();
+        services.AddSingleton<ChatBotAnnouncementDeduplicationState>();
+        ServiceProvider provider = services.BuildServiceProvider();
+        await using var providerLifetime = provider.ConfigureAwait(false);
+        using HtmlRenderer renderer = new(provider, provider.GetRequiredService<ILoggerFactory>());
+        return await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var root = await renderer.RenderComponentAsync<T>(ParameterView.FromDictionary(parameters)).ConfigureAwait(true);
+            return root.ToHtmlString();
+        }).ConfigureAwait(true);
     }
 
     private static async Task<string> RenderPairAsync<T>(Dictionary<string, object?> parameters,

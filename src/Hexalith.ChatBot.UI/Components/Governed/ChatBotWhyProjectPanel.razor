@@ -103,6 +103,30 @@
                 }
             </ol>
         }
+        @if (Panel.LearnedSignalEvaluations.Count > 0)
+        {
+            <div class="chatbot-why-project-panel__learned-signals"
+                 data-chatbot-learned-signals="metadata-only">
+                <FluentText Weight="TextWeight.Semibold">@UiText[ChatBotUiTextKey.WhyProjectLearnedSignalsTitle]</FluentText>
+                <ol class="chatbot-why-project-panel__evidence-list">
+                    @foreach (AssociationLearnedSignalModel learned in Panel.LearnedSignalEvaluations)
+                    {
+                        <li class="chatbot-why-project-panel__evidence-row"
+                            data-chatbot-learned-signal-reason="@learned.ReasonCode">
+                            <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalReasonLabel], learned.ReasonCode)
+                                @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.WhyProjectConfidenceContributionLabel], learned.AppliedContribution.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture))
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalDatasetLabel], learned.DatasetVersion)
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.AssociationReviewCorrectionSuccessor], learned.SourceCorrectionId)
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalFeatureLabel], learned.FeatureKind)
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalCalibrationLabel], learned.CalibrationRunReference)
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.RedactionStateLabel], learned.RedactionState)
+                            </FluentStack>
+                        </li>
+                    }
+                </ol>
+            </div>
+        }
     </section>
     }
     </FluentCard>
