@@ -316,9 +316,9 @@ if (security is not null)
         .WithEnvironment("Authentication__BoundStreamRead__PublicKeys__projects", projectsAuthorityReadPublicKeyParameter)
         .WithEnvironment("Authentication__BoundStreamRead__AllowedDomains__projects", "projects")
         .WithEnvironment("Authentication__BoundOwnerQuery__AllowedQueries__chatbot",
-            "Hexalith.Tenants.Contracts.Queries.ResolveTenantOwnerAuthority,Hexalith.Parties.Contracts.Queries.ResolveChatBotPartyAuthority,Hexalith.Projects.Contracts.Queries.ResolveProjectChatBotAuthority")
+            "tenants:Hexalith.Tenants.Contracts.Queries.ResolveTenantOwnerAuthority,party:Hexalith.Parties.Contracts.Queries.ResolveChatBotPartyAuthority,projects:Hexalith.Projects.Contracts.Queries.ResolveProjectChatBotAuthority")
         .WithEnvironment("Authentication__BoundOwnerQuery__AllowedQueries__projects",
-            "Hexalith.Tenants.Contracts.Queries.ResolveTenantOwnerAuthority,Hexalith.Parties.Contracts.Queries.ResolveChatBotPartyAuthority");
+            "tenants:Hexalith.Tenants.Contracts.Queries.ResolveTenantOwnerAuthority,party:Hexalith.Parties.Contracts.Queries.ResolveChatBotPartyAuthority");
     _ = tenants.WithJwtBearerSecurity(security, "hexalith-tenants")
         .WithEnvironment("Authentication__JwtBearer__ValidAudiences__0", "tenants")
         .WithEnvironment("Authentication__JwtBearer__ValidAudiences__1", "hexalith-eventstore")

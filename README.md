@@ -179,7 +179,9 @@ For an independently composed catalog-v3 host using this path, enable
 The access token must carry the issuer-signed `sub`, `eventstore:surface=ui`, and `eventstore:tenant`
 claims. Use `tenant` for a tenant-partitioned owner route and `tenant-subject` only when an explicitly
 enrolled owner uses the reserved `system` partition and its aggregate ID is the public tenant ID.
-Keep the existing workload key, full query signature and `AllowedQueries` checks enabled.
+Keep the workload key and full query signature checks enabled. Set
+`Authentication:BoundOwnerQuery:AllowedQueries:<workload>` to the comma-separated list of exact
+`<domain>:<queryType>` pairs for that workload. A bare query name invalidates the entire list.
 
 The local umbrella gives Memories' existing sidecar the same `accesscontrol.local.yaml` configuration as the other
 sidecars, including disabled component hot reload, and forwards `Dapr:PlacementHostAddress` and
