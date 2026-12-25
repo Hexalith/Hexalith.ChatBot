@@ -1,8 +1,11 @@
 using System.Security.Claims;
+using System.Text.Json;
 
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Identities;
+using Hexalith.ChatBot.Contracts.Messages;
+using Hexalith.ChatBot.Server.Authorization;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Idempotency;
@@ -24,7 +27,15 @@ public sealed partial class CommandGatewayTests
         FixedClock clock = new();
         FakeCoarseIdempotencyStateClient state = new();
         InMemoryCoarseIdempotencyStore memory = new(clock);
-        RecordingDispatcher dispatcher = new();
+        const string firstId = "01ARZ3NDEKTSV4RRFFQ69G5FC1";
+        var enteredDispatch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseDispatch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        RecordingDispatcher dispatcher = new(beforeAcceptance: async (context, cancellation) =>
+        {
+            if (context.Submission.Request.CommandId != firstId) { return; }
+            enteredDispatch.SetResult();
+            await releaseDispatch.Task.WaitAsync(cancellation).ConfigureAwait(false);
+        });
         RecordingAuditWriter auditWriter = new();
         Story210AttemptSink attempts = new();
         CommandGateway gateway = Gateway(
@@ -50,9 +61,26 @@ public sealed partial class CommandGatewayTests
         var commandA = AssociationCorrectionCommand();
         var commandB = AssociationCorrectionCommand(targetProjectId: "project-003");
 
-        ChatBotGatewayResult first = await gateway.SubmitAsync(
-            Submission(reviewerA, commandA, origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FC1"),
-            token);
+        var outstanding = gateway.SubmitAsync(
+            Submission(reviewerA, commandA, origin: ChatBotSurfaceOrigin.Ui, commandId: firstId), token).AsTask();
+        ChatBotGatewayResult first;
+        try
+        {
+            // Until the winner commits, the reservation can still be released. A
+            // concurrent caller cannot dispatch or learn the other actor's target.
+            await enteredDispatch.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+            var pending = await gateway.SubmitAsync(
+                Submission(reviewerB, commandB, origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FC3"), token);
+            pending.Accepted.ShouldBeNull();
+            pending.Problem.ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+            Serialized(pending.Problem).ShouldNotContain("project-002");
+            dispatcher.DispatchCount.ShouldBe(1);
+        }
+        finally
+        {
+            releaseDispatch.SetResult();
+            first = await outstanding.ConfigureAwait(true);
+        }
         first.IsAccepted.ShouldBeTrue();
         first.Accepted.ShouldNotBeNull();
         dispatcher.DispatchCount.ShouldBe(1);
@@ -80,20 +108,44 @@ public sealed partial class CommandGatewayTests
         serialized.ShouldNotContain("project-003", Case.Insensitive);
         serialized.ShouldNotContain("Wrong project", Case.Insensitive);
         attempts.Records.ShouldNotBeEmpty();
+
+        var limited = RegressionAuthorityFixture.Principal(new ClaimsPrincipal(new ClaimsIdentity(
+            reviewerB.Claims.Where(claim => claim.Value != "project-002"), "test")));
+        var undisclosed = await gateway.SubmitAsync(
+            Submission(limited, commandB, origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FC6"), token);
+        undisclosed.Problem.ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.CanonicalExecutionUnavailable);
+        Serialized(undisclosed.Problem).ShouldNotContain("project-002");
+        RegressionAuthorityFixture.Principal(reviewerB);
+        attempts.Fail = true;
+        var unavailable = await gateway.SubmitAsync(
+            Submission(reviewerB, commandB, origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FC7"), token);
+        unavailable.Problem.ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.AuditUnavailable);
+        dispatcher.DispatchCount.ShouldBe(1);
     }
 
-    [Fact]
-    public async Task CompetingAnnotationAndCorrectionOnSameRevisionSlotShouldElectOneWinnerAndConflictCompetitor()
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task CompetingAnnotationAndCorrectionOnSameRevisionSlotShouldElectOneWinnerAndConflictCompetitor(bool durable, bool correctionFirst)
     {
         CancellationToken token = TestContext.Current.CancellationToken;
         FixedClock clock = new();
         InMemoryCoarseIdempotencyStore memory = new(clock);
-        RecordingDispatcher dispatcher = new();
+        RecordingDispatcher dispatcher = new(beforeAcceptance: (context, _) =>
+        {
+            if (context.Submission.Request.CommandType == nameof(AddWorkflowResolutionAnnotation))
+            {
+                context.Actor.Principal.ShouldBeOfType<ChatBotAuthorityPrincipal>().ScoringReceiptScope = [];
+            }
+            return Task.CompletedTask;
+        });
         Story210AttemptSink attempts = new();
         CommandGateway gateway = Gateway(
             dispatcher,
             clock: clock,
-            idempotencyStore: memory,
+            idempotencyStore: durable ? new DaprCoarseIdempotencyStore(new FakeCoarseIdempotencyStateClient(), clock) : memory,
             commandAllowlist: new ChatBotSpineCommandAllowlist(),
             attempts: new ChatBotAttemptRecorder(clock, attempts));
 
@@ -108,14 +160,14 @@ public sealed partial class CommandGatewayTests
             "chatbot.association-decision-command.v1");
 
         ChatBotGatewayResult first = await gateway.SubmitAsync(
-            Submission(UiReviewer(), correction, origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FC4"),
+            Submission(UiReviewer(), correctionFirst ? correction : annotation, origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FC4"),
             token);
         first.IsAccepted.ShouldBeTrue();
         dispatcher.DispatchCount.ShouldBe(1);
 
         // Competing annotation targeting the exact same (tenant, associationId, decision, revision) slot must conflict.
         ChatBotGatewayResult conflict = await gateway.SubmitAsync(
-            Submission(UiReviewer(), annotation, origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FC5"),
+            Submission(UiReviewer(), correctionFirst ? annotation : correction, origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FC5"),
             token);
         conflict.IsAccepted.ShouldBeFalse();
         conflict.Problem.ShouldNotBeNull();
@@ -123,13 +175,15 @@ public sealed partial class CommandGatewayTests
         dispatcher.DispatchCount.ShouldBe(1);
     }
 
-    [Fact]
-    public async Task DaprCoarseIdempotencyStore_ShouldDeferReplayIdentityClaimAndStoreDomainReservationForCorrection()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CoarseStoreShouldDeferReplayIdentityClaimAndRejectLapsedAuthorityForCorrection(bool durable)
     {
         CancellationToken token = TestContext.Current.CancellationToken;
         FixedClock clock = new();
         FakeCoarseIdempotencyStateClient state = new();
-        DaprCoarseIdempotencyStore store = new(state, clock);
+        IIdempotencyStore store = durable ? new DaprCoarseIdempotencyStore(state, clock) : new InMemoryCoarseIdempotencyStore(clock);
 
         ClaimsPrincipal reviewer = UiReviewer();
         var command = AssociationCorrectionCommand();
@@ -160,6 +214,9 @@ public sealed partial class CommandGatewayTests
         replay.Kind.ShouldBe(CoarseIdempotencyDecisionKind.ReplayPriorOutcome);
         replay.ClaimReplayIdentityAsync.ShouldNotBeNull();
 
+        await Should.ThrowAsync<ChatBotAuthorityLapsedException>(() => replay.ClaimReplayIdentityAsync!(() => false, token).AsTask());
+        var unclaimed = await store.RecordAdmissionAsync(retryContext, token);
+        unclaimed.ClaimReplayIdentityAsync.ShouldNotBeNull();
         CoarseIdempotencyDecision? claimConflict = await replay.ClaimReplayIdentityAsync!(() => true, token);
         claimConflict.ShouldBeNull();
 
@@ -175,14 +232,96 @@ public sealed partial class CommandGatewayTests
         reuseConflict.OriginalAssociationId.ShouldBe(command.AssociationId);
     }
 
+    [Theory]
+    [InlineData("missing-kind")]
+    [InlineData("duplicate-prior")]
+    [InlineData("duplicate-target")]
+    [InlineData("wrong-predecessor")]
+    [InlineData("unsafe-target")]
+    [InlineData("overflow")]
+    [InlineData("same-project")]
+    public async Task MalformedCorrectionDeniesBeforeReservationAndAuditsWithoutUntrustedReferences(string scenario)
+    {
+        FixedClock clock = new();
+        InMemoryCoarseIdempotencyStore store = new(clock);
+        RecordingDispatcher dispatcher = new();
+        Story210AttemptSink attempts = new();
+        CommandGateway gateway = Gateway(dispatcher, clock: clock, idempotencyStore: store,
+            commandAllowlist: new ChatBotSpineCommandAllowlist(), attempts: new ChatBotAttemptRecorder(clock, attempts));
+        var command = AssociationCorrectionCommand();
+        var request = Submission(UiReviewer(), command, origin: ChatBotSurfaceOrigin.Ui);
+        var body = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(command, JsonSerializerOptions.Web)).ShouldNotBeNull().AsObject();
+        switch (scenario)
+        {
+            case "missing-kind": body.Remove("correctionKind"); break;
+            case "duplicate-prior": body.Add("PriorProjectId", command.PriorProjectId); break;
+            case "duplicate-target": body.Add("TargetProjectId", command.TargetProjectId); break;
+            case "wrong-predecessor": body["predecessorAssociationId"] = command.IntakeId; break;
+            case "unsafe-target": body["targetProjectId"] = "someone@example.invalid"; break;
+            case "overflow": body["sourceVersion"] = long.MaxValue; break;
+            case "same-project": body["targetProjectId"] = command.PriorProjectId; break;
+        }
+        request.Request.Command = JsonSerializer.SerializeToElement(body);
+        var result = await gateway.SubmitAsync(request, TestContext.Current.CancellationToken);
+        result.Problem.ShouldNotBeNull().Code.ShouldBe(scenario switch
+        {
+            "duplicate-prior" or "duplicate-target" => ChatBotMessageCodes.AuthorizationDenied,
+            "unsafe-target" => ChatBotMessageCodes.AssociationCorrectionTargetUnauthorizedSuppressed,
+            _ => ChatBotMessageCodes.CommandContractInvalid,
+        });
+        dispatcher.DispatchCount.ShouldBe(0);
+        store.RecordCount.ShouldBe(0);
+        attempts.Records.ShouldHaveSingleItem();
+        JsonSerializer.Serialize(attempts.Records).ShouldNotContain("someone@example.invalid");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CorrectionWireCasingAndEquivalentUnicodeReplayWithSingleEvidenceReference(bool camelCase)
+    {
+        RecordingDispatcher dispatcher = new();
+        RecordingAuditWriter audit = new();
+        CommandGateway gateway = Gateway(dispatcher, auditWriter: audit, commandAllowlist: new ChatBotSpineCommandAllowlist());
+        var command = AssociationCorrectionCommand("Revue du projet écarté.");
+        var request = Submission(UiReviewer(), command, origin: ChatBotSurfaceOrigin.Ui);
+        request.Request.Command = JsonSerializer.SerializeToElement(command, camelCase ? JsonSerializerOptions.Web : JsonSerializerOptions.Default);
+        var first = await gateway.SubmitAsync(request, TestContext.Current.CancellationToken);
+        first.IsAccepted.ShouldBeTrue();
+        var retry = await gateway.SubmitAsync(Submission(UiReviewer(), AssociationCorrectionCommand("Revue du projet e\u0301carte\u0301."),
+            origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FD2"), TestContext.Current.CancellationToken);
+        retry.Accepted.ShouldNotBeNull().CommandId.ShouldBe(first.Accepted.ShouldNotBeNull().CommandId);
+        audit.Envelopes.ShouldNotBeEmpty();
+        audit.Envelopes.ShouldAllBe(envelope =>
+            envelope.SourceEvidenceRefs.Count(reference => reference == "evidence-fingerprint:hash-project-002") == 1 &&
+            envelope.SourceEvidenceRefs.Count(reference => reference == "correction-source-version:3") == 1);
+        dispatcher.DispatchCount.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task CorrectionBlockedByApprovalGateKeepsTheTypedPublicReason()
+    {
+        RecordingDispatcher dispatcher = new();
+        ScriptedApprovalGate gate = new(ChatBotApprovalResult.Blocked(ChatBotRefusalReasonCodes.CorrectedContextInvalidated));
+        var gateway = Gateway(dispatcher, approvalGate: gate);
+        var result = await gateway.SubmitAsync(Submission(Principal(BoundTenant), AiProposalCommand()), TestContext.Current.CancellationToken);
+        gate.Calls.ShouldBe(1);
+        result.Problem.ShouldNotBeNull().Code.ShouldBe(ChatBotMessageCodes.AssociationAiContextBlocked);
+        DefaultProblemDetailsFactory().CreateAuthorizationProblem(Hexalith.ChatBot.Server.Governance.AiMediation.TaskIntentReasonCodes.StaleCorrectedContext,
+            CorrelationId, TaskId).Code.ShouldBe(ChatBotMessageCodes.AssociationAiContextBlocked);
+        dispatcher.DispatchCount.ShouldBe(0);
+    }
+
     private sealed class Story210AttemptSink : IChatBotAttemptSink
     {
+        public bool Fail { get; set; }
+
         public List<ChatBotAttemptRecord> Records { get; } = [];
 
         public ValueTask<bool> RecordAsync(ChatBotAttemptRecord record, CancellationToken cancellationToken)
         {
             Records.Add(record);
-            return ValueTask.FromResult(true);
+            return ValueTask.FromResult(!Fail);
         }
     }
 }

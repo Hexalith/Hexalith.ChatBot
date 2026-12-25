@@ -46,7 +46,10 @@ if (oidc.Enabled)
 // The UI reaches the governed command spine ONLY through the typed Client facade (IChatBotClient over the
 // generated transport). It never references the Server, the gateway stages, or the audit/idempotency seams.
 IHttpClientBuilder chatBotHttpClient = builder.Services.AddHttpClient<IClient, Client>(static (provider, http) =>
-    http.BaseAddress = ResolveChatBotBaseAddress(provider.GetRequiredService<IConfiguration>()));
+{
+    http.BaseAddress = ResolveChatBotBaseAddress(provider.GetRequiredService<IConfiguration>());
+    http.DefaultRequestHeaders.Add("X-Hexalith-Surface-Origin", "ui");
+});
 if (oidc.Enabled)
 {
     _ = chatBotHttpClient.AddFrontComposerGatewayAuthorization();

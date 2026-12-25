@@ -208,15 +208,16 @@ internal sealed class ChatBotCommandAdmissionPipeline(
     }
 
     /// <summary>HTTP admission can return an owner-verified outcome without entering EventStore.</summary>
-    public ValueTask<ChatBotCommandAdmissionDecision> AdmitAsync(ChatBotCommandSubmission submission, CancellationToken cancellationToken)
-        => AdmitAsync(submission, resolveCommittedReceipt: true, cancellationToken);
+    public ValueTask<ChatBotCommandAdmissionDecision> AdmitAsync(ChatBotCommandSubmission submission, CancellationToken cancellationToken,
+        ICommandDispatcher? dispatcher = null)
+        => AdmitAsync(submission, resolveCommittedReceipt: true, cancellationToken, dispatcher);
 
     /// <summary>SDK admission has no read-only outcome shape and must not consult the canonical receipt source.</summary>
     internal ValueTask<ChatBotCommandAdmissionDecision> AdmitSdkAsync(ChatBotCommandSubmission submission, CancellationToken cancellationToken)
         => AdmitAsync(submission, resolveCommittedReceipt: false, cancellationToken);
 
     private async ValueTask<ChatBotCommandAdmissionDecision> AdmitAsync(
-        ChatBotCommandSubmission submission, bool resolveCommittedReceipt, CancellationToken cancellationToken)
+        ChatBotCommandSubmission submission, bool resolveCommittedReceipt, CancellationToken cancellationToken, ICommandDispatcher? dispatcher = null)
     {
         ArgumentNullException.ThrowIfNull(submission);
         ChatBotAuthenticationResult authenticationResult = await authentication
@@ -336,12 +337,12 @@ internal sealed class ChatBotCommandAdmissionPipeline(
                     submission.Request.Concurrency is { } guard && (guard.ExpectedRevision != decision.Revision ||
                         guard.DecisionSlotId is not null && guard.DecisionSlotId != decision.Slot))
                 {
-                    return ChatBotCommandAdmissionDecision.Rejected(ChatBotMessageCodes.CommandContractInvalid, submission.CorrelationId, submission.TaskId);
+                    return await RefuseFreshAsync(context, ChatBotMessageCodes.CommandContractInvalid, cancellationToken).ConfigureAwait(false);
                 }
             }
-            catch (JsonException)
+            catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
             {
-                return ChatBotCommandAdmissionDecision.Rejected(ChatBotMessageCodes.CommandContractInvalid, submission.CorrelationId, submission.TaskId);
+                return await RefuseFreshAsync(context, ChatBotMessageCodes.CommandContractInvalid, cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -451,6 +452,7 @@ internal sealed class ChatBotCommandAdmissionPipeline(
             {
                 // Keep the typed terminal outcome of an unreadable or unclassifiable command; other blocks stay denials.
                 string blockedReason = approval.ReasonCode is ChatBotMessageCodes.ClassifierIndeterminate or ChatBotMessageCodes.CommandContractInvalid
+                    or ChatBotRefusalReasonCodes.CorrectedContextInvalidated
                     ? approval.ReasonCode
                     : ChatBotAuthorizationReasonCodes.CommandNotAllowlisted;
                 return await RefuseFreshAsync(context, blockedReason, cancellationToken, approval.ReasonCode, approvalRefusal: true).ConfigureAwait(false);
@@ -553,6 +555,24 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         if (!authority.Principal!.IsCurrent(clock.UtcNow))
         {
             return await DenyAsync(submission, binding.TenantId, actor.ActorId, ChatBotAuthorizationReasonCodes.AuthorizationDenied, cancellationToken, trusted, boundOperationId).ConfigureAwait(false);
+        }
+
+        if (decision?.Command is Contracts.Commands.CorrectEmailProjectAssociation)
+        {
+            // Resolve authorized replays before consulting the mutable capture, workflow or directory.
+            var existing = await idempotencyStore.TryResolveExistingAsync(context, cancellationToken).ConfigureAwait(false);
+            if (existing is not null)
+            {
+                return await ResolveNonProceedDecisionAsync(context, authority.Principal!, decision, existing, readOnly: true,
+                    boundOperationId, cancellationToken).ConfigureAwait(false);
+            }
+
+            string? refusal = dispatcher is null ? ChatBotMessageCodes.DependencyDegraded :
+                await dispatcher.ValidateFreshCorrectionAsync(context, decision, cancellationToken).ConfigureAwait(false);
+            if (refusal is not null)
+            {
+                return await RefuseFreshAsync(context, refusal, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         CoarseIdempotencyDecision idempotencyDecision = await idempotencyStore
@@ -717,9 +737,6 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         bool sameAssociation = stored.OriginalAssociationId is not null
             ? stored.OriginalAssociationId == input.AssociationId
             : stored.SameCoarseKey;
-        bool sameKeyOrLegacyCorrection = stored.SameCoarseKey ||
-            sameActor && stored.OriginalCommandType == nameof(Contracts.Commands.CorrectEmailProjectAssociation) &&
-            sameAssociation;
         if (stored.IntakeId != input.IntakeId || !sameAssociation ||
             !ChatBotOperationId.TryParse(stored.OriginalCommandId, out var original) || original.Value != stored.OriginalCommandId ||
             !Association.AssociationDecisionAudit.Digest(stored.OriginalDigest) ||
@@ -728,7 +745,7 @@ internal sealed class ChatBotCommandAdmissionPipeline(
             !sameActor && (stored.IdentityCollision || !stored.SameCoarseKey || commandId == stored.OriginalCommandId || stored.IsHumanUi != true ||
                 principal.Context.ActorClass != "human" || principal.Context.Origin != ChatBotSurfaceOrigin.Ui) ||
             stored.Kind == CoarseIdempotencyDecisionKind.ReplayPriorOutcome &&
-                (!sameActor || !sameKeyOrLegacyCorrection || stored.OriginalCommandType != input.Command.GetType().Name ||
+                (!sameActor || !stored.SameCoarseKey || stored.OriginalCommandType != input.Command.GetType().Name ||
                  stored.PriorOutcome?.CommandId != original.Value || stored.OriginalDigest != stored.Metadata.CanonicalEquivalenceHash))
         {
             return false;
@@ -750,9 +767,11 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         IReadOnlyList<string>? projects = stored.OriginalCommandType switch
         {
             nameof(Contracts.Commands.AssociateEmailToProject) => stored.ResourceProjectId is { } selected ? [selected] : null,
-            nameof(Contracts.Commands.CorrectEmailProjectAssociation) => stored.VerifiedDecisionProjects is { Count: > 0 } corrProjects
-                ? corrProjects
-                : stored.ResourceProjectId is { } corrTarget ? [corrTarget] : null,
+            nameof(Contracts.Commands.CorrectEmailProjectAssociation) => stored.VerifiedDecisionProjects is [var prior, var target] &&
+                prior != target && target == stored.ResourceProjectId &&
+                Association.Scoring.AssociationScoringInput.IsTenantProject(prior, principal.Context.TenantId!) &&
+                Association.Scoring.AssociationScoringInput.IsTenantProject(target, principal.Context.TenantId!)
+                ? stored.VerifiedDecisionProjects : null,
             nameof(Contracts.Commands.MarkEmailAssociationNeedsReview) => sameActor ? [] : null,
             nameof(Contracts.Commands.SkipEmailAssociation) => [],
             _ => stored.VerifiedDecisionProjects ?? (stored.Pending && sameActor ? [] : null),
@@ -1122,13 +1141,14 @@ internal sealed class ChatBotCommandAdmissionPipeline(
     {
         bool staleAssociation = code == ChatBotMessageCodes.AssociationStaleEvidence;
         bool transition = staleAssociation || code is LifecycleTransitionReasonCodes.InvalidTransition or ChatBotRefusalReasonCodes.ApprovalStateInvalid;
-        if (staleAssociation && attempts is null)
+        bool associationDecision = Association.AssociationDecisionInput.Supports(context.Submission.Request.CommandType);
+        if ((staleAssociation || associationDecision) && attempts is null)
         {
             return ChatBotCommandAdmissionDecision.Rejected(AuditFailureReasonCodes.AuditUnavailable, context.Submission.CorrelationId, context.Submission.TaskId);
         }
         bool ai = context.AdmissionProfile is ChatBotAdmissionProfile.AiRead or ChatBotAdmissionProfile.AiEffect;
         bool mailboxIntake = context.AdmissionProfile == ChatBotAdmissionProfile.MailboxIntake;
-        if (attempts is not null && (transition || ai || approvalRefusal || mailboxIntake))
+        if (attempts is not null && (transition || ai || approvalRefusal || mailboxIntake || associationDecision))
         {
             ChatBotAuthorityPrincipal? principal = context.Actor.Principal as ChatBotAuthorityPrincipal;
             bool current = principal is not null && requestAuthorizer.IsCurrent(principal);
@@ -1150,7 +1170,7 @@ internal sealed class ChatBotCommandAdmissionPipeline(
                 proof.ObservedAt <= now && now < proof.ExpiresAt &&
                 string.Equals(proof.AuthorizedDecisionSlotId, request.Concurrency?.DecisionSlotId, StringComparison.Ordinal)
                 ? proof.AuthorizedDecisionSlotId : null;
-            if (operationId is not null && Association.AssociationDecisionInput.Supports(request.CommandType))
+            if (operationId is not null && associationDecision && code != ChatBotMessageCodes.CommandContractInvalid)
             {
                 var decision = Association.AssociationDecisionInput.Parse(request.CommandType, request.Command);
                 decisionSlot = Association.AssociationRoutingAudit.VerifiedDecisionSlot(context, decision, proof, now);
@@ -1166,7 +1186,7 @@ internal sealed class ChatBotCommandAdmissionPipeline(
             bool recorded = await attempts.RecordAsync(kind, context.Actor.RequestContext, request.CommandType, storedReason ?? code,
                 context.Submission.CorrelationId, cancellationToken, scope, policyRef, evidence,
                 operationId, decisionSlot).ConfigureAwait(false);
-            if (staleAssociation && !recorded)
+            if ((staleAssociation || associationDecision) && !recorded)
             {
                 code = AuditFailureReasonCodes.AuditUnavailable;
             }

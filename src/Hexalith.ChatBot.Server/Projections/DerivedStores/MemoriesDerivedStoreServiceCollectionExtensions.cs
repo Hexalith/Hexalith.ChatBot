@@ -59,6 +59,12 @@ internal static class MemoriesDerivedStoreServiceCollectionExtensions
             .AddProjectsClient(options => options.BaseAddress = projectsAuthentication.Endpoint)
             .WithOwnerAuthentication(projectsAuthentication, environment, "Projects");
 
+        if (!string.IsNullOrWhiteSpace(projectsAuthentication.TenantId))
+        {
+            services.Replace(ServiceDescriptor.Scoped<IProjectDirectory>(provider => new ProjectsProjectDirectory(
+                provider.GetRequiredService<Hexalith.Projects.Client.Generated.IClient>(), projectsAuthentication.TenantId)));
+        }
+
         services.RemoveAll<IDerivedStore>();
         services.RemoveAll<IVectorReindexer>();
         services.RemoveAll<IVectorReindexLedger>();

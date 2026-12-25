@@ -1295,49 +1295,30 @@ internal static class AuditEnvelopeFactory
             yield break;
         }
 
-        JsonElement element = context.Submission.Request.Command is JsonElement json
-            ? json
-            : JsonSerializer.SerializeToElement(context.Submission.Request.Command, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-
-        if (TryReadString(element, "correctionKind", out string? correctionKind))
+        Association.AssociationDecisionInput input;
+        try
         {
-            yield return $"correction-kind:{AuditMetadata.SafeOptionalToken(correctionKind)}";
+            input = Association.AssociationDecisionInput.Parse(commandType, context.Submission.Request.Command);
+        }
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
+        {
+            yield break;
         }
 
-        if (TryReadString(element, "candidateEvidenceFingerprint", out string? fingerprint))
+        if (!input.ValidContract() || input.Command is not CorrectEmailProjectAssociation correction)
         {
-            yield return $"evidence-fingerprint:{AuditMetadata.SafeOptionalToken(fingerprint)}";
+            yield break;
         }
 
-        if (TryReadString(element, "associationId", out string? associationId))
-        {
-            yield return $"association:{AuditMetadata.SafeOptionalToken(associationId)}";
-        }
-
-        if (TryReadString(element, "predecessorAssociationId", out string? predecessorAssociationId))
-        {
-            yield return $"predecessor-association:{AuditMetadata.SafeOptionalToken(predecessorAssociationId)}";
-        }
-
-        if (TryReadString(element, "priorProjectId", out string? priorProjectId))
-        {
-            yield return $"prior-project:{AuditMetadata.SafeOptionalToken(priorProjectId)}";
-        }
-
-        if (TryReadString(element, "targetProjectId", out string? targetProjectId))
-        {
-            yield return $"corrected-project:{AuditMetadata.SafeOptionalToken(targetProjectId)}";
-        }
-
-        if (TryReadInt64(element, "sourceVersion", out long sourceVersion))
-        {
-            long propagationSourceVersion = sourceVersion + 1;
-            yield return $"correction-source-version:{propagationSourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
-            if (TryReadString(element, "associationId", out string? correctionAssociationId))
-            {
-                yield return $"correction-id:{AuditMetadata.SafeOptionalToken($"{correctionAssociationId}:correction:{propagationSourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture)}")}";
-            }
-        }
+        long version = checked(correction.SourceVersion + 1);
+        yield return "correction-kind:project-reassignment";
+        yield return $"evidence-fingerprint:{correction.CandidateEvidenceFingerprint}";
+        yield return $"association:{correction.AssociationId}";
+        yield return $"predecessor-association:{correction.PredecessorAssociationId}";
+        yield return $"prior-project:{correction.PriorProjectId}";
+        yield return $"corrected-project:{correction.TargetProjectId}";
+        yield return $"correction-source-version:{version.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+        yield return $"correction-id:{Lifecycle.Workflows.DaprCorrectionPropagationCoordinator.CorrectionIdFor(correction.AssociationId, version)}";
     }
 
     private static IEnumerable<string> AiActionClassificationEvidenceRefs(ChatBotGatewayContext context)

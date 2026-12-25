@@ -38,8 +38,7 @@ internal sealed record CoarseIdempotencyDecision(
     private static CoarseIdempotencyDecision FromOriginal(CoarseIdempotencyDecisionKind kind,
         CoarseIdempotencyMetadata metadata, CommandSubmissionResponse? outcome, CoarseIdempotencyRecord? original, bool identityCollision)
         => original is null || !CompatibleOperationClass(original.OperationClass, metadata.OperationClass) ||
-            !identityCollision && original.CoarseKeyHash != metadata.CoarseKeyHash &&
-            original.OperationClass != CoarseIdempotencyOperationClass.Correction.Code
+            !identityCollision && original.CoarseKeyHash != metadata.CoarseKeyHash
             ? new(kind, metadata, outcome)
             : new(kind, metadata, outcome, original.CommandId, original.CanonicalEquivalenceHash, original.RequesterId,
                 original.ResourceProjectId, original.IsHumanUi, identityCollision, original.IntakeId,

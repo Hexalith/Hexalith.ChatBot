@@ -13,7 +13,7 @@ public static class AssociationReviewReducers
         ArgumentNullException.ThrowIfNull(action);
 
         var rounds = state.OtherRounds;
-        if (state.IsSubmitting && state.PendingDecisionCode is { } pending && state.Review is { } submitted)
+        if (state.IsSubmitting && state.CurrentRound?.CorrectionCommandId is null && state.PendingDecisionCode is { } pending && state.Review is { } submitted)
         {
             rounds = rounds.SetItem(submitted.AssociationId, new(submitted.AssociationId, submitted.IntakeId,
                 submitted.ExpectedRevision, CanDismissAfterRefresh: pending is "choose-candidate" or "defer",
@@ -74,7 +74,7 @@ public static class AssociationReviewReducers
         }
 
         var rounds = state.OtherRounds;
-        if (state.IsSubmitting && state.PendingDecisionCode is { } pending && state.Review is { } submitted)
+        if (state.IsSubmitting && state.CurrentRound?.CorrectionCommandId is null && state.PendingDecisionCode is { } pending && state.Review is { } submitted)
         {
             // The response belongs to the old load. Block the submitted round even if the
             // reviewer returns before that response, without carrying its form or receipt.
@@ -98,7 +98,7 @@ public static class AssociationReviewReducers
             CurrentRound = sameAssociation ? state.CurrentRound : rounds.GetValueOrDefault(route),
             OtherRounds = rounds.Remove(route),
             RefreshedAfterConflict = false,
-            Review = sameAssociation && state.RefusedDecision is null ? state.Review : null,
+            Review = sameAssociation && state.CurrentRound is null ? state.Review : null,
             SelectedCandidateId = sameAssociation ? state.SelectedCandidateId : null,
             DecisionNote = sameAssociation ? state.DecisionNote : string.Empty,
             CorrectionRationale = sameAssociation ? state.CorrectionRationale : string.Empty,
@@ -126,15 +126,14 @@ public static class AssociationReviewReducers
             return state with { IsLoading = false, IsRefreshing = false };
         }
 
-        // An established conflict requires a successor. A reservation or uncertain dispatch failure
-        // without a verified outcome (F4) can be retried after a fresh authorized read of the exact
-        // same round. A stale-evidence refusal on resume can also recover on a fresh eligible Deferred reload.
+        // An unchanged projection cannot settle an uncertain correction. Only a fresh
+        // authorized successor or a definitive refusal releases its operation identity.
         bool sameRoundRead = (state.IsLoading || state.IsRefreshing) && state.RefusedDecision is { } round &&
             action.Review.AssociationId == round.AssociationId && action.Review.IntakeId == round.IntakeId &&
             action.Review.ExpectedRevision == round.Revision &&
             action.Review.MailboxAssociationContext?.State == Client.Generated.MailboxAssociationContextState.Current &&
             !action.Review.ScoringPending && !action.Review.DisabledActionReasonCodes.Contains("not-authorized");
-        bool canRecoverUncertainOutcome = sameRoundRead &&
+        bool canRecoverUncertainOutcome = sameRoundRead && state.RefusedDecision?.CorrectionCommandId is null &&
             IsUncertainOutcomeCode(state.RefusedDecision?.Code);
         bool canRecoverResume = sameRoundRead &&
             state.RefusedDecision is { CanResumeAfterRefresh: true, Code: ChatBotMessageCodes.AssociationStaleEvidence } &&
@@ -147,12 +146,15 @@ public static class AssociationReviewReducers
             // until a newer round arrives, including across repeated refreshes.
             bool canReject = sameRoundRead && refused.CanDismissAfterRefresh && refused.Code == ChatBotMessageCodes.AssociationStaleEvidence &&
                 AssociationReviewActionPolicy.DisabledReason(action.Review, "reject-all", false, null).Length == 0;
+            bool lockedCorrection = sameRoundRead && refused.CorrectionCommandId is not null &&
+                IsUncertainOutcomeCode(refused.Code) && action.Review.CanCorrect;
             return state with
             {
                 IsLoading = false,
                 IsRefreshing = false,
-                Review = canReject ? action.Review with { RejectOnly = true } : null,
-                SelectedCandidateId = null,
+                Review = canReject ? action.Review with { RejectOnly = true } : lockedCorrection ? action.Review : null,
+                SelectedCandidateId = lockedCorrection ? ReconcileSelection(action.Review, state.SelectedCandidateId) : null,
+                CorrectionRationale = lockedCorrection ? state.CorrectionRationale : string.Empty,
                 DecisionNote = string.Empty,
                 ErrorCode = refused.Code,
                 ErrorScope = AssociationReviewErrorScope.Submit,
@@ -176,7 +178,8 @@ public static class AssociationReviewReducers
             IsRefreshing = false,
             Review = action.Review,
             CurrentRound = null,
-            RefreshedAfterConflict = state.RefusedDecision?.Code is ChatBotMessageCodes.IdempotencyConflictAssociationDecision or ChatBotMessageCodes.IdempotencyConflictCorrection,
+            RefreshedAfterConflict = state.RefusedDecision?.Code is ChatBotMessageCodes.IdempotencyConflictAssociationDecision or ChatBotMessageCodes.IdempotencyConflictCorrection ||
+                state.RefusedDecision is { CorrectionCommandId: not null, Code: ChatBotMessageCodes.AssociationStaleEvidence or ChatBotMessageCodes.AssociationCorrectionStaleEvidence },
             DecisionNote = keepDraft ? state.DecisionNote : string.Empty,
             CorrectionRationale = keepDraft ? state.CorrectionRationale : string.Empty,
             PendingDecisionCode = pendingDecision,
@@ -199,14 +202,16 @@ public static class AssociationReviewReducers
 
         bool isAuthorityDenial = IsAuthorityDenialCode(action.ErrorCode);
         bool preserveAcceptedReceipt = state.AwaitingProjection is not null && !isAuthorityDenial;
+        bool keepCorrectionDraft = IsUncertainOutcomeCode(action.ErrorCode) &&
+            state.RefusedDecision is { CorrectionCommandId: not null } guard && IsUncertainOutcomeCode(guard.Code);
         return state with
         {
             IsLoading = false,
             IsRefreshing = false,
             Review = null,
-            SelectedCandidateId = null,
+            SelectedCandidateId = keepCorrectionDraft ? state.SelectedCandidateId : null,
             DecisionNote = string.Empty,
-            CorrectionRationale = string.Empty,
+            CorrectionRationale = keepCorrectionDraft ? state.CorrectionRationale : string.Empty,
             PendingDecisionCode = null,
             LastAcceptedOperation = preserveAcceptedReceipt ? state.LastAcceptedOperation : null,
             CurrentRound = isAuthorityDenial ? null : state.CurrentRound,
@@ -319,17 +324,21 @@ public static class AssociationReviewReducers
         };
     }
 
-    [ReducerMethod(typeof(SubmitAssociationCorrectionAction))]
-    public static AssociationReviewState ReduceCorrectionSubmitStarted(AssociationReviewState state)
+    [ReducerMethod]
+    public static AssociationReviewState ReduceCorrectionSubmitStarted(AssociationReviewState state, SubmitAssociationCorrectionAction action)
     {
         ArgumentNullException.ThrowIfNull(state);
-        if (state.IsSubmitting || state.Review is null)
+        ArgumentNullException.ThrowIfNull(action);
+        if (state.IsSubmitting || state.IsLoading || state.CurrentRound is not null || state.Review is not { } review)
         {
             return state;
         }
 
         return state with
         {
+            CurrentRound = new(review.AssociationId, review.IntakeId, review.ExpectedRevision,
+                OriginatingLoad: state.CurrentLoad, CorrectionCommandId: action.CommandId),
+            PendingDecisionCode = null,
             IsSubmitting = true,
             ValidationErrorCode = null,
             ErrorCode = null,
@@ -488,6 +497,7 @@ public static class AssociationReviewReducers
             or "association-review-note-too-long";
         return state with
         {
+            CurrentRound = null,
             IsSubmitting = false,
             ValidationErrorCode = action.ValidationErrorCode,
             FailureActivation = focusableValidation ? state.FailureActivation + 1 : state.FailureActivation,
@@ -504,18 +514,18 @@ public static class AssociationReviewReducers
             return state;
         }
 
-        bool awaitingProjection = state.Review is { } submitted &&
-            !HasAdvanced(action.Result.Review, new AssociationReviewRound(submitted.AssociationId, submitted.IntakeId, submitted.ExpectedRevision)) &&
-            string.Equals(action.Result.Review.LifecycleState, submitted.LifecycleState, StringComparison.Ordinal) &&
-            string.Equals(action.Result.Review.CorrectedProjectId, submitted.CorrectedProjectId, StringComparison.Ordinal);
-        AssociationReviewRound? pendingRound = awaitingProjection && state.Review is { } prior
-            ? new AssociationReviewRound(prior.AssociationId, prior.IntakeId, prior.ExpectedRevision)
-            : null;
+        if (state.Review is not { } submitted)
+        {
+            return state;
+        }
 
+        AssociationReviewRound consumed = state.CurrentRound ?? new(
+            submitted.AssociationId, submitted.IntakeId, submitted.ExpectedRevision, CorrectionCommandId: action.Result.CommandId);
+        bool awaitingProjection = !HasAdvanced(action.Result.Review, consumed);
         return state with
         {
             IsSubmitting = false,
-            CurrentRound = pendingRound,
+            CurrentRound = awaitingProjection ? consumed : null,
             Review = awaitingProjection ? null : action.Result.Review,
             SelectedCandidateId = awaitingProjection ? null : ReconcileSelection(action.Result.Review, state.SelectedCandidateId),
             CorrectionRationale = string.Empty,
@@ -535,8 +545,30 @@ public static class AssociationReviewReducers
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(action);
+        bool lockActiveRound = action.RequiresCurrentRead
+            || action.IsUncertainActiveOutcome
+            || action.ErrorCode is ChatBotMessageCodes.AssociationStaleEvidence
+                or ChatBotMessageCodes.AssociationCorrectionStaleEvidence
+                or ChatBotMessageCodes.IdempotencyConflictCorrection
+                or ChatBotMessageCodes.IdempotencyConflictAssociationDecision;
         if (action.OriginatingLoad is { } load && !ReferenceEquals(state.CurrentLoad, load))
         {
+            // A late response can refine only its own guard. Never move a draft or
+            // receipt into a different route, even when its association ID matches.
+            if (state.CurrentRound is { CorrectionCommandId: not null } active && ReferenceEquals(active.OriginatingLoad, load))
+            {
+                return state with { CurrentRound = lockActiveRound ? active with { Code = action.ErrorCode } : null };
+            }
+            if (load.AssociationId is { } route && state.OtherRounds.TryGetValue(route, out var other) &&
+                other.CorrectionCommandId is not null && ReferenceEquals(other.OriginatingLoad, load))
+            {
+                return state with
+                {
+                    OtherRounds = lockActiveRound
+                        ? state.OtherRounds.SetItem(route, other with { Code = action.ErrorCode })
+                        : state.OtherRounds.Remove(route),
+                };
+            }
             return state;
         }
 
@@ -560,18 +592,14 @@ public static class AssociationReviewReducers
             };
         }
 
-        bool lockActiveRound = action.RequiresCurrentRead
-            || action.IsUncertainActiveOutcome
-            || action.ErrorCode is ChatBotMessageCodes.AssociationStaleEvidence
-                or ChatBotMessageCodes.IdempotencyConflictCorrection
-                or ChatBotMessageCodes.IdempotencyConflictAssociationDecision;
         if (state.Review is { } review && lockActiveRound)
         {
             state = state with
             {
-                CurrentRound = new(review.AssociationId, review.IntakeId, review.ExpectedRevision, action.ErrorCode),
+                CurrentRound = new(review.AssociationId, review.IntakeId, review.ExpectedRevision, action.ErrorCode,
+                    CorrectionCommandId: state.CurrentRound?.CorrectionCommandId),
                 Review = null,
-                SelectedCandidateId = null,
+                SelectedCandidateId = action.IsUncertainActiveOutcome ? state.SelectedCandidateId : null,
                 LastAcceptedOperation = null,
                 RefreshedAfterConflict = false,
             };
@@ -579,6 +607,7 @@ public static class AssociationReviewReducers
 
         return state with
         {
+            CurrentRound = lockActiveRound ? state.CurrentRound : null,
             IsSubmitting = false,
             ErrorCode = action.ErrorCode,
             ErrorScope = AssociationReviewErrorScope.Submit,
@@ -617,6 +646,12 @@ public static class AssociationReviewReducers
     /// </summary>
     private static string? ReconcileSelection(AssociationReviewModel review, string? selectedCandidateId)
     {
+        if (review.CanCorrect)
+        {
+            return selectedCandidateId is { } target && review.CorrectionTargetProjectIds.Contains(target, StringComparer.Ordinal)
+                ? target : null;
+        }
+
         if (selectedCandidateId is { } existing
             && review.Candidates.Any(candidate => string.Equals(candidate.ProjectId, existing, StringComparison.Ordinal)))
         {

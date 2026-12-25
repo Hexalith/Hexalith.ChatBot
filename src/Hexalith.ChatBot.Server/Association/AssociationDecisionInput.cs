@@ -69,15 +69,31 @@ internal sealed record AssociationDecisionInput(
             throw new JsonException("An association decision object is required.");
         }
 
-        if (!element.EnumerateObject().Any(p => p.Name.Equals("expectedRevision", StringComparison.OrdinalIgnoreCase)))
+        HashSet<string> fields = new(StringComparer.OrdinalIgnoreCase);
+        foreach (JsonProperty property in element.EnumerateObject())
+        {
+            if (!fields.Add(property.Name))
+            {
+                throw new JsonException("Ambiguous decision field.");
+            }
+        }
+
+        if (!fields.Contains("expectedRevision"))
         {
             throw new JsonException("An expected decision revision is required.");
         }
 
         var input = From((IChatBotCommand)element.Deserialize(type, JsonSerializerOptions.Web)!);
-        if (input.RequiresKind && !element.EnumerateObject().Any(p => p.Name.Equals("decisionKind", StringComparison.OrdinalIgnoreCase)))
+        if (input.RequiresKind && !fields.Contains("decisionKind") ||
+            input.Command is CorrectEmailProjectAssociation && !fields.Contains("correctionKind"))
         {
             throw new JsonException("A decision kind is required.");
+        }
+
+        if (input.Command is CorrectEmailProjectAssociation correction &&
+            AssociationNotePolicy.TryNormalize(correction.CorrectionRationale, out var normalized))
+        {
+            return From(correction with { CorrectionRationale = normalized });
         }
 
         return input;
@@ -135,7 +151,8 @@ internal sealed record AssociationDecisionInput(
                 AddWorkflowResolutionAnnotation c => ChatBotOperationId.TryParse(c.EnvelopeId, out var envelope) && envelope.Value == c.EnvelopeId && Safe(c.NoteReference),
                 CorrectEmailProjectAssociation c => c.CorrectionKind == AssociationCorrectionKind.ProjectReassignment &&
                     AssociationWorkflowId.TryParse(c.PredecessorAssociationId, out var predecessor) && predecessor.Value == c.PredecessorAssociationId &&
-                    !string.Equals(c.PredecessorAssociationId, c.IntakeId, StringComparison.Ordinal) &&
+                    c.PredecessorAssociationId == c.AssociationId && c.CandidateEvidenceFingerprint.Length <= 128 &&
+                    c.PriorProjectId is { Length: <= 256 } && c.TargetProjectId is { Length: <= 256 } &&
                     Safe(c.PriorProjectId) && Safe(c.TargetProjectId) &&
                     !string.Equals(c.PriorProjectId, c.TargetProjectId, StringComparison.Ordinal),
                 _ => false,

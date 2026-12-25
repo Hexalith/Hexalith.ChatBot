@@ -9,6 +9,8 @@ namespace Hexalith.ChatBot.UI.State.AssociationReview;
 /// <param name="OriginatingLoad">Route identity to match a late refusal after navigation.</param>
 /// <param name="RejectOnly">Whether a pending rejection was already restricted by stale evidence.</param>
 /// <param name="CanResumeAfterRefresh">Whether a stale-evidence refusal on resume can recover on a fresh eligible deferred reload.</param>
+/// <param name="CorrectionCommandId">Stable correction operation guarded until an authorized successor or definitive refusal.</param>
 internal sealed record AssociationReviewRound(
     string AssociationId, string IntakeId, long Revision, string? Code = null, bool CanDismissAfterRefresh = false,
-    LoadAssociationReviewAction? OriginatingLoad = null, bool RejectOnly = false, bool CanResumeAfterRefresh = false);
+    LoadAssociationReviewAction? OriginatingLoad = null, bool RejectOnly = false, bool CanResumeAfterRefresh = false,
+    string? CorrectionCommandId = null);

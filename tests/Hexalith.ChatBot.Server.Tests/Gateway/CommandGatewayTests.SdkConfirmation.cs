@@ -335,6 +335,7 @@ public sealed partial class CommandGatewayTests
                 authorizer: correctionFixture.Authorizer,
                 associationPolicy: correctionFixture.AssociationPolicy,
                 associationSource: correctionFixture.AssociationSource,
+                directory: new ActiveProjectDirectory(),
                 admissionEvidence: correctionFixture.AdmissionEvidence),
             clock: clock,
             idempotencyStore: new DaprCoarseIdempotencyStore(state, clock, eventStore: platform))

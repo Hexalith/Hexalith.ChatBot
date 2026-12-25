@@ -509,33 +509,6 @@ internal sealed class ParticipantAuthorizationStage(
             return ChatBotAuthorizationResult.Denied(ChatBotAuthorizationReasonCodes.AssociationCorrectionTargetUnauthorized);
         }
 
-        if (correctedContextReadiness is not null &&
-            (string.Equals(submission.Request.CommandType, nameof(CaptureTaskIntent), StringComparison.Ordinal) ||
-             string.Equals(submission.Request.CommandType, nameof(MarkTaskIntentDisposition), StringComparison.Ordinal) ||
-             string.Equals(submission.Request.CommandType, nameof(ProposeAIAction), StringComparison.Ordinal) ||
-             (string.Equals(submission.Request.CommandType, nameof(DecideAiActionApproval), StringComparison.Ordinal) &&
-              !IsNonEffectfulApprovalDecision(submission.Request.Command)) ||
-             string.Equals(submission.Request.CommandType, nameof(ExecuteLowRiskAIAssistance), StringComparison.Ordinal) ||
-             string.Equals(submission.Request.CommandType, nameof(ExecuteApprovedAIAction), StringComparison.Ordinal) ||
-             string.Equals(submission.Request.CommandType, nameof(CreateOutboundDraft), StringComparison.Ordinal) ||
-             string.Equals(submission.Request.CommandType, nameof(RequestOutboundSendApproval), StringComparison.Ordinal) ||
-             (string.Equals(submission.Request.CommandType, nameof(DecideOutboundApproval), StringComparison.Ordinal) &&
-              !IsNonEffectfulApprovalDecision(submission.Request.Command)) ||
-             string.Equals(submission.Request.CommandType, nameof(ExecuteApprovedOutboundDraft), StringComparison.Ordinal)) &&
-            CommandProjectId(submission.Request.Command) is { Length: > 0 } gatedProjectId)
-        {
-            CorrectedContextReadiness readiness = await correctedContextReadiness
-                .EvaluateProjectAsync(tenantBinding.TenantId, gatedProjectId, cancellationToken)
-                .ConfigureAwait(false);
-            if (!readiness.IsUsable)
-            {
-                string blockedReason = submission.Request.CommandType is nameof(CaptureTaskIntent) or nameof(MarkTaskIntentDisposition)
-                    ? TaskIntentReasonCodes.StaleCorrectedContext
-                    : ChatBotRefusalReasonCodes.CorrectedContextInvalidated;
-                return ChatBotAuthorizationResult.Denied(blockedReason);
-            }
-        }
-
         // The project-conversation write commands were absent from this gate, so any authenticated tenant member could
         // append a message to -- or cancel an AI generation in -- a project they hold no chatbot:project-owner claim
         // for. Story 13.2 AC3 names authorization as a pre-mutation validation for cancellation, and the aggregate
@@ -593,6 +566,32 @@ internal sealed class ParticipantAuthorizationStage(
                 classification.AuthorityClass != command.SenderAuthorityClass)
             {
                 return ChatBotAuthorizationResult.Denied(OutboundSendAuthorityEvaluator.SafeDenialReason(command, actor.Principal, classification));
+            }
+        }
+
+        if (correctedContextReadiness is not null && submission.Request.CommandType switch
+        {
+            nameof(CaptureTaskIntent) or nameof(MarkTaskIntentDisposition) or nameof(ProposeAIAction) or
+                nameof(ExecuteLowRiskAIAssistance) or nameof(ExecuteApprovedAIAction) or nameof(CreateOutboundDraft) or
+                nameof(RequestOutboundSendApproval) or nameof(ExecuteApprovedOutboundDraft) => true,
+            nameof(DecideAiActionApproval) or nameof(DecideOutboundApproval) =>
+                !IsNonEffectfulApprovalDecision(submission.Request.Command),
+            _ => false,
+        })
+        {
+            string? project = CommandProjectId(submission.Request.Command);
+            bool task = submission.Request.CommandType is nameof(CaptureTaskIntent) or nameof(MarkTaskIntentDisposition);
+            if (string.IsNullOrWhiteSpace(project) || task && !CanReadProject(actor.Principal, submission.Request.Command))
+            {
+                return ChatBotAuthorizationResult.Denied(ChatBotAuthorizationReasonCodes.AuthorizationDenied);
+            }
+
+            var readiness = await correctedContextReadiness.EvaluateProjectAsync(tenantBinding.TenantId, project, cancellationToken)
+                .ConfigureAwait(false);
+            if (!readiness.IsUsable)
+            {
+                return ChatBotAuthorizationResult.Denied(task ? TaskIntentReasonCodes.StaleCorrectedContext
+                    : ChatBotRefusalReasonCodes.CorrectedContextInvalidated);
             }
         }
 
@@ -2593,15 +2592,7 @@ internal sealed class ParticipantAuthorizationStage(
             return (null, null);
         }
 
-        string? priorProjectId = element.TryGetProperty("priorProjectId", out JsonElement priorProject) &&
-            priorProject.ValueKind == JsonValueKind.String
-                ? priorProject.GetString()
-                : null;
-        string? targetProjectId = element.TryGetProperty("targetProjectId", out JsonElement targetProject) &&
-            targetProject.ValueKind == JsonValueKind.String
-                ? targetProject.GetString()
-                : null;
-        return (priorProjectId, targetProjectId);
+        return (UniqueString(element, "priorProjectId"), UniqueString(element, "targetProjectId"));
     }
 
     private static bool CanReadProject(ClaimsPrincipal principal, object? command)
@@ -2644,10 +2635,15 @@ internal sealed class ParticipantAuthorizationStage(
         // resolver, which preserves `ProjectId`; the ASP.NET/System.Text.Json path and direct callers use `projectId`.
         // Read either representation without broadening authority: duplicate case variants are ambiguous and fail
         // closed instead of allowing one serializer's value to shadow another.
+        return UniqueString(element, "projectId");
+    }
+
+    private static string? UniqueString(JsonElement element, string name)
+    {
         string? projectId = null;
         foreach (JsonProperty property in element.EnumerateObject())
         {
-            if (!string.Equals(property.Name, "projectId", StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }

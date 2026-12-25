@@ -18,7 +18,7 @@ public sealed record AssociationReviewState(
     /// <summary>Gets a value indicating whether a background refresh is in flight while keeping the current review mounted.</summary>
     public bool IsRefreshing { get; init; }
 
-    /// <summary>Guards on other routes in this circuit. Never retain review data, drafts or operation identities here.</summary>
+    /// <summary>Guards on other routes in this circuit. Only the correction command ID survives alongside its round, never review data or drafts.</summary>
     internal ImmutableDictionary<string, AssociationReviewRound> OtherRounds { get; init; } =
         ImmutableDictionary<string, AssociationReviewRound>.Empty;
 
@@ -42,6 +42,10 @@ public sealed record AssociationReviewState(
     /// failure that repeats the previous code after a retry is still announced and focused as a new attempt.
     /// </summary>
     public long FailureActivation { get; init; }
+
+    /// <summary>The selected destination must remain authorized on the current revision.</summary>
+    public string? SelectedCorrectionTargetId => SelectedCandidateId is { } target &&
+        Review?.CorrectionTargetProjectIds.Contains(target, StringComparer.Ordinal) == true ? target : null;
 
     public AssociationCandidateModel? SelectedCandidate
         => Review?.Candidates.FirstOrDefault(candidate => string.Equals(candidate.ProjectId, SelectedCandidateId, StringComparison.Ordinal));

@@ -7,14 +7,45 @@ using Generated = Hexalith.Projects.Client.Generated;
 namespace Hexalith.ChatBot.Server.Adapters.Projects;
 
 /// <summary>Binds Projects owner responses to exact tenant-scoped claims from the scoring request.</summary>
-internal sealed class ProjectsProjectDirectory(Generated.IClient projects) : IProjectDirectory
+internal sealed class ProjectsProjectDirectory(Generated.IClient projects, string? ownerTenantId = null) : IProjectDirectory
 {
+    /// <inheritdoc/>
+    public async ValueTask<IReadOnlyList<string>> ListCorrectionTargetsAsync(
+        string tenantId, string correlationId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(ownerTenantId) || ownerTenantId != tenantId)
+        {
+            return [];
+        }
+
+        // Projects v1 requires audited inspection even when we only return the IDs.
+        Generated.ProjectListResponse list = await projects.ListProjectsAsync(
+            Generated.Lifecycle.Active, correlationId, null, inspectDescriptiveMetadata: true, cancellationToken).ConfigureAwait(false);
+        if (list is not { Items: not null, Freshness: { Stale: false, TrustState: Generated.ProjectionTrustState.Trusted } })
+        {
+            return [];
+        }
+
+        return [.. list.Items.Where(project => project is
+            {
+                LifecycleState: Generated.ProjectLifecycleState.Active,
+                Freshness: { Stale: false, TrustState: Generated.ProjectionTrustState.Trusted },
+            } && AssociationScoringInput.IsTenantProject(project.ProjectId, tenantId))
+            .Select(static project => project.ProjectId)
+            .Distinct(StringComparer.Ordinal)];
+    }
+
     public async ValueTask<ProjectDirectoryAssociationResult> FindAuthorizedCandidatesAsync(
         ProjectDirectoryAssociationRequest request,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         cancellationToken.ThrowIfCancellationRequested();
+
+        if (ownerTenantId is not null && request.TenantId != ownerTenantId)
+        {
+            return ProjectDirectoryAssociationResult.Unavailable();
+        }
 
         IGrouping<string, AssociationDeterministicSignal>[] claimed = [.. AssociationScoringInput.OrderSignals(request.Signals
             .OfType<AssociationDeterministicSignal>()
@@ -142,7 +173,8 @@ internal sealed class ProjectsProjectDirectory(Generated.IClient projects) : IPr
     {
         try
         {
-            Generated.Project? project = await projects.GetProjectAsync(projectId, correlationId, null, cancellationToken)
+            Generated.Project? project = await projects.GetProjectAsync(
+                projectId, correlationId, null, inspectDescriptiveMetadata: true, cancellationToken)
                 .ConfigureAwait(false);
             return project?.ProjectId == projectId ? project : null;
         }

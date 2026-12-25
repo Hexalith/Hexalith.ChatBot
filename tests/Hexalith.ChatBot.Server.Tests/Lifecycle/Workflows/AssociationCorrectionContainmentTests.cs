@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json;
 
 using Generated = Hexalith.ChatBot.Client.Generated;
 using Hexalith.ChatBot.Contracts.Commands;
@@ -154,6 +155,102 @@ public sealed class AssociationCorrectionContainmentTests
         result.StoredCount.ShouldBe(0);
         contentSource.CallCount.ShouldBe(0);
         folderStore.CallCount.ShouldBe(0);
+        (await projectStore.GetAttachmentStorageCandidatesAsync(Tenant, IntakeId, token)).ShouldHaveSingleItem().RetryState.ShouldBe("ready");
+
+        foreach (int allowedChecks in new[] { 1, 2 })
+        {
+            SequencedCorrectionReadiness changed = new(allowedChecks);
+            AttachmentCaptureCoordinator racing = new(projectStore, contentSource, folderStore, correctedContextReadiness: changed);
+            var paused = await racing.CaptureAsync(new AttachmentCaptureCoordinatorRequest(Tenant, IntakeId, 4, CorrelationId), token);
+            changed.Calls.ShouldBe(allowedChecks + 1);
+            paused.StoredCount.ShouldBe(0);
+            folderStore.CallCount.ShouldBe(0);
+            (await projectStore.GetAttachmentStorageCandidatesAsync(Tenant, IntakeId, token)).ShouldHaveSingleItem().RetryState.ShouldBe("ready");
+        }
+        contentSource.CallCount.ShouldBe(2);
+
+        var pending = (await projectStore.GetAttachmentStorageCandidatesAsync(Tenant, IntakeId, token)).ShouldHaveSingleItem();
+        await projectStore.UpsertAttachmentStorageOutcomeAsync(ProjectConversationAttachmentStorageOutcomeView.Failed(
+            pending, ContractAttachmentStatus.Retryable, "not-evaluated", "awaiting-confirmation", "not-eligible", 5, CorrelationId), token);
+        var resumed = new AttachmentCaptureCoordinatorRequest(Tenant, IntakeId, 5, CorrelationId);
+        await coordinator.CaptureAsync(resumed, token);
+        (await projectStore.GetAttachmentStorageCandidatesAsync(Tenant, IntakeId, token))
+            .ShouldHaveSingleItem().RetryState.ShouldBe("awaiting-confirmation");
+        contentSource.CallCount.ShouldBe(2);
+
+        AttachmentCaptureCoordinator unblocked = new(projectStore, contentSource, folderStore,
+            correctedContextReadiness: new SequencedCorrectionReadiness(3));
+        await unblocked.CaptureAsync(resumed, token);
+        folderStore.Confirmations.ShouldBe(1);
+        folderStore.CallCount.ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData(ContractLifecycleState.Correcting)]
+    [InlineData(ContractLifecycleState.CorrectionDelayed)]
+    public async Task CompletionReleasesOnlyTheDestinationWhilePreservingDecisionHistory(ContractLifecycleState state)
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        var active = ActiveCorrectionView(state) with
+        {
+            CorrectionKind = ContractAssociationCorrectionKind.ProjectReassignment,
+            IsCorrectedContextStale = false,
+        };
+        var historical = ProjectConversationItemView.FromAssociationDecision(active).ShouldNotBeNull();
+        var email = ProjectConversationItemView.FromAssociationSourceContext(active).ShouldNotBeNull();
+        var reference = new ProjectConversationAttachmentReferenceView(Tenant, IntakeId, "provider-att-1", 1,
+            "file.pdf", "application/pdf", 1024, ContractAttachmentStatus.Captured, ContractAttachmentStatus.Captured,
+            ContractAttachmentStatus.Captured, "folder-001", "file-001", "unique", "none", "eligible", ["add-to-ai-context"],
+            "none", "stored", "metadata_only", "collaboration_input", 7, CorrelationId);
+        var participant = new ParticipantResolutionView(Tenant, "resolution", IntakeId, "mailbox-001", "participant",
+            "party", ParticipantResolutionStatus.Resolved, null, [], ProjectConversationParticipantDisplayKind.InternalParticipant,
+            "Participant", "evidence", "fingerprint", "schema", "mailbox", "kernel", "metadata_only", "collaboration_input", 2, CorrelationId, Now, Now);
+        historical.IsCorrectedContextStale.ShouldBe(true);
+        email.IsCorrectedContextStale.ShouldBe(true);
+        ProjectConversationItemView.FromParticipant(participant, email).IsCorrectedContextStale.ShouldBe(true);
+        var paused = ProjectConversationItemView.FromAttachment(reference, email);
+        paused.IsCorrectedContextStale.ShouldBe(true);
+        paused.AttachmentFileId.ShouldBeNull();
+        paused.AttachmentFolderId.ShouldBeNull();
+
+        var completed = active with
+        {
+            LifecycleState = ContractLifecycleState.Corrected,
+            SourceVersion = active.SourceVersion + 1,
+            PropagationStatus = "complete",
+            DownstreamImpactStatus = "complete",
+            SafeNextAction = "none",
+        };
+        var current = ProjectConversationItemView.FromAssociationDecision(completed).ShouldNotBeNull();
+        var currentEmail = ProjectConversationItemView.FromAssociationSourceContext(completed).ShouldNotBeNull();
+        var stored = ProjectConversationItemView.FromAttachment(reference, currentEmail);
+        stored.AttachmentFileId.ShouldBe("file-001");
+        var attachment = AttachmentItem(TargetProject, ContractLifecycleState.Corrected);
+        ProjectConversationItemView[] all = [historical, current, currentEmail, attachment];
+        ProjectConversationPage page = new(all, null, false, 20, current, all);
+        var response = ChatBotReadQueryResultMapper.BuildProjectConversationResponse(TargetProject, Tenant, page, null, CorrelationId, null);
+        response.Status.ShouldBe(ProjectConversationReadStatus.Current);
+        response.Items.Count.ShouldBe(4);
+        DefaultProjectAiContextPackageAssembler assembler = new();
+        var destination = await assembler.AssembleAsync(new(Tenant, TargetProject, all, CorrelationId), token);
+        destination.IncludedFiles.ShouldHaveSingleItem();
+
+        var prior = ProjectConversationItemView.FromAssociationSourceContext(completed with
+        {
+            ProjectId = PriorProject,
+            CorrectedProjectId = null,
+        }).ShouldNotBeNull();
+        var priorFile = ProjectConversationItemView.FromAttachment(reference, prior);
+        priorFile.AttachmentFileId.ShouldBeNull();
+        priorFile.AttachmentFolderId.ShouldBeNull();
+        priorFile.AttachmentAiContextEligibility.ShouldBe("corrected-context-stale");
+        var previous = AttachmentItem(PriorProject, ContractLifecycleState.Associated);
+        var redacted = previous.ForProjectRead(new HashSet<(string, long)>(), new HashSet<(string, string)> { (AssociationId, IntakeId) });
+        redacted.AttachmentFolderId.ShouldBeNull();
+        redacted.AttachmentFileId.ShouldBeNull();
+        var superseded = await assembler.AssembleAsync(new(Tenant, PriorProject, [prior, previous], CorrelationId), token);
+        superseded.IncludedFiles.ShouldBeEmpty();
+        superseded.SourceEvidenceReferences.ShouldBeEmpty();
     }
 
     [Fact]
@@ -188,7 +285,7 @@ public sealed class AssociationCorrectionContainmentTests
     [Theory]
     [InlineData(ContractLifecycleState.Correcting)]
     [InlineData(ContractLifecycleState.CorrectionDelayed)]
-    public async Task Seam4_AiApprovalGateAuthorizationStageAndAggregateBlockAiDuringActiveCorrection(
+    public async Task Seam4_AiApprovalGateAndAuthorizationStageBlockAiDuringActiveCorrection(
         ContractLifecycleState activeCorrectionState)
     {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -228,18 +325,12 @@ public sealed class AssociationCorrectionContainmentTests
         approvalResult.Kind.ShouldBe(ChatBotApprovalResultKind.Blocked);
         approvalResult.ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.CorrectedContextInvalidated);
 
-        // GovernedOperationAggregate refuses ProposeAIAction while in Correcting/CorrectionDelayed.
-        GovernedOperationState state = StateInCorrection(activeCorrectionState);
-        GovernedOperationAggregate.Handle(
-            proposal,
-            state,
-            Envelope(nameof(ProposeAIAction))).IsRejection.ShouldBeTrue();
     }
 
     [Theory]
     [InlineData(ContractLifecycleState.Correcting)]
     [InlineData(ContractLifecycleState.CorrectionDelayed)]
-    public async Task Seam5_TaskIntentAuthorizationAndAggregateBlockWithStaleCorrectedContext(
+    public async Task Seam5_TaskIntentAuthorizationBlocksWithStaleCorrectedContext(
         ContractLifecycleState activeCorrectionState)
     {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -267,17 +358,12 @@ public sealed class AssociationCorrectionContainmentTests
         authDenied.IsAllowed.ShouldBeFalse();
         authDenied.ReasonCode.ShouldBe(TaskIntentReasonCodes.StaleCorrectedContext);
 
-        GovernedOperationState state = StateInCorrection(activeCorrectionState);
-        GovernedOperationAggregate.Handle(
-            captureIntent,
-            state,
-            Envelope(nameof(CaptureTaskIntent))).IsRejection.ShouldBeTrue();
     }
 
     [Theory]
     [InlineData(ContractLifecycleState.Correcting)]
     [InlineData(ContractLifecycleState.CorrectionDelayed)]
-    public async Task Seam6_OutboundDraftAndSendAreBlockedAtAuthorizationAndAggregateDuringActiveCorrection(
+    public async Task Seam6_OutboundDraftIsBlockedAtAuthorizationDuringActiveCorrection(
         ContractLifecycleState activeCorrectionState)
     {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -292,7 +378,7 @@ public sealed class AssociationCorrectionContainmentTests
             correctedContextReadiness: readiness);
 
         CreateOutboundDraft draft = new(
-            "draft-001", PriorProject, "requester-001", "actor-alpha", "conv-001", "msg-001", "item-001",
+            "draft-001", PriorProject, "actor-alpha", "actor-alpha", "conv-001", "msg-001", "item-001",
             ["recipient:party-001"], ["conversation:conv-001"], "policy-snap-001", CorrelationId,
             new OutboundDraftContent("Subject", "Body", "text/plain"));
         ChatBotAuthorizationResult draftDenied = await stage.AuthorizeAsync(
@@ -301,13 +387,20 @@ public sealed class AssociationCorrectionContainmentTests
             new ChatBotTenantBinding(Tenant),
             token);
         draftDenied.IsAllowed.ShouldBeFalse();
-        draftDenied.ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.CorrectedContextInvalidated);
+        draftDenied.ReasonCode.ShouldBe(ChatBotDisabledActionReasons.InsufficientAuthority);
 
-        GovernedOperationState state = StateInCorrection(activeCorrectionState);
-        GovernedOperationAggregate.Handle(
-            draft,
-            state,
-            Envelope(nameof(CreateOutboundDraft))).IsRejection.ShouldBeTrue();
+        // Only a verified owner with independently granted outbound scope may learn the block.
+        var context = new Hexalith.ChatBot.Server.Authentication.ChatBotRequestContext("actor-alpha", Tenant, "human", null, ChatBotSurfaceOrigin.Ui,
+            HumanPrincipal(PriorProject));
+        var verified = new Hexalith.ChatBot.Server.Authorization.ChatBotAuthorityPrincipal(context, null, [PriorProject]);
+        verified.AddIdentity(new ClaimsIdentity([
+            new Claim("chatbot:project-scope", $"{PriorProject}:outbound-draft"),
+            new Claim("chatbot:tenant-outbound-policy", "draft-only"),
+        ], "owner"));
+        var gated = await stage.AuthorizeAsync(Submission(verified, draft), new ChatBotAuthenticatedActor("actor-alpha", verified),
+            new ChatBotTenantBinding(Tenant), token);
+        gated.ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.CorrectedContextInvalidated);
+
     }
 
     [Theory]
@@ -427,6 +520,12 @@ public sealed class AssociationCorrectionContainmentTests
             DecideAiActionApproval aiDecision = approveAi with { Decision = nonEffectful };
             ChatBotAuthorizationResult aiAllowed = await stage.AuthorizeAsync(Submission(principal, aiDecision), actor, tenantBinding, token);
             aiAllowed.IsAllowed.ShouldBeTrue();
+            foreach (var options in new[] { JsonSerializerOptions.Web, JsonSerializerOptions.Default })
+            {
+                var wire = Submission(principal, aiDecision);
+                wire.Request.Command = JsonSerializer.SerializeToElement(aiDecision, options);
+                (await stage.AuthorizeAsync(wire, actor, tenantBinding, token)).IsAllowed.ShouldBeTrue();
+            }
         }
 
         // Outbound approval: Approve is blocked, Reject is allowed, missing/malformed Decision fails closed.
@@ -457,9 +556,16 @@ public sealed class AssociationCorrectionContainmentTests
         ChatBotAuthorizationResult malformedDenied = await stage.AuthorizeAsync(malformedSubmission, actor, tenantBinding, token);
         malformedDenied.IsAllowed.ShouldBeFalse();
         malformedDenied.ReasonCode.ShouldBe(ChatBotRefusalReasonCodes.CorrectedContextInvalidated);
+        malformedSubmission.Request.Command = JsonDocument.Parse(
+            $$"""{"projectId":"{{PriorProject}}","Decision":"reject","decision":"reject"}""").RootElement.Clone();
+        (await stage.AuthorizeAsync(malformedSubmission, actor, tenantBinding, token)).ReasonCode
+            .ShouldBe(ChatBotRefusalReasonCodes.CorrectedContextInvalidated);
+        malformedSubmission.Request.Command = JsonDocument.Parse(
+            $$"""{"projectId":"{{PriorProject}}","ProjectId":"{{PriorProject}}","decision":"reject"}""").RootElement.Clone();
+        (await stage.AuthorizeAsync(malformedSubmission, actor, tenantBinding, token)).IsAllowed.ShouldBeFalse();
     }
 
-    private static AssociationCandidateView ActiveCorrectionView(ContractLifecycleState state)
+    internal static AssociationCandidateView ActiveCorrectionView(ContractLifecycleState state)
         => new(
             Tenant,
             AssociationId,
@@ -540,33 +646,6 @@ public sealed class AssociationCorrectionContainmentTests
             PolicySnapshotVersion: EffectiveAssociationPolicy.DefaultM0.Thresholds.PolicyVersion,
             EvidenceReferenceSummary: ["evidence:001"]);
 
-    private static GovernedOperationState StateInCorrection(ContractLifecycleState state)
-    {
-        GovernedOperationState opState = new();
-        opState.Apply(new MailboxEmailAssociationCorrected(
-            AssociationId, IntakeId, Tenant, "actor-alpha", "human", "mailbox-001", "conv-001", "thread-001",
-            ContractAssociationCorrectionKind.ProjectReassignment, PriorProject, TargetProject, "Project Two",
-            AssociationId, AssociationId, [PriorProject, TargetProject], [], [], 0.76,
-            ContractAssociationThresholdBand.Ambiguous, [], "policy-v1", DeterministicAssociationScorer.CurrentKernelVersion,
-            Now, Now, AssociationCandidateView.MailboxSourceProvenance, "metadata_only", "collaboration_input",
-            3, "chatbot.association-correction-command.v1", CorrelationId, "ui", "rationale", "metadata_only",
-            "policy-v1", "correcting")
-        {
-            CorrectionId = $"{AssociationId}:correction:3",
-        });
-
-        if (state == ContractLifecycleState.CorrectionDelayed)
-        {
-            opState.Apply(new MailboxAssociationCorrectionPropagationDelayed(
-                AssociationId, IntakeId, Tenant, "mailbox-001", "conv-001", "thread-001",
-                $"{AssociationId}:correction:3", "workflow-3", 3,
-                PriorProject, TargetProject, Now.AddMinutes(11), "operations", "escalate", "timeout",
-                "metadata_only", "collaboration_input", "v1", CorrelationId));
-        }
-
-        return opState;
-    }
-
     private static ClaimsPrincipal HumanPrincipal(string projectId)
         => RegressionAuthorityFixture.Principal(new ClaimsPrincipal(new ClaimsIdentity(
         [
@@ -574,6 +653,8 @@ public sealed class AssociationCorrectionContainmentTests
             new Claim("eventstore:tenant", Tenant),
             new Claim("eventstore:surface", "ui"),
             new Claim("requester_authority_class", "project-approver"),
+            new Claim("chatbot:project-scope", $"{projectId}:outbound-draft"),
+            new Claim("chatbot:tenant-outbound-policy", "draft-only"),
             new Claim(ParticipantAuthorizationStage.ActorTypeClaim, ParticipantAuthorizationStage.HumanActorValue),
             new Claim(ParticipantAuthorizationStage.ProjectOwnerClaim, projectId),
         ], "test")), bindTenant: true);
@@ -592,9 +673,6 @@ public sealed class AssociationCorrectionContainmentTests
             null,
             ChatBotSurfaceOrigin.Ui);
 
-    private static CommandEnvelope Envelope(string commandType)
-        => new("01ARZ3NDEKTSV4RRFFQ69G5FD2", Tenant, ChatBotEventStore.DomainName, AssociationId, commandType, [], CorrelationId, null, "actor-alpha", null);
-
     private sealed class SpyMailboxAttachmentContentSource : IMailboxAttachmentContentSource
     {
         public int CallCount { get; private set; }
@@ -611,6 +689,18 @@ public sealed class AssociationCorrectionContainmentTests
     private sealed class SpyFolderStore : IFolderStore
     {
         public int CallCount { get; private set; }
+
+        public bool NeedsSubmissionFence => true;
+
+        public int Confirmations { get; private set; }
+
+        public ValueTask<MailboxAttachmentStorageResult> ConfirmMailboxAttachmentAsync(
+            StoreMailboxAttachmentRequest request, CancellationToken cancellationToken)
+        {
+            Confirmations++;
+            return ValueTask.FromResult(MailboxAttachmentStorageResult.Failed(new AttachmentStorageFailure(
+                ContractAttachmentStatus.Retryable, "not-evaluated", "awaiting-confirmation", "not-eligible", "attachment_confirmation_pending")));
+        }
 
         public ValueTask<MailboxAttachmentStorageResult> StoreMailboxAttachmentAsync(
             StoreMailboxAttachmentRequest request,

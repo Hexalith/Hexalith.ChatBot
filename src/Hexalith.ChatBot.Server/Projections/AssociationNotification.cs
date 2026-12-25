@@ -71,4 +71,5 @@ internal sealed record AssociationNotification(
     DateTimeOffset? RevisitAt = null,
     long? PropagationGeneration = null,
     string? PropagationEventDigest = null,
-    IReadOnlyList<AssociationLearnedSignalProvenance>? LearnedSignalEvaluations = null);
+    IReadOnlyList<AssociationLearnedSignalProvenance>? LearnedSignalEvaluations = null,
+    bool CorrectionEvidenceEnabled = false);

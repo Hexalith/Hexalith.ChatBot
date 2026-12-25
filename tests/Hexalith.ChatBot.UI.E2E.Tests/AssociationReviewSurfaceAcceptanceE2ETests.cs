@@ -809,9 +809,14 @@ public sealed class AssociationReviewSurfaceAcceptanceE2ETests
             ConfigureAssociationRead = status =>
             {
                 ConfigureTwoCandidates(status, Volatile.Read(ref revision), observedAt);
-                status.PriorProjectId = ProjectAlpha;
+                status.Candidates = phase == "correcting" ? [] : [status.Candidates.First()];
+                status.EvidenceRefs = phase == "correcting" ? [] : status.Candidates.First().EvidenceRefs;
+                status.Exclusions = [];
+                status.CurrentProjectId = phase == "correcting" ? ProjectBeta : ProjectAlpha;
+                status.CorrectionTargetProjectIds = phase is "correcting" or "ineligible" ? null : ["project-gamma", ProjectBeta];
+                status.PriorProjectId = phase == "correcting" ? ProjectAlpha : null;
                 status.CorrectedProjectId = phase == "correcting" ? ProjectBeta : null;
-                status.PredecessorAssociationId = AssociationId;
+                status.PredecessorAssociationId = phase == "correcting" ? AssociationId : null;
                 status.SupersedesAssociationId = phase == "correcting" ? AssociationId : null;
                 status.SupersedingCorrectionId = phase == "correcting" ? $"{AssociationId}:correction:3" : null;
                 status.LifecycleState = phase == "correcting" ? LifecycleState.Correcting : LifecycleState.Associated;
@@ -840,7 +845,7 @@ public sealed class AssociationReviewSurfaceAcceptanceE2ETests
                         new Dictionary<string, IEnumerable<string>>(),
                         new Generated.ProblemDetails
                         {
-                            Code = "idempotency_conflict_correction",
+                            Code = language == "en" ? "association_stale_evidence" : "idempotency_conflict_correction",
                             Category = Generated.ProblemDetailsCategory.Conflict,
                         },
                         null);
@@ -873,9 +878,9 @@ public sealed class AssociationReviewSurfaceAcceptanceE2ETests
 
         // Non-modal inline correction surface (never an open modal or dialog).
         await Assertions.Expect(page.Locator("dialog[open], [role='dialog']:visible")).ToHaveCountAsync(0);
-        ILocator group = page.Locator("#association-candidates-group");
-        ILocator radio0 = page.Locator("#association-candidate-radio-0");
-        ILocator radio1 = page.Locator("#association-candidate-radio-1");
+        ILocator group = page.Locator("[id$='correction-targets']");
+        ILocator radio0 = page.Locator("[id$='correction-target-0']");
+        ILocator radio1 = page.Locator("[id$='correction-target-1']");
         ILocator rationale = page.Locator("fluent-textarea[id$='association-correction-rationale'] textarea");
         ILocator submitCorrection = page.Locator("[data-chatbot-stable-id$='association-correction-submit'] fluent-button");
 
@@ -887,13 +892,17 @@ public sealed class AssociationReviewSurfaceAcceptanceE2ETests
         await submitCorrection.ClickAsync(new() { Force = true });
         await Assertions.Expect(page.Locator("[data-chatbot-validation-summary]")).ToBeFocusedAsync();
         await Assertions.Expect(group).ToHaveAttributeAsync("aria-invalid", "true");
+        await Assertions.Expect(group).ToHaveAttributeAsync("aria-describedby", "association-review-validation-summary");
+        await Assertions.Expect(page.Locator("#association-review-validation-summary")).ToBeVisibleAsync();
+        await page.Locator("[id$='association-fix-validation']").ClickAsync();
+        await Assertions.Expect(radio0).ToBeFocusedAsync();
         await Assertions.Expect(page.Locator("fluent-textarea[id$='association-correction-rationale']")).ToHaveAttributeAsync("aria-invalid", "false");
         await Assertions.Expect(rationale).ToHaveValueAsync("Safe metadata rationale");
 
         // Select alternate target via keyboard (ArrowDown to Project Beta) and test unsafe rationale validation.
-        await radio0.FocusAsync();
         await page.Keyboard.PressAsync("ArrowDown");
         await Assertions.Expect(radio1).ToHaveAttributeAsync("aria-checked", "true");
+        (await group.GetAttributeAsync("aria-describedby")).ShouldBeNull();
         await rationale.FillAsync("Bearer\nsecret-token");
         await submitCorrection.ClickAsync();
         await Assertions.Expect(page.Locator("[data-chatbot-validation-summary]")).ToBeFocusedAsync();
@@ -911,11 +920,20 @@ public sealed class AssociationReviewSurfaceAcceptanceE2ETests
 
         await page.Locator("#association-refresh").ClickAsync();
         await Assertions.Expect(rationale).ToHaveValueAsync("Correcting to Project Beta from safe metadata.");
-        await radio1.ClickAsync();
-        await Assertions.Expect(submitCorrection).Not.ToHaveAttributeAsync("aria-disabled", "true");
+        await Assertions.Expect(submitCorrection).ToHaveAttributeAsync("aria-disabled", "true");
+        submissions.Reader.TryPeek(out _).ShouldBeFalse();
+        phase = "correcting";
+        Volatile.Write(ref revision, 3);
+        await page.Locator("#association-refresh").ClickAsync();
+        await Assertions.Expect(page.Locator("[data-chatbot-correction-ai-blocked]")).ToBeVisibleAsync();
+        submissions.Reader.TryPeek(out _).ShouldBeFalse();
 
         // Eligible commit -> sends DecisionSlotId & ExpectedRevision, reloads into Correcting with predecessor/successor & AI block.
         phase = "associated";
+        Volatile.Write(ref revision, 2);
+        await page.ReloadAsync();
+        await radio1.ClickAsync();
+        await rationale.FillAsync("Correcting to Project Beta from safe metadata.");
         await submitCorrection.ClickAsync();
         ILocator body = page.Locator("body");
         await Assertions.Expect(body).ToContainTextAsync($"{AssociationId}:correction:3");
@@ -923,6 +941,7 @@ public sealed class AssociationReviewSurfaceAcceptanceE2ETests
         await Assertions.Expect(page.Locator("[data-chatbot-stable-id$='association-correction-submit']")).ToHaveCountAsync(0);
         submissions.Reader.TryRead(out Commands.IChatBotCommand? committedCmd).ShouldBeTrue();
         var correction = committedCmd.ShouldBeOfType<Commands.CorrectEmailProjectAssociation>();
+        correction.CandidateEvidenceFingerprint.ShouldBe(new string('c', 64));
         correction.PriorProjectId.ShouldBe(ProjectAlpha);
         correction.TargetProjectId.ShouldBe(ProjectBeta);
         correction.ExpectedRevision.ShouldBe(2);
@@ -933,7 +952,7 @@ public sealed class AssociationReviewSurfaceAcceptanceE2ETests
         phase = "associated";
         Volatile.Write(ref revision, 2);
         await page.ReloadAsync();
-        await Assertions.Expect(page.Locator("#association-candidates-group")).ToBeVisibleAsync();
+        await Assertions.Expect(page.Locator("[id$='correction-targets']")).ToBeVisibleAsync();
         await radio1.ClickAsync();
         await rationale.FillAsync("Competing correction");
         phase = "conflict";
@@ -946,15 +965,22 @@ public sealed class AssociationReviewSurfaceAcceptanceE2ETests
         phase = "associated";
         Volatile.Write(ref revision, 2);
         await page.ReloadAsync();
-        await Assertions.Expect(page.Locator("#association-candidates-group")).ToBeVisibleAsync();
+        await Assertions.Expect(page.Locator("[id$='correction-targets']")).ToBeVisibleAsync();
         await radio1.ClickAsync();
         await rationale.FillAsync("Will be cleared on 403");
         phase = "forbidden";
         await submitCorrection.ClickAsync();
-        await Assertions.Expect(page.Locator("#association-candidates-group")).ToHaveCountAsync(0);
+        await Assertions.Expect(page.Locator("[id$='correction-targets']")).ToHaveCountAsync(0);
         submissions.Reader.TryRead(out _).ShouldBeTrue();
         (await page.ContentAsync()).ShouldNotContain("Will be cleared on 403");
         await AssertZeroAxeViolationsAsync(page, $"Story210-Forbidden-{language}");
+
+        phase = "ineligible";
+        await page.ReloadAsync();
+        await Assertions.Expect(page.Locator("#association-review-status")).ToBeVisibleAsync();
+        await Assertions.Expect(group).ToHaveCountAsync(0);
+        await Assertions.Expect(submitCorrection).ToHaveCountAsync(0);
+        await AssertZeroAxeViolationsAsync(page, $"Story210-Ineligible-{language}");
     }
 
     private static async Task<IPage> OpenReviewAsync(IBrowserContext context, string baseUri, string associationId, string language)

@@ -7,6 +7,7 @@ using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.Contracts.Queries;
+using Hexalith.ChatBot.Server.Adapters.Projects;
 using Hexalith.ChatBot.Server.Association;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Authorization;
@@ -350,6 +351,134 @@ public sealed class AssociationRoutingStatusReceivedFallbackTests
         matching.Success.ShouldBeTrue();
         AssociationRoutingStatus status = JsonSerializer.Deserialize<AssociationRoutingStatus>(matching.PayloadBytes!, JsonSerializerOptions.Web).ShouldNotBeNull();
         status.LifecycleState.ShouldBe(LifecycleState.NeedsReview);
+    }
+
+    /// <summary>Confirms the generated client sees a narrowed review and a separate authorized correction list.</summary>
+    [Fact]
+    public async Task ConfirmedRoutingOffersOnlyCurrentOwnerAuthorizedUnscoredProjects()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        ProjectionEventDto[] events = MailboxAssociationProjectionTests.Events();
+        MailboxAssociationContextView capture = MailboxAssociationContextFold.Normalize(Tenant, IntakeId, events[1]);
+        var binding = new MailboxAssociationProjectionBinding(Tenant, $"mailbox-association-{Tenant}");
+        var projectionStore = new InMemoryAssociationProjectionStore();
+        const string selected = "project-a";
+        const string target = "project-c";
+        var confirmed = events[0] with
+        {
+            EventTypeName = typeof(MailboxEmailAssociationConfirmed).FullName!,
+            Payload = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                TenantId = Tenant, AssociationId, IntakeId, ProjectId = selected,
+                CandidateProjectIds = new[] { selected, "project-discarded" },
+            }, JsonSerializerOptions.Web),
+        };
+        var streams = new MailboxAssociationProjectionTestSource(events, association: (AssociationId, confirmed));
+        var clock = new TrustedAuthorityClock();
+        var owner = new SyntheticOwnerAuthorityProvider(clock)
+        {
+            Allows = request => !request.ResourceId.StartsWith("project-denied-", StringComparison.Ordinal),
+        };
+        var linked = new AssociationCandidate(selected, "Authorized source", 0.8, 1,
+            [AssociationReasonCode.ExplicitProjectIdentifierMatched], [new("source", "fingerprint", "rule")], [], true);
+        AssociationCandidateView view = new(
+            Tenant, AssociationId, IntakeId, capture.MailboxId, capture.ConversationId, capture.ThreadId, selected, linked.DisplayName,
+            LifecycleState.Associated, AssociationScoringOutcome.CandidatesGenerated, AssociationThresholdBand.Ambiguous,
+            0.8, [linked], [], "policy.v1", AssociationCandidateView.CurrentSchemaVersion,
+            AssociationCandidateView.MailboxSourceProvenance, Server.Association.Scoring.DeterministicAssociationScorer.CurrentKernelVersion,
+            "metadata_only", "collaboration_input", 1, CorrelationId, confirmed.Timestamp, confirmed.Timestamp,
+            DecisionKind: AssociationDecisionKind.Associate, DecisionEvidenceFingerprint: capture.CaptureDigest)
+        {
+            LearnedSignalEvaluations =
+            [
+                new("dataset", "hidden-correction", AssociationId, "policy.v1", "authority", "kind", "sensitive-feature",
+                    "bounded", 0.1, 0, null, "metadata_only", AssociationReasonCode.CorrectionLearnedSignalUncalibrated,
+                    confirmed.Timestamp, confirmed.Timestamp.AddDays(1)) { TargetProjectId = "project-discarded" },
+            ],
+        };
+        await projectionStore.SaveAsync(view, token);
+
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+            {
+                SdkRouteFixtureAuthorization.AllowCanonicalRouteHandlers(services);
+                RegressionAuthorityFixture.AddOwners(services);
+                services.AddSingleton<ISystemClock>(clock);
+                services.AddSingleton<IChatBotOwnerAuthorityProvider>(owner);
+                services.AddSingleton<IAssociationProjectionStore>(projectionStore);
+                services.AddSingleton<IProjectDirectory>(new ProjectsProjectDirectory(new CorrectionProjectListClient(), Tenant));
+                services.AddSingleton(binding);
+                services.AddKeyedSingleton<IAuthoritativeEventStreamReader>(MailboxAssociationSourceReader.ReaderKey, streams);
+                services.AddSingleton<IReadModelStore>(new MailboxAssociationProjectionTestStore(binding)
+                {
+                    Entry = new(capture, "current"),
+                });
+                services.AddFixturePrincipalAuthentication().AddSingleton<IStartupFilter>(
+                    new TrustedAuthorityPrincipalStartupFilter(_ =>
+                    {
+                        ClaimsPrincipal human = TrustedAuthorityFixture.Principal(Tenant, actorClass: "human");
+                        ((ClaimsIdentity)human.Identity!).AddClaim(new Claim("eventstore:surface", "ui"));
+                        return human;
+                    }));
+            }));
+        using HttpClient http = factory.CreateClient();
+        var client = new ChatBotClient(new Client.Generated.Client(http));
+        Task<Client.Generated.AssociationRoutingStatus> ReadAsync() =>
+            client.GetAssociationRoutingStatusAsync(AssociationId, correlationId: CorrelationId, cancellationToken: token);
+
+        (await ReadAsync()).CorrectionTargetProjectIds.ShouldBeNull();
+        http.DefaultRequestHeaders.Add("X-Hexalith-Surface-Origin", "ui");
+        var status = await ReadAsync();
+        status.CurrentProjectId.ShouldBe(selected);
+        status.PriorProjectId.ShouldBeNull();
+        status.Candidates.ShouldHaveSingleItem().ProjectId.ShouldBe(selected);
+        status.DecisionEvidenceFingerprint.ShouldBe(capture.CaptureDigest);
+        status.CorrectionTargetProjectIds.ShouldNotBeNull().ShouldHaveSingleItem().ShouldBe(target);
+        var evaluation = status.LearnedSignalEvaluations.ShouldNotBeNull().ShouldHaveSingleItem();
+        evaluation.FeatureKey.ShouldBe("redacted");
+        evaluation.SourceCorrectionId.ShouldBe("redacted");
+        evaluation.TargetProjectId.ShouldBeNull();
+        owner.Requests.ShouldNotContain(request => request.ResourceId == "project-discarded");
+        foreach (string resource in new[] { selected, target, IntakeId, AssociationId })
+        {
+            owner.Allows = request => !request.ResourceId.StartsWith("project-denied-", StringComparison.Ordinal) &&
+                (request.Operation != nameof(CorrectEmailProjectAssociation) || request.ResourceId != resource);
+            (await ReadAsync()).CorrectionTargetProjectIds.ShouldBeNull();
+        }
+
+        owner.Allows = _ => true;
+        await projectionStore.SaveAsync(view with { DecisionEvidenceFingerprint = new string('a', 64) }, token);
+        (await ReadAsync()).CorrectionTargetProjectIds.ShouldBeNull();
+        await projectionStore.SaveAsync(view, token);
+        streams.SetAssociationEvent(AssociationId, confirmed, events[1] with { EventTypeName = "newer" });
+        (await ReadAsync()).CorrectionTargetProjectIds.ShouldBeNull();
+
+        // Both prior and current Projects remain readable after a correction. Only
+        // the authoritative new destination can be the source of the next correction.
+        owner.Allows = request => !request.ResourceId.StartsWith("project-denied-", StringComparison.Ordinal);
+        streams.SetAssociationEvent(AssociationId, confirmed, events[1] with
+        {
+            EventTypeName = typeof(MailboxEmailAssociationCorrected).FullName!,
+            Payload = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                TenantId = Tenant, AssociationId, IntakeId, PriorProjectId = selected, CorrectedProjectId = target,
+            }, JsonSerializerOptions.Web),
+        });
+        var corrected = view with
+        {
+            SourceVersion = 2,
+            LifecycleState = LifecycleState.Corrected,
+            PriorProjectId = selected,
+            CorrectedProjectId = target,
+            Candidates = [],
+        };
+        await projectionStore.SaveAsync(corrected, token);
+        (await ReadAsync()).CorrectionTargetProjectIds.ShouldBeNull();
+        await projectionStore.SaveAsync(corrected with { ProjectId = target }, token);
+        var successor = await ReadAsync();
+        successor.CurrentProjectId.ShouldBe(target);
+        successor.Candidates.ShouldBeEmpty();
+        successor.CorrectionTargetProjectIds.ShouldNotBeNull().ShouldHaveSingleItem().ShouldBe(selected);
     }
 
     [Fact]

@@ -550,7 +550,7 @@ public sealed partial class CommandGatewayTests
     }
 
     [Fact]
-    public async Task AssociationCorrectionAllowsSuccessorAssociationAgainstLegacyCorrectionOnDifferentAssociation()
+    public async Task AssociationCorrectionKeepsDistinctWorkflowRoundsIndependentForSameIntake()
     {
         var token = TestContext.Current.CancellationToken;
         var clock = new FixedClock();
@@ -558,27 +558,16 @@ public sealed partial class CommandGatewayTests
         var audit = new RecordingAuditWriter();
         var command = AssociationCorrectionCommand();
         var first = Submission(UiReviewer(), command, origin: ChatBotSurfaceOrigin.Ui);
-        var prior = new InMemoryCoarseIdempotencyStore(clock);
-        var accepted = (await Gateway(dispatcher, auditWriter: audit, clock: clock, idempotencyStore: prior,
-            commandAllowlist: new ChatBotSpineCommandAllowlist()).SubmitAsync(first, token)).Accepted.ShouldNotBeNull();
-
-        var current = prior.Records.Single();
-        var legacy = current with { CoarseKeyHash = current.LegacyKeyHash.ShouldNotBeNull(), LegacyKeyHash = null };
         var state = new FakeCoarseIdempotencyStateClient();
-        state.SeedDomain(legacy);
-        var history = new RecordingAuditWriter();
-        var evidence = audit.GetPostCommitEnvelopes(legacy.TenantId, legacy.CommandId).Single();
-        await history.RecordPostCommitAsync(evidence with { IdempotencyKey = legacy.CoarseKeyHash }, token);
-
-        var gateway = Gateway(dispatcher, clock: clock, idempotencyStore: new DaprCoarseIdempotencyStore(state, clock, history),
+        var gateway = Gateway(dispatcher, clock: clock, idempotencyStore: new DaprCoarseIdempotencyStore(state, clock, audit),
             commandAllowlist: new ChatBotSpineCommandAllowlist());
+        (await gateway.SubmitAsync(first, token)).IsAccepted.ShouldBeTrue();
 
-        // Successor association for the SAME IntakeId and actor with a lower/reset SourceVersion must not conflict with legacy A1.
         const string successorAssociation = "01ARZ3NDEKTSV4RRFFQ69G5FB9";
         var successorCommand = command with
         {
             AssociationId = successorAssociation,
-            PredecessorAssociationId = command.AssociationId,
+            PredecessorAssociationId = successorAssociation,
             SourceVersion = 1,
             ExpectedRevision = 1,
             DecisionSlotId = Hexalith.ChatBot.Contracts.Identities.AssociationDecisionSlot.ForRound(successorAssociation, 1),

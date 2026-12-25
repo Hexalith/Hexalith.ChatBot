@@ -2498,6 +2498,7 @@ public sealed partial class AcceptedCommandDispatcherTests
             authorizer: fixture.Authorizer,
             associationPolicy: fixture.AssociationPolicy,
             associationSource: fixture.AssociationSource,
+            directory: new ActiveProjectDirectory(),
             admissionEvidence: fixture.AdmissionEvidence);
         return (dispatcher, context);
     }
@@ -2578,7 +2579,7 @@ public sealed partial class AcceptedCommandDispatcherTests
             authorizer: fixture.Authorizer,
             associationPolicy: fixture.AssociationPolicy,
             associationSource: fixture.AssociationSource,
-            directory: new EmptyProjectDirectory(),
+            directory: new ActiveProjectDirectory(),
             admissionEvidence: fixture.AdmissionEvidence);
 
         var response = await dispatcher.DispatchAsync(context, token);
@@ -2590,12 +2591,79 @@ public sealed partial class AcceptedCommandDispatcherTests
             request.Operation == nameof(Hexalith.ChatBot.Contracts.Commands.DeferEmailProjectAssociation));
     }
 
-    private sealed class EmptyProjectDirectory : Hexalith.ChatBot.Server.Adapters.Projects.IProjectDirectory
+    [Theory]
+    [InlineData("ProposeAIAction")]
+    [InlineData("ExecuteLowRiskAIAssistance")]
+    [InlineData("DecideAiActionApproval")]
+    [InlineData("ExecuteApprovedAIAction")]
+    [InlineData("CaptureTaskIntent")]
+    [InlineData("MarkTaskIntentDisposition")]
+    [InlineData("CreateOutboundDraft")]
+    [InlineData("RequestOutboundSendApproval")]
+    [InlineData("DecideOutboundApproval")]
+    [InlineData("ExecuteApprovedOutboundDraft")]
+    public async Task RechecksCorrectionAtDispatchIncludingAfterOutboundChannelReads(string operation)
     {
-        public ValueTask<Hexalith.ChatBot.Server.Adapters.Projects.ProjectDirectoryAssociationResult> FindAuthorizedCandidatesAsync(
-            Hexalith.ChatBot.Server.Adapters.Projects.ProjectDirectoryAssociationRequest request,
-            CancellationToken cancellationToken = default)
-            => ValueTask.FromResult(new Hexalith.ChatBot.Server.Adapters.Projects.ProjectDirectoryAssociationResult(true, [], []));
+        bool send = operation == "ExecuteApprovedOutboundDraft";
+        var readiness = new SequencedCorrectionReadiness(send ? 1 : 0);
+        RecordingEventStoreGatewayClient gateway = new();
+        SpyOutboundMailboxSender sender = new();
+        AcceptedCommandDispatcher dispatcher = new(gateway, new NoOpParticipantResolutionOrchestrator(),
+            new NoOpAssociationScoringOrchestrator(), new FixedClock(), outboundMailboxSender: sender,
+            correctedContextReadiness: readiness);
+        ChatBotGatewayContext context = operation switch
+        {
+            "CreateOutboundDraft" => OutboundDraftContext(OutboundDraft("draft-001")),
+            "ExecuteApprovedOutboundDraft" => OutboundSendContext(OutboundSend("send-001")),
+            _ => Context(operation switch
+            {
+                "ProposeAIAction" => WireAiActionProposalCommand(),
+                "ExecuteLowRiskAIAssistance" => WireLowRiskExecutionCommand(),
+                "ExecuteApprovedAIAction" => WireApprovedAiExecutionCommand(),
+                "DecideAiActionApproval" => JsonSerializer.SerializeToElement(new Contracts.Commands.DecideAiActionApproval(
+                    "project-001", "approval-001", "proposal-001", "source-001", Contracts.Enums.ApprovalDecisionKind.Approve,
+                    1, CorrelationId, "decision-001")),
+                "RequestOutboundSendApproval" => JsonSerializer.SerializeToElement(OutboundApprovalRequest("approval-001")),
+                "DecideOutboundApproval" => JsonSerializer.SerializeToElement(OutboundApprovalDecision("decision-001")),
+                _ => JsonSerializer.SerializeToElement(new { projectId = "project-001" }),
+            }, commandType: operation),
+        };
+        context.SetRiskClassification(ChatBotRiskClassification.Classified(LowRiskClassification()));
+        context.SetApprovalResult(ChatBotApprovalResult.AllowedLowRiskExecution("policy-snap-001", "low-risk-execute-allowed"));
+        var refusal = await Should.ThrowAsync<AssociationCommitRefusedException>(() =>
+            dispatcher.DispatchAsync(context, TestContext.Current.CancellationToken).AsTask());
+        refusal.Reason.ShouldBe(operation is "CaptureTaskIntent" or "MarkTaskIntentDisposition"
+            ? TaskIntentReasonCodes.StaleCorrectedContext : Contracts.Messages.ChatBotRefusalReasonCodes.CorrectedContextInvalidated);
+        sender.SendCount.ShouldBe(0);
+        gateway.Submitted.ShouldBeEmpty();
+        readiness.Calls.ShouldBe(send ? 2 : 1);
+
+        // A separate owner-granted identity exercises authorization before dispatch.
+        var request = new Hexalith.ChatBot.Server.Authentication.ChatBotRequestContext("actor-alpha", Tenant, "human", null,
+            ChatBotSurfaceOrigin.Ui, context.Actor.Principal);
+        var principal = new ChatBotAuthorityPrincipal(request, null, ["project-001"]);
+        if (operation is "CreateOutboundDraft" or "ExecuteApprovedOutboundDraft")
+        {
+            principal.AddIdentity(new ClaimsIdentity(context.Actor.Principal.Claims.Where(claim =>
+                claim.Type.StartsWith("chatbot:", StringComparison.Ordinal)), "test-outbound-owner"));
+        }
+        var gate = new SequencedCorrectionReadiness(0);
+        var stage = new ParticipantAuthorizationStage(correctedContextReadiness: gate);
+        var authorization = await stage.AuthorizeAsync(context.Submission, new ChatBotAuthenticatedActor("actor-alpha", principal),
+            context.TenantBinding, TestContext.Current.CancellationToken);
+        authorization.ReasonCode.ShouldBe(refusal.Reason);
+        gate.Calls.ShouldBe(1);
+
+        if (operation is "CaptureTaskIntent" or "MarkTaskIntentDisposition" or "CreateOutboundDraft")
+        {
+            foreach (var json in new[] { "{}", """{"ProjectId":"project-001","projectId":"project-001"}""" })
+            {
+                context.Submission.Request.Command = JsonDocument.Parse(json).RootElement.Clone();
+                (await stage.AuthorizeAsync(context.Submission, new ChatBotAuthenticatedActor("actor-alpha", principal),
+                    context.TenantBinding, TestContext.Current.CancellationToken)).IsAllowed.ShouldBeFalse();
+            }
+            gate.Calls.ShouldBe(1);
+        }
     }
 
     private sealed class DeferOwnerAdmissionEvidenceValidator(

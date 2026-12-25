@@ -142,6 +142,7 @@ public sealed partial class AcceptedCommandDispatcherTests
             authorizer: correctionFixture?.Authorizer,
             associationPolicy: correctionFixture?.AssociationPolicy,
             associationSource: correctionFixture?.AssociationSource,
+            directory: new ActiveProjectDirectory(),
             admissionEvidence: correctionFixture?.AdmissionEvidence);
         await dispatcher.DispatchAsync(context, TestContext.Current.CancellationToken);
         decision.Principal!.IsCurrent(clock.UtcNow).ShouldBeFalse();

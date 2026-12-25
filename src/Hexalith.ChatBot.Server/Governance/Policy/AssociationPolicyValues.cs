@@ -26,8 +26,11 @@ internal static class AssociationPolicyValues
 
     /// <summary>Computes a stable fingerprint over the normalized effective association values.</summary>
     internal static string Fingerprint(TenantPolicyChangeSet values)
+        => EffectiveFingerprint(Read(values, AssociationThresholdPolicySnapshot.DefaultM0.PolicyVersion, null));
+
+    /// <summary>Recreates the approved calibration binding from the active scoring policy.</summary>
+    internal static string EffectiveFingerprint(EffectiveAssociationPolicy policy)
     {
-        EffectiveAssociationPolicy policy = Read(values, AssociationThresholdPolicySnapshot.DefaultM0.PolicyVersion, null);
         if (!policy.CorrectionEvidenceEnabled)
         {
             return EventStorePayloadFingerprint.Compute(JsonSerializer.SerializeToUtf8Bytes(new

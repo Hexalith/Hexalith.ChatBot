@@ -271,30 +271,7 @@ internal sealed partial class AiExecutionCoordinator(
                 !(await correctedContextReadiness.EvaluateProjectAsync(work.TenantId, work.ProjectId, stoppingToken).ConfigureAwait(false)).IsUsable)
             {
                 // Fail closed while an association correction is propagating: never invoke the AI provider.
-                record = new LowRiskAiAssistanceExecutionRecord(
-                    blockedExecution.ExecutionId,
-                    blockedExecution.ProposalId,
-                    AiActionApprovalGate.AssistanceKindToken(blockedExecution.AssistanceKind),
-                    "failed",
-                    "blocked-by-correction",
-                    "none",
-                    clock.UtcNow,
-                    blockedExecution.SourceEvidenceReferences,
-                    blockedExecution.ContextPackageId,
-                    blockedExecution.ContextPackageVersion,
-                    blockedExecution.ContextPackageRedactionState,
-                    blockedExecution.PolicySnapshotId ?? "unavailable",
-                    ChatBotRefusalReasonCodes.CorrectedContextInvalidated,
-                    $"audit:{blockedExecution.ExecutionId}",
-                    "available",
-                    work.CorrelationId,
-                    blockedExecution.RedactionState,
-                    "blocked",
-                    "wait-for-propagation",
-                    FailureCode: ChatBotRefusalReasonCodes.CorrectedContextInvalidated,
-                    Retryability: "retry-after-correction",
-                    RedactionState: blockedExecution.RedactionState,
-                    RetentionClass: blockedExecution.RetentionClass);
+                record = BlockedByCorrection(work, blockedExecution);
                 bool persistedBlocked = await workStore
                     .MarkCompletionPendingAsync(work.Key, _owner, record, clock.UtcNow, stoppingToken)
                     .ConfigureAwait(false);
@@ -325,6 +302,11 @@ internal sealed partial class AiExecutionCoordinator(
                 }
 
                 record = await providerExecution.ConfigureAwait(false);
+                if (correctedContextReadiness is not null && work.Execution is { } execution &&
+                    !(await correctedContextReadiness.EvaluateProjectAsync(work.TenantId, work.ProjectId, stoppingToken).ConfigureAwait(false)).IsUsable)
+                {
+                    record = BlockedByCorrection(work, execution);
+                }
                 bool persisted = await workStore
                     .MarkCompletionPendingAsync(work.Key, _owner, record, clock.UtcNow, stoppingToken)
                     .ConfigureAwait(false);
@@ -442,6 +424,32 @@ internal sealed partial class AiExecutionCoordinator(
         }
     }
 
+    private LowRiskAiAssistanceExecutionRecord BlockedByCorrection(AiExecutionWorkItem work, ExecuteLowRiskAIAssistance execution)
+        => new LowRiskAiAssistanceExecutionRecord(
+            execution.ExecutionId,
+            execution.ProposalId,
+            AiActionApprovalGate.AssistanceKindToken(execution.AssistanceKind),
+            "failed",
+            "blocked-by-correction",
+            "none",
+            clock.UtcNow,
+            execution.SourceEvidenceReferences,
+            execution.ContextPackageId,
+            execution.ContextPackageVersion,
+            execution.ContextPackageRedactionState,
+            execution.PolicySnapshotId ?? "unavailable",
+            ChatBotRefusalReasonCodes.CorrectedContextInvalidated,
+            $"audit:{execution.ExecutionId}",
+            "available",
+            work.CorrelationId,
+            execution.RedactionState,
+            "blocked",
+            "wait-for-propagation",
+            FailureCode: ChatBotRefusalReasonCodes.CorrectedContextInvalidated,
+            Retryability: "retry-after-correction",
+            RedactionState: execution.RedactionState,
+            RetentionClass: execution.RetentionClass);
+
     private async Task SubmitCompletionAsync(
         AiExecutionWorkItem work,
         LowRiskAiAssistanceExecutionRecord record,
@@ -510,11 +518,11 @@ internal sealed partial class AiExecutionCoordinator(
         return Ulid.New(digest.AsSpan(0, 16)).ToString();
     }
 
-    private async Task SubmitTerminalWithRetryAsync<TCommand>(
+    private async Task SubmitTerminalWithRetryAsync(
         AiExecutionWorkItem work,
         string messageId,
         string commandType,
-        TCommand command,
+        object command,
         CancellationToken cancellationToken)
     {
         Exception? lastFailure = null;
@@ -523,6 +531,30 @@ internal sealed partial class AiExecutionCoordinator(
             try
             {
                 TerminalSubmissionStarted(logger, work.Key, commandType, attempt);
+                AiExecutionWorkItem? renewed = await workStore
+                    .TryRenewLeaseAsync(work.Key, _owner, clock.UtcNow, LeaseDuration, cancellationToken)
+                    .ConfigureAwait(false);
+                if (renewed is null)
+                {
+                    return;
+                }
+
+                // Recheck recovered and newly generated results after the last lease await,
+                // on every submission attempt. A persisted failure replaces any stale result.
+                if (command is CompleteLowRiskAiAssistance completion && work.Execution is { } execution &&
+                    completion.Record.FailureCode != ChatBotRefusalReasonCodes.CorrectedContextInvalidated &&
+                    correctedContextReadiness is not null &&
+                    !(await correctedContextReadiness.EvaluateProjectAsync(work.TenantId, work.ProjectId, cancellationToken).ConfigureAwait(false)).IsUsable)
+                {
+                    var blocked = BlockedByCorrection(work, execution);
+                    if (!await workStore.MarkCompletionPendingAsync(work.Key, _owner, blocked, clock.UtcNow, cancellationToken).ConfigureAwait(false))
+                    {
+                        return;
+                    }
+
+                    command = completion with { Record = blocked };
+                }
+
                 JsonElement payload = JsonSerializer.SerializeToElement(command);
                 Dictionary<string, string> extensions = new(StringComparer.Ordinal)
                 {
@@ -542,14 +574,6 @@ internal sealed partial class AiExecutionCoordinator(
                         "ai-execution-coordinator",
                         "ai-execution-coordinator",
                         null);
-                }
-
-                AiExecutionWorkItem? renewed = await workStore
-                    .TryRenewLeaseAsync(work.Key, _owner, clock.UtcNow, LeaseDuration, cancellationToken)
-                    .ConfigureAwait(false);
-                if (renewed is null)
-                {
-                    return;
                 }
 
                 SubmitCommandRequest submit = new(

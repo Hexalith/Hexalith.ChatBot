@@ -627,7 +627,9 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
         bindings ??= [.. rules.Select(static rule => new AssociationPolicyApprovedRuleBinding(rule.RoutingRuleId,
             rule.Kind == MailboxRoutingRuleKind.MailboxSource ? rule.SourceContext : "controlled-mailbox-001",
             rule.Kind == MailboxRoutingRuleKind.SourceContext ? rule.SourceContext : "intake"))];
-        return AssociationPolicyFixture.Create(Tenant, "approved-policy-v2", DetectedAt, values, bindings);
+        return AssociationPolicyFixture.Create(Tenant, "approved-policy-v2", DetectedAt, values, bindings,
+            overrides.Any(value => value.KnobId == TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled && value.BoolValue == true)
+                ? "eval-run-m1-2026-06" : null);
     }
 
     private static ProjectDirectoryAssociationResult EchoVerified(ProjectDirectoryAssociationRequest request)
@@ -674,7 +676,9 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
         return new(directory, clock, metrics, MailboxAssociationProjectionTests.CurrentReader(present, stale, observeRead),
             TrustedAuthorityFixture.Authorizer(clock, owner),
             policyResolver: new(new ObservedPolicySource(policy ?? AssociationPolicyResolution.Missing), clock),
-            learnedSignalStore: learnedSignalStore);
+            learnedSignalStore: learnedSignalStore,
+            calibrationSource: policy?.Snapshot is { AssociationAudit.EvaluationRunReference: not null } snapshot
+                ? new CurrentCalibrationSource(snapshot) : null);
     }
 
     [Fact]

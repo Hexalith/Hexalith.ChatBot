@@ -384,35 +384,16 @@ internal static class CoarseIdempotencyComposer
 
     private static CoarseIdempotencyRecord ComposeAssociationCorrectionRecord(ChatBotGatewayContext context, DateTimeOffset now)
     {
-        CorrectEmailProjectAssociation command = ReadAssociationCorrection(context);
+        var input = Association.AssociationDecisionInput.Parse(nameof(CorrectEmailProjectAssociation), context.Submission.Request.Command);
+        var command = (CorrectEmailProjectAssociation)input.Command;
         CoarseIdempotencyOperationClass operation = CoarseIdempotencyOperationClass.Correction;
-        string commandName = AuditMetadata.SafeCommandName(context.Submission.Request.CommandType);
-        string correctionKind = command.CorrectionKind.ToString();
-        string legacyKeyHash = HashParts(
-            context.TenantBinding.TenantId,
-            command.IntakeId,
-            context.Actor.ActorId,
-            correctionKind);
-        long expectedRevision = command.ExpectedRevision ?? command.SourceVersion;
-        string revision = expectedRevision.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        string slot = command.DecisionSlotId ?? Contracts.Identities.AssociationDecisionSlot.ForRound(command.AssociationId, expectedRevision);
-        // Cross-actor concurrency key: all actors and competing decisions targeting the same revision/slot collide.
+        string commandName = nameof(CorrectEmailProjectAssociation);
+        string revision = command.SourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture);
         string coarseKeyHash = HashParts(context.TenantBinding.TenantId, command.AssociationId, "decision", revision);
-        string equivalenceHash = HashParts(
-            coarseKeyHash,
-            commandName,
-            context.Actor.ActorId,
-            context.Submission.Origin.ToString(),
-            slot,
-            command.IntakeId,
-            correctionKind,
-            command.AssociationId,
-            command.PriorProjectId,
-            command.TargetProjectId,
-            command.PredecessorAssociationId,
-            command.CandidateEvidenceFingerprint,
-            revision,
-            command.SchemaVersion);
+        string digest = CoarseIdempotencyCanonicalizer.HashCanonicalJson(
+            JsonSerializer.SerializeToElement(command), preserveTypedEncoding: true);
+        string equivalenceHash = HashParts(coarseKeyHash, commandName, context.Actor.ActorId,
+            context.Submission.Origin.ToString(), digest);
 
         return new CoarseIdempotencyRecord(
             context.TenantBinding.TenantId,
@@ -427,7 +408,6 @@ internal static class CoarseIdempotencyComposer
             now,
             DateTimeOffset.MaxValue,
             PriorOutcome: null,
-            LegacyKeyHash: legacyKeyHash,
             ResourceProjectId: command.TargetProjectId,
             IsHumanUi: context.Actor.RequestContext is { ActorClass: "human", Origin: Contracts.Enums.ChatBotSurfaceOrigin.Ui },
             IntakeId: command.IntakeId,
@@ -779,22 +759,6 @@ internal static class CoarseIdempotencyComposer
 
         return element.Deserialize<SetAssociationConfidenceThresholds>(JsonOptions)
             ?? throw new InvalidOperationException("The association-threshold command payload could not be read.");
-    }
-
-    /// <summary>Reads the requested round for comparison with pre-revision correction reservations.</summary>
-    internal static CorrectEmailProjectAssociation ReadAssociationCorrection(ChatBotGatewayContext context)
-    {
-        if (context.Submission.Request.Command is CorrectEmailProjectAssociation typed)
-        {
-            return typed;
-        }
-
-        JsonElement element = context.Submission.Request.Command is JsonElement jsonElement
-            ? jsonElement
-            : JsonSerializer.SerializeToElement(context.Submission.Request.Command, JsonOptions);
-
-        return element.Deserialize<CorrectEmailProjectAssociation>(JsonOptions)
-            ?? throw new InvalidOperationException("The association-correction command payload could not be read.");
     }
 
     private static RequestFailedWorkflowRetry ReadRetry(ChatBotGatewayContext context)

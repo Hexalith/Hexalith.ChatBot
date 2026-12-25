@@ -10,6 +10,11 @@ internal sealed class FailOnAssociationViewRead(AssociationCandidateView ownerVi
     internal int Writes { get; private set; }
 
     /// <inheritdoc />
+    public Task<IReadOnlyList<ProjectCorrectionBlock>> ListByProjectAsync(
+        string tenantId, string projectId, CancellationToken cancellationToken = default)
+        => throw new InvalidOperationException("The protected project index must not be read.");
+
+    /// <inheritdoc />
     public Task<AssociationCandidateView?> GetAsync(string tenantId, string associationId, CancellationToken cancellationToken = default)
     {
         Reads++;

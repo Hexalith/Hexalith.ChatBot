@@ -24,7 +24,8 @@ internal sealed class AssociationScoringOrchestrator(
     ChatBotRequestAuthorizer? authorizer = null,
     TimeProvider? timeProvider = null,
     AssociationPolicyResolver? policyResolver = null,
-    ICorrectionLearnedSignalStore? learnedSignalStore = null) : IAssociationScoringOrchestrator
+    ICorrectionLearnedSignalStore? learnedSignalStore = null,
+    IAssociationCalibrationSource? calibrationSource = null) : IAssociationScoringOrchestrator
 {
     private const string Operation = nameof(ScoreMailboxMessageAssociation);
     private const double M0VerifiedSignalWeight = 0.90;
@@ -386,6 +387,19 @@ internal sealed class AssociationScoringOrchestrator(
                             authorizedLearnedTargets.Contains(project))
                         .Concat(verifiedLearnedTargets)
                         .ToHashSet(StringComparer.Ordinal);
+                    AssociationCalibrationRun? run = null;
+                    if (calibrationSource is not null && thresholds.EvaluationRunReference is { } reference)
+                    {
+                        try
+                        {
+                            run = await calibrationSource.ResolveAsync(tenant, reference, cancellationToken).ConfigureAwait(false);
+                        }
+                        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+                        {
+                            // Without current owner proof M1 is explained as uncalibrated.
+                        }
+                    }
+
                     computation = CorrectionLearnedSignalScorer.Apply(
                         computation,
                         input,
@@ -393,7 +407,9 @@ internal sealed class AssociationScoringOrchestrator(
                         correctionEvidenceEnabled: true,
                         learnedSignals,
                         authorizedProjects,
-                        detectedAt);
+                        clock.UtcNow,
+                        effective,
+                        run);
                 }
             }
         }
@@ -568,7 +584,8 @@ internal sealed class AssociationScoringOrchestrator(
         });
     }
 
-    private static AssociationDeterministicSignal VerifiedSignal(
+    /// <summary>Builds a directory probe bound to the exact capture and current policy.</summary>
+    internal static AssociationDeterministicSignal VerifiedSignal(
         MailboxAssociationContextView source, EffectiveAssociationPolicy policy, string project, AssociationSignalClass signalClass, string? rule = null)
     {
         string payload = $"{source.CaptureDigest}|{policy.Thresholds.PolicyVersion}|{signalClass}|{project}|{rule}";

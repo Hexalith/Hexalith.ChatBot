@@ -7,11 +7,11 @@ internal interface IAssociationProjectionStore
         string associationId,
         CancellationToken cancellationToken = default);
 
-    Task<IReadOnlyList<AssociationCandidateView>> ListByProjectAsync(
+    /// <summary>Lists active correction blocks for one Project, including provisional blocks during a partial write.</summary>
+    Task<IReadOnlyList<ProjectCorrectionBlock>> ListByProjectAsync(
         string tenantId,
         string projectId,
-        CancellationToken cancellationToken = default)
-        => Task.FromResult<IReadOnlyList<AssociationCandidateView>>([]);
+        CancellationToken cancellationToken = default);
 
     Task SaveAsync(AssociationCandidateView view, CancellationToken cancellationToken = default);
 }

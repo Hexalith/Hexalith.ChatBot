@@ -91,6 +91,10 @@ public sealed record AssociationCandidateView(
     /// <summary>Identifies the individual propagation transition before its store results are merged.</summary>
     public string? PropagationDeliveryDigest { get; init; }
 
+    /// <summary>Whether the effective tenant policy allowed correction evidence at commit.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CorrectionEvidenceEnabled { get; init; }
+
     /// <summary>Separately versioned M1 correction-derived learned-signal evaluations, when evaluated.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<AssociationLearnedSignalProvenance>? LearnedSignalEvaluations { get; init; }

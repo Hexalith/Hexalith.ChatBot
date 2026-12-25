@@ -261,6 +261,9 @@ public static class ChatBotUiTextKey
     public const string AssociationReviewNoteCounterTemplate = "AssociationReview_NoteCounterTemplate";
     public const string AssociationReviewStateSummaryTemplate = "AssociationReview_StateSummaryTemplate";
     public const string AssociationReviewPropagationEtaLabel = "AssociationReview_PropagationEta_Label";
+    public const string AssociationReviewCorrectionCurrentProject = "AssociationReview_Correction_CurrentProject";
+    public const string AssociationReviewCorrectionRevision = "AssociationReview_Correction_Revision";
+    public const string AssociationReviewCorrectionTarget = "AssociationReview_Correction_Target";
     public const string AssociationReviewCorrectionPriorProject = "AssociationReview_Correction_PriorProject";
     public const string AssociationReviewCorrectionPredecessor = "AssociationReview_Correction_Predecessor";
     public const string AssociationReviewCorrectionSuccessor = "AssociationReview_Correction_Successor";
@@ -1316,6 +1319,9 @@ public static class ChatBotUiTextKey
         AssociationReviewNoteCounterTemplate,
         AssociationReviewStateSummaryTemplate,
         AssociationReviewPropagationEtaLabel,
+        AssociationReviewCorrectionCurrentProject,
+        AssociationReviewCorrectionRevision,
+        AssociationReviewCorrectionTarget,
         AssociationReviewCorrectionPriorProject,
         AssociationReviewCorrectionPredecessor,
         AssociationReviewCorrectionSuccessor,

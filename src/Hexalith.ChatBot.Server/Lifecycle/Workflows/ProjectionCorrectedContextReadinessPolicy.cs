@@ -62,12 +62,12 @@ internal sealed class ProjectionCorrectedContextReadinessPolicy(
         ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
         ArgumentException.ThrowIfNullOrWhiteSpace(projectId);
 
-        IReadOnlyList<AssociationCandidateView> views = await associationProjectionStore
+        IReadOnlyList<ProjectCorrectionBlock> views = await associationProjectionStore
             .ListByProjectAsync(tenantId, projectId, cancellationToken)
             .ConfigureAwait(false);
-        AssociationCandidateView? blocking = views.FirstOrDefault(IsCorrectionBlocking);
+        ProjectCorrectionBlock? blocking = views.FirstOrDefault();
         return blocking is not null
-            ? Blocked(blocking)
+            ? new CorrectedContextReadiness(false, blocking.Status, "association_ai_context_blocked", blocking.PendingStores)
             : new CorrectedContextReadiness(true, CorrectionPropagationStatuses.Complete, "none", []);
     }
 

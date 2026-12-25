@@ -5874,22 +5874,22 @@ public sealed partial class CommandGatewayTests
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public async Task AssociationCorrectionReclaimsOnlyExpiredUndispatchedLegacyReservations(bool receipt, bool dispatching)
+    public async Task AssociationCorrectionReclaimsOnlyExpiredUndispatchedRoundReservations(bool receipt, bool dispatching)
     {
         var token = TestContext.Current.CancellationToken;
         var clock = new FixedClock();
         var command = AssociationCorrectionCommand();
         var proposed = CoarseIdempotencyComposer.ComposeCommandExecutionRecord(
             DirectContext(command, "01ARZ3NDEKTSV4RRFFQ69G5FAY"), clock.UtcNow.AddMinutes(-5));
-        var legacy = proposed with
+        var interrupted = proposed with
         {
-            CoarseKeyHash = proposed.LegacyKeyHash.ShouldNotBeNull(), LegacyKeyHash = null, ReservationId = "interrupted",
+            ReservationId = "interrupted",
             ReservationLeaseExpiresAt = clock.UtcNow.AddMinutes(-1),
             DispatchState = dispatching ? CoarseDispatchState.Dispatching : CoarseDispatchState.Reserved,
         };
         var state = new FakeCoarseIdempotencyStateClient();
-        state.SeedDomain(legacy);
-        if (receipt) { (await state.TrySaveDomainAsync("domain-receipt:" + legacy.CoarseKeyHash, legacy, string.Empty, token)).ShouldBeTrue(); }
+        state.SeedDomain(interrupted);
+        if (receipt) { (await state.TrySaveDomainAsync("domain-receipt:" + interrupted.CoarseKeyHash, interrupted, string.Empty, token)).ShouldBeTrue(); }
         var dispatcher = new RecordingDispatcher();
         var gateway = Gateway(dispatcher, clock: clock, idempotencyStore: new DaprCoarseIdempotencyStore(state, clock),
             commandAllowlist: new ChatBotSpineCommandAllowlist());
@@ -5898,31 +5898,23 @@ public sealed partial class CommandGatewayTests
         result.IsAccepted.ShouldBe(!dispatching);
         dispatcher.DispatchCount.ShouldBe(dispatching ? 0 : 1);
         state.IdentityRecords.Count.ShouldBe(dispatching ? 0 : 1);
-        string expectedKey = dispatching ? legacy.CoarseKeyHash : proposed.CoarseKeyHash;
+        string expectedKey = dispatching ? interrupted.CoarseKeyHash : proposed.CoarseKeyHash;
         state.DomainRecords.Single().CoarseKeyHash.ShouldBe(expectedKey);
         state.ReceiptRecords.Single().CoarseKeyHash.ShouldBe(expectedKey);
     }
 
     [Fact]
-    public async Task AssociationCorrectionKeepsHistoricalActorReservationAndUsesItsAuditedRevision()
+    public async Task AssociationCorrectionKeepsRoundReceiptsAcrossRestartAndRevisionAdvance()
     {
         var token = TestContext.Current.CancellationToken;
         var clock = new FixedClock();
-        var prior = new InMemoryCoarseIdempotencyStore(clock);
-        var audit = new RecordingAuditWriter();
         var dispatcher = new RecordingDispatcher();
         var command = AssociationCorrectionCommand();
         var first = Submission(UiReviewer(), command, origin: ChatBotSurfaceOrigin.Ui);
-        var initial = Gateway(dispatcher, clock: clock, idempotencyStore: prior, auditWriter: audit,
-            commandAllowlist: new ChatBotSpineCommandAllowlist());
-        var accepted = (await initial.SubmitAsync(first, token)).Accepted.ShouldNotBeNull();
-        var current = prior.Records.Single();
-        var legacy = current with { CoarseKeyHash = current.LegacyKeyHash.ShouldNotBeNull(), LegacyKeyHash = null };
         var state = new FakeCoarseIdempotencyStateClient();
-        state.SeedDomain(legacy);
-        var history = new RecordingAuditWriter();
-        var gateway = Gateway(dispatcher, clock: clock, idempotencyStore: new DaprCoarseIdempotencyStore(state, clock, history),
+        var gateway = Gateway(dispatcher, clock: clock, idempotencyStore: new DaprCoarseIdempotencyStore(state, clock),
             commandAllowlist: new ChatBotSpineCommandAllowlist());
+        var accepted = (await gateway.SubmitAsync(first, token)).Accepted.ShouldNotBeNull();
         var replay = await gateway.SubmitAsync(Submission(UiReviewer(), command, origin: ChatBotSurfaceOrigin.Ui,
             commandId: "01ARZ3NDEKTSV4RRFFQ69G5FBB"), token);
         AssertPreparedOutcome(replay.Accepted.ShouldNotBeNull(), accepted);
@@ -5934,9 +5926,6 @@ public sealed partial class CommandGatewayTests
             ExpectedRevision = 3,
             DecisionSlotId = Hexalith.ChatBot.Contracts.Identities.AssociationDecisionSlot.ForRound(command.AssociationId, 3),
         }, origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FBC");
-        (await gateway.SubmitAsync(next, token)).IsAccepted.ShouldBeFalse();
-        var evidence = audit.GetPostCommitEnvelopes(legacy.TenantId, legacy.CommandId).Single();
-        await history.RecordPostCommitAsync(evidence with { IdempotencyKey = legacy.CoarseKeyHash }, token);
         var conflict = await gateway.SubmitAsync(Submission(UiReviewer(), command with { TargetProjectId = "project-003" },
             origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FBD"), token);
         conflict.Problem.ShouldNotBeNull().Code.ShouldBe("idempotency_conflict_correction");
@@ -5948,12 +5937,12 @@ public sealed partial class CommandGatewayTests
             commandAllowlist: new ChatBotSpineCommandAllowlist());
         var fresh = Submission(UiReviewer(), next.Request.Command, origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FBE");
         AssertPreparedOutcome((await restarted.SubmitAsync(fresh, token)).Accepted.ShouldNotBeNull(), advanced);
-        state.DomainRecords.ShouldContain(legacy);
+        state.DomainRecords.Count.ShouldBe(2);
         dispatcher.DispatchCount.ShouldBe(2);
     }
 
     [Fact]
-    public async Task AssociationCorrectionShouldUseIndefiniteActorScopedIdempotencyAndUiAuditOrigin()
+    public async Task AssociationCorrectionShouldUseIndefiniteRoundIdempotencyAndUiAuditOrigin()
     {
         RecordingDispatcher dispatcher = new();
         RecordingAuditWriter auditWriter = new();
@@ -5968,8 +5957,12 @@ public sealed partial class CommandGatewayTests
             Submission(UiReviewer(), AssociationCorrectionCommand(), origin: ChatBotSurfaceOrigin.Ui),
             TestContext.Current.CancellationToken);
         ChatBotGatewayResult duplicate = await gateway.SubmitAsync(
-            Submission(UiReviewer(), AssociationCorrectionCommand(rationale: "Same safe metadata."), origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FBB"),
+            Submission(UiReviewer(), AssociationCorrectionCommand(), origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FBB"),
             TestContext.Current.CancellationToken);
+        var conflicting = await gateway.SubmitAsync(
+            Submission(UiReviewer(), AssociationCorrectionCommand(rationale: "Updated rationale."), origin: ChatBotSurfaceOrigin.Ui, commandId: "01ARZ3NDEKTSV4RRFFQ69G5FBC"),
+            TestContext.Current.CancellationToken);
+        conflicting.Problem.ShouldNotBeNull().Status.ShouldBe(409);
 
         first.IsAccepted.ShouldBeTrue();
         duplicate.IsAccepted.ShouldBeTrue();
@@ -5982,7 +5975,9 @@ public sealed partial class CommandGatewayTests
         record.ExpiresAt.ShouldBe(DateTimeOffset.MaxValue);
         auditWriter.Envelopes.Select(static envelope => envelope.SurfaceOrigin).ShouldBe(["ui", "ui"]);
         auditWriter.Envelopes.ShouldAllBe(static envelope =>
-            envelope.SourceEvidenceRefs.Any(static reference => reference.Contains("hash-project-002", StringComparison.Ordinal)));
+            envelope.SourceEvidenceRefs.Count(static reference => reference == "evidence-fingerprint:hash-project-002") == 1 &&
+            envelope.SourceEvidenceRefs.Count(static reference => reference == "prior-project:project-001") == 1 &&
+            envelope.SourceEvidenceRefs.Count(static reference => reference == "corrected-project:project-002") == 1);
     }
 
     [Fact]
@@ -8583,6 +8578,9 @@ public sealed partial class CommandGatewayTests
     private sealed class RecordingDispatcher(List<string>? stages = null, Action? onDispatch = null,
         Func<ChatBotGatewayContext, CancellationToken, Task>? beforeAcceptance = null) : ICommandDispatcher
     {
+        public ValueTask<string?> ValidateFreshCorrectionAsync(ChatBotGatewayContext context, Hexalith.ChatBot.Server.Association.AssociationDecisionInput input,
+            CancellationToken cancellationToken) => ValueTask.FromResult<string?>(null);
+
         public int DispatchCount { get; private set; }
 
         public async ValueTask<ChatBotDispatchResult> DispatchAsync(ChatBotGatewayContext context, CancellationToken cancellationToken)

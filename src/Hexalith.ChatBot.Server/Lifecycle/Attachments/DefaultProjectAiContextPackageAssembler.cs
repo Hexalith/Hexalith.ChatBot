@@ -28,9 +28,9 @@ internal sealed class DefaultProjectAiContextPackageAssembler : IProjectAiContex
 
         bool projectCorrectionBlocked = request.CorrectedContextBlocked;
 
-        ProjectConversationItemView[] scopedItems = request.Items
+        ProjectConversationItemView[] scopedItems = ProjectConversationItemView.CurrentContextRows(request.Items
             .Where(item => string.Equals(item.TenantId, request.TenantId, StringComparison.Ordinal) &&
-                string.Equals(item.ProjectId, request.ProjectId, StringComparison.Ordinal))
+                string.Equals(item.ProjectId, request.ProjectId, StringComparison.Ordinal)))
             .GroupBy(AttachmentDedupeKey, StringComparer.Ordinal)
             .Select(static group => group
                 .OrderByDescending(static item => item.SourceVersion)
@@ -40,7 +40,8 @@ internal sealed class DefaultProjectAiContextPackageAssembler : IProjectAiContex
             .ToArray();
 
         HashSet<string> blockedAssociations = scopedItems
-            .Where(static item => item.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed ||
+            .Where(static item => ProjectConversationItemView.IsSupersededPriorProject(item, item.ProjectId, null) ||
+                item.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed ||
                 item.IsCorrectedContextStale == true)
             .Select(static item => item.AssociationId)
             .Where(static id => !string.IsNullOrWhiteSpace(id))
@@ -88,7 +89,7 @@ internal sealed class DefaultProjectAiContextPackageAssembler : IProjectAiContex
             excluded.Add(new ProjectAiContextPackageExclusion(
                 StableReferenceToken(attachment, IsRedactedReason(reason)),
                 reason,
-                IsRedactedReason(reason) ? null : evidence));
+                IsRedactedReason(reason) || correctionStale ? null : evidence));
         }
 
         string[] sourceEvidenceReferences = projectCorrectionBlocked

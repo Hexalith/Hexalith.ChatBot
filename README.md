@@ -141,6 +141,13 @@ Projects requires the `eventstore:permission=projects:read` mapper at its claim-
 Memories natively grants authenticated tenant membership, including access to its supported
 owner API routes for that tenant, and does not enforce `eventstore:operation` or `eventstore:permission`. Projects
 continues to enforce its own permissions, tenant provisioning and project access gates.
+
+Association correction uses the tenant-bound Projects v1 list and detail endpoints when live backing is enabled.
+Projects requires explicit metadata inspection, `projects:inspect_descriptive_metadata` permission and a successful
+owner audit for these reads. The default local `projects:read` identity alone cannot satisfy that requirement.
+Without that proof, ChatBot withholds destination choices and refuses a fresh correction. The routing response
+includes at most 32 active destination IDs after checking each choice against the human's correction permissions.
+
 ChatBot reuses the EventStore SDK's token acquisition, cache, and refresh with separate owner options and no signing-key
 fallback. Foreign destinations, redirects, insecure non-loopback HTTP and cross-tenant Project-context requests are denied.
 

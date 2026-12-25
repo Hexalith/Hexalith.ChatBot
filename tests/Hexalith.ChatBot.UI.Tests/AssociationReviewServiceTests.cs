@@ -299,7 +299,21 @@ public sealed class AssociationReviewServiceTests
     [Fact]
     public async Task ServiceShouldSubmitCorrectionThroughClientAndRefreshRoutingStatus()
     {
-        FakeChatBotClient client = new();
+        FakeChatBotClient client = new()
+        {
+            ConfigureAssociationRead = status =>
+            {
+                if (status.LifecycleState != LifecycleState.Corrected)
+                {
+                    status.LifecycleState = LifecycleState.Associated;
+                    status.CurrentProjectId = "01ARZ3NDEKTSV4RRFFQ69G5FB9";
+                    status.PriorProjectId = null;
+                    status.CorrectionTargetProjectIds = ["01ARZ3NDEKTSV4RRFFQ69G5FBC"];
+                    status.DecisionEvidenceFingerprint = "current-source-digest";
+                    status.MailboxAssociationContext = new() { State = MailboxAssociationContextState.Current };
+                }
+            },
+        };
         AssociationReviewService service = new(client, AssociationReviewTestText.Create());
         AssociationReviewModel review = await service.GetAssociationReviewAsync("01ARZ3NDEKTSV4RRFFQ69G5FAZ", TestContext.Current.CancellationToken);
 
@@ -312,7 +326,7 @@ public sealed class AssociationReviewServiceTests
         client.SubmitCount.ShouldBe(1);
         Hexalith.ChatBot.Contracts.Commands.CorrectEmailProjectAssociation command = client.SubmittedCommand
             .ShouldBeOfType<Hexalith.ChatBot.Contracts.Commands.CorrectEmailProjectAssociation>();
-        // The server's PriorProjectId, not a guess derived from the candidate list.
+        command.CandidateEvidenceFingerprint.ShouldBe("current-source-digest");
         command.PriorProjectId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FB9");
         command.TargetProjectId.ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FBC");
         command.CorrectionKind.ShouldBe(Hexalith.ChatBot.Contracts.Enums.AssociationCorrectionKind.ProjectReassignment);
@@ -556,6 +570,11 @@ public sealed class AssociationReviewServiceTests
         public bool ReturnCorrectedAssociation { get; set; }
 
         public bool OmitPriorProjectId { get; init; }
+
+        public Task<CommandSubmissionResponse> SubmitWithCommandIdAsync(
+            IChatBotCommand command, string commandId, string? correlationId = null, string? taskId = null,
+            ChatBotSurfaceOrigin origin = ChatBotSurfaceOrigin.Api, CancellationToken cancellationToken = default)
+            => SubmitAsync(command, correlationId, taskId, origin, cancellationToken);
 
         public Task<CommandSubmissionResponse> SubmitAsync(
             IChatBotCommand command,

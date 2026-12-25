@@ -44,13 +44,16 @@ internal static class ChatBotReadQueryResultMapper
         LifecycleState state = LifecycleState.Proposed;
         string? safeNextAction = "none";
         var authoritative = page.AuthoritativeItems ?? page.Items;
-        ProjectConversationItemView? correctingItem = authoritative
+        var current = ProjectConversationItemView.CurrentContextRows(authoritative);
+        ProjectConversationItemView? correctingItem = current
             .FirstOrDefault(static item => item.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed);
-        ProjectConversationItemView? staleItem = authoritative
+        ProjectConversationItemView? staleItem = current
             .FirstOrDefault(static item => item.IsCorrectedContextStale == true);
         if (page.Items.Count > 0)
         {
-            ProjectConversationItemView latest = page.LatestItem ?? ProjectConversationItemView.LatestOf(page.Items)!;
+            ProjectConversationItemView latest = page.AuthoritativeItems is null && page.LatestItem is not null
+                ? page.LatestItem
+                : ProjectConversationItemView.LatestOf(current) ?? ProjectConversationItemView.LatestOf(page.Items)!;
             state = correctingItem?.LifecycleState ?? latest.LifecycleState;
             status = correctedContextBlocked || correctingItem is not null
                 ? ProjectConversationReadStatus.Blocked
@@ -60,7 +63,7 @@ internal static class ChatBotReadQueryResultMapper
                     {
                         LifecycleState.Correcting or LifecycleState.CorrectionDelayed => ProjectConversationReadStatus.Blocked,
                         LifecycleState.Failed => ProjectConversationReadStatus.Degraded,
-                        LifecycleState.Corrected when latest.SafeNextAction is not null => ProjectConversationReadStatus.Stale,
+                        LifecycleState.Corrected when latest.SafeNextAction is not (null or "none") => ProjectConversationReadStatus.Stale,
                         _ => ProjectConversationReadStatus.Current,
                     };
             safeNextAction = correctingItem?.SafeNextAction
@@ -80,8 +83,8 @@ internal static class ChatBotReadQueryResultMapper
             .Where(item => item.PriorProjectId == projectId && item.CorrectedProjectId != projectId)
             .Select(item => (item.AssociationId, item.SourceVersion)).ToHashSet();
         // Participants and attachments have independent cursors but inherit the email's score.
-        var priorEmails = authoritative
-            .Where(item => item.Kind == ProjectConversationItemKind.EmailDerived &&
+        var priorEmails = current
+            .Where(item => ProjectConversationItemView.IsSourceEmailEnrichableKind(item.Kind) &&
                 priorCorrections.Contains((item.AssociationId, item.SourceVersion)))
             .Select(item => (item.AssociationId, item.IntakeId)).ToHashSet();
         var visible = page.Items
@@ -269,6 +272,7 @@ internal static class ChatBotReadQueryResultMapper
             view.StrictnessPolicy,
             view.RoutingReason)
         {
+            CurrentProjectId = view.CanProject ? view.ProjectId : null,
             OperationId = view.OperationId,
             ScoringPending = view.ScoringPending,
             DecisionEnvelopeId = view.DecisionEnvelopeId,
@@ -642,7 +646,7 @@ internal static class ChatBotReadQueryResultMapper
     {
         List<string> reasons = [];
 
-        if (view.Candidates.Count == 0)
+        if (view.Candidates.Count == 0 && !view.CanProject)
         {
             reasons.Add("candidate-required");
         }

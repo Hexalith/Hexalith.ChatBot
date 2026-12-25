@@ -186,6 +186,7 @@ internal sealed class AssociationProjectionHandler
             CorrectionActorType = existing.CorrectionActorType,
             CorrectedAt = existing.CorrectedAt,
             LearnedSignalEvaluations = existing.LearnedSignalEvaluations,
+            CorrectionEvidenceEnabled = existing.CorrectionEvidenceEnabled,
         });
     }
 
@@ -228,6 +229,11 @@ internal sealed class AssociationProjectionHandler
             // from the stored view, never from a conflicting delivery at the same revision.
             if (MatchesProjectWrite(existing, notification))
             {
+                if (existing.CorrectionId is not null)
+                {
+                    // A previous attempt may have persisted the view without finishing the readiness indexes.
+                    await _store.SaveAsync(existing, cancellationToken).ConfigureAwait(false);
+                }
                 var repair = existing with { SourceVersion = notification.SourceVersion };
                 if (repair.LifecycleState is LifecycleState.Correcting or LifecycleState.Corrected)
                 {
@@ -273,6 +279,26 @@ internal sealed class AssociationProjectionHandler
             if (updated != existing)
             {
                 await _store.SaveAsync(updated, cancellationToken).ConfigureAwait(false);
+            }
+
+            // The fan-out projection can be several events ahead of the SDK owner. Replay
+            // only the two idempotent correction effects from the original audited delivery.
+            // Never use a later generation's endpoints, timestamps or policy consent.
+            if (runSideEffects && notification.PropagationStatus == CorrectionPropagationStatuses.Pending &&
+                notification.DecisionEnvelopeId is not null && notification.CorrectionId is not null &&
+                notification.DecisionEvidenceFingerprint == updated.DecisionEvidenceFingerprint &&
+                updated.DecisionEnvelopeIds?.Contains(notification.DecisionEnvelopeId) == true &&
+                (existing.CorrectionId != notification.CorrectionId ||
+                    existing.PriorProjectId == notification.PriorProjectId && existing.CorrectedProjectId == notification.CorrectedProjectId &&
+                    existing.CorrectionEvidenceEnabled == notification.CorrectionEvidenceEnabled))
+            {
+                var original = BuildStrippedPriorProjectView(notification) with
+                {
+                    ProjectId = notification.ProjectId,
+                    CorrectedProjectId = notification.CorrectedProjectId,
+                    CorrectionEvidenceEnabled = notification.CorrectionEvidenceEnabled,
+                };
+                await ApplyCorrectionEffectsAsync(original, cancellationToken).ConfigureAwait(false);
             }
 
             // If an earlier correction (e.g. A -> B) missed writing its superseded prior-Project copy
@@ -369,8 +395,10 @@ internal sealed class AssociationProjectionHandler
             propagation.EstimatedCompletionAtUtc,
             propagation.PropagationStatus,
             propagation.IsCorrectedContextStale,
-            notification.ResponsibleOwnerRole ?? (existing?.ScoringPending == true ? null : priorPropagation?.ResponsibleOwnerRole),
-            notification.SafeNextAction ?? (existing?.ScoringPending == true ? null : priorPropagation?.SafeNextAction),
+            notification.ResponsibleOwnerRole ?? (existing?.ScoringPending == true || propagation.PropagationStatus == CorrectionPropagationStatuses.Complete
+                ? null : priorPropagation?.ResponsibleOwnerRole),
+            notification.SafeNextAction ?? (existing?.ScoringPending == true || propagation.PropagationStatus == CorrectionPropagationStatuses.Complete
+                ? null : priorPropagation?.SafeNextAction),
             notification.ExternalSender ?? existing?.ExternalSender,
             notification.StrictnessPolicy ?? existing?.StrictnessPolicy,
             notification.RoutingReason ?? (existing?.ScoringPending == true || notification.DecisionKind == AssociationDecisionKind.Associate
@@ -390,7 +418,10 @@ internal sealed class AssociationProjectionHandler
             PropagationDeliveryDigest = ProgressDigest(notification),
             DecisionEnvelopeRevision = notification.DecisionEnvelopeId is null
                 ? existing?.DecisionEnvelopeRevision : notification.SourceVersion,
-            LearnedSignalEvaluations = notification.LearnedSignalEvaluations ?? existing?.LearnedSignalEvaluations,
+            CorrectionEvidenceEnabled = startsNewCorrection ? notification.CorrectionEvidenceEnabled : priorPropagation?.CorrectionEvidenceEnabled == true,
+            LearnedSignalEvaluations = startsNewCorrection || notification.DecisionKind is not null &&
+                notification.Outcome != AssociationScoringOutcome.AutoAssociated
+                ? null : notification.LearnedSignalEvaluations ?? priorPropagation?.LearnedSignalEvaluations,
         };
         if (!view.CanProject)
         {
@@ -399,19 +430,18 @@ internal sealed class AssociationProjectionHandler
 
         await _store.SaveAsync(view, cancellationToken).ConfigureAwait(false);
         await ProjectConversationAsync(view, runSideEffects, cancellationToken).ConfigureAwait(false);
-        if (runSideEffects && startsNewCorrection)
-        {
-            await RecordCorrectionLearnedSignalAsync(view, cancellationToken).ConfigureAwait(false);
-        }
-
         return ProjectionOutcome.Applied;
     }
 
     private async Task RecordCorrectionLearnedSignalAsync(AssociationCandidateView view, CancellationToken cancellationToken)
     {
         if (_learnedSignalStore is null ||
-            view.CorrectionKind is null ||
-            view.LifecycleState != LifecycleState.Correcting ||
+            !view.CorrectionEvidenceEnabled || !view.CanProject || view.ProjectId != view.CorrectedProjectId ||
+            view.CorrectionKind != AssociationCorrectionKind.ProjectReassignment ||
+            view.LifecycleState != LifecycleState.Correcting || view.PropagationStatus != CorrectionPropagationStatuses.Pending ||
+            view.CorrectedAt is not { } correctedAt || correctedAt > DateTimeOffset.MaxValue.AddDays(-90) ||
+            view.CorrectionActorType != "human" || view.SurfaceOrigin != "ui" ||
+            string.IsNullOrWhiteSpace(view.DecisionEnvelopeId) || !AssociationDecisionAudit.Digest(view.DecisionEvidenceFingerprint) ||
             string.IsNullOrWhiteSpace(view.CorrectionId) ||
             string.IsNullOrWhiteSpace(view.PriorProjectId) ||
             string.IsNullOrWhiteSpace(view.CorrectedProjectId))
@@ -419,9 +449,7 @@ internal sealed class AssociationProjectionHandler
             return;
         }
 
-        string? policySnapshot = !string.IsNullOrWhiteSpace(view.PolicySnapshotVersion)
-            ? view.PolicySnapshotVersion
-            : view.ThresholdPolicyVersion;
+        string? policySnapshot = view.PolicySnapshotVersion;
         if (string.IsNullOrWhiteSpace(policySnapshot))
         {
             return;
@@ -432,9 +460,9 @@ internal sealed class AssociationProjectionHandler
             !view.SourceThreadId.Contains('@');
         string featureKind = useThreadFeature ? "conversation-thread-correction" : "mailbox-source-correction";
         string featureKey = useThreadFeature ? view.SourceThreadId! : view.SourceMailboxId;
-        DateTimeOffset recordedAtUtc = (view.CorrectedAt ?? _clock.UtcNow).ToUniversalTime();
+        DateTimeOffset recordedAtUtc = correctedAt.ToUniversalTime();
         DateTimeOffset expiresAtUtc = recordedAtUtc.AddDays(90);
-        string authorizationEvidenceRef = $"correction-decision:{view.DecisionEnvelopeId ?? view.CorrectionId}";
+        string authorizationEvidenceRef = $"correction-decision:{view.DecisionEnvelopeId}";
         string fingerprint = AssociationRoutingAudit.Digest(new
         {
             view.TenantId,
@@ -513,6 +541,10 @@ internal sealed class AssociationProjectionHandler
         {
             return view.CorrectionId == delivery.CorrectionId && view.WorkflowInstanceId == delivery.WorkflowInstanceId &&
                 view.CorrectionKind == delivery.CorrectionKind && view.PriorProjectId == delivery.PriorProjectId &&
+                view.CorrectionEvidenceEnabled == delivery.CorrectionEvidenceEnabled &&
+                (delivery.DecisionEnvelopeId is null || view.DecisionEnvelopeId == delivery.DecisionEnvelopeId &&
+                    view.DecisionEvidenceFingerprint == delivery.DecisionEvidenceFingerprint &&
+                    view.PolicySnapshotVersion == delivery.PolicySnapshotVersion) &&
                 view.CorrectedProjectId == delivery.CorrectedProjectId && view.CorrectedAt == delivery.CorrectedAt &&
                 // Older views stored the correcting actor only in the generic actor fields.
                 (view.CorrectionActorId ?? view.DecisionActorId) == delivery.CorrectionActorId &&
@@ -558,6 +590,7 @@ internal sealed class AssociationProjectionHandler
                     ThresholdBand = AssociationThresholdBand.FailClosed,
                     ReasonCodes = [],
                     RoutingReason = null,
+                    LearnedSignalEvaluations = null,
                 };
                 await ProjectPriorProjectAsync(priorProjectView, source, cancellationToken).ConfigureAwait(false);
             }
@@ -573,12 +606,19 @@ internal sealed class AssociationProjectionHandler
             }
         }
 
-        if (runSideEffects && _aiActionProposalInvalidationCoordinator is not null && !string.IsNullOrWhiteSpace(view.CorrectionId))
+        if (runSideEffects && !string.IsNullOrWhiteSpace(view.CorrectionId))
         {
-            await _aiActionProposalInvalidationCoordinator
-                .InvalidateAsync(view, cancellationToken)
-                .ConfigureAwait(false);
+            await ApplyCorrectionEffectsAsync(view, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    private async Task ApplyCorrectionEffectsAsync(AssociationCandidateView view, CancellationToken cancellationToken)
+    {
+        if (_aiActionProposalInvalidationCoordinator is not null)
+        {
+            await _aiActionProposalInvalidationCoordinator.InvalidateAsync(view, cancellationToken).ConfigureAwait(false);
+        }
+        await RecordCorrectionLearnedSignalAsync(view, cancellationToken).ConfigureAwait(false);
     }
 
     private AssociationCandidateView BuildStrippedPriorProjectView(AssociationNotification notification)

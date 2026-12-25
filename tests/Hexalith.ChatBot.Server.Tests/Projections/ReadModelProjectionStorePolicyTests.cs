@@ -9,6 +9,47 @@ namespace Hexalith.ChatBot.Server.Tests.Projections;
 public sealed class ReadModelProjectionStorePolicyTests
 {
     [Fact]
+    public async Task PartialCorrectionWriteShouldBlockBothEndpointsUntilCompletionAndIgnoreOlderRetries()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        var active = Lifecycle.Workflows.AssociationCorrectionContainmentTests.ActiveCorrectionView(LifecycleState.Correcting)
+            with { TenantId = "tenant:alpha", PriorProjectId = "one:two", ProjectId = "three:four", CorrectedProjectId = "three:four" };
+        var store = new ConflictingReadModelStore { FailingKey = AssociationCandidateView.KeyFor(active.TenantId, active.AssociationId) };
+        ReadModelAssociationProjectionStore projections = new(store);
+
+        await Should.ThrowAsync<InvalidOperationException>(() => projections.SaveAsync(active, token));
+        (await projections.GetAsync(active.TenantId, active.AssociationId, token)).ShouldBeNull();
+        (await projections.ListByProjectAsync(active.TenantId, "one:two", token)).ShouldHaveSingleItem();
+        (await projections.ListByProjectAsync(active.TenantId, "three:four", token)).ShouldHaveSingleItem();
+        (await projections.ListByProjectAsync("tenant", "alpha:one:two", token)).ShouldBeEmpty();
+        store.LastKey.ShouldBe("tenant:association-active-corrections");
+
+        store.FailingKey = null;
+        await projections.SaveAsync(active, token);
+        await projections.SaveAsync(active, token);
+        (await projections.ListByProjectAsync(active.TenantId, "one:two", token)).ShouldHaveSingleItem();
+        store.LastKey.ShouldBe("tenant%3Aalpha:association-active-corrections");
+
+        var completed = active with
+        {
+            SourceVersion = active.SourceVersion + 1,
+            LifecycleState = LifecycleState.Corrected,
+            IsCorrectedContextStale = false,
+            DownstreamImpactStatus = "complete",
+            PropagationStatus = "complete",
+        };
+        store.FailingKey = store.LastKey;
+        await Should.ThrowAsync<InvalidOperationException>(() => projections.SaveAsync(completed, token));
+        (await projections.ListByProjectAsync(active.TenantId, "one:two", token)).ShouldHaveSingleItem();
+        store.FailingKey = null;
+        await projections.SaveAsync(completed, token);
+        await projections.SaveAsync(active, token);
+        (await projections.ListByProjectAsync(active.TenantId, "one:two", token)).ShouldBeEmpty();
+        (await projections.ListByProjectAsync(active.TenantId, "three:four", token)).ShouldBeEmpty();
+        (await projections.GetAsync(active.TenantId, active.AssociationId, token)).ShouldNotBeNull().SourceVersion.ShouldBe(completed.SourceVersion);
+    }
+
+    [Fact]
     public async Task GovernedOperationReadModelStoreShouldRetryOptimisticConflictsOnTenantScopedKey()
     {
         ConflictingReadModelStore store = new();
@@ -212,6 +253,8 @@ public sealed class ReadModelProjectionStorePolicyTests
 
         public int TrySaveCalls { get; private set; }
 
+        public string? FailingKey { get; set; }
+
         public int DirectSaveCalls { get; private set; }
 
         public string? LastKey { get; private set; }
@@ -260,6 +303,10 @@ public sealed class ReadModelProjectionStorePolicyTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             TrySaveCalls++;
+            if (key == FailingKey)
+            {
+                throw new InvalidOperationException("Simulated interruption between projection writes.");
+            }
             LastStoreName = storeName;
             LastKey = key;
             if (_conflictedKeys.Add(key))

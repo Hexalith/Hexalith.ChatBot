@@ -8,7 +8,7 @@
     @* The validation summary precedes the panel it describes, per the error-recovery contract. *@
     @if (!string.IsNullOrWhiteSpace(ValidationErrorCode))
     {
-        <div id="@Id("association-validation-summary")"
+        <div id="@SummaryId"
              data-chatbot-validation-summary="true"
              tabindex="-1"
              role="group"
@@ -144,8 +144,34 @@
                 }
                 @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.NextActionLabel], CorrectionSafeNextActionText)
             </FluentStack>
-            @if (CanCorrect)
+            @if (CanCorrect && Review is not null)
             {
+                @if (Review.CurrentProjectId is { } source)
+                {
+                    @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewCorrectionCurrentProject], source)
+                    @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.AssociationReviewCorrectionRevision], Review.ExpectedRevision.ToString(System.Globalization.CultureInfo.CurrentCulture))
+                }
+                <FluentText Id="@Id("correction-target-label")">@UiText[ChatBotUiTextKey.AssociationReviewCorrectionTarget]</FluentText>
+                <FluentStack Id="@Id("correction-targets")" Orientation="Orientation.Vertical" VerticalGap="0.5rem"
+                             role="radiogroup" aria-labelledby="@Id("correction-target-label")"
+                             aria-invalid="@TargetInvalidText"
+                             aria-describedby="@(TargetInvalid ? SummaryId : null)">
+                    @for (int index = 0; index < Review.CorrectionTargetProjectIds.Count; index++)
+                    {
+                        int position = index;
+                        string target = Review.CorrectionTargetProjectIds[position];
+                        bool selected = target == SelectedCorrectionTargetId;
+                        <FluentButton @key="target" Id="@TargetId(position)" Type="ButtonType.Button"
+                                      Appearance="@(selected ? ButtonAppearance.Primary : ButtonAppearance.Outline)"
+                                      role="radio" aria-checked="@(selected ? "true" : "false")"
+                                      aria-describedby="@(TargetInvalid ? SummaryId : null)"
+                                      tabindex="@(selected || (SelectedCorrectionTargetId is null && position == 0) ? 0 : -1)"
+                                      Disabled="@IsSubmitting" @onkeydown="@(args => MoveTargetAsync(args, position))"
+                                      OnClick="@(() => OnCorrectionTargetChanged.InvokeAsync(target))">
+                            @target
+                        </FluentButton>
+                    }
+                </FluentStack>
                 <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem" Class="chatbot-field">
                     <FluentLabel Class="chatbot-labelled-row" for="@Id("association-correction-rationale")">
                         @UiText[ChatBotUiTextKey.AssociationReviewCorrectionRationale]
@@ -192,6 +218,45 @@
 
     [Parameter]
     public bool CanCorrect { get; set; }
+
+    /// <summary>Stable page summary ID shared with the candidate group.</summary>
+    [Parameter]
+    public string? ValidationSummaryId { get; set; }
+
+    /// <summary>Authorized correction choice, independent of the scoring candidates.</summary>
+    [Parameter]
+    public string? SelectedCorrectionTargetId { get; set; }
+
+    /// <summary>Changes the correction destination without making an association decision.</summary>
+    [Parameter]
+    public EventCallback<string> OnCorrectionTargetChanged { get; set; }
+
+    private string SummaryId => ValidationSummaryId ?? Id("association-validation-summary");
+
+    private string? TargetInvalidText => TargetInvalid ? "true" : null;
+
+    private bool TargetInvalid => ValidationErrorCode is "correction-target-required" or "correction-target-unchanged";
+
+    private string TargetId(int position) => Id($"correction-target-{position}");
+
+    private async Task MoveTargetAsync(KeyboardEventArgs args, int position)
+    {
+        int count = Review.CorrectionTargetProjectIds.Count;
+        if (IsSubmitting || count == 0) { return; }
+        int next = args.Key switch
+        {
+            "ArrowDown" or "ArrowRight" => (position + 1) % count,
+            "ArrowUp" or "ArrowLeft" => (position + count - 1) % count,
+            "Home" => 0,
+            "End" => count - 1,
+            _ => -1,
+        };
+        if (next >= 0)
+        {
+            await OnCorrectionTargetChanged.InvokeAsync(Review.CorrectionTargetProjectIds[next]).ConfigureAwait(true);
+            await OnFocusErrorTarget.InvokeAsync(TargetId(next)).ConfigureAwait(true);
+        }
+    }
 
     /// <summary>Gets or sets a value indicating whether a governed command is already in flight.</summary>
     [Parameter]
@@ -276,7 +341,9 @@
     public EventCallback OnSubmitCorrection { get; set; }
 
     private string SelectedProjectDescription
-        => SelectedCandidate is { } selected
+        => SelectedCorrectionTargetId is { } target
+            ? UiText.Get(ChatBotUiTextKey.AssociationReviewSelectedProjectDescriptionTemplate, UiText[ChatBotUiTextKey.AssociationReviewCorrectionTarget], target)
+            : SelectedCandidate is { } selected
             ? UiText.Get(ChatBotUiTextKey.AssociationReviewSelectedProjectDescriptionTemplate, selected.DisplayLabel, selected.ProjectId)
             : UiText[ChatBotUiTextKey.AssociationReviewNoProjectSelectedDescription];
 
@@ -287,7 +354,7 @@
                 ? SupersedesAssociationId
                 : !string.IsNullOrWhiteSpace(Review?.PredecessorAssociationId)
                     ? Review.PredecessorAssociationId
-                    : Review?.SupersedesAssociationId;
+                    : Review?.SupersedesAssociationId ?? (CanCorrect ? Review?.AssociationId : null);
 
     private string? EffectiveSuccessorId
         => !string.IsNullOrWhiteSpace(SupersedingCorrectionId)
@@ -312,7 +379,8 @@
     private string? ValidationFixTargetId
         => ValidationErrorCode switch
         {
-            "candidate-required" or "correction-target-required" or "correction-target-unchanged" => CandidateGroupId,
+            "candidate-required" => CandidateGroupId,
+            "correction-target-required" or "correction-target-unchanged" when Review.CorrectionTargetProjectIds.Count > 0 => TargetId(0),
             "association-review-note-invalid" or "association-review-note-too-long" when !CanCorrect => Id("association-decision-note"),
             "association-review-note-invalid" or "association-review-note-too-long" when CanCorrect => Id("association-correction-rationale"),
             _ => null,
@@ -421,11 +489,11 @@
         => AssociationReviewActionPolicy.ResolveCorrectionDisabledReasonCode(
             CanCorrect,
             IsSubmitting,
-            SelectedCandidate is not null,
+            SelectedCorrectionTargetId is not null,
             DisabledReasons,
-            string.IsNullOrWhiteSpace(CorrectedProjectId) ? PriorProjectId : CorrectedProjectId,
-            SelectedCandidate?.ProjectId,
-            SelectedCandidate?.Evidence,
+            Review?.CurrentProjectId,
+            SelectedCorrectionTargetId,
+            null,
             Review?.Evidence);
 
     private string CorrectionDisabledReason
@@ -446,9 +514,9 @@
             : $"{Id("association-correction-status")} {Id("association-correction-rationale-counter")}";
 
     private string CorrectionAffectedContext
-        => string.IsNullOrWhiteSpace(CorrectedProjectId)
-            ? UiText[ChatBotUiTextKey.AssociationReviewCorrectionPreviewPending]
-            : UiText.Get(ChatBotUiTextKey.AssociationReviewCorrectionPreviewTemplate, CorrectedProjectId);
+        => (CanCorrect ? SelectedCorrectionTargetId : CorrectedProjectId) is { Length: > 0 } destination
+            ? UiText.Get(ChatBotUiTextKey.AssociationReviewCorrectionPreviewTemplate, destination)
+            : UiText[ChatBotUiTextKey.AssociationReviewCorrectionPreviewPending];
 
     private string CorrectionDownstreamImpact
         => string.IsNullOrWhiteSpace(DownstreamImpactStatus)

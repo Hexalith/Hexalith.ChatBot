@@ -3,6 +3,7 @@ using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Association;
+using Hexalith.ChatBot.Server.Association.Scoring;
 using Hexalith.ChatBot.Server.Lifecycle.Workflows;
 using Hexalith.ChatBot.Server.Operations;
 
@@ -71,11 +72,7 @@ internal static class AssociationProjectionTranslator
         bool correctionAccepted = published.EventTypeName == CorrectionAcceptedEventType;
         AssociationDecisionKind? expectedKind = DecisionKindFor(published.EventTypeName);
         if (decision is not null && expectedKind is null && !correctionAccepted ||
-            correctionAccepted && decision is not null &&
-                (decision.ExpectedRevision != published.SequenceNumber - 1 ||
-                 decision.DecisionSlotId != AssociationDecisionSlot.ForRound(published.AggregateId, decision.ExpectedRevision) ||
-                 !ChatBotOperationId.TryParse(decision.EnvelopeId, out _) ||
-                 decision.ActorType != "human" || decision.Origin != "ui") ||
+            correctionAccepted && !ValidCorrection(published, decision) ||
             expectedKind is not null && (published.DecisionKind != expectedKind ||
                 published.LifecycleState is { } declared && declared != lifecycleState ||
                 decision is null && published.DecisionKind is AssociationDecisionKind.Skip or AssociationDecisionKind.Resume ||
@@ -118,6 +115,11 @@ internal static class AssociationProjectionTranslator
         }
 
         IReadOnlyList<AssociationCandidate> candidates = published.EventTypeName == FailedClosedEventType ? [] : CandidatesFor(published);
+        if ((review || published.EventTypeName == AutoAssociatedEventType) &&
+            !CorrectionLearnedSignalScorer.ValidEvaluations(published.LearnedSignalEvaluations, candidates, published.TenantId))
+        {
+            return null;
+        }
         if (decision is not null && !correctionAccepted && (confirmed && (candidates.Count != 1 || candidates[0].EvidenceRefs.Count == 0) ||
             candidates.SelectMany(candidate => candidate.EvidenceRefs).Any(reference =>
             reference.RetentionClass != published.RetentionClass || reference.RedactionState != published.RedactionState ||
@@ -230,7 +232,75 @@ internal static class AssociationProjectionTranslator
                 published.FailureReasonCode, published.PropagationStartedAtUtc, published.PropagationCompletedAtUtc,
                 published.DelayedAtUtc, published.DelayReasonCode,
             }) : null,
-            published.LearnedSignalEvaluations);
+            published.LearnedSignalEvaluations,
+            published.CorrectionEvidenceEnabled);
+    }
+
+    private static bool ValidCorrection(PublishedAssociationEvent published, AssociationDecisionAudit? decision)
+    {
+        static bool Safe(string? value) => AuditMetadata.IsSafeStableIdentifier(value) && !value!.Contains('@');
+        static bool SafeEvidence(AssociationEvidenceReference item)
+            => Safe(item.EvidenceReference) && Safe(item.EvidenceFingerprint) && Safe(item.EvidenceKind) &&
+                (item.MatchedValueDisplayToken is null || Safe(item.MatchedValueDisplayToken)) &&
+                (item.SignalClass is null || Safe(item.SignalClass)) &&
+                item.RetentionClass is null or "collaboration_input" && item.RedactionState is null or "metadata_only" &&
+                item.VisibilityState is null or "available" && item.FreshnessState is null or "fresh";
+
+        string id = DaprCorrectionPropagationCoordinator.CorrectionIdFor(published.AggregateId!, published.SequenceNumber);
+        if (published.EvidenceRefs?.Any(item => !SafeEvidence(item)) == true ||
+            published.Candidates?.Any(candidate => candidate.EvidenceRefs.Any(item => !SafeEvidence(item))) == true)
+        {
+            return false;
+        }
+
+        // Historical flattened corrections predate the decision proof and can never grant learning consent.
+        if (decision is null) { return !published.CorrectionEvidenceEnabled && published.CorrectionId != id; }
+
+        return published.PayloadAssociationId == published.AggregateId && published.PayloadSourceVersion == published.SequenceNumber &&
+            AssociationWorkflowId.TryParse(published.AggregateId, out _) && MailboxMessageIntakeId.TryParse(published.IntakeId, out _) &&
+            published.IntakeId != published.AggregateId &&
+            published.CorrectionId == id && published.PredecessorAssociationId == published.AggregateId &&
+            published.SupersedesAssociationId == published.PredecessorAssociationId &&
+            published.CorrectionKind == AssociationCorrectionKind.ProjectReassignment &&
+            Safe(published.PriorProjectId) && Safe(published.CorrectedProjectId) &&
+            AssociationScoringInput.IsTenantProject(published.PriorProjectId, published.TenantId!) &&
+            AssociationScoringInput.IsTenantProject(published.CorrectedProjectId, published.TenantId!) &&
+            published.PriorProjectId != published.CorrectedProjectId &&
+            (published.ProjectId is null || published.ProjectId == published.CorrectedProjectId) &&
+            published.CandidateProjectIds is [var prior, var target] && prior == published.PriorProjectId && target == published.CorrectedProjectId &&
+            published.Candidates?.All(item => item.ProjectId == target) != false &&
+            published.EvidenceRefs is [{ EvidenceReference: "association:correction", RetentionClass: "collaboration_input",
+                RedactionState: "metadata_only", FreshnessState: "fresh", VisibilityState: "available" }, ..] &&
+            published.RetentionClass == "collaboration_input" && published.RedactionState == "metadata_only" &&
+            published.CorrectionRationaleRedactionState == "metadata_only" &&
+            AssociationNotePolicy.TryNormalize(published.CorrectionRationale, out var note) && note == published.CorrectionRationale &&
+            decision.NoteReference == (note is null ? null : $"correction-rationale:{decision.EnvelopeId}") &&
+            decision.ActorType == "human" && decision.Origin == "ui" && Safe(decision.ActorId) &&
+            published.ActorId == decision.ActorId && published.ActorType == decision.ActorType &&
+            (published.CorrectionActorId is null || published.CorrectionActorId == decision.ActorId) &&
+            (published.CorrectionActorType is null || published.CorrectionActorType == decision.ActorType) &&
+            published.SurfaceOrigin == decision.Origin && published.CorrelationId == decision.CorrelationId &&
+            ChatBotCorrelationId.TryParse(decision.CorrelationId, out _) && ChatBotOperationId.TryParse(decision.EnvelopeId, out _) &&
+            decision.ExpectedRevision > 0 && decision.ExpectedRevision == published.SequenceNumber - 1 &&
+            decision.DecisionSlotId == AssociationDecisionSlot.ForRound(published.AggregateId!, decision.ExpectedRevision) &&
+            decision.Reason == "project-reassignment" && decision.NextAction == "wait-for-propagation" &&
+            published.CorrectedAt == decision.CheckedAt && decision.CheckedAt != default &&
+            decision.CheckedAt >= published.DetectedAt && decision.CheckedAt < decision.ExpiresAt &&
+            decision.CaptureVersion > 0 && AssociationDecisionAudit.Digest(decision.CaptureDigest) &&
+            AssociationDecisionAudit.Digest(decision.EnvelopeDigest) && AssociationDecisionAudit.Digest(decision.InputDigest) &&
+            AssociationDecisionAudit.Digest(decision.AuthorityDigest) && AssociationDecisionAudit.Digest(decision.SourceDigest) &&
+            AssociationDecisionAudit.Digest(decision.PolicyDigest) && Safe(published.PolicySnapshotVersion) &&
+            published.CorrectionEvidenceEnabled == decision.CorrectionEvidenceEnabled &&
+            (!published.CorrectionEvidenceEnabled || decision.CorrectionPolicyVersion is not null) &&
+            published.PolicySnapshotVersion == (decision.CorrectionPolicyVersion ?? published.ThresholdPolicyVersion) &&
+            (decision.CorrectionPolicyVersion is null || decision.InputDigest == AssociationRoutingAudit.Digest(
+                new CorrectEmailProjectAssociation(published.AggregateId!, published.IntakeId!, prior, target,
+                    AssociationCorrectionKind.ProjectReassignment, note, published.PredecessorAssociationId!,
+                    published.EvidenceRefs[0].EvidenceFingerprint, decision.ExpectedRevision, "chatbot.association-correction-command.v1")
+                {
+                    DecisionSlotId = decision.DecisionSlotId,
+                    ExpectedRevision = decision.ExpectedRevision,
+                }));
     }
 
     private static bool ValidDecision(AssociationDecisionKind kind, AssociationDecisionAudit decision)
@@ -290,7 +360,8 @@ internal static class AssociationProjectionTranslator
     {
         if (published.EventTypeName == DecisionSkippedEventType) { return LifecycleState.Skipped; }
         if (published.EventTypeName == DecisionResumedEventType) { return LifecycleState.NeedsReview; }
-        if (!IsDecisionEvent(published.EventTypeName) && published.LifecycleState is { } lifecycleState)
+        if (!IsDecisionEvent(published.EventTypeName) && !IsCorrectionEvent(published.EventTypeName) &&
+            published.LifecycleState is { } lifecycleState)
         {
             return lifecycleState;
         }

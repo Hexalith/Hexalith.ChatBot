@@ -158,7 +158,7 @@
                                          StableId="association-review-received"
                                          LiveRegionPoliteness="@ChatBotLiveRegionPoliteness.None" />
                 }
-                else if (!review.HasAuthorizedCandidates && !review.IsTerminal && !review.IsDeferred)
+                else if (!review.HasAuthorizedCandidates && !review.IsTerminal && !review.IsDeferred && !review.IsPropagationBlocking && review.CurrentProjectId is null)
                 {
                     <ChatBotBlockedState Reason="@ChatBotBlockedReason.UnresolvedAssociation"
                                          UseLocalEmptyStateGuidance="true"
@@ -166,7 +166,7 @@
                                          SafeNextAction="@UiText[ChatBotUiTextKey.AssociationReviewSafeNextAction]"
                                          StableId="association-review-empty" />
                 }
-                else if (review.HasAuthorizedCandidates)
+                else if (review.HasAuthorizedCandidates && !review.CanCorrect)
                 {
                     <section class="chatbot-section" aria-labelledby="association-candidates-title">
                         <h2 id="association-candidates-title" class="chatbot-section-title">
@@ -181,8 +181,8 @@
                                      Class="chatbot-association-candidate-list"
                                      role="radiogroup"
                                      aria-label="@UiText[ChatBotUiTextKey.AssociationReviewCandidates]"
-                                     aria-describedby="association-candidates-count"
-                                     aria-invalid="@(State.Value.ValidationErrorCode is "candidate-required" or "correction-target-required" or "correction-target-unchanged" ? "true" : null)">
+                                     aria-describedby="@(State.Value.ValidationErrorCode == "candidate-required" ? "association-candidates-count association-review-validation-summary" : "association-candidates-count")"
+                                     aria-invalid="@(State.Value.ValidationErrorCode == "candidate-required" ? "true" : null)">
                             @{
                                 HashSet<(string Reference, string Fingerprint)> claimedFreshnessRefs = new();
                             }
@@ -304,8 +304,11 @@
                 <ChatBotAssociationReviewActions @key="@((review.DecisionSlotId, review.IntakeId))" Review="@review"
                                                  SelectedCandidate="@State.Value.SelectedCandidate"
                                                  CandidateGroupId="@FirstCandidateFocusTarget(review)"
-                                                 IsSubmitting="@State.Value.IsSubmitting"
-                                                 CanCorrect="@CanCorrect(review)"
+                                                 ValidationSummaryId="association-review-validation-summary"
+                                                 IsSubmitting="@(State.Value.IsSubmitting || State.Value.CurrentRound?.CorrectionCommandId is not null)"
+                                                 CanCorrect="@review.CanCorrect"
+                                                 SelectedCorrectionTargetId="@State.Value.SelectedCorrectionTargetId"
+                                                 OnCorrectionTargetChanged="@SelectCandidate"
                                                  DecisionNote="@State.Value.DecisionNote"
                                                  CorrectionRationale="@State.Value.CorrectionRationale"
                                                  CorrectedProjectId="@review.CorrectedProjectId"
@@ -339,13 +342,13 @@
                 AssociationReviewActionPolicy.DisabledReason(refreshable, "choose-candidate", false, State.Value.SelectedCandidate)
                     is "evidence-expired" or "stale-evidence" ||
                 AssociationReviewActionPolicy.ResolveCorrectionDisabledReasonCode(
-                    CanCorrect(refreshable),
+                    refreshable.CanCorrect,
                     false,
-                    State.Value.SelectedCandidate is not null,
+                    State.Value.SelectedCorrectionTargetId is not null,
                     refreshable.DisabledActionReasonCodes,
-                    !string.IsNullOrWhiteSpace(refreshable.CorrectedProjectId) ? refreshable.CorrectedProjectId : refreshable.PriorProjectId,
-                    State.Value.SelectedCandidate?.ProjectId,
-                    State.Value.SelectedCandidate?.Evidence,
+                    refreshable.CurrentProjectId,
+                    State.Value.SelectedCorrectionTargetId,
+                    null,
                     refreshable.Evidence)
                     is "evidence-expired" or "stale-evidence"))
             {
@@ -1049,10 +1052,5 @@
 
     private void SubmitCorrection()
         => Dispatcher.Dispatch(new SubmitAssociationCorrectionAction());
-
-    // Mirrors AssociationReviewModelExtensions.CanCorrect exactly - the effect is the authority, and a second
-    // copy here previously rendered an enabled submit in lifecycles the effect always rejected.
-    private static bool CanCorrect(AssociationReviewModel review)
-        => AssociationReviewModelExtensions.CanCorrect(review.LifecycleState);
 
 }

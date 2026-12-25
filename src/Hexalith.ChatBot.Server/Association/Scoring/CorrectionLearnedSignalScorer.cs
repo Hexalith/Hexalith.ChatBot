@@ -1,5 +1,7 @@
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
+using Hexalith.ChatBot.Contracts.Identities;
+using Hexalith.ChatBot.Server.Governance.Policy;
 
 namespace Hexalith.ChatBot.Server.Association.Scoring;
 
@@ -31,7 +33,9 @@ internal static class CorrectionLearnedSignalScorer
         bool correctionEvidenceEnabled,
         IReadOnlyList<CorrectionLearnedSignalRecord>? learnedSignals,
         IReadOnlySet<string>? authorizedProjectIds,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        EffectiveAssociationPolicy? currentPolicy = null,
+        AssociationCalibrationRun? calibrationRun = null)
     {
         ArgumentNullException.ThrowIfNull(deterministic);
         ArgumentNullException.ThrowIfNull(input);
@@ -115,14 +119,25 @@ internal static class CorrectionLearnedSignalScorer
                 (autoAssociatedProject is not null &&
                  !string.Equals(autoAssociatedProject, targetProjectId, StringComparison.Ordinal));
 
+        // A stored calibration label cannot establish that the independently approved run
+        // still qualifies the policy being applied to this message.
+        string? reference = input.ThresholdPolicy.EvaluationRunReference;
+        bool currentRun = currentPolicy is { CorrectionEvidenceEnabled: true } &&
+            currentPolicy.Thresholds == input.ThresholdPolicy && reference is not null &&
+            AssociationCalibrationValidator.IsValid(calibrationRun, tenantId, reference,
+                AssociationPolicyValues.EffectiveFingerprint(currentPolicy), TenantPolicySchemaVersions.M1Preview, CurrentM1KernelVersion, now);
+
+        bool IsCalibrated(CorrectionLearnedSignalRecord signal)
+            => currentRun && signal.IsCalibrated && signal.CalibrationRunReference == reference &&
+                signal.PolicySnapshotVersion == input.ThresholdPolicy.PolicyVersion;
+
         bool wasDeterministicAutoAssociated = deterministic.Result.Outcome == AssociationScoringOutcome.AutoAssociated;
         bool preScannedAutoConflict = wasDeterministicAutoAssociated && nonNullSignals.Any(signal =>
             signal.HasValidProvenance() &&
             IsAuthorized(signal, tenantId, authorizedProjectIds) &&
             signal.ExpiresAtUtc > now &&
             signal.RecordedAtUtc <= now &&
-            signal.IsCalibrated &&
-            !string.IsNullOrWhiteSpace(signal.CalibrationRunReference) &&
+            IsCalibrated(signal) &&
             ConflictsWithRequired(signal.TargetProjectId));
 
         Dictionary<string, AssociationCandidate> candidateMap = deterministic.Candidates
@@ -158,7 +173,7 @@ internal static class CorrectionLearnedSignalScorer
                 continue;
             }
 
-            if (!signal.IsCalibrated || string.IsNullOrWhiteSpace(signal.CalibrationRunReference))
+            if (!IsCalibrated(signal))
             {
                 evaluations.Add(BuildDisclosableProvenance(signal, 0.0, AssociationReasonCode.CorrectionLearnedSignalUncalibrated));
                 extraReasons.Add(AssociationReasonCode.CorrectionLearnedSignalUncalibrated);
@@ -334,6 +349,97 @@ internal static class CorrectionLearnedSignalScorer
         };
     }
 
+    /// <summary>Validates inspectable score metadata and binds every positive contribution to exactly one candidate input.</summary>
+    internal static bool ValidEvaluations(
+        IReadOnlyList<AssociationLearnedSignalProvenance>? evaluations,
+        IReadOnlyList<AssociationCandidate>? candidates,
+        string tenantId,
+        AssociationThresholdPolicySnapshot? policy = null)
+    {
+        HashSet<AssociationLearnedSignalProvenance> contributions = [];
+        foreach (AssociationLearnedSignalProvenance item in evaluations ?? [])
+        {
+            if (item is null || !ValidProvenance(item, tenantId) ||
+                item.AppliedContribution > 0 && !contributions.Add(item) ||
+                policy is not null && item.ReasonCode is AssociationReasonCode.CorrectionLearnedSignalApplied
+                    or AssociationReasonCode.CorrectionLearnedSignalDeterministicConflict &&
+                    (item.PolicySnapshotVersion != policy.PolicyVersion || item.CalibrationRunReference != policy.EvaluationRunReference))
+            {
+                return false;
+            }
+        }
+
+        foreach (AssociationCandidate candidate in candidates ?? [])
+        {
+            if (candidate?.ConfidenceInputs is null) { return false; }
+            double total = 0;
+            foreach (AssociationConfidenceInput signal in candidate.ConfidenceInputs)
+            {
+                if (signal is null) { return false; }
+                if (signal.SignalClass != AssociationSignalClass.Correction)
+                {
+                    if (signal.LearnedProvenance is not null) { return false; }
+                    continue;
+                }
+
+                if (signal.LearnedProvenance is not { } item || !contributions.Remove(item) ||
+                    item.TargetProjectId != candidate.ProjectId || signal.Weight != item.AppliedContribution ||
+                    item.ReasonCode != signal.ReasonCode ||
+                    signal.EvidenceReference != $"correction-learned:{item.SourceCorrectionId}")
+                {
+                    return false;
+                }
+                total += signal.Weight;
+            }
+            if (Math.Round(total, 6, MidpointRounding.AwayFromZero) > MaxLearnedContribution) { return false; }
+        }
+
+        return contributions.Count == 0;
+    }
+
+    private static bool ValidProvenance(AssociationLearnedSignalProvenance item, string tenantId)
+    {
+        if (item.DatasetVersion != CorrectionLearnedSignalRecord.CurrentDatasetVersion ||
+            item.RedactionState != DeterministicAssociationScorer.MetadataOnlyRedactionState ||
+            !AssociationWorkflowId.TryParse(item.SourceAssociationId, out _) ||
+            !CorrectionLearnedSignalRecord.IsSafeLearnedToken(item.PolicySnapshotVersion, 160))
+        {
+            return false;
+        }
+
+        if (item.TargetProjectId is null)
+        {
+            return item.SourceCorrectionId == RedactedToken && item.AuthorizationEvidenceRef == RedactedToken &&
+                item.FeatureKind == RedactedToken && item.FeatureKey == RedactedToken && item.WeightClass == RedactedToken &&
+                item.ReasonCode is AssociationReasonCode.CorrectionLearnedSignalDisabled
+                    or AssociationReasonCode.CorrectionLearnedSignalUnauthorized or AssociationReasonCode.CorrectionLearnedSignalUnexplained &&
+                item.RawWeight == 0 && item.AppliedContribution == 0 && item.CalibrationRunReference is null &&
+                item.RecordedAtUtc == DateTimeOffset.UnixEpoch && item.ExpiresAtUtc == DateTimeOffset.UnixEpoch;
+        }
+
+        return AssociationScoringInput.IsTenantProject(item.TargetProjectId, tenantId) && !item.TargetProjectId.Contains('@') &&
+            CorrectionLearnedSignalRecord.IsSafeLearnedToken(item.SourceCorrectionId, 256) &&
+            CorrectionLearnedSignalRecord.IsSafeLearnedToken(item.AuthorizationEvidenceRef, 256) &&
+            CorrectionLearnedSignalRecord.IsSafeLearnedToken(item.FeatureKind, 120) &&
+            CorrectionLearnedSignalRecord.IsSafeLearnedToken(item.FeatureKey, 256) &&
+            CorrectionLearnedSignalRecord.IsSafeLearnedToken(item.WeightClass, 120) &&
+            (item.CalibrationRunReference is null || CorrectionLearnedSignalRecord.IsSafeLearnedToken(item.CalibrationRunReference, 160)) &&
+            item.RecordedAtUtc != default && item.RecordedAtUtc.Offset == TimeSpan.Zero &&
+            item.ExpiresAtUtc.Offset == TimeSpan.Zero && item.ExpiresAtUtc > item.RecordedAtUtc &&
+            item.RawWeight is > 0 and <= 1 && item.AppliedContribution is >= 0 and <= MaxLearnedContribution &&
+            item.AppliedContribution <= Math.Round(item.RawWeight, 6, MidpointRounding.AwayFromZero) &&
+            item.ReasonCode switch
+            {
+                AssociationReasonCode.CorrectionLearnedSignalApplied => item.CalibrationRunReference is not null,
+                AssociationReasonCode.CorrectionLearnedSignalDeterministicConflict =>
+                    item.CalibrationRunReference is not null && item.AppliedContribution == 0,
+                AssociationReasonCode.CorrectionLearnedSignalDisabled or AssociationReasonCode.CorrectionLearnedSignalStale
+                    or AssociationReasonCode.CorrectionLearnedSignalUncalibrated or AssociationReasonCode.CorrectionLearnedSignalUnexplained
+                    => item.AppliedContribution == 0,
+                _ => false,
+            };
+    }
+
     private static bool IsAuthorized(
         CorrectionLearnedSignalRecord signal,
         string tenantId,
@@ -373,17 +479,32 @@ internal static class CorrectionLearnedSignalScorer
             DeterministicAssociationScorer.MetadataOnlyRedactionState,
             reasonCode,
             signal.RecordedAtUtc,
-            signal.ExpiresAtUtc);
+            signal.ExpiresAtUtc)
+        {
+            TargetProjectId = signal.TargetProjectId,
+        };
 
     private static AssociationLearnedSignalProvenance BuildRedactedProvenance(
         AssociationScoringInput input,
         AssociationReasonCode reasonCode)
+        => BuildRedactedProvenance(input.AssociationId, input.ThresholdPolicy.PolicyVersion, reasonCode);
+
+    /// <summary>Keeps exclusion reasons inspectable without returning the provenance of an undisclosable Project.</summary>
+    internal static IReadOnlyList<AssociationLearnedSignalProvenance>? ForAuthorizedScope(
+        IReadOnlyList<AssociationLearnedSignalProvenance>? evaluations, string associationId,
+        string policyVersion, IReadOnlySet<string> authorizedProjectIds)
+        => evaluations?.Where(static item => item is not null).Select(item =>
+            item.TargetProjectId is not null && authorizedProjectIds.Contains(item.TargetProjectId)
+                ? item : BuildRedactedProvenance(associationId, policyVersion, item.ReasonCode)).ToArray();
+
+    private static AssociationLearnedSignalProvenance BuildRedactedProvenance(
+        string associationId, string policyVersion, AssociationReasonCode reasonCode)
         => new(
             CorrectionLearnedSignalRecord.CurrentDatasetVersion,
             RedactedToken,
-            input.AssociationId,
-            CorrectionLearnedSignalRecord.IsSafeLearnedToken(input.ThresholdPolicy.PolicyVersion, 160)
-                ? input.ThresholdPolicy.PolicyVersion
+            associationId,
+            CorrectionLearnedSignalRecord.IsSafeLearnedToken(policyVersion, 160)
+                ? policyVersion
                 : RedactedToken,
             RedactedToken,
             RedactedToken,

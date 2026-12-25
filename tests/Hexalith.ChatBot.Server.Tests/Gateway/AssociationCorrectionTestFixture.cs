@@ -318,6 +318,8 @@ internal sealed class AssociationCorrectionTestFixture
 
     public IChatBotAdmissionEvidenceValidator AdmissionEvidence { get; }
 
+    internal ChatBotGatewayContext? Admitted => (AdmissionEvidence as StaticCorrectionAdmissionEvidenceValidator)?.Admitted;
+
     public static AuditEnvelope PreCommitEnvelope(ChatBotGatewayContext context, DateTimeOffset timestamp)
         => AuditEnvelopeFactory.PreCommit(
             context,
@@ -342,8 +344,13 @@ internal sealed class AssociationCorrectionTestFixture
         string associationId,
         long currentSourceVersion) : IChatBotAdmissionEvidenceValidator
     {
+        internal ChatBotGatewayContext? Admitted { get; private set; }
+
         public ValueTask<string?> ValidateOperationAsync(ChatBotGatewayContext context, CancellationToken cancellationToken)
-            => ValueTask.FromResult<string?>(null);
+        {
+            Admitted = context;
+            return ValueTask.FromResult<string?>(null);
+        }
 
         public ValueTask<string?> ValidateClassificationAsync(ChatBotGatewayContext context, CancellationToken cancellationToken)
             => ValueTask.FromResult<string?>(null);
@@ -408,4 +415,14 @@ internal sealed class AssociationCorrectionTestFixture
                     null));
         }
     }
+}
+
+internal sealed class ActiveProjectDirectory : Hexalith.ChatBot.Server.Adapters.Projects.IProjectDirectory
+{
+    public ValueTask<Hexalith.ChatBot.Server.Adapters.Projects.ProjectDirectoryAssociationResult> FindAuthorizedCandidatesAsync(
+        Hexalith.ChatBot.Server.Adapters.Projects.ProjectDirectoryAssociationRequest request,
+        CancellationToken cancellationToken = default)
+        => ValueTask.FromResult(new Hexalith.ChatBot.Server.Adapters.Projects.ProjectDirectoryAssociationResult(true,
+            [.. request.Signals.Select(signal => new Hexalith.ChatBot.Server.Association.Scoring.ProjectAssociationCandidateEvidence(
+                signal.ProjectId, signal.ProjectId, [signal]))], []));
 }

@@ -74,7 +74,7 @@
   <data name="AssociationReview_Correction_ContextBlocked" xml:space="preserve"><value>Le contexte corrigé n'est pas prêt pour les actions IA ou la préparation de commande.</value></data>
   <data name="AssociationReview_Correction_PolicyBlocked" xml:space="preserve"><value>La stratégie bloque cette correction.</value></data>
   <data name="AssociationReview_Correction_PreviewPending" xml:space="preserve"><value>Sélectionnez un projet cible autorisé pour prévisualiser la correction.</value></data>
-  <data name="AssociationReview_Correction_PreviewTemplate" xml:space="preserve"><value>Cible corrigée {0}</value></data>
+  <data name="AssociationReview_Correction_PreviewTemplate" xml:space="preserve"><value>Projet cible {0}</value></data>
   <data name="AssociationReview_Correction_ProjectionPending" xml:space="preserve"><value>La mise à jour de projection est en attente.</value></data>
   <data name="AssociationReview_Correction_ProjectionUnavailable" xml:space="preserve"><value>L'invalidation de projection est indisponible, donc la correction est bloquée.</value></data>
   <data name="AssociationReview_Correction_PropagationProgress" xml:space="preserve"><value>Progression de propagation</value></data>
@@ -127,6 +127,9 @@
   <data name="AssociationReview_DiscardWarning" xml:space="preserve"><value>Seule la référence de la note protégée sera enregistrée. Annulez pour conserver votre brouillon.</value></data>
   <data name="AssociationReview_Confirm_Submit" xml:space="preserve"><value>Enregistrer la décision</value></data>
   <data name="AssociationReview_Confirm_Title" xml:space="preserve"><value>Confirmer cette décision</value></data>
+  <data name="AssociationReview_Correction_CurrentProject" xml:space="preserve"><value>Projet actuel</value></data>
+  <data name="AssociationReview_Correction_Revision" xml:space="preserve"><value>Révision de l’association</value></data>
+  <data name="AssociationReview_Correction_Target" xml:space="preserve"><value>Choisir un projet de destination</value></data>
   <data name="AssociationReview_Correction_PriorProject" xml:space="preserve"><value>Corrigé depuis le projet</value></data>
   <data name="AssociationReview_Correction_Predecessor" xml:space="preserve"><value>Association précédente</value></data>
   <data name="AssociationReview_Correction_Successor" xml:space="preserve"><value>Correction de remplacement</value></data>

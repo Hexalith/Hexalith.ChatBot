@@ -613,7 +613,7 @@ public sealed class AssociationReviewStateTests
         decisionFailed.FailureActivation.ShouldBe(3);
 
         AssociationReviewState correctionFailed = AssociationReviewReducers.ReduceCorrectionFailed(
-            AssociationReviewReducers.ReduceCorrectionSubmitStarted(decisionFailed),
+            AssociationReviewReducers.ReduceCorrectionSubmitStarted(decisionFailed, new()),
             new AssociationCorrectionSubmitFailedAction(Failure));
         correctionFailed.FailureActivation.ShouldBe(4);
 

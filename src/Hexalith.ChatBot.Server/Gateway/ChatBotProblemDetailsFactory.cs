@@ -269,6 +269,8 @@ internal sealed class ChatBotProblemDetailsFactory : IChatBotProblemDetailsFacto
             ChatBotAuthorizationReasonCodes.AssociationCorrectionTargetUnauthorized => ChatBotMessageCodes.AssociationCorrectionTargetUnauthorizedSuppressed,
             ChatBotAuthorizationReasonCodes.AssociationCorrectionProjectionUnavailable => ChatBotMessageCodes.AssociationCorrectionProjectionUnavailable,
             ChatBotAuthorizationReasonCodes.AssociationCorrectionWorkflowUnavailable => ChatBotMessageCodes.AssociationCorrectionWorkflowUnavailable,
+            ChatBotRefusalReasonCodes.CorrectedContextInvalidated or Governance.AiMediation.TaskIntentReasonCodes.StaleCorrectedContext
+                => ChatBotMessageCodes.AssociationAiContextBlocked,
             ChatBotRefusalReasonCodes.ApprovalStateInvalid => ChatBotRefusalReasonCodes.CatalogCodeFor(ChatBotRefusalReasonCodes.ApprovalStateInvalid),
             ChatBotRefusalReasonCodes.ApprovedCommandScopeExceeded => ChatBotMessageCodes.RefusalBlockedAction,
             ChatBotRefusalReasonCodes.EvidenceExpired => ChatBotRefusalReasonCodes.CatalogCodeFor(ChatBotRefusalReasonCodes.EvidenceExpired),
@@ -321,6 +323,8 @@ internal sealed class ChatBotProblemDetailsFactory : IChatBotProblemDetailsFacto
             ChatBotAuthorizationReasonCodes.CommandCapabilityRateLimited or
             ChatBotDisabledActionReasons.InsufficientAuthority or
             ChatBotDisabledActionReasons.PolicyBlocked or
+            ChatBotRefusalReasonCodes.CorrectedContextInvalidated or
+            Governance.AiMediation.TaskIntentReasonCodes.StaleCorrectedContext or
             ChatBotRefusalReasonCodes.ApprovalStateInvalid or
             ChatBotRefusalReasonCodes.ApprovedCommandScopeExceeded or
             ChatBotMessageCodes.ProjectAiContextPackageUnavailable or

@@ -568,6 +568,118 @@ public sealed class AssociationReviewEffectsTests
         }
     }
 
+    /// <summary>A late timeout cannot unlock an unchanged revision after navigation or a current read.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CorrectionGuardFollowsTheSubmittedRevisionAcrossNavigation(bool failWhileAway)
+    {
+        RecordingClient client = new() { LifecycleState = LifecycleState.Associated };
+        var initial = StateOf(client);
+        var review = initial.Review.ShouldNotBeNull();
+        var originalLoad = new LoadAssociationReviewAction(review.AssociationId);
+        var submit = new SubmitAssociationCorrectionAction();
+        FakeState state = new(AssociationReviewReducers.ReduceCorrectionSubmitStarted(
+            initial with { CurrentLoad = originalLoad, CorrectionRationale = "private draft" }, submit));
+        var effects = new AssociationReviewEffects(new AssociationReviewService(client, AssociationReviewTestText.Create()), state);
+        RecordingDispatcher dispatcher = new();
+        var pending = new TaskCompletionSource<CommandSubmissionResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.PendingSubmit = pending;
+        Task completing = effects.HandleCorrectionAsync(submit, dispatcher);
+        client.SubmittedCommandId.ShouldBe(submit.CommandId);
+        state.Value = AssociationReviewReducers.ReduceLeave(state.Value, new LeaveAssociationReviewAction(review.AssociationId));
+        state.Value.OtherRounds[review.AssociationId].CorrectionCommandId.ShouldBe(submit.CommandId);
+        state.Value.CorrectionRationale.ShouldBeEmpty();
+        state.Value.Review.ShouldBeNull();
+
+        void Reload(AssociationReviewModel snapshot)
+        {
+            var load = new LoadAssociationReviewAction(snapshot.AssociationId);
+            state.Value = AssociationReviewReducers.ReduceLoad(state.Value, load);
+            state.Value = AssociationReviewReducers.ReduceLoaded(state.Value, new(snapshot) { OriginatingLoad = load });
+        }
+
+        if (!failWhileAway)
+        {
+            Reload(review);
+            state.Value.Review.ShouldBeNull();
+            state.Value.CurrentRound.ShouldNotBeNull().CorrectionCommandId.ShouldBe(submit.CommandId);
+        }
+
+        pending.SetException(new TimeoutException());
+        await completing.ConfigureAwait(true);
+        var failure = dispatcher.Actions.OfType<AssociationCorrectionSubmitFailedAction>().Single();
+        state.Value = AssociationReviewReducers.ReduceCorrectionFailed(state.Value, failure);
+        Reload(review);
+        state.Value.CurrentRound.ShouldNotBeNull().CorrectionCommandId.ShouldBe(submit.CommandId);
+        state.Value.ErrorCode.ShouldBe("dependency_degraded");
+        var duplicate = new SubmitAssociationCorrectionAction();
+        state.Value = AssociationReviewReducers.ReduceCorrectionSubmitStarted(state.Value, duplicate);
+        await effects.HandleCorrectionAsync(duplicate, dispatcher);
+        client.SubmitCount.ShouldBe(1);
+
+        Reload(review with { SourceVersion = review.SourceVersion + 1, LifecycleState = "Correcting" });
+        state.Value.CurrentRound.ShouldBeNull();
+        state.Value.Review.ShouldNotBeNull().CanCorrect.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(401)]
+    [InlineData(403)]
+    public async Task DeniedRefreshAfterCorrectionClearsPrivateDataAndReceipt(int status)
+    {
+        RecordingClient client = new() { LifecycleState = LifecycleState.Associated };
+        var attempt = new SubmitAssociationCorrectionAction();
+        var state = AssociationReviewReducers.ReduceCorrectionSubmitStarted(
+            StateOf(client) with { CorrectionRationale = "private draft" }, attempt);
+        client.PendingRoutingRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.PendingRoutingRead.SetException(new HexalithChatBotApiException<ProblemDetails>(
+            "denied", status, null, new Dictionary<string, IEnumerable<string>>(), new ProblemDetails(), null));
+        RecordingDispatcher dispatcher = new();
+        await EffectsFor(client, state).HandleCorrectionAsync(attempt, dispatcher);
+        client.SubmitCount.ShouldBe(1);
+        var failure = dispatcher.Actions.OfType<AssociationCorrectionSubmitFailedAction>().ShouldHaveSingleItem();
+        failure.IsAuthorityDenial.ShouldBeTrue();
+        var denied = AssociationReviewReducers.ReduceCorrectionFailed(state, failure);
+        denied.Review.ShouldBeNull();
+        denied.CorrectionRationale.ShouldBeEmpty();
+        denied.SelectedCandidateId.ShouldBeNull();
+        denied.LastAcceptedOperation.ShouldBeNull();
+    }
+
+    [Fact]
+    public void FailedReconciliationPreservesDraftAndLocksTheOriginalCorrection()
+    {
+        RecordingClient client = new() { LifecycleState = LifecycleState.Associated };
+        var attempt = new SubmitAssociationCorrectionAction();
+        var initial = StateOf(client) with { CorrectionRationale = "private draft" };
+        var review = initial.Review.ShouldNotBeNull();
+        var state = AssociationReviewReducers.ReduceCorrectionSubmitStarted(initial, attempt);
+        state = AssociationReviewReducers.ReduceCorrectionFailed(state, new("timeout"));
+        state = AssociationReviewReducers.ReduceLoad(state, new(review.AssociationId));
+        state = AssociationReviewReducers.ReduceFailed(state, new("dependency_degraded"));
+        state = AssociationReviewReducers.ReduceLoad(state, new(review.AssociationId));
+        state = AssociationReviewReducers.ReduceLoaded(state, new(review));
+        state.CurrentRound.ShouldNotBeNull().CorrectionCommandId.ShouldBe(attempt.CommandId);
+        state.CorrectionRationale.ShouldBe(initial.CorrectionRationale);
+        state.SelectedCandidateId.ShouldBe(initial.SelectedCandidateId);
+    }
+
+    /// <summary>A read-only user cannot use a scored candidate as a correction destination.</summary>
+    [Fact]
+    public async Task CorrectionRequiresIndependentTargetAuthorization()
+    {
+        RecordingClient client = new() { LifecycleState = LifecycleState.Associated };
+        var initial = StateOf(client);
+        var review = initial.Review! with { CorrectionTargetProjectIds = [] };
+        review.CanCorrect.ShouldBeFalse();
+        RecordingDispatcher dispatcher = new();
+        await EffectsFor(client, initial with { Review = review }).HandleCorrectionAsync(new(), dispatcher);
+        dispatcher.Actions.OfType<AssociationCorrectionValidationRejectedAction>()
+            .ShouldHaveSingleItem().ValidationErrorCode.ShouldBe("target-unauthorized");
+        client.SubmitCount.ShouldBe(0);
+    }
+
     [Fact]
     public async Task CorrectionEffectShouldRequireATarget()
     {
@@ -597,6 +709,7 @@ public sealed class AssociationReviewEffectsTests
         {
             Review = initial.Review! with
             {
+                CurrentProjectId = correctedProjectId ?? priorProjectId,
                 PriorProjectId = priorProjectId,
                 CorrectedProjectId = correctedProjectId,
             },
@@ -740,6 +853,16 @@ public sealed class AssociationReviewEffectsTests
 
         public void ResetCounters() => SubmitCount = 0;
 
+        public string? SubmittedCommandId { get; private set; }
+
+        public Task<CommandSubmissionResponse> SubmitWithCommandIdAsync(
+            IChatBotCommand command, string commandId, string? correlationId = null, string? taskId = null,
+            ChatBotSurfaceOrigin origin = ChatBotSurfaceOrigin.Api, CancellationToken cancellationToken = default)
+        {
+            SubmittedCommandId = commandId;
+            return SubmitAsync(command, correlationId, taskId, origin, cancellationToken);
+        }
+
         public Task<CommandSubmissionResponse> SubmitAsync(
             IChatBotCommand command,
             string? correlationId = null,
@@ -834,7 +957,10 @@ public sealed class AssociationReviewEffectsTests
                 CorrelationId = "01ARZ3NDEKTSV4RRFFQ69G5FAW",
                 DisabledActionReasonCodes = [],
                 NextActionReasonCodes = [ChatBotMessageCode.Association_ambiguous_routed],
-                PriorProjectId = "01ARZ3NDEKTSV4RRFFQ69G5FB9",
+                CurrentProjectId = "01ARZ3NDEKTSV4RRFFQ69G5FB9",
+                CorrectionTargetProjectIds = ["01ARZ3NDEKTSV4RRFFQ69G5FBB"],
+                MailboxAssociationContext = new() { State = Hexalith.ChatBot.Client.Generated.MailboxAssociationContextState.Current },
+                DecisionEvidenceFingerprint = "fingerprint-1",
             });
         }
 

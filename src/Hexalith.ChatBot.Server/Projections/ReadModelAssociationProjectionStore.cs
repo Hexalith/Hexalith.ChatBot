@@ -1,4 +1,5 @@
 using Hexalith.ChatBot.Server.Association;
+using Hexalith.ChatBot.Server.Lifecycle.Workflows;
 using Hexalith.EventStore.Client.Projections;
 
 namespace Hexalith.ChatBot.Server.Projections;
@@ -19,80 +20,60 @@ internal sealed class ReadModelAssociationProjectionStore(IReadModelStore store)
                 cancellationToken)
             .ConfigureAwait(false)).Value;
 
-    public async Task<IReadOnlyList<AssociationCandidateView>> ListByProjectAsync(
-        string tenantId,
-        string projectId,
-        CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<ProjectCorrectionBlock>> ListByProjectAsync(
+        string tenantId, string projectId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
         ArgumentException.ThrowIfNullOrWhiteSpace(projectId);
-
-        string[]? associationIds = (await store
-            .GetAsync<string[]>(
-                ChatBotReadModelStoreNames.StateStoreName,
-                ProjectIndexKeyFor(tenantId, projectId),
-                cancellationToken)
-            .ConfigureAwait(false)).Value;
-        if (associationIds is not { Length: > 0 })
-        {
-            return [];
-        }
-
-        List<AssociationCandidateView> views = [];
-        foreach (string associationId in associationIds)
-        {
-            AssociationCandidateView? view = await GetAsync(tenantId, associationId, cancellationToken).ConfigureAwait(false);
-            if (view is not null &&
-                string.Equals(view.TenantId, tenantId, StringComparison.Ordinal) &&
-                (string.Equals(view.ProjectId, projectId, StringComparison.Ordinal) ||
-                 string.Equals(view.PriorProjectId, projectId, StringComparison.Ordinal) ||
-                 string.Equals(view.CorrectedProjectId, projectId, StringComparison.Ordinal)))
-            {
-                views.Add(view);
-            }
-        }
-
-        return views;
+        var active = await store.GetAsync<ProjectCorrectionBlock[]>(ChatBotReadModelStoreNames.StateStoreName,
+            ProjectIndexKeyFor(tenantId), cancellationToken).ConfigureAwait(false);
+        return (active.Value ?? []).Where(block => block.ProjectIds.Contains(projectId, StringComparer.Ordinal)).ToArray();
     }
 
     public async Task SaveAsync(AssociationCandidateView view, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(view);
-        _ = await ReadModelWritePolicy
-            .UpdateAsync<AssociationCandidateView>(
-                store,
-                ChatBotReadModelStoreNames.StateStoreName,
-                AssociationCandidateView.KeyFor(view.TenantId, view.AssociationId),
-                current => MergeDecisionLinks(current, view),
-                new ReadModelWriteContext(Category: nameof(AssociationCandidateView), ProjectionType: nameof(AssociationProjectionHandler), CorrelationId: view.CorrelationId),
-                cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
+        bool blocking = ProjectionCorrectedContextReadinessPolicy.IsCorrectionBlocking(view);
+        var context = new ReadModelWriteContext(Category: nameof(AssociationCandidateView),
+            ProjectionType: nameof(AssociationProjectionHandler), CorrelationId: view.CorrelationId);
 
-        string[] projectIds = new[] { view.ProjectId, view.PriorProjectId, view.CorrectedProjectId }
-            .Where(static id => !string.IsNullOrWhiteSpace(id))
-            .Select(static id => id!)
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-        foreach (string projectId in projectIds)
+        // A single tenant-scoped index holds only active corrections. Publish both endpoints
+        // before the view. A partial write can delay readiness but cannot expose a usable view.
+        if (blocking)
         {
-            _ = await ReadModelWritePolicy
-                .UpdateAsync<string[]>(
-                    store,
-                    ChatBotReadModelStoreNames.StateStoreName,
-                    ProjectIndexKeyFor(view.TenantId, projectId),
-                    current => current is null
-                        ? [view.AssociationId]
-                        : current.Contains(view.AssociationId, StringComparer.Ordinal)
-                            ? current
-                            : [.. current, view.AssociationId],
-                    new ReadModelWriteContext(Category: nameof(AssociationCandidateView), ProjectionType: nameof(AssociationProjectionHandler), CorrelationId: view.CorrelationId),
-                    cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
+            await UpdateBlocksAsync(view, true, context, cancellationToken).ConfigureAwait(false);
+        }
+
+        var saved = await ReadModelWritePolicy.UpdateAsync<AssociationCandidateView>(store,
+            ChatBotReadModelStoreNames.StateStoreName, AssociationCandidateView.KeyFor(view.TenantId, view.AssociationId),
+            current => MergeDecisionLinks(current, view), context, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        // Clear only after persisting completion, including an older writer overtaken by completion.
+        // The projection's same-version redelivery repeats this idempotent cleanup.
+        if ((blocking || saved.CorrectionId is not null || saved.LifecycleState == Contracts.Enums.LifecycleState.Corrected) &&
+            !ProjectionCorrectedContextReadinessPolicy.IsCorrectionBlocking(saved))
+        {
+            await UpdateBlocksAsync(saved, false, context, cancellationToken).ConfigureAwait(false);
         }
     }
 
-    private static string ProjectIndexKeyFor(string tenantId, string projectId)
-        => $"{tenantId}:association-project-index:{projectId}";
+    private Task<ProjectCorrectionBlock[]> UpdateBlocksAsync(AssociationCandidateView view, bool blocking,
+        ReadModelWriteContext context, CancellationToken token)
+        => ReadModelWritePolicy.UpdateAsync<ProjectCorrectionBlock[]>(store, ChatBotReadModelStoreNames.StateStoreName,
+            ProjectIndexKeyFor(view.TenantId), current =>
+            {
+                current ??= [];
+                if (current.Any(item => item.AssociationId == view.AssociationId && item.SourceVersion > view.SourceVersion))
+                {
+                    return current;
+                }
+
+                var others = current.Where(item => item.AssociationId != view.AssociationId);
+                return blocking ? [.. others, ProjectCorrectionBlock.From(view)] : [.. others];
+            }, context, cancellationToken: token);
+
+    private static string ProjectIndexKeyFor(string tenantId)
+        => $"{Uri.EscapeDataString(tenantId)}:association-active-corrections";
 
     private static AssociationCandidateView MergeDecisionLinks(AssociationCandidateView? current, AssociationCandidateView incoming)
     {

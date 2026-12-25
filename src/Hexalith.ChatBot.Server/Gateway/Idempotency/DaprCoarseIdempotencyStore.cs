@@ -88,7 +88,7 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
 
         // Old generic records used a body-derived key and had no caller-ID index. Keep their unchanged-body replay
         // during the upgrade window; expiry never proves that an unresolved historical dispatch did not commit.
-        if (proposed.OperationClass != CoarseIdempotencyOperationClass.Correction.Code && proposed.LegacyKeyHash is { } legacyKey)
+        if (proposed.LegacyKeyHash is { } legacyKey)
         {
             (CoarseIdempotencyRecord? legacy, _) = await ReadDomainAsync(legacyKey, cancellationToken).ConfigureAwait(false);
             if (legacy is not null && (legacy.ExpiresAt > now ||
@@ -164,26 +164,6 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
         if (existing is not null)
         {
             return await DomainDecisionAsync(existing, proposed, metadata, cancellationToken).ConfigureAwait(false);
-        }
-
-        if (proposed.OperationClass == CoarseIdempotencyOperationClass.Correction.Code &&
-            proposed.LegacyKeyHash is { } legacyCorrectionKey)
-        {
-            // Historical corrections used an indefinite, actor-wide domain. Check its
-            // independent receipt too, since the primary may already have been removed.
-            string legacyReceiptKey = DomainReceiptKey(proposed.OperationClass, legacyCorrectionKey)!;
-            if (!await TryReleaseUnadmittedDomainAsync(legacyReceiptKey, cancellationToken).ConfigureAwait(false) ||
-                !await TryReleaseUnadmittedDomainAsync(legacyCorrectionKey, cancellationToken).ConfigureAwait(false))
-            {
-                return CoarseIdempotencyDecision.RecoveryPending(metadata);
-            }
-            var (receipt, _) = await ReadDomainAsync(legacyReceiptKey, cancellationToken).ConfigureAwait(false);
-            var legacy = receipt ?? (await ReadDomainAsync(legacyCorrectionKey, cancellationToken).ConfigureAwait(false)).Record;
-            if (legacy is not null && (legacy.CanonicalEquivalenceHash == proposed.CanonicalEquivalenceHash ||
-                !IsEarlierCorrection(legacy, context)))
-            {
-                return await DomainDecisionAsync(legacy, proposed, metadata, cancellationToken).ConfigureAwait(false);
-            }
         }
 
         try
@@ -828,24 +808,6 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         return projects.Length > 0 ? projects : null;
-    }
-
-    private bool IsEarlierCorrection(CoarseIdempotencyRecord legacy, ChatBotGatewayContext context)
-    {
-        // The old record only hashed the revision. A different payload may still be a
-        // competitor in that round, so require a linked committed generation to advance.
-        if (legacy.PriorOutcome is null || _auditHistory is null) { return false; }
-        var command = CoarseIdempotencyComposer.ReadAssociationCorrection(context);
-        var history = _auditHistory.GetPostCommitEnvelopes(legacy.TenantId, legacy.CommandId);
-        return history.Any(envelope => envelope.Phase == AuditCommitPhase.PostCommit &&
-            envelope.ReplayRunId is null && envelope.ReasonCode == "eventstore_dispatch_accepted" &&
-            envelope.IdempotencyKey == legacy.CoarseKeyHash && envelope.CorrelationId == legacy.CorrelationId &&
-            envelope.TenantId == legacy.TenantId && envelope.ActorId == legacy.RequesterId &&
-            SingleEvidenceValue(envelope, "command:") == legacy.CommandId &&
-            SingleEvidenceValue(envelope, "association:") is { } legacyAssociation &&
-            long.TryParse(SingleEvidenceValue(envelope, "correction-source-version:"), System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out long generation) &&
-            generation > 0 && (legacyAssociation != command.AssociationId || generation <= command.SourceVersion));
     }
 
     private static string? SingleEvidenceValue(AuditEnvelope envelope, string prefix)

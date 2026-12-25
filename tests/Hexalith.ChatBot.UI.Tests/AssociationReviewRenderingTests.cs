@@ -240,12 +240,15 @@ public sealed class AssociationReviewRenderingTests
             [nameof(ChatBotAssociationReviewActions.Review)] = Review with
             {
                 LifecycleState = "Associated",
+                CurrentProjectId = correctedProjectId ?? priorProjectId,
+                CorrectionTargetProjectIds = [candidate.ProjectId],
                 PriorProjectId = priorProjectId,
                 CorrectedProjectId = correctedProjectId,
                 Candidates = [candidate],
             },
             [nameof(ChatBotAssociationReviewActions.SelectedCandidate)] = candidate,
             [nameof(ChatBotAssociationReviewActions.CanCorrect)] = true,
+            [nameof(ChatBotAssociationReviewActions.SelectedCorrectionTargetId)] = candidate.ProjectId,
             [nameof(ChatBotAssociationReviewActions.PriorProjectId)] = priorProjectId,
             [nameof(ChatBotAssociationReviewActions.CorrectedProjectId)] = correctedProjectId,
             [nameof(ChatBotAssociationReviewActions.ValidationErrorCode)] = validationCode,

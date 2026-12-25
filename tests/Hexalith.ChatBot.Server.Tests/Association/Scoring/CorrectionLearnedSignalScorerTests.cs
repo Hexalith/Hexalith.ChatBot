@@ -13,6 +13,10 @@ using Hexalith.ChatBot.Server.Governance.Policy;
 using Hexalith.ChatBot.Server.Operations;
 using Hexalith.ChatBot.Server.Projections;
 using Hexalith.ChatBot.Server.Queries;
+using Hexalith.ChatBot.Server.Gateway;
+using Hexalith.ChatBot.Server.Tests.Governance.Policy;
+using Hexalith.ChatBot.Server.Tests.Operations;
+using Microsoft.Extensions.DependencyInjection;
 using Hexalith.EventStore.Client.Projections;
 using Hexalith.EventStore.Contracts.Commands;
 using Hexalith.EventStore.Contracts.Results;
@@ -44,7 +48,7 @@ public sealed class CorrectionLearnedSignalScorerTests
         AssociationScoringComputation m0 = DeterministicAssociationScorer.Score(input);
         CorrectionLearnedSignalRecord signal = ValidLearnedSignal(ProjectA);
 
-        AssociationScoringComputation result = CorrectionLearnedSignalScorer.Apply(
+        AssociationScoringComputation result = ApplyWithCalibration(
             m0,
             input,
             Tenant,
@@ -76,7 +80,7 @@ public sealed class CorrectionLearnedSignalScorerTests
 
         CorrectionLearnedSignalRecord signal = ValidLearnedSignal(ProjectA, weight: 0.50);
 
-        AssociationScoringComputation result = CorrectionLearnedSignalScorer.Apply(
+        AssociationScoringComputation result = ApplyWithCalibration(
             m0,
             input,
             Tenant,
@@ -128,7 +132,7 @@ public sealed class CorrectionLearnedSignalScorerTests
             _ => throw new ArgumentOutOfRangeException(nameof(failureKind)),
         };
 
-        AssociationScoringComputation result = CorrectionLearnedSignalScorer.Apply(
+        AssociationScoringComputation result = ApplyWithCalibration(
             m0,
             input,
             Tenant,
@@ -157,7 +161,7 @@ public sealed class CorrectionLearnedSignalScorerTests
 
         CorrectionLearnedSignalRecord conflictingSignal = ValidLearnedSignal(ProjectB);
 
-        AssociationScoringComputation result = CorrectionLearnedSignalScorer.Apply(
+        AssociationScoringComputation result = ApplyWithCalibration(
             m0,
             input,
             Tenant,
@@ -244,58 +248,7 @@ public sealed class CorrectionLearnedSignalScorerTests
         // (a) Project MailboxEmailAssociationCorrected and verify a metadata_only, uncalibrated (fail-closed)
         //     M1 learned-signal record is recorded into ICorrectionLearnedSignalStore.
         string correctionId = $"{AssociationId}:correction:3";
-        string workflowInstanceId = $"corr-wf-{AssociationId}-3";
-        PublishedAssociationEvent correctedPublished = new(
-            Tenant,
-            ChatBotEventStore.DomainName,
-            AssociationId,
-            AssociationProjectionTranslator.CorrectionAcceptedEventType,
-            3,
-            CorrelationId,
-            Now,
-            IntakeId,
-            "mailbox-001",
-            "conv-001",
-            "thread-001",
-            ProjectB,
-            "Project Beta",
-            [
-                new AssociationCandidate(
-                    ProjectB,
-                    "Project Beta",
-                    0.74,
-                    1,
-                    [AssociationReasonCode.MailboxRoutingRuleMatched],
-                    [new AssociationEvidenceReference("mailbox:project-alias", "fp-project-b", "ProjectAlias")],
-                    [new AssociationConfidenceInput(AssociationSignalClass.MailboxRoutingRule, AssociationReasonCode.MailboxRoutingRuleMatched, 0.74, "mailbox:project-alias", "fp-project-b")],
-                    true),
-            ],
-            [],
-            0.74,
-            AssociationThresholdBand.Ambiguous,
-            AssociationScoringOutcome.CandidatesGenerated,
-            LifecycleState.Correcting,
-            AssociationThresholdPolicySnapshot.DefaultM0.PolicyVersion,
-            DeterministicAssociationScorer.CurrentKernelVersion,
-            Now.AddMinutes(-5),
-            DeterministicAssociationScorer.MetadataOnlyRedactionState,
-            DeterministicAssociationScorer.CollaborationRetentionClass,
-            ActorId: "reviewer-alpha",
-            ActorType: "human",
-            SurfaceOrigin: "ui",
-            PolicySnapshotVersion: "policy-m1-2026-06",
-            CorrectionKind: AssociationCorrectionKind.ProjectReassignment,
-            PriorProjectId: ProjectA,
-            CorrectedProjectId: ProjectB,
-            PredecessorAssociationId: AssociationId,
-            SupersedesAssociationId: AssociationId,
-            CorrectionRationaleRedactionState: DeterministicAssociationScorer.MetadataOnlyRedactionState,
-            CorrectionActorId: "reviewer-alpha",
-            CorrectionActorType: "human",
-            CorrectedAt: Now,
-            CorrectionId: correctionId,
-            WorkflowInstanceId: workflowInstanceId,
-            PayloadSourceVersion: 3);
+        PublishedAssociationEvent correctedPublished = CorrectionEvent();
 
         AssociationNotification correctedNotification = AssociationProjectionTranslator
             .TryCreateNotification(correctedPublished)
@@ -323,10 +276,11 @@ public sealed class CorrectionLearnedSignalScorerTests
         recorded.CalibrationRunReference.ShouldBeNull();
         recorded.HasValidProvenance().ShouldBeTrue();
 
-        // Replay must never trigger learned-signal side effects.
-        AssociationProjectionHandler replayHandler = projectionHandler.CreateReplay();
+        // Exercise the non-effectful path with an actual, initially empty store.
+        InMemoryCorrectionLearnedSignalStore replayStore = new();
+        AssociationProjectionHandler replayHandler = new(new InMemoryAssociationProjectionStore(), clock, learnedSignalStore: replayStore);
         _ = await replayHandler.HandleAsync(correctedNotification, runSideEffects: false, token);
-        (await learnedSignalStore.FindMatchingAsync(Tenant, "mailbox-001", "thread-001", token)).Count.ShouldBe(1);
+        (await replayStore.FindMatchingAsync(Tenant, "mailbox-001", "thread-001", token)).ShouldBeEmpty();
 
         // (b) Score a subsequent workflow with M1 using a calibrated copy of the recorded signal,
         //     emit MailboxAssociationCandidatesGenerated via GovernedOperationAggregate, project it,
@@ -360,12 +314,12 @@ public sealed class CorrectionLearnedSignalScorerTests
             [deterministicSignal],
             [new ProjectAssociationCandidateEvidence(ProjectB, "Project Beta", [deterministicSignal])],
             [],
-            AssociationThresholdPolicySnapshot.DefaultM0,
+            M1Thresholds,
             Now,
             NextCorrelationId,
             RequiredEvidence: [AssociationSignalClass.ExplicitProjectIdentifier]);
         AssociationScoringComputation m0 = DeterministicAssociationScorer.Score(nextInput);
-        AssociationScoringComputation m1 = CorrectionLearnedSignalScorer.Apply(
+        AssociationScoringComputation m1 = ApplyWithCalibration(
             m0,
             nextInput,
             Tenant,
@@ -385,7 +339,7 @@ public sealed class CorrectionLearnedSignalScorerTests
             "conv-002",
             "thread-001",
             m1.Signals,
-            AssociationThresholdPolicySnapshot.DefaultM0,
+            M1Thresholds,
             m1.Candidates,
             m1.Exclusions,
             m1.Result,
@@ -573,7 +527,7 @@ public sealed class CorrectionLearnedSignalScorerTests
             [deterministicSignal],
             [new ProjectAssociationCandidateEvidence(ProjectA, "Project Alpha", [deterministicSignal])],
             [],
-            AssociationThresholdPolicySnapshot.DefaultM0,
+            M1Thresholds,
             Now,
             CorrelationId,
             RequiredEvidence: [AssociationSignalClass.ExplicitProjectIdentifier]);
@@ -581,7 +535,7 @@ public sealed class CorrectionLearnedSignalScorerTests
         m0.Result.Outcome.ShouldBe(AssociationScoringOutcome.AutoAssociated);
 
         CorrectionLearnedSignalRecord reinforcingSignal = ValidLearnedSignal(ProjectA, weight: 0.20);
-        AssociationScoringComputation applied = CorrectionLearnedSignalScorer.Apply(
+        AssociationScoringComputation applied = ApplyWithCalibration(
             m0,
             input,
             Tenant,
@@ -608,7 +562,7 @@ public sealed class CorrectionLearnedSignalScorerTests
             "conv-001",
             "thread-001",
             applied.Signals,
-            AssociationThresholdPolicySnapshot.DefaultM0,
+            M1Thresholds,
             applied.Candidates,
             applied.Exclusions,
             applied.Result,
@@ -692,7 +646,7 @@ public sealed class CorrectionLearnedSignalScorerTests
             EvidenceFingerprint = "fp-learned-6",
         };
 
-        AssociationScoringComputation result = CorrectionLearnedSignalScorer.Apply(
+        AssociationScoringComputation result = ApplyWithCalibration(
             m0,
             input,
             Tenant,
@@ -729,47 +683,7 @@ public sealed class CorrectionLearnedSignalScorerTests
         InMemoryCorrectionLearnedSignalStore learnedSignalStore = new();
         AssociationProjectionHandler handler = new(projectionStore, new FixedClock(Now), learnedSignalStore: learnedSignalStore);
 
-        PublishedAssociationEvent corrected = new(
-            Tenant,
-            ChatBotEventStore.DomainName,
-            AssociationId,
-            AssociationProjectionTranslator.CorrectionAcceptedEventType,
-            3,
-            CorrelationId,
-            Now,
-            IntakeId,
-            "mailbox-001",
-            "conv-001",
-            "unsafe-thread@example.invalid",
-            ProjectB,
-            "Project Beta",
-            [],
-            [],
-            0.0,
-            AssociationThresholdBand.FailClosed,
-            AssociationScoringOutcome.CandidatesGenerated,
-            LifecycleState.Correcting,
-            AssociationThresholdPolicySnapshot.DefaultM0.PolicyVersion,
-            DeterministicAssociationScorer.CurrentKernelVersion,
-            Now.AddMinutes(-5),
-            DeterministicAssociationScorer.MetadataOnlyRedactionState,
-            DeterministicAssociationScorer.CollaborationRetentionClass,
-            ActorId: "reviewer-alpha",
-            ActorType: "human",
-            SurfaceOrigin: "ui",
-            PolicySnapshotVersion: "policy-m1-2026-06",
-            CorrectionKind: AssociationCorrectionKind.ProjectReassignment,
-            PriorProjectId: ProjectA,
-            CorrectedProjectId: ProjectB,
-            PredecessorAssociationId: AssociationId,
-            SupersedesAssociationId: AssociationId,
-            CorrectionRationaleRedactionState: DeterministicAssociationScorer.MetadataOnlyRedactionState,
-            CorrectionActorId: "reviewer-alpha",
-            CorrectionActorType: "human",
-            CorrectedAt: Now,
-            CorrectionId: $"{AssociationId}:correction:3",
-            WorkflowInstanceId: $"corr-wf-{AssociationId}-3",
-            PayloadSourceVersion: 3);
+        PublishedAssociationEvent corrected = CorrectionEvent() with { SourceThreadId = unsafeThread.SourceThreadId };
 
         AssociationNotification notification = AssociationProjectionTranslator.TryCreateNotification(corrected).ShouldNotBeNull();
         (await handler.HandleAsync(notification, token)).ShouldBe(AssociationProjectionHandler.ProjectionOutcome.Applied);
@@ -879,7 +793,7 @@ public sealed class CorrectionLearnedSignalScorerTests
         };
         CorrectionLearnedSignalRecord[] signalsWithNull = [null!, authorized, crossTenant];
 
-        AssociationScoringComputation applied = CorrectionLearnedSignalScorer.Apply(
+        AssociationScoringComputation applied = ApplyWithCalibration(
             m0,
             input,
             Tenant,
@@ -914,7 +828,7 @@ public sealed class CorrectionLearnedSignalScorerTests
             [],
             [],
             [],
-            AssociationThresholdPolicySnapshot.DefaultM0,
+            M1Thresholds,
             Now,
             CorrelationId,
             RequiredEvidence: []);
@@ -923,7 +837,7 @@ public sealed class CorrectionLearnedSignalScorerTests
         m0.Result.ReasonCodes.ShouldContain(AssociationReasonCode.NoAuthorizedCandidate);
 
         CorrectionLearnedSignalRecord learnedSignal = ValidLearnedSignal(ProjectB, weight: 0.22);
-        AssociationScoringComputation m1 = CorrectionLearnedSignalScorer.Apply(
+        AssociationScoringComputation m1 = ApplyWithCalibration(
             m0,
             emptyInput,
             Tenant,
@@ -946,7 +860,7 @@ public sealed class CorrectionLearnedSignalScorerTests
             "conv-001",
             "thread-001",
             m1.Signals,
-            AssociationThresholdPolicySnapshot.DefaultM0,
+            M1Thresholds,
             m1.Candidates,
             m1.Exclusions,
             m1.Result,
@@ -990,6 +904,49 @@ public sealed class CorrectionLearnedSignalScorerTests
             .ShouldHaveSingleItem()
             .ShouldBeOfType<MailboxAssociationCandidatesGenerated>();
         generated.Candidates.ShouldHaveSingleItem().ProjectId.ShouldBe(ProjectB);
+
+        DomainResult Commit(ScoreMailboxMessageAssociation command)
+        {
+            var proof = audit with
+            {
+                ScoreDigest = AssociationRoutingAudit.Digest(command),
+                Reason = AssociationRoutingAudit.ReasonFor(command.Result!),
+            };
+            return GovernedOperationAggregate.Handle(command, null,
+                envelope with { Payload = JsonSerializer.SerializeToUtf8Bytes(proof.Bind(command)) });
+        }
+
+        var evaluation = m1.Result.LearnedSignalEvaluations!.Single();
+        var candidate = generated.Candidates.Single();
+        foreach (var invalid in new[]
+        {
+            scoreCommand with { Result = m1.Result with { LearnedSignalEvaluations = [null!] } },
+            scoreCommand with { Result = m1.Result with { LearnedSignalEvaluations = [evaluation with { TargetProjectId = ProjectA }] } },
+            scoreCommand with { Result = m1.Result with { LearnedSignalEvaluations = [evaluation with { FeatureKey = "personal@example.test" }] } },
+            scoreCommand with { Result = m1.Result with { LearnedSignalEvaluations = [evaluation, evaluation] } },
+            scoreCommand with { Candidates = [candidate with { RequiredEvidenceComplete = true }] },
+            scoreCommand with { Candidates = [candidate with { ConfidenceInputs = [null!] }] },
+            scoreCommand with { Candidates = [candidate with { ConfidenceInputs = [candidate.ConfidenceInputs[0] with { LearnedProvenance = null }] }] },
+        })
+        {
+            Commit(invalid).IsRejection.ShouldBeTrue();
+        }
+
+        var unqualified = CorrectionLearnedSignalScorer.Apply(m0, emptyInput, Tenant, true, [learnedSignal],
+            new HashSet<string> { ProjectB }, Now);
+        var fallback = Commit(scoreCommand with { Candidates = [], Result = unqualified.Result });
+        var failed = fallback.Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxAssociationScoringFailedClosed>();
+        failed.LearnedSignalEvaluations.ShouldNotBeNull().ShouldHaveSingleItem().ReasonCode
+            .ShouldBe(AssociationReasonCode.CorrectionLearnedSignalUncalibrated);
+        var published = JsonSerializer.Deserialize<PublishedAssociationEvent>(
+            JsonSerializer.Serialize(failed, JsonSerializerOptions.Web), JsonSerializerOptions.Web).ShouldNotBeNull() with
+        {
+            Domain = ChatBotEventStore.DomainName, AggregateId = AssociationId, SequenceNumber = failed.SourceVersion,
+            EventTypeName = AssociationProjectionTranslator.FailedClosedEventType,
+        };
+        AssociationProjectionTranslator.TryCreateNotification(published).ShouldNotBeNull()
+            .LearnedSignalEvaluations.ShouldBe(failed.LearnedSignalEvaluations);
+        AssociationProjectionTranslator.TryCreateNotification(published with { LearnedSignalEvaluations = [null!] }).ShouldBeNull();
     }
 
     [Theory]
@@ -1013,7 +970,7 @@ public sealed class CorrectionLearnedSignalScorerTests
             [deterministicSignal],
             [new ProjectAssociationCandidateEvidence(ProjectA, "Project Alpha", [deterministicSignal])],
             [],
-            AssociationThresholdPolicySnapshot.DefaultM0,
+            M1Thresholds,
             Now,
             CorrelationId,
             RequiredEvidence: useExplicitRequiredEvidence ? [AssociationSignalClass.ConversationThreadIdentifier] : []);
@@ -1022,7 +979,7 @@ public sealed class CorrectionLearnedSignalScorerTests
         m0.Candidates.ShouldHaveSingleItem().RequiredEvidenceComplete.ShouldBeTrue();
 
         CorrectionLearnedSignalRecord conflicting = ValidLearnedSignal(ProjectB);
-        AssociationScoringComputation m1 = CorrectionLearnedSignalScorer.Apply(
+        AssociationScoringComputation m1 = ApplyWithCalibration(
             m0,
             input,
             Tenant,
@@ -1045,7 +1002,7 @@ public sealed class CorrectionLearnedSignalScorerTests
         // (1) All-null learnedSignals on non-AutoAssociated M0 must preserve M0 verbatim (no M1 kernel upgrade).
         AssociationScoringInput reviewInput = ScoringInput(ProjectA, 0.72);
         AssociationScoringComputation m0Review = DeterministicAssociationScorer.Score(reviewInput);
-        AssociationScoringComputation allNullResult = CorrectionLearnedSignalScorer.Apply(
+        AssociationScoringComputation allNullResult = ApplyWithCalibration(
             m0Review,
             reviewInput,
             Tenant,
@@ -1063,7 +1020,7 @@ public sealed class CorrectionLearnedSignalScorerTests
             SourceCorrectionId = "leak-id",
             FeatureKey = "leak-key",
         };
-        AssociationScoringComputation disabledWithNull = CorrectionLearnedSignalScorer.Apply(
+        AssociationScoringComputation disabledWithNull = ApplyWithCalibration(
             m0Review,
             reviewInput,
             Tenant,
@@ -1083,7 +1040,7 @@ public sealed class CorrectionLearnedSignalScorerTests
         AssociationScoringInput ceilingInput = ScoringInput(ProjectA, 0.89);
         AssociationScoringComputation m0Ceiling = DeterministicAssociationScorer.Score(ceilingInput);
         m0Ceiling.Result.Outcome.ShouldBe(AssociationScoringOutcome.CandidatesGenerated);
-        AssociationScoringComputation noOpResult = CorrectionLearnedSignalScorer.Apply(
+        AssociationScoringComputation noOpResult = ApplyWithCalibration(
             m0Ceiling,
             ceilingInput,
             Tenant,
@@ -1102,7 +1059,7 @@ public sealed class CorrectionLearnedSignalScorerTests
         m0Auto.Result.Outcome.ShouldBe(AssociationScoringOutcome.AutoAssociated);
         CorrectionLearnedSignalRecord sameProject = ValidLearnedSignal(ProjectA) with { SignalId = "sig-same", EvidenceFingerprint = "fp-same" };
         CorrectionLearnedSignalRecord conflicting = ValidLearnedSignal(ProjectB) with { SignalId = "sig-conflict", EvidenceFingerprint = "fp-conflict" };
-        AssociationScoringComputation conflictResult = CorrectionLearnedSignalScorer.Apply(
+        AssociationScoringComputation conflictResult = ApplyWithCalibration(
             m0Auto,
             autoInput,
             Tenant,
@@ -1130,14 +1087,14 @@ public sealed class CorrectionLearnedSignalScorerTests
                 new ProjectAssociationCandidateEvidence(ProjectB, "Beta", [ruleB]),
             ],
             [],
-            AssociationThresholdPolicySnapshot.DefaultM0,
+            M1Thresholds,
             Now,
             CorrelationId,
             RequiredEvidence: []);
         AssociationScoringComputation m0Tie = DeterministicAssociationScorer.Score(tieInput);
         // Boost ProjectA from 0.55 + 0.15 = 0.70 to tie with ProjectB (0.70, MailboxRoutingRule).
         // MailboxRoutingRule (precedence 1) must beat ConversationThreadIdentifier (precedence 2) despite ProjectA < ProjectB lexicographically!
-        AssociationScoringComputation m1Tie = CorrectionLearnedSignalScorer.Apply(
+        AssociationScoringComputation m1Tie = ApplyWithCalibration(
             m0Tie,
             tieInput,
             Tenant,
@@ -1254,6 +1211,259 @@ public sealed class CorrectionLearnedSignalScorerTests
         }
     }
 
+    [Fact]
+    public async Task NarrowingADecisionDropsAlternativeProvenanceAndPreservesAuthorizedSparseReads()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var store = new InMemoryAssociationProjectionStore();
+        var handler = new AssociationProjectionHandler(store, new FixedClock(Now));
+        var input = ScoringInput(ProjectA, 0.72);
+        var scored = ApplyWithCalibration(DeterministicAssociationScorer.Score(input), input, Tenant, true,
+            [ValidLearnedSignal(ProjectB)], new HashSet<string> { ProjectA, ProjectB }, Now);
+        var evaluation = scored.Result.LearnedSignalEvaluations.ShouldNotBeNull().ShouldHaveSingleItem();
+        evaluation.TargetProjectId.ShouldBe(ProjectB);
+        var hidden = CorrectionLearnedSignalScorer.ForAuthorizedScope([evaluation], AssociationId, M1Thresholds.PolicyVersion,
+            new HashSet<string> { ProjectA }).ShouldNotBeNull().ShouldHaveSingleItem();
+        hidden.SourceCorrectionId.ShouldBe("redacted");
+        hidden.TargetProjectId.ShouldBeNull();
+        hidden.AuthorizationEvidenceRef.ShouldBe("redacted");
+        hidden.ReasonCode.ShouldBe(evaluation.ReasonCode);
+
+        var correction = AssociationProjectionTranslator.TryCreateNotification(CorrectionEvent()).ShouldNotBeNull();
+        var before = correction with
+        {
+            SourceVersion = 1, CorrectionId = null, WorkflowInstanceId = null, PropagationStatus = null,
+            LifecycleState = LifecycleState.NeedsReview, IsCorrectedContextStale = false,
+            CorrectedProjectId = null, PriorProjectId = null, CorrectionKind = null, ProjectId = null,
+            DecisionEnvelopeId = null, CorrectionEvidenceEnabled = false, LearnedSignalEvaluations = [evaluation],
+        };
+        await handler.HandleAsync(before, token);
+        await handler.HandleAsync(before with { SourceVersion = 2, LearnedSignalEvaluations = null }, token);
+        (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull().LearnedSignalEvaluations
+            .ShouldNotBeNull().ShouldHaveSingleItem().ShouldBe(evaluation);
+        await handler.HandleAsync(correction, token);
+        (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull().LearnedSignalEvaluations.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("expired")]
+    [InlineData("revoked")]
+    [InlineData("other-policy")]
+    [InlineData("other-snapshot")]
+    [InlineData("other-run")]
+    [InlineData("other-kernel")]
+    public void UnverifiedCalibrationCannotBoostScoresOrOverrideDeterministicAutoAssociation(string fault)
+    {
+        EffectiveAssociationPolicy current = new(M1Thresholds, [], []) { CorrectionEvidenceEnabled = true };
+        AssociationCalibrationRun approved = ApprovedRun(current);
+        AssociationCalibrationRun? proof = fault switch
+        {
+            "missing" => null,
+            "expired" => approved with { ExpiresAtUtc = Now },
+            "revoked" => approved with { Status = "invalidated" },
+            "other-policy" => approved with { PolicyFingerprint = "unrelated" },
+            "other-kernel" => approved with { ScorerVersion = DeterministicAssociationScorer.CurrentKernelVersion },
+            _ => approved,
+        };
+        foreach (bool automatic in new[] { false, true })
+        {
+            AssociationScoringInput input = ScoringInput(ProjectA, automatic ? 0.95 : 0.72);
+            AssociationScoringComputation m0 = DeterministicAssociationScorer.Score(input);
+            var signal = ValidLearnedSignal(automatic ? ProjectB : ProjectA) with
+            {
+                PolicySnapshotVersion = fault == "other-snapshot" ? "obsolete" : M1Thresholds.PolicyVersion,
+                CalibrationRunReference = fault == "other-run" ? "wrong-run" : approved.RunReference,
+            };
+            var result = CorrectionLearnedSignalScorer.Apply(m0, input, Tenant, true, [signal],
+                new HashSet<string> { ProjectA, ProjectB }, Now, current, proof);
+            result.Result.Outcome.ShouldBe(m0.Result.Outcome);
+            result.Result.ConfidenceScore.ShouldBe(m0.Result.ConfidenceScore);
+            var excluded = result.Result.LearnedSignalEvaluations.ShouldNotBeNull().ShouldHaveSingleItem();
+            excluded.ReasonCode.ShouldBe(AssociationReasonCode.CorrectionLearnedSignalUncalibrated);
+            excluded.AppliedContribution.ShouldBe(0);
+        }
+    }
+
+    [Fact]
+    public void CorrectionTranslationRequiresBoundProofAndSafeEvidenceAndIgnoresPrematureLifecycle()
+    {
+        var published = CorrectionEvent() with { LifecycleState = LifecycleState.Corrected };
+        var accepted = AssociationProjectionTranslator.TryCreateNotification(published).ShouldNotBeNull();
+        accepted.CorrectionEvidenceEnabled.ShouldBeTrue();
+        accepted.LifecycleState.ShouldBe(LifecycleState.Correcting);
+        accepted.ResponsibleOwnerRole.ShouldBe("project-owner");
+        accepted.SafeNextAction.ShouldBe("wait-for-propagation");
+        var audit = published.DecisionAudit.ShouldNotBeNull();
+        foreach (var invalid in new[]
+        {
+            published with { DecisionAudit = null },
+            published with { ActorId = "different" },
+            published with { ActorType = "service" },
+            published with { CorrectedAt = audit.CheckedAt.AddSeconds(1) },
+            published with { CorrelationId = IntakeId },
+            published with { PayloadSourceVersion = 2 },
+            published with { PayloadAssociationId = CorrelationId },
+            published with { PolicySnapshotVersion = "another-policy" },
+            published with { CorrectionEvidenceEnabled = false },
+            published with { CorrectionId = "wrong" },
+            published with { RedactionState = "none" },
+            published with { RetentionClass = "other" },
+            published with { DecisionAudit = audit with { NoteReference = "another-note" } },
+            published with { DecisionAudit = audit with { ExpiresAt = audit.CheckedAt } },
+            published with { DecisionAudit = audit with { PolicyDigest = "malformed" } },
+            published with { DecisionAudit = audit with { CaptureDigest = "malformed" } },
+            published with { DecisionAudit = audit with { InputDigest = "malformed" } },
+            published with { DecisionAudit = audit with { InputDigest = new string('a', 64) } },
+            published with { CorrectionRationale = "Changed rationale" },
+            published with { EvidenceRefs = [published.EvidenceRefs![0] with { EvidenceFingerprint = "personal@example.test" }] },
+            published with { EvidenceRefs = [published.EvidenceRefs![0] with { MatchedValueDisplayToken = "personal@example.test" }] },
+        })
+        {
+            AssociationProjectionTranslator.TryCreateNotification(invalid).ShouldBeNull();
+        }
+    }
+
+    [Theory]
+    [InlineData("opt-out")]
+    [InlineData("retention")]
+    [InlineData("redaction")]
+    [InlineData("non-projectable")]
+    public async Task IneligibleCorrectionsNeverCreateRecords(string reason)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var effects = new CorrectionEffectRecorder();
+        var handler = new AssociationProjectionHandler(new InMemoryAssociationProjectionStore(), new FixedClock(Now),
+            learnedSignalStore: effects);
+        var correction = AssociationProjectionTranslator.TryCreateNotification(CorrectionEvent(reason != "opt-out")).ShouldNotBeNull();
+        await handler.HandleAsync(reason switch
+        {
+            "retention" => correction with { RetentionClass = "other" },
+            "redaction" => correction with { RedactionState = "raw" },
+            "non-projectable" => correction with { ProjectId = null },
+            _ => correction,
+        }, token);
+        (await effects.FindMatchingAsync(Tenant, "mailbox-001", "thread-001", token)).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("fan-out")]
+    [InlineData("later-start")]
+    [InlineData("later-generation")]
+    [InlineData("failed-write")]
+    public async Task RedeliveryRepairsOnlyOriginalCorrectionEffectsWithoutRegressingHead(string ordering)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var store = new InMemoryAssociationProjectionStore();
+        var effects = new CorrectionEffectRecorder { FailNextWrite = ordering == "failed-write" };
+        var handler = new AssociationProjectionHandler(store, new FixedClock(Now),
+            aiActionProposalInvalidationCoordinator: effects, learnedSignalStore: effects);
+        var correction = AssociationProjectionTranslator.TryCreateNotification(CorrectionEvent()).ShouldNotBeNull();
+        if (effects.FailNextWrite)
+        {
+            await Should.ThrowAsync<IOException>(() => handler.HandleAsync(correction, token));
+        }
+        else
+        {
+            await handler.HandleAsync(correction, runSideEffects: false, token);
+            effects.Invalidations.ShouldBeEmpty();
+        }
+        if (ordering == "later-start")
+        {
+            await handler.HandleAsync(correction with
+            {
+                SourceVersion = 4,
+                PropagationStatus = CorrectionPropagationStatuses.Correcting,
+                PropagationGeneration = 3,
+                DecisionEnvelopeId = null,
+            }, runSideEffects: false, token);
+        }
+        else if (ordering == "later-generation")
+        {
+            await handler.HandleAsync(correction with
+            {
+                SourceVersion = 8, CorrectionId = $"{AssociationId}:correction:8", DecisionEnvelopeId = CorrelationId,
+                PriorProjectId = ProjectB, CorrectedProjectId = ProjectA, ProjectId = ProjectA, CorrectionEvidenceEnabled = false,
+            }, runSideEffects: false, token);
+        }
+
+        var before = (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
+        (await effects.FindMatchingAsync(Tenant, "mailbox-001", "thread-001", token)).ShouldBeEmpty();
+        for (int i = 0; i < 2; ++i)
+        {
+            (await handler.HandleAsync(correction, token)).ShouldBe(AssociationProjectionHandler.ProjectionOutcome.Ignored);
+        }
+
+        var recovered = (await effects.FindMatchingAsync(Tenant, "mailbox-001", "thread-001", token)).ShouldHaveSingleItem();
+        recovered.SourceCorrectionId.ShouldBe(correction.CorrectionId);
+        recovered.TargetProjectId.ShouldBe(ProjectB);
+        recovered.RecordedAtUtc.ShouldBe(correction.CorrectedAt!.Value);
+        effects.Invalidations.ShouldHaveSingleItem().ShouldBe((correction.CorrectionId, 3L));
+        var after = (await store.GetAsync(Tenant, AssociationId, token)).ShouldNotBeNull();
+        after.SourceVersion.ShouldBe(before.SourceVersion);
+        after.CorrectionEvidenceEnabled.ShouldBe(before.CorrectionEvidenceEnabled);
+        after.CorrectionId.ShouldBe(before.CorrectionId);
+    }
+
+    [Fact]
+    public void LearnedSignalStoreRegistrationUsesTheEventStoreReadModelInDaprMode()
+    {
+        ServiceCollection services = new();
+        services.AddChatBotCommandGateway();
+        Type? Registered() => services.Where(descriptor => descriptor.ServiceType == typeof(ICorrectionLearnedSignalStore))
+            .ShouldHaveSingleItem().ImplementationType;
+        Registered().ShouldBe(typeof(InMemoryCorrectionLearnedSignalStore));
+        services.AddChatBotDaprStateStores();
+        Registered().ShouldBe(typeof(ReadModelCorrectionLearnedSignalStore));
+    }
+
+    private static readonly AssociationThresholdPolicySnapshot M1Thresholds = AssociationThresholdPolicySnapshot.DefaultM0 with
+    {
+        PolicyVersion = "policy-m1-2026-06",
+        EvaluationRunReference = "eval-run-m1-2026-06",
+    };
+
+    private static PublishedAssociationEvent CorrectionEvent(bool enabled = true)
+    {
+        var correction = AssociationAggregateTests.CorrectionWithProgressAndNote("start")[2];
+        var published = JsonSerializer.Deserialize<PublishedAssociationEvent>(correction.Payload, JsonSerializerOptions.Web).ShouldNotBeNull();
+        return published with
+        {
+            EventTypeName = correction.EventTypeName,
+            Domain = ChatBotEventStore.DomainName,
+            SequenceNumber = correction.SequenceNumber,
+            AggregateId = AssociationId,
+            SourceMailboxId = "mailbox-001",
+            SourceThreadId = "thread-001",
+            PolicySnapshotVersion = M1Thresholds.PolicyVersion,
+            CorrectionEvidenceEnabled = enabled,
+            DecisionAudit = published.DecisionAudit! with
+            {
+                CorrectionEvidenceEnabled = enabled,
+                CorrectionPolicyVersion = M1Thresholds.PolicyVersion,
+            },
+        };
+    }
+
+    private static AssociationScoringComputation ApplyWithCalibration(
+        AssociationScoringComputation deterministic, AssociationScoringInput input, string tenantId,
+        bool correctionEvidenceEnabled, IReadOnlyList<CorrectionLearnedSignalRecord>? learnedSignals,
+        IReadOnlySet<string>? authorizedProjectIds, DateTimeOffset now)
+    {
+        EffectiveAssociationPolicy current = new(input.ThresholdPolicy, [], input.RequiredEvidence ?? [])
+        {
+            CorrectionEvidenceEnabled = correctionEvidenceEnabled,
+        };
+        var run = ApprovedRun(current);
+        return CorrectionLearnedSignalScorer.Apply(deterministic, input, tenantId, correctionEvidenceEnabled,
+            learnedSignals, authorizedProjectIds, now, current, run);
+    }
+
+    private static AssociationCalibrationRun ApprovedRun(EffectiveAssociationPolicy current)
+        => AssociationCalibrationRunFixture.Create(Tenant, M1Thresholds.EvaluationRunReference!,
+            AssociationPolicyValues.EffectiveFingerprint(current), TenantPolicySchemaVersions.M1Preview,
+            CorrectionLearnedSignalScorer.CurrentM1KernelVersion, Now);
+
     private static AssociationScoringInput ScoringInput(string projectId, double weight)
     {
         AssociationDeterministicSignal signal = new(
@@ -1272,7 +1482,7 @@ public sealed class CorrectionLearnedSignalScorerTests
             [signal],
             [new ProjectAssociationCandidateEvidence(projectId, "Project Alpha", [signal])],
             [],
-            AssociationThresholdPolicySnapshot.DefaultM0,
+            M1Thresholds,
             Now,
             CorrelationId);
     }
@@ -1288,7 +1498,7 @@ public sealed class CorrectionLearnedSignalScorerTests
             "mailbox-001",
             "thread-001",
             CorrectionLearnedSignalRecord.CurrentDatasetVersion,
-            AssociationThresholdPolicySnapshot.DefaultM0.PolicyVersion,
+            M1Thresholds.PolicyVersion,
             $"auth-proof:{targetProjectId}",
             "conversation-thread-correction",
             "thread-001",

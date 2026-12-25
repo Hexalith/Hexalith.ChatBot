@@ -41,6 +41,10 @@ public sealed record MailboxEmailAssociationCorrected(
     string PolicySnapshotVersion,
     string DownstreamImpactStatus) : IEventPayload
 {
+    /// <summary>Whether the effective tenant policy allowed correction evidence at commit.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CorrectionEvidenceEnabled { get; init; }
+
     /// <summary>Distinct immutable successor correction identifier for this superseding correction.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? CorrectionId { get; init; }

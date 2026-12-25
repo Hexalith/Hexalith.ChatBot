@@ -676,7 +676,7 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             }
         }
 
-        return items
+        return ProjectConversationItemView.CurrentContextRows(items)
             .OrderBy(static item => item.OccurredAt)
             .ThenBy(static item => item.ItemId, StringComparer.Ordinal)
             .ToArray();
@@ -1033,7 +1033,8 @@ internal sealed class ReadModelProjectConversationProjectionStore(
 
     private static bool IsAttachmentStorageAssociationEligible(ProjectConversationItemView item)
         => ProjectConversationItemView.IsAssociationContextKind(item.Kind) &&
-            item.LifecycleState is LifecycleState.Associated &&
+            item.LifecycleState is LifecycleState.Associated or LifecycleState.Corrected &&
+            !ProjectConversationItemView.IsSupersededPriorProject(item, item.ProjectId, null) &&
             string.IsNullOrWhiteSpace(item.SupersededByAssociationId) &&
             item.IsCorrectedContextStale is not true;
 

@@ -72,6 +72,52 @@ public sealed partial class AiExecutionCoordinatorTests
         submitted.MessageId.ShouldNotContain(":");
     }
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(0, true)]
+    public async Task CorrectionSettlesRunningAndRecoveredCompletionsAsOneFailure(int successfulChecks, bool recovered)
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        var store = new InMemoryAiExecutionWorkStore();
+        var started = Started(1);
+        var clock = new MutableClock(Now);
+        var provider = new RecordingProvider();
+        var gateway = new RecordingGateway();
+        var readiness = new SequencedCorrectionReadiness(successfulChecks);
+        using var coordinator = new AiExecutionCoordinator(store, provider, gateway, clock, NullLogger<AiExecutionCoordinator>.Instance,
+            correctedContextReadiness: readiness);
+        await coordinator.RecordStartedAsync("tenant-alpha", "conversation-alpha", 9, started, token);
+        if (recovered)
+        {
+            var item = Item(started);
+            (await store.TryClaimAsync(item.Key, "previous", Now, TimeSpan.FromMinutes(1), token)).ShouldNotBeNull();
+            (await store.MarkCompletionPendingAsync(item.Key, "previous", CompletionRecord(item.Execution), Now, token)).ShouldBeTrue();
+            clock.UtcNow = Now.AddMinutes(3);
+        }
+
+        await coordinator.StartAsync(token);
+        await WaitUntilAsync(() => gateway.Submitted.Count > 0, token);
+        await coordinator.StopAsync(token);
+        provider.ExecuteCount.ShouldBe(recovered || successfulChecks == 0 ? 0 : 1);
+        var submitted = gateway.Submitted.ShouldHaveSingleItem();
+        var command = submitted.Payload.Deserialize<CompleteLowRiskAiAssistance>().ShouldNotBeNull();
+        command.Record.Outcome.ShouldBe("failed");
+        command.Record.SafeNextAction.ShouldBe("wait-for-propagation");
+        var state = new GovernedOperationState();
+        state.Apply(started);
+        state.Apply(new AiActionProposalInvalidatedByCorrection(started.ProposalId, null, started.TaskIntentId, started.SourceMessageId,
+            null, started.RequesterId, started.ProjectId, "association", "correction", "invalidated", 3,
+            started.CorrelationId, "metadata_only", "collaboration_input"));
+        var envelope = new CommandEnvelope(submitted.MessageId, "tenant-alpha", submitted.Domain, submitted.AggregateId,
+            submitted.CommandType, [], submitted.CorrelationId.ShouldNotBeNull(), null, "ai-execution-coordinator", submitted.Extensions);
+        var result = GovernedOperationAggregate.Handle(command, state, envelope);
+        state.Apply(result.Events.Single().ShouldBeOfType<LowRiskAiAssistanceExecutionFailed>());
+        state.FindActiveAiResponseGeneration(started.ProposalId, started.ExecutionId).ShouldBeNull();
+        GovernedOperationAggregate.Handle(command, state, envelope).IsNoOp.ShouldBeTrue();
+    }
+
     [Fact]
     public async Task TerminalRelayMessageIdShouldBeGatewayValidAndStableAcrossRestart()
     {

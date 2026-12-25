@@ -320,6 +320,13 @@ internal sealed class ChatBotDomainProjectionHandler(
             return true;
         }
 
+        // A malformed association remains unprojected. Do not reinterpret a refused audit
+        // or its payload as an unrelated participant, task or approval event.
+        if (AssociationProjectionTranslator.IsAssociationEvent(projectionEvent.EventTypeName))
+        {
+            return false;
+        }
+
         if (TryCreatePublishedEvent<PublishedParticipantResolutionEvent>(request, projectionEvent) is { } participantEvent &&
             ParticipantResolutionProjectionTranslator.TryCreateNotification(participantEvent) is { } participantNotification)
         {

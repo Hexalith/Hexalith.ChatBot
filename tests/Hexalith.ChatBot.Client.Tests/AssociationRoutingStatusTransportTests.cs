@@ -52,6 +52,25 @@ public sealed class AssociationRoutingStatusTransportTests
         status.NextActionReasonCodes.ShouldContain(ChatBotMessageCode.Association_ambiguous_routed);
     }
 
+    /// <summary>Authorized correction destinations are distinct from the original ranking.</summary>
+    [Fact]
+    public async Task RoutingStatusReadsCorrectionTargetsWithoutExpandingScoredEvidence()
+    {
+        var body = System.Text.Json.Nodes.JsonNode.Parse(SuccessBody())!.AsObject();
+        body["lifecycleState"] = "Associated";
+        body["currentProjectId"] = "project-001";
+        body["correctionTargetProjectIds"] = new System.Text.Json.Nodes.JsonArray("project-003");
+        var client = NewClient(new CapturingHandler(HttpStatusCode.OK, body.ToJsonString()));
+
+        var status = await client.GetAssociationRoutingStatusAsync(
+            AssociationId, null, CorrelationId, TaskId, TestContext.Current.CancellationToken);
+
+        status.CurrentProjectId.ShouldBe("project-001");
+        status.PriorProjectId.ShouldBeNull();
+        status.Candidates.ShouldHaveSingleItem().ProjectId.ShouldBe("project-001");
+        status.CorrectionTargetProjectIds.ShouldNotBeNull().ShouldHaveSingleItem().ShouldBe("project-003");
+    }
+
     /// <summary>A deferred response carries the authorized resume flag and its evidence binding.</summary>
     [Fact]
     public async Task RoutingStatusReadsDeferredReviewEligibility()

@@ -67,6 +67,14 @@ public sealed record AssociationRoutingStatus(
     MailboxAuthenticityStrictnessPolicySnapshot? StrictnessPolicy = null,
     string? RoutingReason = null)
 {
+    /// <summary>The Project currently associated with the source, independent of correction history.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CurrentProjectId { get; init; }
+
+    /// <summary>Active destinations independently authorized for correction on the current revision.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? CorrectionTargetProjectIds { get; init; }
+
     /// <summary>Canonical decision that can be annotated from the confidential review surface.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DecisionEnvelopeId { get; init; }

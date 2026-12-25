@@ -9534,6 +9534,12 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("sourceAssociationId", Required = Newtonsoft.Json.Required.Always)]
         public string SourceAssociationId { get; set; } = default!;
 
+        /// <summary>
+        /// The authorized Project whose score was evaluated. Omitted on redacted evaluations.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("targetProjectId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? TargetProjectId { get; set; } = default!;
+
         [Newtonsoft.Json.JsonProperty("policySnapshotVersion", Required = Newtonsoft.Json.Required.Always)]
         public string PolicySnapshotVersion { get; set; } = default!;
 
@@ -9768,6 +9774,18 @@ namespace Hexalith.ChatBot.Client.Generated
         /// </summary>
         [Newtonsoft.Json.JsonProperty("canResume", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool? CanResume { get; set; } = default!;
+
+        /// <summary>
+        /// Project currently associated with this source.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("currentProjectId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? CurrentProjectId { get; set; } = default!;
+
+        /// <summary>
+        /// Active destinations with current human UI correction authority on both endpoints. Omitted when unavailable.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("correctionTargetProjectIds", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.ICollection<string>? CorrectionTargetProjectIds { get; set; } = default!;
 
         /// <summary>
         /// Current review evidence binding.

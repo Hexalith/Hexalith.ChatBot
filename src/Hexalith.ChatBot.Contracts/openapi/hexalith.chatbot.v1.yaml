@@ -8330,6 +8330,10 @@ components:
           maxLength: 256
         sourceAssociationId:
           $ref: "#/components/schemas/AssociationWorkflowId"
+        targetProjectId:
+          type: string
+          description: The authorized Project whose score was evaluated. Omitted on redacted evaluations.
+          minLength: 1
         policySnapshotVersion:
           type: string
           minLength: 1
@@ -8585,6 +8589,18 @@ components:
         canResume:
           type: boolean
           description: The assigned reviewer may request a fresh review.
+        currentProjectId:
+          type: string
+          minLength: 1
+          description: Project currently associated with this source.
+        correctionTargetProjectIds:
+          type: array
+          description: Active destinations with current human UI correction authority on both endpoints. Omitted when unavailable.
+          uniqueItems: true
+          maxItems: 32
+          items:
+            type: string
+            minLength: 1
         decisionEvidenceFingerprint:
           type: string
           description: Current review evidence binding.

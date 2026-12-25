@@ -96,6 +96,10 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
             status.SafeNextAction)
         {
             MailboxAssociationContext = MailboxAssociationReviewStatus.FromRouting(status),
+            CurrentProjectId = status.CurrentProjectId,
+            CorrectionTargetProjectIds = status.CorrectionTargetProjectIds?
+                .Where(id => !string.IsNullOrWhiteSpace(id) && id != status.CurrentProjectId)
+                .Distinct(StringComparer.Ordinal).ToArray() ?? [],
             DecisionEnvelopeId = status.DecisionEnvelopeId,
             CanResume = status.CanResume == true,
             ScoringPending = status.ScoringPending == true,
@@ -146,7 +150,8 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
         AssociationReviewModel review,
         string targetProjectId,
         string? correctionRationale,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? commandId = null)
     {
         ArgumentNullException.ThrowIfNull(review);
         if (string.IsNullOrWhiteSpace(targetProjectId))
@@ -155,8 +160,19 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
         }
 
         string? normalizedRationale = NormalizeNote(correctionRationale);
-        string evidenceFingerprint = CorrectionEvidenceFingerprint(review, targetProjectId);
         string priorProjectId = CurrentProjectIdForCorrection(review, targetProjectId);
+        if (!review.CanCorrect || !review.CorrectionTargetProjectIds.Contains(targetProjectId, StringComparer.Ordinal))
+        {
+            throw new InvalidOperationException("target-unauthorized");
+        }
+
+        string blocked = AssociationReviewActionPolicy.ResolveCorrectionDisabledReasonCode(
+            review.CanCorrect, false, true, review.DisabledActionReasonCodes,
+            priorProjectId, targetProjectId, null, review.Evidence);
+        if (blocked.Length != 0)
+        {
+            throw new InvalidOperationException(blocked);
+        }
         IChatBotCommand command = new ContractCorrectEmailProjectAssociation(
             review.AssociationId,
             review.IntakeId,
@@ -164,8 +180,8 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
             targetProjectId,
             ContractAssociationCorrectionKind.ProjectReassignment,
             normalizedRationale,
-            string.IsNullOrWhiteSpace(review.PredecessorAssociationId) ? review.AssociationId : review.PredecessorAssociationId,
-            evidenceFingerprint,
+            review.AssociationId,
+            review.DecisionEvidenceFingerprint!,
             review.SourceVersion,
             "chatbot.association-correction-command.v1")
         {
@@ -173,7 +189,8 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
             ExpectedRevision = review.ExpectedRevision,
         };
         CommandSubmissionResponse accepted = await _client
-            .SubmitAsync(command, review.CorrelationId, origin: ChatBotSurfaceOrigin.Ui, cancellationToken: cancellationToken)
+            .SubmitWithCommandIdAsync(command, commandId ?? Contracts.Identities.ChatBotCommandId.New().Value,
+                review.CorrelationId, origin: ChatBotSurfaceOrigin.Ui, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
         AssociationReviewModel refreshed = await RefreshAfterAcceptedAsync(review, cancellationToken)
             .ConfigureAwait(false);
@@ -203,6 +220,11 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            throw;
+        }
+        catch (HexalithChatBotApiException denied) when (denied.StatusCode is 401 or 403)
+        {
+            // Access was revoked while refreshing. The surface must discard the draft and receipt.
             throw;
         }
         catch (Exception)
@@ -293,35 +315,11 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
                 && !string.Equals(item.FreshnessState, "expired", StringComparison.OrdinalIgnoreCase))
             ?.Fingerprint;
 
-    private static string CorrectionEvidenceFingerprint(AssociationReviewModel review, string targetProjectId)
-    {
-        if (review.Evidence.Any(static item => string.Equals(item.FreshnessState, "expired", StringComparison.OrdinalIgnoreCase)))
-        {
-            throw new InvalidOperationException("evidence-expired");
-        }
-
-        AssociationCandidateModel? target = review.Candidates
-            .FirstOrDefault(candidate => string.Equals(candidate.ProjectId, targetProjectId, StringComparison.Ordinal));
-        IReadOnlyList<AssociationEvidenceModel> sourceEvidence = target is null ? review.Evidence : target.Evidence;
-        string? fingerprint = UsableFingerprint(sourceEvidence);
-        if (!string.IsNullOrWhiteSpace(fingerprint))
-        {
-            return fingerprint;
-        }
-
-        if (sourceEvidence.Any(static item => string.Equals(item.FreshnessState, "expired", StringComparison.OrdinalIgnoreCase)))
-        {
-            throw new InvalidOperationException("evidence-expired");
-        }
-
-        throw new InvalidOperationException("stale-evidence");
-    }
-
     private static string CurrentProjectIdForCorrection(AssociationReviewModel review, string targetProjectId)
     {
         // Only the server may say what the association previously pointed at. Guessing "any candidate that is
         // not the target" would write an assertion into the audit trail that never happened.
-        string? currentProjectId = review.CorrectedProjectId ?? review.PriorProjectId;
+        string? currentProjectId = review.CurrentProjectId;
 
         if (string.IsNullOrWhiteSpace(currentProjectId))
         {

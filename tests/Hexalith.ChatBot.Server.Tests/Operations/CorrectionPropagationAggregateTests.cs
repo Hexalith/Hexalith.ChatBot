@@ -87,6 +87,8 @@ public static class CorrectionPropagationAggregateTests
 
         state.Apply(completed);
         state.AssociationLifecycleState.ShouldBe(LifecycleState.Corrected);
+        GovernedOperationAggregate.Handle(StartCommand(), state, Envelope(nameof(StartMailboxAssociationCorrectionPropagation)))
+            .IsRejection.ShouldBeTrue();
         state.IsCorrectionPropagationDelayed.ShouldBeFalse();
     }
 
@@ -114,6 +116,25 @@ public static class CorrectionPropagationAggregateTests
         state.Apply(delayed.Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxAssociationCorrectionPropagationDelayed>());
         state.AssociationLifecycleState.ShouldBe(LifecycleState.CorrectionDelayed);
         state.CorrectionPropagationNextSafeAction.ShouldBe(DaprCorrectionPropagationCoordinator.DelayedNextSafeAction);
+    }
+
+    [Fact]
+    public static void RepeatedStartsCannotResetAStoreOrChangeItsGeneration()
+    {
+        var state = CorrectedState();
+        var envelope = Envelope(nameof(StartMailboxAssociationCorrectionPropagation));
+        var start = StartCommand();
+        GovernedOperationAggregate.Handle(start with { RequiredStoreKeys = [start.RequiredStoreKeys[0]] }, state, envelope)
+            .IsRejection.ShouldBeTrue();
+        GovernedOperationAggregate.Handle(start with { CorrectionId = "other" }, state, envelope).IsRejection.ShouldBeTrue();
+        state.Apply(StartEvent());
+        state.Apply(GovernedOperationAggregate.Handle(AckCommand(start.RequiredStoreKeys[0]), state,
+            Envelope(nameof(AcknowledgeMailboxAssociationCorrectionStoreInvalidated))).Events.Single()
+            .ShouldBeOfType<MailboxAssociationCorrectionStoreInvalidated>());
+        GovernedOperationAggregate.Handle(start, state, envelope).IsNoOp.ShouldBeTrue();
+        GovernedOperationAggregate.Handle(start with { WorkflowInstanceId = "other" }, state, envelope).IsRejection.ShouldBeTrue();
+        state.Apply(StartEvent());
+        state.CorrectionPropagationCompletedStoreCount.ShouldBe(1);
     }
 
     private static StartMailboxAssociationCorrectionPropagation StartCommand()

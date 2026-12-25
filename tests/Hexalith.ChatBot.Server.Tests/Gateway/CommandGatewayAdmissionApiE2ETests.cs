@@ -2624,7 +2624,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
         payload.GetProperty("TargetProjectId").GetString().ShouldBe("project-beta");
         payload.GetProperty("CorrectionKind").GetString().ShouldBe("project-reassignment");
         payload.GetProperty("CorrectionRationale").GetString().ShouldBe("Safe metadata-only correction rationale.");
-        payload.GetProperty("PredecessorAssociationId").GetString().ShouldBe("01ARZ3NDEKTSV4RRFFQ69G5FAA");
+        payload.GetProperty("PredecessorAssociationId").GetString().ShouldBe(submitted.AggregateId);
         payload.GetProperty("CandidateEvidenceFingerprint").GetString().ShouldBe("evidence:subject-match:sha256");
         payload.GetProperty("SourceVersion").GetInt64().ShouldBe(9);
         payload.GetProperty("SchemaVersion").GetString().ShouldBe("chatbot.association-correction-command.v1");
@@ -5459,7 +5459,11 @@ public sealed class CommandGatewayAdmissionApiE2ETests
                             "evidence:subject-match:sha256",
                             currentSourceVersion: 9);
                         Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.AddOwners(services);
+                        services.AddSingleton(fixture);
                         services.AddSingleton<IChatBotAdmissionEvidenceValidator>(fixture.AdmissionEvidence);
+                        services.AddSingleton<IProjectDirectory>(new RecordingProjectDirectory(request =>
+                            new(true, [.. request.Signals.Select(signal => new ProjectAssociationCandidateEvidence(
+                                signal.ProjectId, signal.ProjectId, [signal]))], [])));
                         services.AddFixturePrincipalAuthentication().AddSingleton<IStartupFilter>(
                             new TestPrincipalStartupFilter(
                                 tenantId,
@@ -6078,7 +6082,141 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             1,
             "01ARZ3NDEKTSV4RRFFQ69G5FAW");
 
-    private static HttpRequestMessage AssociationCorrectionSubmissionRequest()
+    [Fact]
+    public async Task CorrectionUsesCurrentOptInAndCommittedReceiptRequiresBothProjectsForReplayAndCompetition()
+    {
+        const string tenant = "tenant-alpha";
+        const string retry = "01ARZ3NDEKTSV4RRFFQ69G5FBB";
+        var token = TestContext.Current.CancellationToken;
+        var store = new RecordingEventStoreGatewayClient();
+        var attempts = new RecordingAttemptSink();
+        var values = new TenantPolicyChangeSet([.. TenantPolicySchema.DefaultM0Values.Where(value =>
+            value.KnobId != TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled),
+            new TenantPolicyValue(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled, BoolValue: true)]);
+        var current = new TestAssociationPolicySource(AssociationPolicyFixture.Create(tenant, "policy-current",
+            DateTimeOffset.UtcNow.AddMinutes(-1), values, evaluationRunReference: "evaluation-current"));
+        using var factory = AssociationCorrectionGatewayFactory(tenant, store, new RecordingAuditWriter(),
+            new InMemoryCoarseIdempotencyStore(new SystemClock()), AssociationCorrectionDependencyReadinessStatus.Ready)
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+                services.AddSingleton<IChatBotAttemptSink>(attempts).AddSingleton<IAssociationPolicySource>(current)));
+        using HttpClient client = factory.CreateClient();
+        using var response = await client.SendAsync(AssociationCorrectionSubmissionRequest(), token);
+        response.StatusCode.ShouldBe(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync(token));
+        var admitted = factory.Services.GetRequiredService<AssociationCorrectionTestFixture>().Admitted.ShouldNotBeNull();
+        var scope = admitted.Actor.Principal.ShouldBeOfType<ChatBotAuthorityPrincipal>().ScoringReceiptScope.ShouldNotBeNull();
+        var proof = store.Submitted.ShouldHaveSingleItem().Payload.GetProperty("DecisionAudit")
+            .Deserialize<AssociationDecisionAudit>().ShouldNotBeNull();
+        proof.CorrectionEvidenceEnabled.ShouldBeTrue();
+        proof.CorrectionPolicyVersion.ShouldBe("policy-current");
+        proof.NoteReference.ShouldBe($"correction-rationale:{proof.EnvelopeId}");
+        var receipt = new ChatBotCommittedReceipt(tenant, proof.ActorId, nameof(CorrectEmailProjectAssociation),
+            scope, ChatBotReceiptFingerprint.Create(admitted), proof.ExpectedRevision + 1, new()
+            {
+                CommandId = proof.EnvelopeId, OperationId = proof.EnvelopeId, CorrelationId = proof.CorrelationId,
+                AcceptedAt = proof.CheckedAt, LifecycleState = Hexalith.ChatBot.Client.Generated.LifecycleState.Correcting,
+                ReasonCode = Hexalith.ChatBot.Client.Generated.ChatBotMessageCode.Command_accepted,
+            }, proof.AuthorityDigest, proof.DecisionSlotId);
+
+        await VerifyReceiptAsync(receipt, HttpStatusCode.Accepted, HttpStatusCode.Conflict);
+        var single = scope.Where(item => item.ResourceId != "project-alpha").ToArray();
+        await VerifyReceiptAsync(receipt with { AuthorityScope = single, ScoringScopeDigest = AssociationRoutingAudit.Digest(single) },
+            HttpStatusCode.ServiceUnavailable, HttpStatusCode.ServiceUnavailable);
+        store.Submitted.Count.ShouldBe(1);
+
+        async Task VerifyReceiptAsync(ChatBotCommittedReceipt stored, HttpStatusCode replayStatus, HttpStatusCode conflictStatus)
+        {
+            var reader = new SyntheticCommittedReceiptReader(stored);
+            using var bound = factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+                services.AddSingleton<IChatBotCommittedReceiptReader>(reader)));
+            using var retryClient = bound.CreateClient();
+            using var duplicate = await retryClient.SendAsync(AssociationCorrectionSubmissionRequest(commandId: retry), token).ConfigureAwait(false);
+            string body = await duplicate.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+            duplicate.StatusCode.ShouldBe(replayStatus, body);
+            reader.Reads.ShouldHaveSingleItem().Operation.ShouldBe(proof.DecisionSlotId);
+            if (replayStatus == HttpStatusCode.Accepted)
+            {
+                using var replayed = JsonDocument.Parse(body);
+                replayed.RootElement.GetProperty("commandId").GetString().ShouldBe(proof.EnvelopeId);
+            }
+
+            using var competition = await retryClient.SendAsync(AssociationCorrectionSubmissionRequest(
+                commandId: retry, rationale: "Different rationale."), token).ConfigureAwait(false);
+            competition.StatusCode.ShouldBe(conflictStatus, await competition.Content.ReadAsStringAsync(token).ConfigureAwait(false));
+            if (conflictStatus == HttpStatusCode.Conflict)
+            {
+                attempts.Records.Last().EvidenceReferences.ShouldContain($"original:{proof.EnvelopeId}");
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("archived")]
+    [InlineData("stale-revision")]
+    [InlineData("policy-changed")]
+    [InlineData("project-alpha")]
+    [InlineData("project-beta")]
+    public async Task CorrectionChecksCurrentDirectoryCaptureAndPermissionsBeforeReservation(string scenario)
+    {
+        var store = new RecordingEventStoreGatewayClient();
+        var audit = new RecordingAuditWriter();
+        var reservations = new AlwaysConflictingIdempotencyStore();
+        var owner = new SyntheticOwnerAuthorityProvider(new SystemClock());
+        var policy = new TestAssociationPolicySource(AssociationPolicyResolution.Missing);
+        var directory = new RecordingProjectDirectory(request =>
+        {
+            owner.Allows = grant => grant.Owner != "Projects" || grant.ResourceId != scenario;
+            if (scenario == "policy-changed")
+            {
+                policy.Resolution = AssociationPolicyFixture.Create("tenant-alpha", "other-policy",
+                    DateTimeOffset.UtcNow.AddMinutes(-1), new TenantPolicyChangeSet(TenantPolicySchema.DefaultM0Values));
+            }
+            return scenario == "archived" ? new(true, [], []) : new(true, [.. request.Signals.Select(signal =>
+                new ProjectAssociationCandidateEvidence(signal.ProjectId, signal.ProjectId, [signal]))], []);
+        });
+        using var factory = AssociationCorrectionGatewayFactory("tenant-alpha", store, audit, reservations,
+            AssociationCorrectionDependencyReadinessStatus.Ready)
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+                services.AddSingleton<IChatBotOwnerAuthorityProvider>(owner).AddSingleton<IProjectDirectory>(directory)
+                    .AddSingleton<IAssociationPolicySource>(policy).AddSingleton<IChatBotAttemptSink>(new RecordingAttemptSink())));
+        using HttpClient client = factory.CreateClient();
+        using var request = AssociationCorrectionSubmissionRequest(revision: scenario == "stale-revision" ? 8 : 9);
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        response.StatusCode.ShouldBe(scenario is "project-alpha" or "project-beta"
+            ? HttpStatusCode.Forbidden : HttpStatusCode.Conflict, body);
+        if (scenario != "stale-revision") { directory.Request.ShouldNotBeNull(); }
+        body.ShouldNotContain("project-beta");
+        reservations.Admissions.ShouldBe(0);
+        audit.Envelopes.ShouldBeEmpty();
+        store.Submitted.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task CurrentCorrectionWithWrongFingerprintNeverReservesAnOperation()
+    {
+        var store = new RecordingEventStoreGatewayClient();
+        var audit = new RecordingAuditWriter();
+        var attempts = new RecordingAttemptSink();
+        var reservations = new AlwaysConflictingIdempotencyStore();
+        using var factory = AssociationCorrectionGatewayFactory("tenant-alpha", store, audit, reservations,
+            AssociationCorrectionDependencyReadinessStatus.Ready)
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services => services.AddSingleton<IChatBotAttemptSink>(attempts)));
+        using HttpClient client = factory.CreateClient();
+        using var request = AssociationCorrectionSubmissionRequest("wrong-fingerprint");
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        response.StatusCode.ShouldBe(HttpStatusCode.Conflict, body);
+        body.ShouldContain(ChatBotMessageCodes.AssociationStaleEvidence);
+        body.ShouldNotContain("wrong-fingerprint");
+        reservations.Admissions.ShouldBe(0);
+        audit.Envelopes.ShouldBeEmpty();
+        store.Submitted.ShouldBeEmpty();
+        attempts.Records.ShouldHaveSingleItem().ReasonCode.ShouldBe(ChatBotMessageCodes.AssociationStaleEvidence);
+    }
+
+    private static HttpRequestMessage AssociationCorrectionSubmissionRequest(string fingerprint = "evidence:subject-match:sha256",
+        string commandId = "01ARZ3NDEKTSV4RRFFQ69G5FAY", string rationale = "Safe metadata-only correction rationale.",
+        long revision = 9)
     {
         CorrectEmailProjectAssociation command = new(
             "01ARZ3NDEKTSV4RRFFQ69G5FAV",
@@ -6086,18 +6224,18 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             "project-alpha",
             "project-beta",
             AssociationCorrectionKind.ProjectReassignment,
-            "Safe metadata-only correction rationale.",
-            "01ARZ3NDEKTSV4RRFFQ69G5FAA",
-            "evidence:subject-match:sha256",
-            9,
+            rationale,
+            "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            fingerprint,
+            revision,
             "chatbot.association-correction-command.v1")
         {
-            DecisionSlotId = AssociationDecisionSlot.ForRound("01ARZ3NDEKTSV4RRFFQ69G5FAV", 9),
-            ExpectedRevision = 9,
+            DecisionSlotId = AssociationDecisionSlot.ForRound("01ARZ3NDEKTSV4RRFFQ69G5FAV", revision),
+            ExpectedRevision = revision,
         };
         object payload = new
         {
-            commandId = "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+            commandId,
             commandType = nameof(CorrectEmailProjectAssociation),
             origin = "ui",
             command,
@@ -7055,6 +7193,8 @@ public sealed class CommandGatewayAdmissionApiE2ETests
 
     private sealed class AlwaysConflictingIdempotencyStore : IIdempotencyStore
     {
+        public int Admissions { get; private set; }
+
         private static readonly DateTimeOffset ExpiresAt = new(2026, 6, 1, 8, 1, 0, TimeSpan.Zero);
 
         public ValueTask<CoarseIdempotencyDecision> RecordAdmissionAsync(
@@ -7062,6 +7202,7 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            Admissions++;
             CoarseIdempotencyMetadata metadata = new(
                 CoarseIdempotencyOperationClass.CommandExecution.Code,
                 new string('a', 64),

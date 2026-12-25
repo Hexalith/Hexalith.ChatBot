@@ -11,6 +11,11 @@ internal sealed class FaultingAssociationProjectionStore : IAssociationProjectio
     private int _attempts;
 
     /// <inheritdoc/>
+    public Task<IReadOnlyList<ProjectCorrectionBlock>> ListByProjectAsync(
+        string tenantId, string projectId, CancellationToken cancellationToken = default)
+        => _inner.ListByProjectAsync(tenantId, projectId, cancellationToken);
+
+    /// <inheritdoc />
     public Task<AssociationCandidateView?> GetAsync(string tenantId, string associationId, CancellationToken cancellationToken)
         => _inner.GetAsync(tenantId, associationId, cancellationToken);
 

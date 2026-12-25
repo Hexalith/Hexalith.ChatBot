@@ -80,7 +80,7 @@ internal sealed class CommandGateway(
         ChatBotCommandAdmissionDecision admissionDecision;
         try
         {
-            admissionDecision = await admission.AdmitAsync(submission, cancellationToken).ConfigureAwait(false);
+            admissionDecision = await admission.AdmitAsync(submission, cancellationToken, dispatcher).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
@@ -191,7 +191,8 @@ internal sealed class CommandGateway(
             {
                 Contracts.Messages.ChatBotMessageCodes.AssociationStaleEvidence when Association.AssociationDecisionInput.Supports(submission.Request.CommandType) =>
                     problemDetailsFactory.CreateIdempotencyConflict(submission.CorrelationId, submission.TaskId, refusal.Reason),
-                ChatBotAuthorizationReasonCodes.AuthorizationDenied =>
+                ChatBotAuthorizationReasonCodes.AuthorizationDenied or Contracts.Messages.ChatBotRefusalReasonCodes.CorrectedContextInvalidated
+                    or Governance.AiMediation.TaskIntentReasonCodes.StaleCorrectedContext =>
                     problemDetailsFactory.CreateAuthorizationProblem(refusal.Reason, submission.CorrelationId, submission.TaskId),
                 Contracts.Messages.ChatBotMessageCodes.AuditUnavailable =>
                     problemDetailsFactory.CreateAuditUnavailable(submission.CorrelationId, submission.TaskId),

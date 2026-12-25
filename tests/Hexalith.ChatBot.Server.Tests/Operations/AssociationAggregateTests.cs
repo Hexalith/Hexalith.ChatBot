@@ -416,7 +416,7 @@ public static class AssociationAggregateTests
             var email = historical.Single(item => item.Kind == ProjectConversationItemKind.EmailDerived);
             var participant = email with { ItemId = "participant", Kind = ProjectConversationItemKind.Participant, SourceVersion = 11 };
             var attachment = email with { ItemId = "attachment", Kind = ProjectConversationItemKind.Attachment, SourceVersion = 12 };
-            var unrelated = participant with { ItemId = "other", AssociationId = "other-association" };
+            var unrelated = participant with { ItemId = "other", AssociationId = "other-association", PriorProjectId = null, CorrectedProjectId = null };
             ProjectConversationItemView[] all = [.. historical, participant, attachment, unrelated];
             foreach (var visible in all)
             {
@@ -1096,7 +1096,9 @@ public static class AssociationAggregateTests
             DecisionSlotId = AssociationDecisionSlot.ForRound(AssociationId, 4),
         }, state, envelope).IsRejection.ShouldBeTrue();
 
-        var start = new StartMailboxAssociationCorrectionPropagation(AssociationId, IntakeId, "correction-3", "workflow-3",
+        string id = correction.CorrectionId.ShouldNotBeNull();
+        string workflow = DaprCorrectionPropagationCoordinator.WorkflowInstanceIdFor(Tenant, AssociationId, id, correction.SourceVersion);
+        var start = new StartMailboxAssociationCorrectionPropagation(AssociationId, IntakeId, id, workflow,
             correction.PriorProjectId, correction.CorrectedProjectId, CorrectionPropagationStoreKeys.RequiredM0,
             correction.SourceVersion, _now, _now.AddMinutes(10), "operations", "monitor", Schema);
         var worker = DecisionEnvelope(nameof(StartMailboxAssociationCorrectionPropagation));
@@ -1110,13 +1112,13 @@ public static class AssociationAggregateTests
 
         foreach (string key in start.RequiredStoreKeys)
         {
-            var ack = new AcknowledgeMailboxAssociationCorrectionStoreInvalidated(AssociationId, "correction-3", "workflow-3", key,
+            var ack = new AcknowledgeMailboxAssociationCorrectionStoreInvalidated(AssociationId, id, workflow, key,
                 correction.SourceVersion, start.PriorProjectId, start.CorrectedProjectId, _now, _now.AddSeconds(1),
                 "success", null, "metadata_only", "collaboration_input", Schema);
             state.Apply(GovernedOperationAggregate.Handle(ack, state, DecisionEnvelope(nameof(AcknowledgeMailboxAssociationCorrectionStoreInvalidated)))
                 .Events.Single().ShouldBeOfType<MailboxAssociationCorrectionStoreInvalidated>());
         }
-        var complete = new CompleteMailboxAssociationCorrectionPropagation(AssociationId, "correction-3", "workflow-3", correction.SourceVersion,
+        var complete = new CompleteMailboxAssociationCorrectionPropagation(AssociationId, id, workflow, correction.SourceVersion,
             _now.AddSeconds(2), CorrectionPropagationStatuses.Complete, Schema);
         state.Apply(GovernedOperationAggregate.Handle(complete, state, DecisionEnvelope(nameof(CompleteMailboxAssociationCorrectionPropagation)))
             .Events.Single().ShouldBeOfType<MailboxAssociationCorrectionPropagationCompleted>());
@@ -1132,7 +1134,19 @@ public static class AssociationAggregateTests
         };
         var followUpEnvelope = Admitted(followUp, state, delivery: "01ARZ3NDEKTSV4RRFFQ69G5FBF");
         GovernedOperationAggregate.Handle(next, state, followUpEnvelope).IsRejection.ShouldBeTrue();
-        GovernedOperationAggregate.Handle(followUp, state, followUpEnvelope).IsSuccess.ShouldBeTrue();
+        var repeated = GovernedOperationAggregate.Handle(followUp, state, followUpEnvelope);
+        repeated.IsSuccess.ShouldBeTrue();
+        state.Apply(repeated.Events.Single().ShouldBeOfType<MailboxEmailAssociationCorrected>());
+        state.CorrectionPropagationStores.ShouldBeEmpty();
+        state.CorrectionPropagationRequiredStores.ShouldBeEmpty();
+        state.CorrectionPropagationWorkflowInstanceId.ShouldBeNull();
+        state.CorrectionPropagationStartedAtUtc.ShouldBeNull();
+        state.CorrectionPropagationCompletedAtUtc.ShouldBeNull();
+        GovernedOperationAggregate.Handle(complete with
+        {
+            CorrectionId = state.CorrectionPropagationCorrectionId!,
+            SourceVersion = state.CorrectionPropagationSourceVersion!.Value,
+        }, state, worker).IsRejection.ShouldBeTrue();
     }
 
     [Fact]

@@ -78,4 +78,5 @@ internal sealed record PublishedAssociationEvent(
     [property: JsonPropertyName("annotatedAt")] DateTimeOffset? AnnotatedAt = null,
     [property: JsonPropertyName("delayedAtUtc"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? DelayedAtUtc = null,
     [property: JsonPropertyName("reasonCode"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DelayReasonCode = null,
-    [property: JsonPropertyName("learnedSignalEvaluations"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AssociationLearnedSignalProvenance>? LearnedSignalEvaluations = null);
+    [property: JsonPropertyName("learnedSignalEvaluations"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AssociationLearnedSignalProvenance>? LearnedSignalEvaluations = null,
+    [property: JsonPropertyName("correctionEvidenceEnabled"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CorrectionEvidenceEnabled = false);

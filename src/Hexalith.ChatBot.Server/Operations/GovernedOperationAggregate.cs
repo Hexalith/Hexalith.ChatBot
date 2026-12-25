@@ -1579,11 +1579,6 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             return RejectOutboundDraft(command, ChatBotDisabledActionReasons.PolicyBlocked);
         }
 
-        if (state?.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
-        {
-            return RejectOutboundDraft(command, ChatBotRefusalReasonCodes.CorrectedContextInvalidated);
-        }
-
         if (state?.OutboundDrafts.TryGetValue(command.DraftId, out OutboundDraftCreated? existing) == true)
         {
             return IsEquivalentOutboundDraft(command, existing)
@@ -1621,11 +1616,6 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         if (!IsValidOutboundApprovalRequest(command))
         {
             return RejectOutboundApprovalRequest(command, ChatBotDisabledActionReasons.PolicyBlocked);
-        }
-
-        if (state?.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
-        {
-            return RejectOutboundApprovalRequest(command, ChatBotRefusalReasonCodes.CorrectedContextInvalidated);
         }
 
         if (state is null ||
@@ -1706,12 +1696,6 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         }
 
         if (command.Decision is ApprovalDecisionKind.Approve &&
-            state.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
-        {
-            return RejectOutboundApprovalDecision(command, ChatBotRefusalReasonCodes.CorrectedContextInvalidated, request.SourceVersion);
-        }
-
-        if (command.Decision is ApprovalDecisionKind.Approve &&
             request.EvidenceFreshness is ApprovalEvidenceFreshness.Expired)
         {
             return RejectOutboundApprovalDecision(command, ChatBotRefusalReasonCodes.EvidenceExpired, request.SourceVersion);
@@ -1782,11 +1766,6 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             !state.OutboundApprovalDecisions.TryGetValue(command.ApprovalId, out OutboundApprovalDecisionRecorded? decision))
         {
             return RejectOutboundSend(command, ChatBotRefusalReasonCodes.ApprovalStateInvalid, command.ExpectedApprovalSourceVersion, command.ExpectedDraftSourceVersion);
-        }
-
-        if (state.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
-        {
-            return RejectOutboundSend(command, ChatBotRefusalReasonCodes.CorrectedContextInvalidated, decision.SourceVersion, request.ExpectedDraftSourceVersion);
         }
 
         string? approvalRejection = ValidateOutboundSendApproval(command, request, decision);
@@ -2259,8 +2238,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             });
         }
 
-        if (!command.CorrectedContextReady ||
-            state?.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
+        if (!command.CorrectedContextReady)
         {
             return DomainResult.Rejection(new IRejectionEvent[]
             {
@@ -2335,11 +2313,6 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             !IsSafeClassification(command.RiskClassification, command))
         {
             return RejectTransition(command.TaskIntentId, command.ProjectId, command.TransitionId, TaskIntentReasonCodes.InvalidMetadata, null, command.CorrelationId);
-        }
-
-        if (state?.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
-        {
-            return RejectTransition(command.TaskIntentId, command.ProjectId, command.TransitionId, ChatBotRefusalReasonCodes.CorrectedContextInvalidated, command.ExpectedSourceVersion, command.CorrelationId);
         }
 
         if (state?.TaskIntentTransitionIds.TryGetValue(command.TransitionId, out string? existingTaskIntentId) == true)
@@ -2566,8 +2539,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             return DomainResult.NoOp();
         }
 
-        if (state?.InvalidatedAiActionProposals.ContainsKey(command.ProposalId) == true ||
-            state?.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
+        if (state?.InvalidatedAiActionProposals.ContainsKey(command.ProposalId) == true)
         {
             return RejectTransition(
                 command.TaskIntentId,
@@ -2661,8 +2633,8 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             });
         }
 
-        if (state!.InvalidatedAiActionProposals.ContainsKey(execution.ProposalId) ||
-            state.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
+        if (state!.InvalidatedAiActionProposals.ContainsKey(execution.ProposalId) &&
+            !IsCorrectionFailure(command.Record))
         {
             return DomainResult.Rejection(new IRejectionEvent[]
             {
@@ -2747,8 +2719,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         }
 
         if (command.Decision is ApprovalDecisionKind.Approve &&
-            (state.InvalidatedAiActionProposals.ContainsKey(command.ProposalId) ||
-             state.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed))
+            state.InvalidatedAiActionProposals.ContainsKey(command.ProposalId))
         {
             return RejectApprovalDecision(
                 command.ApprovalId,
@@ -2808,22 +2779,16 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             return RejectApprovedAiExecution(command, ChatBotRefusalReasonCodes.CommandNotAllowlisted, null);
         }
 
-        if (!command.CorrectedContextReady)
-        {
-            return RejectApprovedAiExecution(command, ChatBotRefusalReasonCodes.CorrectedContextInvalidated, command.ExpectedApprovalSourceVersion);
-        }
-
-        if (state?.InvalidatedAiActionProposals.ContainsKey(command.ProposalId) == true ||
-            state?.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
-        {
-            return RejectApprovedAiExecution(command, ChatBotRefusalReasonCodes.CorrectedContextInvalidated, command.ExpectedApprovalSourceVersion);
-        }
-
         if (state?.ApprovedAiExecutions.TryGetValue(command.ExecutionId, out ApprovedAiActionExecutionStarted? existingExecution) == true)
         {
             return IsEquivalentApprovedExecution(command, existingExecution)
                 ? DomainResult.NoOp()
                 : RejectApprovedAiExecution(command, ChatBotRefusalReasonCodes.ApprovalStateInvalid, command.ExpectedApprovalSourceVersion);
+        }
+
+        if (!command.CorrectedContextReady || state?.InvalidatedAiActionProposals.ContainsKey(command.ProposalId) == true)
+        {
+            return RejectApprovedAiExecution(command, ChatBotRefusalReasonCodes.CorrectedContextInvalidated, command.ExpectedApprovalSourceVersion);
         }
 
         if (state is null ||
@@ -2901,11 +2866,6 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             !TryDispositionState(command.Disposition, out TaskIntentState dispositionState))
         {
             return RejectTransition(command.TaskIntentId, command.ProjectId, command.TransitionId, TaskIntentReasonCodes.InvalidMetadata, null, command.CorrelationId);
-        }
-
-        if (state?.AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
-        {
-            return RejectTransition(command.TaskIntentId, command.ProjectId, command.TransitionId, TaskIntentReasonCodes.StaleCorrectedContext, command.ExpectedSourceVersion, command.CorrelationId);
         }
 
         if (state?.TaskIntentTransitionIds.TryGetValue(command.TransitionId, out string? existingTaskIntentId) == true)
@@ -3130,6 +3090,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             command.Exclusions is null ||
             command.Result is null ||
             command.ThresholdPolicy is null ||
+            !CorrectionLearnedSignalScorer.ValidEvaluations(command.Result.LearnedSignalEvaluations, command.Candidates, envelope.TenantId, command.ThresholdPolicy) ||
             (command.DeterministicSignals.Count == 0 &&
                 command.Result.Outcome != AssociationScoringOutcome.FailedClosed &&
                 !IsLearnedOnlyM1CandidatesGenerated(command)) ||
@@ -3500,6 +3461,9 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         {
             if (state?.AssociationLifecycleState is not (LifecycleState.Associated or LifecycleState.Corrected) ||
                 string.IsNullOrWhiteSpace(state.CurrentAssociationProjectId) ||
+                actor.Contains('@') || corr.PredecessorAssociationId != input.AssociationId ||
+                !AssociationScoringInput.IsTenantProject(corr.PriorProjectId, tenant) ||
+                !AssociationScoringInput.IsTenantProject(corr.TargetProjectId, tenant) ||
                 !string.Equals(state.CurrentAssociationProjectId, corr.PriorProjectId, StringComparison.Ordinal) ||
                 string.Equals(state.CurrentAssociationProjectId, corr.TargetProjectId, StringComparison.Ordinal))
             {
@@ -3538,7 +3502,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             candidate.EvidenceRefs.Select(item => item?.EvidenceReference).Distinct(StringComparer.Ordinal).Count() == candidate.EvidenceRefs.Count &&
             candidate.EvidenceRefs.Select(item => item?.EvidenceFingerprint).Distinct(StringComparer.Ordinal).Count() == candidate.EvidenceRefs.Count &&
             candidate.EvidenceRefs.All(reference => reference is not null &&
-                AuditMetadata.IsSafeStableIdentifier(reference.EvidenceReference) &&
+                AuditMetadata.IsSafeStableIdentifier(reference.EvidenceReference) && !reference.EvidenceReference.Contains('@') &&
                 AuditMetadata.IsSafeStableIdentifier(reference.EvidenceFingerprint) && !reference.EvidenceFingerprint.Contains('@') &&
                 reference.VisibilityState is null or "available" &&
                 reference.RetentionClass is null or DeterministicAssociationScorer.CollaborationRetentionClass &&
@@ -3573,8 +3537,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             return InvalidAssociationCorrection(command.AssociationId, "invalid_association_correction_payload");
         }
 
-        if (!string.Equals(command.PredecessorAssociationId, command.AssociationId, StringComparison.Ordinal) &&
-            !string.Equals(command.PredecessorAssociationId, state?.PredecessorAssociationId, StringComparison.Ordinal))
+        if (command.PredecessorAssociationId != command.AssociationId)
         {
             return InvalidAssociationCorrection(command.AssociationId, "invalid_association_correction_payload");
         }
@@ -3608,7 +3571,8 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         }
 
         if (state.AssociationDecisionIds.Contains(command.DecisionSlotId) ||
-            state.DecisionHistory.ContainsKey(envelope.MessageId))
+            state.DecisionHistory.ContainsKey(envelope.MessageId) ||
+            state.Annotations.Any(note => note.DecisionAudit.EnvelopeId == envelope.MessageId))
         {
             return InvalidAssociationCorrection(command.AssociationId, "association_already_corrected");
         }
@@ -3631,7 +3595,8 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             state,
             envelope,
             out AssociationDecisionSourceSnapshot? verifiedSource);
-        if (boundAudit is null || verifiedSource is null)
+        if (boundAudit is null || verifiedSource is null ||
+            !MatchesDecision(decisionInput, state, verifiedSource, envelope.TenantId, envelope.UserId, boundAudit.CheckedAt))
         {
             return InvalidAssociationCorrection(command.AssociationId, "stale_evidence");
         }
@@ -3641,23 +3606,6 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         // The scoring snapshot is immutable, but a confirmed review no longer grants
         // access to every original candidate. Only the two correction endpoints apply.
         AssociationCandidate? target = source.Candidates.FirstOrDefault(candidate => candidate.ProjectId == command.TargetProjectId);
-        var endpoints = source with
-        {
-            Candidates = [.. source.Candidates.Where(candidate =>
-                candidate.ProjectId == command.PriorProjectId || candidate.ProjectId == command.TargetProjectId)],
-            Exclusions = [],
-        };
-        // An unscored destination has no candidate in the original snapshot. Its committed
-        // correction proof is valid only while it is the current Project at the checked cursor.
-        bool matchesCorrection = state.AssociationLifecycleState == LifecycleState.Corrected &&
-            state.CurrentCorrectionFingerprint == command.CandidateEvidenceFingerprint;
-        if (!matchesCorrection &&
-            command.CandidateEvidenceFingerprint != source.CaptureDigest &&
-            !EvidenceFingerprintMatches(AllEvidenceRefs(endpoints), command.CandidateEvidenceFingerprint))
-        {
-            return InvalidAssociationCorrection(command.AssociationId, "stale_evidence");
-        }
-
         long nextSourceVersion = currentSourceVersion + 1;
         string correctionId = DaprCorrectionPropagationCoordinator.CorrectionIdFor(command.AssociationId, nextSourceVersion);
         DateTimeOffset correctedAt = boundAudit.CheckedAt;
@@ -3713,9 +3661,10 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                 origin,
                 sanitizedRationale,
                 "metadata_only",
-                source.ThresholdPolicyVersion,
+                boundAudit.CorrectionPolicyVersion ?? source.ThresholdPolicyVersion,
                 CorrectionPropagationStatuses.Pending)
             {
+                CorrectionEvidenceEnabled = boundAudit.CorrectionEvidenceEnabled,
                 CorrectionId = correctionId,
                 DecisionAudit = decisionAudit,
                 Candidates = target is null ? [] : [target with { Rank = 1 }],
@@ -3732,19 +3681,37 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         if (!IsValidPropagationCommand(command.AssociationId, command.IntakeId, command.CorrectionId, command.WorkflowInstanceId, command.SourceVersion, command.SchemaVersion) ||
             source is null ||
             state is null ||
-            state.AssociationLifecycleState is not (LifecycleState.Correcting or LifecycleState.Corrected) ||
+            state.AssociationLifecycleState != LifecycleState.Correcting ||
+            source.TenantId != envelope.TenantId ||
+            state.CorrectionPropagationCorrectionId != command.CorrectionId ||
+            state.CorrectionPropagationSourceVersion != command.SourceVersion ||
+            command.WorkflowInstanceId != DaprCorrectionPropagationCoordinator.WorkflowInstanceIdFor(
+                envelope.TenantId, command.AssociationId, command.CorrectionId, command.SourceVersion) ||
             !string.Equals(source.AssociationId, command.AssociationId, StringComparison.Ordinal) ||
             !string.Equals(source.IntakeId, command.IntakeId, StringComparison.Ordinal) ||
             state.LastAssociationDecisionSourceVersion != command.SourceVersion ||
             string.IsNullOrWhiteSpace(command.PriorProjectId) || command.PriorProjectId != state.PriorAssociationProjectId ||
             string.IsNullOrWhiteSpace(command.CorrectedProjectId) || command.CorrectedProjectId != state.CurrentAssociationProjectId ||
             command.RequiredStoreKeys is not { Count: > 0 } ||
-            command.RequiredStoreKeys.Any(static key => !CorrectionPropagationStoreKeys.RequiredM0Set.Contains(key)) ||
+            command.RequiredStoreKeys.Count != CorrectionPropagationStoreKeys.RequiredM0Set.Count ||
+            !CorrectionPropagationStoreKeys.RequiredM0Set.SetEquals(command.RequiredStoreKeys) ||
             command.EstimatedCompletionAtUtc < command.StartedAtUtc ||
             string.IsNullOrWhiteSpace(command.ResponsibleOwnerRole) ||
             string.IsNullOrWhiteSpace(command.NextSafeAction))
         {
             return InvalidAssociationCorrection(command.AssociationId, "invalid_correction_propagation_start");
+        }
+
+        if (state.CorrectionPropagationWorkflowInstanceId is not null)
+        {
+            return state.CorrectionPropagationWorkflowInstanceId == command.WorkflowInstanceId &&
+                state.CorrectionPropagationRequiredStores.SetEquals(command.RequiredStoreKeys) &&
+                state.CorrectionPropagationStartedAtUtc == command.StartedAtUtc &&
+                state.CorrectionPropagationEstimatedCompletionAtUtc == command.EstimatedCompletionAtUtc &&
+                state.CorrectionPropagationResponsibleOwnerRole == command.ResponsibleOwnerRole &&
+                state.CorrectionPropagationNextSafeAction == command.NextSafeAction
+                    ? DomainResult.NoOp()
+                    : InvalidAssociationCorrection(command.AssociationId, "invalid_correction_propagation_start");
         }
 
         return DomainResult.Success(new IEventPayload[]
@@ -3782,6 +3749,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         if (!IsValidPropagationCommand(command.AssociationId, source?.IntakeId, command.CorrectionId, command.WorkflowInstanceId, command.SourceVersion, command.SchemaVersion) ||
             source is null ||
             state is null ||
+            source.TenantId != envelope.TenantId || source.AssociationId != command.AssociationId ||
             state.AssociationLifecycleState is not (LifecycleState.Correcting or LifecycleState.CorrectionDelayed) ||
             !string.Equals(state.CorrectionPropagationCorrectionId, command.CorrectionId, StringComparison.Ordinal) ||
             !string.Equals(state.CorrectionPropagationWorkflowInstanceId, command.WorkflowInstanceId, StringComparison.Ordinal) ||
@@ -3842,6 +3810,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         if (!IsValidPropagationCommand(command.AssociationId, source?.IntakeId, command.CorrectionId, command.WorkflowInstanceId, command.SourceVersion, command.SchemaVersion) ||
             source is null ||
             state is null ||
+            source.TenantId != envelope.TenantId || source.AssociationId != command.AssociationId ||
             state.AssociationLifecycleState is not (LifecycleState.Correcting or LifecycleState.CorrectionDelayed) ||
             !string.Equals(state.CorrectionPropagationCorrectionId, command.CorrectionId, StringComparison.Ordinal) ||
             !string.Equals(state.CorrectionPropagationWorkflowInstanceId, command.WorkflowInstanceId, StringComparison.Ordinal) ||
@@ -3849,8 +3818,10 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             string.IsNullOrWhiteSpace(state.PriorAssociationProjectId) ||
             string.IsNullOrWhiteSpace(state.CurrentAssociationProjectId) ||
             !string.Equals(command.DownstreamImpactStatus, CorrectionPropagationStatuses.Complete, StringComparison.Ordinal) ||
-            state.CorrectionPropagationRequiredStores.Count == 0 ||
-            state.CorrectionPropagationRequiredStores.Any(storeKey => !state.CorrectionPropagationStores.TryGetValue(storeKey, out CorrectionPropagationStoreAcknowledgement? ack) || !ack.IsSuccessful))
+            !CorrectionPropagationStoreKeys.RequiredM0Set.IsSubsetOf(state.CorrectionPropagationRequiredStores) ||
+            state.CorrectionPropagationRequiredStores.Any(storeKey =>
+                !state.CorrectionPropagationStores.TryGetValue(storeKey, out CorrectionPropagationStoreAcknowledgement? ack) ||
+                !ack.IsSuccessful || ack.SourceVersion != command.SourceVersion))
         {
             return InvalidAssociationCorrection(command.AssociationId, "incomplete_correction_propagation");
         }
@@ -4373,13 +4344,6 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             !string.IsNullOrWhiteSpace(origin)
                 ? origin
                 : fallback;
-
-    private static DateTimeOffset DecisionTimestamp(CommandEnvelope envelope, DateTimeOffset fallback)
-        => envelope.Extensions is not null &&
-            envelope.Extensions.TryGetValue("decidedAt", out string? decidedAt) &&
-            DateTimeOffset.TryParse(decidedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset parsed)
-                ? parsed.ToUniversalTime()
-                : fallback.ToUniversalTime();
 
     private static bool RequiresApproval(AiActionProposalRecord proposal)
         => proposal.RiskClass is AiActionRiskClass.ApprovalRequired ||
@@ -5615,10 +5579,24 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             _ => false,
         };
 
+    private static bool IsCorrectionFailure(LowRiskAiAssistanceExecutionRecord record)
+        => record is
+        {
+            Outcome: "failed",
+            ProviderName: "blocked-by-correction",
+            ModelVersion: "none",
+            PolicyReasonCode: ChatBotRefusalReasonCodes.CorrectedContextInvalidated,
+            FailureCode: ChatBotRefusalReasonCodes.CorrectedContextInvalidated,
+            GeneratedContentVisibility: "blocked",
+            Retryability: "retry-after-correction",
+            SafeNextAction: "wait-for-propagation",
+        };
+
     private static bool IsValidExecutionNextAction(LowRiskAiAssistanceExecutionRecord record)
         => record.Outcome switch
         {
             "success" => string.Equals(record.SafeNextAction, "none", StringComparison.Ordinal),
+            "failed" when IsCorrectionFailure(record) => true,
             "failed" or "pending-approval" => string.Equals(record.SafeNextAction, "review-ai-action", StringComparison.Ordinal),
             _ => false,
         };

@@ -54,7 +54,7 @@ public static class LifecycleStateModelTests
     [InlineData("NeedsReview", "Associated")]
     [InlineData("NeedsReview", "Rejected")]
     [InlineData("NeedsReview", "Deferred")]
-    [InlineData("Associated", "Corrected")]
+    [InlineData("Associated", "Correcting")]
     [InlineData("Corrected", "Correcting")]
     [InlineData("Correcting", "Corrected")]
     [InlineData("Correcting", "Correction-delayed")]
@@ -71,6 +71,7 @@ public static class LifecycleStateModelTests
     }
 
     [Theory]
+    [InlineData("Associated", "Corrected")]
     [InlineData("Received", "Associated")]
     [InlineData("Proposed", "Corrected")]
     [InlineData("NeedsReview", "Failed")]
@@ -279,6 +280,26 @@ public static class LifecycleStateModelTests
         result.IsValid.ShouldBeTrue();
         result.Transition.From.ShouldBe(state);
         result.Transition.To.ShouldBe(state);
+    }
+
+    [Theory]
+    [InlineData("Corrected", true)]
+    [InlineData("Associated", true)]
+    [InlineData("Correcting", false)]
+    [InlineData("CorrectionDelayed", false)]
+    [InlineData("NeedsReview", false)]
+    [InlineData("Rejected", false)]
+    public static void CorrectionUsesObservedWorkflowState(string prior, bool allowed)
+    {
+        ChatBotGatewayContext context = Context("CorrectEmailProjectAssociation");
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        context.SetAdmissionEvidence(new(context.TenantBinding.TenantId, context.Actor.ActorId,
+            context.Submission.Request.CommandType!, context.Submission.Request.CommandId!,
+            Server.Gateway.Admission.ChatBotAdmissionProfile.HumanEffect, 2, null,
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["association-state"] = prior }, now, now.AddMinutes(1)));
+        var result = new CommandSubmissionLifecycleTransitionGuard().ValidateCommandSubmission(context);
+        result.Transition.From.ShouldBe(prior);
+        result.IsValid.ShouldBe(allowed);
     }
 
     [Theory]

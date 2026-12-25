@@ -131,6 +131,16 @@ internal sealed class AcceptedCommandDispatcher(
                 }
             }
 
+            // For EventStore-only effects, check readiness after the durable target bind.
+            // Commands with an external writer check immediately before calling that writer.
+            if (plan.ReadinessProject is { } project)
+            {
+                string reason = plan.CommandType is nameof(CaptureTaskIntent) or nameof(MarkTaskIntentDisposition)
+                    ? TaskIntentReasonCodes.StaleCorrectedContext
+                    : ChatBotRefusalReasonCodes.CorrectedContextInvalidated;
+                await RequireCorrectedContextReadyAsync(context.TenantBinding.TenantId, project, cancellationToken, reason).ConfigureAwait(false);
+            }
+
             SubmitCommandRequest request = new(
                 MessageId: context.Submission.Request.CommandId,
                 Tenant: context.TenantBinding.TenantId,
@@ -846,7 +856,8 @@ internal sealed class AcceptedCommandDispatcher(
         if (string.Equals(commandType, nameof(ProposeAIAction), StringComparison.Ordinal))
         {
             ProposeAIAction proposal = ReadPayload<ProposeAIAction>(command);
-            if (string.IsNullOrWhiteSpace(proposal.TaskIntentId) ||
+            if (string.IsNullOrWhiteSpace(proposal.ProjectId) ||
+                string.IsNullOrWhiteSpace(proposal.TaskIntentId) ||
                 string.IsNullOrWhiteSpace(proposal.SourceMessageId))
             {
                 throw new CommandDispatchValidationException("The AI action proposal command is missing its source identity.");
@@ -857,15 +868,15 @@ internal sealed class AcceptedCommandDispatcher(
                 throw new InvalidOperationException("The AI action proposal command is missing its classification metadata.");
             }
 
-            await RequireCorrectedContextReadyAsync(context.TenantBinding.TenantId, proposal.ProjectId, cancellationToken).ConfigureAwait(false);
             JsonElement payload = JsonSerializer.SerializeToElement(proposal with { RiskClassification = context.RiskClassification.Record });
-            return new EventStoreDispatchPlan(proposal.StateOwnerAggregateId ?? proposal.ProjectId, commandType, payload);
+            return new EventStoreDispatchPlan(proposal.StateOwnerAggregateId ?? proposal.ProjectId, commandType, payload, ReadinessProject: proposal.ProjectId);
         }
 
         if (string.Equals(commandType, nameof(ExecuteLowRiskAIAssistance), StringComparison.Ordinal))
         {
             ExecuteLowRiskAIAssistance execution = ReadPayload<ExecuteLowRiskAIAssistance>(command);
-            if (string.IsNullOrWhiteSpace(execution.ExecutionId) ||
+            if (string.IsNullOrWhiteSpace(execution.ProjectId) ||
+                string.IsNullOrWhiteSpace(execution.ExecutionId) ||
                 string.IsNullOrWhiteSpace(execution.ProposalId) ||
                 string.IsNullOrWhiteSpace(execution.ContextPackageId))
             {
@@ -878,7 +889,6 @@ internal sealed class AcceptedCommandDispatcher(
                 throw new InvalidOperationException("The low-risk AI assistance execution command is missing trusted admission metadata.");
             }
 
-            await RequireCorrectedContextReadyAsync(context.TenantBinding.TenantId, execution.ProjectId, cancellationToken).ConfigureAwait(false);
             string policySnapshotId = context.ApprovalResult.PolicySnapshotId ?? execution.PolicySnapshotId ?? "unavailable";
             // Provider invocation belongs to the persisted-event coordinator after Started commits.
             ExecuteLowRiskAIAssistance enriched = execution with
@@ -888,7 +898,7 @@ internal sealed class AcceptedCommandDispatcher(
                 ExecutionRecord = null,
             };
             JsonElement payload = JsonSerializer.SerializeToElement(enriched);
-            return new EventStoreDispatchPlan(enriched.StateOwnerAggregateId ?? enriched.ProjectId, commandType, payload);
+            return new EventStoreDispatchPlan(enriched.StateOwnerAggregateId ?? enriched.ProjectId, commandType, payload, ReadinessProject: execution.ProjectId);
         }
 
         if (string.Equals(commandType, nameof(DecideAiActionApproval), StringComparison.Ordinal))
@@ -908,7 +918,8 @@ internal sealed class AcceptedCommandDispatcher(
             }
 
             JsonElement payload = JsonSerializer.SerializeToElement(decision);
-            return new EventStoreDispatchPlan(decision.StateOwnerAggregateId ?? decision.ProjectId, commandType, payload);
+            return new EventStoreDispatchPlan(decision.StateOwnerAggregateId ?? decision.ProjectId, commandType, payload,
+                ReadinessProject: decision.Decision == ApprovalDecisionKind.Approve ? decision.ProjectId : null);
         }
 
         if (string.Equals(commandType, nameof(ExecuteApprovedAIAction), StringComparison.Ordinal))
@@ -1016,9 +1027,8 @@ internal sealed class AcceptedCommandDispatcher(
                 throw new InvalidOperationException("The outbound draft creation command is missing trusted draft-only authority.");
             }
 
-            await RequireCorrectedContextReadyAsync(context.TenantBinding.TenantId, draft.ProjectId, cancellationToken).ConfigureAwait(false);
             JsonElement payload = JsonSerializer.SerializeToElement(draft);
-            return new EventStoreDispatchPlan(draft.DraftId, commandType, payload);
+            return new EventStoreDispatchPlan(draft.DraftId, commandType, payload, ReadinessProject: draft.ProjectId);
         }
 
         if (string.Equals(commandType, nameof(RequestOutboundSendApproval), StringComparison.Ordinal))
@@ -1032,9 +1042,8 @@ internal sealed class AcceptedCommandDispatcher(
                 throw new CommandDispatchValidationException("The outbound approval request command is missing approval metadata.");
             }
 
-            await RequireCorrectedContextReadyAsync(context.TenantBinding.TenantId, request.ProjectId, cancellationToken).ConfigureAwait(false);
             JsonElement payload = JsonSerializer.SerializeToElement(request);
-            return new EventStoreDispatchPlan(request.DraftId, commandType, payload);
+            return new EventStoreDispatchPlan(request.DraftId, commandType, payload, ReadinessProject: request.ProjectId);
         }
 
         if (string.Equals(commandType, nameof(DecideOutboundApproval), StringComparison.Ordinal))
@@ -1049,13 +1058,10 @@ internal sealed class AcceptedCommandDispatcher(
                 throw new CommandDispatchValidationException("The outbound approval decision command is missing decision metadata.");
             }
 
-            if (decision.Decision is ApprovalDecisionKind.Approve)
-            {
-                await RequireCorrectedContextReadyAsync(context.TenantBinding.TenantId, decision.ProjectId, cancellationToken).ConfigureAwait(false);
-            }
 
             JsonElement payload = JsonSerializer.SerializeToElement(decision);
-            return new EventStoreDispatchPlan(decision.DraftId, commandType, payload);
+            return new EventStoreDispatchPlan(decision.DraftId, commandType, payload,
+                ReadinessProject: decision.Decision == ApprovalDecisionKind.Approve ? decision.ProjectId : null);
         }
 
         if (string.Equals(commandType, nameof(ExecuteApprovedOutboundDraft), StringComparison.Ordinal))
@@ -1071,8 +1077,6 @@ internal sealed class AcceptedCommandDispatcher(
                 throw new CommandDispatchValidationException("The outbound send command is missing valid send metadata.");
             }
 
-            await RequireCorrectedContextReadyAsync(context.TenantBinding.TenantId, send.ProjectId, cancellationToken).ConfigureAwait(false);
-
             SenderAuthorityClassificationResult authority = OutboundSendAuthorityEvaluator.Classify(
                 send,
                 context.Actor.Principal,
@@ -1082,6 +1086,8 @@ internal sealed class AcceptedCommandDispatcher(
             {
                 throw new InvalidOperationException("The outbound send command is missing trusted send authority.");
             }
+
+            await RequireCorrectedContextReadyAsync(context.TenantBinding.TenantId, send.ProjectId, cancellationToken).ConfigureAwait(false);
 
             // Story 7.24/7.25 FR74 outbound-channel control enforcement — the key send-seam divergence. This is the only
             // place the channel ref (AdapterRef) and the authenticated TenantBinding meet immediately before the
@@ -1149,6 +1155,7 @@ internal sealed class AcceptedCommandDispatcher(
 
             IOutboundMailboxSender sender = outboundMailboxSender
                 ?? throw new InvalidOperationException("The outbound mailbox sender is not configured.");
+            await RequireCorrectedContextReadyAsync(context.TenantBinding.TenantId, send.ProjectId, cancellationToken).ConfigureAwait(false);
             RequireCurrentAuthority(context);
             context.MarkExternalEffectAttempted();
             OutboundMailboxSendResult adapterResult = await sender
@@ -1231,6 +1238,19 @@ internal sealed class AcceptedCommandDispatcher(
             return new EventStoreDispatchPlan(decision.AssociationId, commandType, default, CorrectionPropagation: propagation, Decision: decision);
         }
 
+        if (commandType is nameof(CaptureTaskIntent) or nameof(MarkTaskIntentDisposition))
+        {
+            string project = commandType == nameof(CaptureTaskIntent)
+                ? ReadPayload<CaptureTaskIntent>(command).ProjectId
+                : ReadPayload<MarkTaskIntentDisposition>(command).ProjectId;
+            if (string.IsNullOrWhiteSpace(project))
+            {
+                throw new CommandDispatchValidationException("A current Project is required.");
+            }
+
+            return new EventStoreDispatchPlan(context.Submission.Request.CommandId, commandType, command, ReadinessProject: project);
+        }
+
         // Production fallback target: every allowlisted command without an established canonical mapping in
         // ChatBotCanonicalDispatchTarget (for example SubmitServiceClientRateLimit and AssignTenantAdminRole) dispatches
         // to the caller's CommandId stream here. ChatBotRequestAuthorizer therefore requires exact current ChatBot
@@ -1276,8 +1296,29 @@ internal sealed class AcceptedCommandDispatcher(
         }
     }
 
+    /// <inheritdoc />
+    public async ValueTask<string?> ValidateFreshCorrectionAsync(ChatBotGatewayContext context, AssociationDecisionInput input,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Validate against the same authoritative sources used at dispatch. Never bind a target,
+            // modify the participating envelope or carry the first proof forward to the commit.
+            _ = await BindDecisionAsync(context with { }, input, cancellationToken, preflight: true).ConfigureAwait(false);
+            return null;
+        }
+        catch (AssociationCommitRefusedException refusal)
+        {
+            return refusal.Reason;
+        }
+        catch (CommandDispatchValidationException)
+        {
+            return ChatBotMessageCodes.CommandContractInvalid;
+        }
+    }
+
     private async ValueTask<(JsonElement Payload, DateTimeOffset CheckedAt)> BindDecisionAsync(ChatBotGatewayContext context, AssociationDecisionInput input,
-        CancellationToken token)
+        CancellationToken token, bool preflight = false)
     {
         string tenant = context.TenantBinding.TenantId;
         string operation = input.Command.GetType().Name;
@@ -1301,7 +1342,7 @@ internal sealed class AcceptedCommandDispatcher(
                 throw new AssociationCommitRefusedException(ChatBotMessageCodes.DependencyDegraded);
             }
             if (context.Actor.Principal is not ChatBotAuthorityPrincipal principal || !principal.IsCurrent(clock.UtcNow) ||
-                context.PreparedAggregateId != input.AssociationId ||
+                !preflight && context.PreparedAggregateId != input.AssociationId ||
                 !AssociationDecisionInput.Permitted(operation, principal.Context.ActorClass,
                     ChatBotSurfaceOrigins.ToWireValue(context.Submission.Origin)) ||
                 !principal.ReceiptScope.Any(scope => scope is { Owner: "ChatBot", Authority: "operation" } &&
@@ -1336,12 +1377,14 @@ internal sealed class AcceptedCommandDispatcher(
                 source.PolicyDigest == policyDigest && source.ThresholdPolicyVersion == policy.Thresholds.PolicyVersion;
             if (restoreThresholds) { source = source! with { Thresholds = policy.Thresholds }; }
 
-            bool requiresCurrentPolicy = input.Command is not AddWorkflowResolutionAnnotation;
+            bool requiresCurrentPolicy = input.Command is not (AddWorkflowResolutionAnnotation or CorrectEmailProjectAssociation);
             if (source is null || source.CaptureDigest != original.CaptureDigest || source.CaptureVersion != original.SourceVersion ||
                 source.SourceMailboxId != original.MailboxId || source.SourceConversationId != original.ConversationId ||
                 source.SourceThreadId != original.ThreadId ||
                 requiresCurrentPolicy && (source.PolicyDigest != policyDigest ||
                     source.ThresholdPolicyVersion != policy.Thresholds.PolicyVersion) ||
+                state is not null && (state.DecisionHistory.ContainsKey(delivery) ||
+                    state.Annotations.Any(note => note.DecisionAudit.EnvelopeId == delivery)) ||
                 !GovernedOperationAggregate.MatchesDecision(input, state, source, tenant, context.Actor.ActorId, clock.UtcNow))
             {
                 throw new AssociationCommitRefusedException(reason);
@@ -1413,6 +1456,35 @@ internal sealed class AcceptedCommandDispatcher(
                 }
             }
 
+            // The immutable score need not include the new destination. A learned-only
+            // candidate likewise has no deterministic signal that would refresh the owner.
+            string[] unverified = input.Command switch
+            {
+                CorrectEmailProjectAssociation correction => [correction.TargetProjectId],
+                DeferEmailProjectAssociation or ResumeEmailAssociationReview =>
+                    [.. candidates.Where(c => c.ConfidenceInputs.All(i => i.SignalClass == AssociationSignalClass.Correction))
+                        .Select(c => c.ProjectId)],
+                _ => [],
+            };
+            if (unverified.Length > 0)
+            {
+                var probes = unverified.Select(project => AssociationScoringOrchestrator.VerifiedSignal(
+                    original, policy, project, AssociationSignalClass.ExplicitProjectIdentifier)).ToArray();
+                var destinations = directory is null ? null : await directory.FindAuthorizedCandidatesAsync(new(tenant,
+                    original.ConversationId, original.ThreadId, probes, context.Submission.CorrelationId), token).ConfigureAwait(false);
+                if (destinations is not { IsAvailable: true })
+                {
+                    throw new AssociationCommitRefusedException(ChatBotMessageCodes.DependencyDegraded);
+                }
+
+                if (destinations.Exclusions.Count != 0 || destinations.Candidates.Count != probes.Length ||
+                    probes.Any(probe => destinations.Candidates.Count(candidate => candidate.ProjectId == probe.ProjectId &&
+                        candidate.Signals is [var signal] && signal == probe) != 1))
+                {
+                    throw new AssociationCommitRefusedException(reason);
+                }
+            }
+
             ChatBotProfileAdmissionEvidence? previousProof = context.AdmissionEvidence;
             string? opRefusal = await admissionEvidence.ValidateOperationAsync(context, token).ConfigureAwait(false);
             if (opRefusal is null or ChatBotMessageCodes.AssociationStaleEvidence &&
@@ -1468,19 +1540,20 @@ internal sealed class AcceptedCommandDispatcher(
                 throw new AssociationCommitRefusedException(reason);
             }
 
+            var correctionPolicy = input.Command is CorrectEmailProjectAssociation ? policy : null;
             string before = (state?.AssociationLifecycleState ?? LifecycleState.Received).ToString();
             string after = input.Target?.ToString() ?? before;
             var participating = envelope with
             {
                 ResourceId = input.AssociationId,
-                PolicySnapshotId = source.ThresholdPolicyVersion,
+                PolicySnapshotId = correctionPolicy?.Thresholds.PolicyVersion ?? source.ThresholdPolicyVersion,
                 StateTransition = $"{before}->{after}",
                 ReasonCode = input.Reason,
                 Outcome = after,
                 SourceEvidenceRefs = [
                     .. envelope.SourceEvidenceRefs, .. principal.ScoringAuthorityReferences,
                     $"decision-envelope:{delivery}", $"decision-slot:{input.Slot}", $"revision:{input.Revision}",
-                    $"capture:{source.CaptureDigest}", $"policy:{source.PolicyDigest}", $"kernel:{source.DerivationKernelVersion}",
+                    $"capture:{source.CaptureDigest}", $"policy:{(correctionPolicy is null ? source.PolicyDigest : policyDigest)}", $"kernel:{source.DerivationKernelVersion}",
                     $"decision:{AssociationRoutingAudit.Digest((object)input.Command)}",
                 ],
             };
@@ -1500,7 +1573,8 @@ internal sealed class AcceptedCommandDispatcher(
                     return (AssociationDecisionAudit.Create(input, source, delivery, context.Actor.ActorId, principal.Context.ActorClass,
                         ChatBotSurfaceOrigins.ToWireValue(context.Submission.Origin), context.Submission.CorrelationId,
                         AssociationRoutingAudit.Digest(participating),
-                        AssociationRoutingAudit.Digest(scope), now, proof.ExpiresAt).Bind(input, source, restoreThresholds ? policy : null), now);
+                        AssociationRoutingAudit.Digest(scope), now, proof.ExpiresAt, correctionPolicy)
+                        .Bind(input, source, restoreThresholds ? policy : null, correctionPolicy), now);
                 }
             }
         }
@@ -1518,7 +1592,7 @@ internal sealed class AcceptedCommandDispatcher(
         {
             throw new CommandDispatchValidationException("Invalid association decision.");
         }
-        if (reason is ChatBotMessageCodes.AuditUnavailable or ChatBotMessageCodes.DependencyDegraded)
+        if (preflight || reason is ChatBotMessageCodes.AuditUnavailable or ChatBotMessageCodes.DependencyDegraded)
         {
             throw new AssociationCommitRefusedException(reason);
         }
@@ -1539,9 +1613,15 @@ internal sealed class AcceptedCommandDispatcher(
         throw new AssociationCommitRefusedException(reason);
     }
 
-    private async ValueTask RequireCorrectedContextReadyAsync(string tenantId, string? projectId, CancellationToken cancellationToken)
+    private async ValueTask RequireCorrectedContextReadyAsync(string tenantId, string? projectId, CancellationToken cancellationToken,
+        string reason = ChatBotRefusalReasonCodes.CorrectedContextInvalidated)
     {
-        if (correctedContextReadiness is null || string.IsNullOrWhiteSpace(projectId))
+        if (string.IsNullOrWhiteSpace(projectId))
+        {
+            throw new CommandDispatchValidationException("A current Project is required.");
+        }
+
+        if (correctedContextReadiness is null)
         {
             return;
         }
@@ -1551,22 +1631,7 @@ internal sealed class AcceptedCommandDispatcher(
             .ConfigureAwait(false);
         if (!readiness.IsUsable)
         {
-            throw new AssociationCommitRefusedException(ChatBotRefusalReasonCodes.CorrectedContextInvalidated);
-        }
-    }
-
-    private static void ValidateAssociationDecision(
-        string associationId,
-        string intakeId,
-        long sourceVersion,
-        string schemaVersion)
-    {
-        if (!AssociationWorkflowId.TryParse(associationId, out _) ||
-            !MailboxMessageIntakeId.TryParse(intakeId, out _) ||
-            sourceVersion <= 0 ||
-            string.IsNullOrWhiteSpace(schemaVersion))
-        {
-            throw new CommandDispatchValidationException("The association-decision command is missing its aggregate or source identity.");
+            throw new AssociationCommitRefusedException(reason);
         }
     }
 
@@ -1615,5 +1680,6 @@ internal sealed class AcceptedCommandDispatcher(
         IngestionBindingRequest? IngestionBinding = null,
         ScoreMailboxMessageAssociation? Score = null,
         AssociationDecisionInput? Decision = null,
-        DateTimeOffset? DecisionTime = null);
+        DateTimeOffset? DecisionTime = null,
+        string? ReadinessProject = null);
 }

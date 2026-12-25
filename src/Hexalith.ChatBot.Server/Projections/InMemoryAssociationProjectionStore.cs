@@ -16,7 +16,7 @@ internal sealed class InMemoryAssociationProjectionStore : IAssociationProjectio
         return Task.FromResult(view);
     }
 
-    public Task<IReadOnlyList<AssociationCandidateView>> ListByProjectAsync(
+    public Task<IReadOnlyList<ProjectCorrectionBlock>> ListByProjectAsync(
         string tenantId,
         string projectId,
         CancellationToken cancellationToken = default)
@@ -25,20 +25,23 @@ internal sealed class InMemoryAssociationProjectionStore : IAssociationProjectio
         ArgumentException.ThrowIfNullOrWhiteSpace(projectId);
         cancellationToken.ThrowIfCancellationRequested();
 
-        AssociationCandidateView[] matches = _views.Values
+        ProjectCorrectionBlock[] matches = _views.Values
+            .Where(Lifecycle.Workflows.ProjectionCorrectedContextReadinessPolicy.IsCorrectionBlocking)
             .Where(view => string.Equals(view.TenantId, tenantId, StringComparison.Ordinal) &&
                 (string.Equals(view.ProjectId, projectId, StringComparison.Ordinal) ||
                  string.Equals(view.PriorProjectId, projectId, StringComparison.Ordinal) ||
                  string.Equals(view.CorrectedProjectId, projectId, StringComparison.Ordinal)))
+            .Select(ProjectCorrectionBlock.From)
             .ToArray();
-        return Task.FromResult<IReadOnlyList<AssociationCandidateView>>(matches);
+        return Task.FromResult<IReadOnlyList<ProjectCorrectionBlock>>(matches);
     }
 
     public Task SaveAsync(AssociationCandidateView view, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(view);
         cancellationToken.ThrowIfCancellationRequested();
-        _views[AssociationCandidateView.KeyFor(view.TenantId, view.AssociationId)] = view;
+        _views.AddOrUpdate(AssociationCandidateView.KeyFor(view.TenantId, view.AssociationId), view,
+            (_, current) => current.SourceVersion > view.SourceVersion ? current : view);
         return Task.CompletedTask;
     }
 }

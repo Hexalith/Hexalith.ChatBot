@@ -38,4 +38,9 @@ public sealed record AssociationLearnedSignalProvenance(
     string RedactionState,
     AssociationReasonCode ReasonCode,
     DateTimeOffset RecordedAtUtc,
-    DateTimeOffset ExpiresAtUtc);
+    DateTimeOffset ExpiresAtUtc)
+{
+    /// <summary>Authorized Project scope for disclosure. Omitted on redacted evaluations.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TargetProjectId { get; init; }
+}

@@ -56,6 +56,11 @@ internal sealed class FakeChatBotClient(string? submissionErrorCode = null) : IC
         ReviewQueueFamily family, CancellationToken cancellationToken = default)
         => Task.FromResult(TenantQueueRead?.Invoke(family) ?? new TenantReviewQueueSummary());
 
+    public Task<CommandSubmissionResponse> SubmitWithCommandIdAsync(
+        IChatBotCommand command, string commandId, string? correlationId = null, string? taskId = null,
+        ChatBotSurfaceOrigin origin = ChatBotSurfaceOrigin.Api, CancellationToken cancellationToken = default)
+        => SubmitAsync(command, correlationId, taskId, origin, cancellationToken);
+
     public Task<CommandSubmissionResponse> SubmitAsync(
         IChatBotCommand command,
         string? correlationId = null,

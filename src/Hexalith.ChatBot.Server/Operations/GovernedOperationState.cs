@@ -1103,7 +1103,14 @@ public sealed class GovernedOperationState
         CorrectionPropagationCorrectionId = e.CorrectionId
             ?? (e.SourceVersion > 0 ? DaprCorrectionPropagationCoordinator.CorrectionIdFor(e.AssociationId, e.SourceVersion) : null);
         CorrectionPropagationSourceVersion = e.SourceVersion;
+        CorrectionPropagationWorkflowInstanceId = null;
+        CorrectionPropagationStartedAtUtc = null;
+        CorrectionPropagationEstimatedCompletionAtUtc = null;
         CorrectionPropagationCompletedAtUtc = null;
+        CorrectionPropagationResponsibleOwnerRole = null;
+        CorrectionPropagationNextSafeAction = null;
+        _correctionPropagationRequiredStores.Clear();
+        _correctionPropagationStores.Clear();
         IsCorrectionPropagationDelayed = false;
         CurrentCorrectionFingerprint = e.EvidenceRefs?.FirstOrDefault(reference =>
             reference is { EvidenceReference: "association:correction", EvidenceKind: "association-correction" })?.EvidenceFingerprint;
@@ -1127,7 +1134,9 @@ public sealed class GovernedOperationState
         ArgumentNullException.ThrowIfNull(e);
         NoteApplied();
 
-        if (CorrectionPropagationSourceVersion is > 0 && e.SourceVersion < CorrectionPropagationSourceVersion)
+        if (CorrectionPropagationSourceVersion is > 0 &&
+            (e.SourceVersion != CorrectionPropagationSourceVersion || e.CorrectionId != CorrectionPropagationCorrectionId ||
+             CorrectionPropagationWorkflowInstanceId is not null))
         {
             return;
         }

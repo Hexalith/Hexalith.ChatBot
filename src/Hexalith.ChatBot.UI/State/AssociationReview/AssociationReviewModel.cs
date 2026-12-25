@@ -41,6 +41,18 @@ public sealed record AssociationReviewModel(
     string? ResponsibleOwnerRole = null,
     string? SafeNextAction = null)
 {
+    /// <summary>Current source Project, independent of historical correction endpoints.</summary>
+    public string? CurrentProjectId { get; init; }
+
+    /// <summary>Independent destination choices authorized for this correction revision.</summary>
+    public IReadOnlyList<string> CorrectionTargetProjectIds { get; init; } = [];
+
+    /// <summary>Only the authorized routing response can enable correction.</summary>
+    public bool CanCorrect => AssociationReviewModelExtensions.CanCorrect(LifecycleState)
+        && !IsPropagationBlocking && !ScoringPending && MailboxAssociationContext?.State == MailboxAssociationContextState.Current
+        && !string.IsNullOrWhiteSpace(CurrentProjectId) && !string.IsNullOrWhiteSpace(DecisionEvidenceFingerprint)
+        && CorrectionTargetProjectIds.Any(project => !string.IsNullOrWhiteSpace(project) && project != CurrentProjectId);
+
     /// <summary>Freshness from the typed, authorized mailbox association status read.</summary>
     public MailboxAssociationContextStatus? MailboxAssociationContext { get; init; }
 

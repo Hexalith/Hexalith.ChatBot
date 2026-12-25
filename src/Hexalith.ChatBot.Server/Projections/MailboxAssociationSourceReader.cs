@@ -249,6 +249,7 @@ internal sealed class MailboxAssociationSourceReader(
         }
 
         string? intakeId = null;
+        string? currentProjectId = null;
         HashSet<string> projects = new(StringComparer.Ordinal);
         // Only association lifecycle events establish these resource references; other events cannot widen the set.
         foreach (StreamReadEvent item in stream.Events)
@@ -281,6 +282,11 @@ internal sealed class MailboxAssociationSourceReader(
             }
 
             intakeId = exactIntake;
+            currentProjectId = type == AssociationProjectionTranslator.CorrectionAcceptedEventType
+                ? Property(root, "CorrectedProjectId")?.GetString()
+                : type == AssociationProjectionTranslator.DecisionConfirmedEventType || type == AssociationProjectionTranslator.AutoAssociatedEventType
+                    ? Property(root, "ProjectId")?.GetString()
+                    : null;
             if (type == AssociationProjectionTranslator.DecisionConfirmedEventType)
             {
                 // A confirmation replaces the review set, including flattened alternatives on legacy events.
@@ -320,7 +326,7 @@ internal sealed class MailboxAssociationSourceReader(
 
         return intakeId is null
             ? (AssociationRoutingScopeLookupStatus.UnavailableOrCorrupt, null)
-            : (AssociationRoutingScopeLookupStatus.Scope, new AssociationRoutingScope(intakeId, projects));
+            : (AssociationRoutingScopeLookupStatus.Scope, new AssociationRoutingScope(intakeId, projects, stream.Head, currentProjectId));
 
         bool Add(string? project)
         {

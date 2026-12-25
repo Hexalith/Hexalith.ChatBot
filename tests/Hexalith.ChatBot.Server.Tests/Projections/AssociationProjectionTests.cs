@@ -843,7 +843,7 @@ public sealed class AssociationProjectionTests
         // 3. Later correction B -> C (rev 3) advances the association head to C and updates B and C.
         var bToC = AssociationProjectionTranslator.TryCreateNotification(Published(3) with
         {
-            EventTypeName = AssociationProjectionTranslator.CorrectionAcceptedEventType,
+            EventTypeName = AssociationProjectionTranslator.CorrectionPropagationCompletedEventType,
             PayloadSourceVersion = 3,
             CorrectionKind = AssociationCorrectionKind.ProjectReassignment,
             PriorProjectId = "project-002",
@@ -868,7 +868,7 @@ public sealed class AssociationProjectionTests
         var projectAItems = (await projects.ReadPageAsync(Tenant, "project-001", null, 20, token)).Items;
         var projectAEmail = projectAItems.Single(item => item.ItemId == AssociationId);
         projectAEmail.SourceVersion.ShouldBe(2);
-        projectAEmail.LifecycleState.ShouldBe(LifecycleState.Corrected);
+        projectAEmail.LifecycleState.ShouldBe(LifecycleState.Correcting);
         projectAEmail.CorrectedProjectId.ShouldBeNull();
         projectAEmail.ProjectDisplayName.ShouldBeNull();
         projectAEmail.ConfidenceScore.ShouldBe(0);
@@ -889,7 +889,7 @@ public sealed class AssociationProjectionTests
         // 5. If a newer correction C -> A (rev 4) restores A, redelivering old A -> B (rev 2) preserves A's newer membership.
         var cToA = AssociationProjectionTranslator.TryCreateNotification(Published(4) with
         {
-            EventTypeName = AssociationProjectionTranslator.CorrectionAcceptedEventType,
+            EventTypeName = AssociationProjectionTranslator.CorrectionPropagationCompletedEventType,
             PayloadSourceVersion = 4,
             CorrectionKind = AssociationCorrectionKind.ProjectReassignment,
             PriorProjectId = "project-003",
@@ -944,7 +944,7 @@ public sealed class AssociationProjectionTests
         await handler.HandleAsync(confirmed, token);
         var corrected = AssociationProjectionTranslator.TryCreateNotification(Published(3) with
         {
-            EventTypeName = AssociationProjectionTranslator.CorrectionAcceptedEventType,
+            EventTypeName = AssociationProjectionTranslator.CorrectionPropagationCompletedEventType,
             PayloadSourceVersion = 3,
             CorrectionKind = AssociationCorrectionKind.ProjectReassignment,
             PriorProjectId = "project-001",
@@ -1038,6 +1038,12 @@ public sealed class AssociationProjectionTests
         before.SourceVersion.ShouldBe(revision);
         before.PropagationStatus.ShouldBe(expectedStatus);
         before.PropagationGeneration.ShouldBe(3);
+        if (transition == "completion")
+        {
+            before.ResponsibleOwnerRole.ShouldBeNull();
+            before.SafeNextAction.ShouldBeNull();
+            before.IsCorrectedContextStale.ShouldBeFalse();
+        }
         before.CorrectionId.ShouldNotBeNull();
         before.WorkflowInstanceId.ShouldNotBeNull();
 
@@ -1200,6 +1206,11 @@ public sealed class AssociationProjectionTests
         await Should.ThrowAsync<InvalidOperationException>(() => handler.CreateReplay().TranslateAsync(note, true, token));
         (await handler.TranslateAsync(note, true, token)).ShouldBeNull();
         (await store.GetAsync(Tenant, AssociationId, token)).ShouldBe(view with { SourceVersion = 5 });
+        // The store only advances. Exercise invalid evidence against an independent revision-four view.
+        await store.SaveAsync(view, token);
+        (await store.GetAsync(Tenant, AssociationId, token)).ShouldBe(view with { SourceVersion = 5 });
+        store = new InMemoryAssociationProjectionStore();
+        handler = new AssociationProjectionHandler(store, new FixedClock());
         await store.SaveAsync(view, token);
         (await handler.ApplyAnnotationAsync(note with { DecisionAudit = proof with { CaptureDigest = null! } }, token)).ShouldBeFalse();
         await store.SaveAsync(view with { DecisionEvidenceFingerprint = null }, token);
@@ -1723,7 +1734,7 @@ public sealed class AssociationProjectionTests
     }
 
     [Fact]
-    public async Task HandlerShouldProjectCorrectionSupersessionLinksAndCorrectedStatus()
+    public async Task HandlerShouldProjectCorrectionSupersessionLinksAndCorrectingStatus()
     {
         InMemoryAssociationProjectionStore store = new();
         AssociationProjectionHandler handler = new(store, new FixedClock());
@@ -1761,7 +1772,8 @@ public sealed class AssociationProjectionTests
 
         outcome.ShouldBe(AssociationProjectionHandler.ProjectionOutcome.Applied);
         AssociationCandidateView view = (await store.GetAsync(Tenant, AssociationId, TestContext.Current.CancellationToken)).ShouldNotBeNull();
-        view.LifecycleState.ShouldBe(LifecycleState.Corrected);
+        view.LifecycleState.ShouldBe(LifecycleState.Correcting);
+        view.IsCorrectedContextStale.ShouldBeTrue();
         view.ProjectId.ShouldBe("project-002");
         view.CorrectionKind.ShouldBe(AssociationCorrectionKind.ProjectReassignment);
         view.PriorProjectId.ShouldBe("project-001");

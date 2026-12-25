@@ -66,32 +66,21 @@ internal sealed class AttachmentCaptureCoordinator(
                 }
             }
 
-            if (correctedContextReadiness is not null)
+            async ValueTask<bool> ReadyAsync()
             {
-                CorrectedContextReadiness associationReadiness = await correctedContextReadiness
-                    .EvaluateAssociationContextAsync(candidate.TenantId, candidate.AssociationId, cancellationToken)
-                    .ConfigureAwait(false);
-                CorrectedContextReadiness projectReadiness = associationReadiness.IsUsable
-                    ? await correctedContextReadiness
-                        .EvaluateProjectAsync(candidate.TenantId, candidate.ProjectId, cancellationToken)
-                        .ConfigureAwait(false)
-                    : associationReadiness;
-                if (!projectReadiness.IsUsable)
-                {
-                    await RecordAsync(failureState, "association_ai_context_blocked").ConfigureAwait(false);
-                    await projectionStore.UpsertAttachmentStorageOutcomeAsync(
-                        ProjectConversationAttachmentStorageOutcomeView.Failed(
-                            candidate,
-                            ProjectConversationAttachmentStatus.Unavailable,
-                            "not-evaluated",
-                            "corrected-context-stale",
-                            "corrected-context-stale",
-                            Math.Max(request.SourceVersion, candidate.SourceVersion),
-                            request.CorrelationId),
-                        cancellationToken).ConfigureAwait(false);
-                    degraded++;
-                    continue;
-                }
+                if (correctedContextReadiness is null) { return true; }
+                var association = await correctedContextReadiness.EvaluateAssociationContextAsync(
+                    candidate.TenantId, candidate.AssociationId, cancellationToken).ConfigureAwait(false);
+                return association.IsUsable && (await correctedContextReadiness.EvaluateProjectAsync(
+                    candidate.TenantId, candidate.ProjectId, cancellationToken).ConfigureAwait(false)).IsUsable;
+            }
+
+            // A correction pauses work. Preserve pending and awaiting-confirmation so that
+            // redelivery can resume at the same owner operation without a second upload.
+            if (!await ReadyAsync().ConfigureAwait(false))
+            {
+                degraded++;
+                continue;
             }
 
             AttachmentAuthorizationResult authorization = _authorizationService.Authorize(candidate);
@@ -135,6 +124,12 @@ internal sealed class AttachmentCaptureCoordinator(
                 }
             }
 
+            if (!await ReadyAsync().ConfigureAwait(false))
+            {
+                degraded++;
+                continue;
+            }
+
             bool confirmationOnly = candidate.RetryState == "awaiting-confirmation";
             if (!confirmationOnly && folderStore.NeedsSubmissionFence)
             {
@@ -157,6 +152,20 @@ internal sealed class AttachmentCaptureCoordinator(
                         content,
                         Math.Max(request.SourceVersion, candidate.SourceVersion),
                         request.CorrelationId);
+            if (!await ReadyAsync().ConfigureAwait(false))
+            {
+                if (!confirmationOnly && folderStore.NeedsSubmissionFence)
+                {
+                    // This invocation knows it has made no submission. Undo only its own
+                    // provisional confirmation fence and keep the original retry state.
+                    await projectionStore.UpsertAttachmentStorageOutcomeAsync(ProjectConversationAttachmentStorageOutcomeView.Failed(candidate,
+                        ProjectConversationAttachmentStatus.Retryable, "not-evaluated", candidate.RetryState ?? "retryable", "not-eligible",
+                        upload.SourceVersion, request.CorrelationId), cancellationToken).ConfigureAwait(false);
+                }
+                degraded++;
+                continue;
+            }
+
             MailboxAttachmentStorageResult storage = await ObserveDependencyAsync(() => confirmationOnly
                 ? folderStore.ConfirmMailboxAttachmentAsync(upload, cancellationToken) : folderStore.StoreMailboxAttachmentAsync(upload, cancellationToken),
                 "attachment_storage_unavailable").ConfigureAwait(false);

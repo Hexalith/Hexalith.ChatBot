@@ -502,6 +502,10 @@ public static class AssociationContractTests
             .ShouldContain("authorization-evidence-unavailable");
 
         YamlMappingNode routingStatus = Mapping(schemas, nameof(AssociationRoutingStatus));
+        YamlMappingNode routingProperties = Mapping(routingStatus, "properties");
+        Mapping(routingProperties, "currentProjectId")["type"].ToString().ShouldBe("string");
+        Mapping(Mapping(routingProperties, "correctionTargetProjectIds"), "items")["type"].ToString().ShouldBe("string");
+        Mapping(routingProperties, "correctionTargetProjectIds")["uniqueItems"].ToString().ShouldBe("true");
         foreach (var (schema, field) in new[]
         {
             (routingStatus, "routingReason"),

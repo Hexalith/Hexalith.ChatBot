@@ -24,7 +24,7 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
 
     private long _loadGeneration;
     private readonly ConcurrentDictionary<object, byte> _decisionSubmitsInFlight = new(ReferenceEqualityComparer.Instance);
-    private readonly ConcurrentDictionary<object, byte> _correctionSubmitsInFlight = new(ReferenceEqualityComparer.Instance);
+    private readonly ConcurrentDictionary<string, byte> _correctionSubmitsInFlight = new(StringComparer.Ordinal);
 
     [EffectMethod]
     public async Task HandleLoadAsync(LoadAssociationReviewAction action, IDispatcher dispatcher)
@@ -209,8 +209,9 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
         ArgumentNullException.ThrowIfNull(dispatcher);
 
         AssociationReviewState current = _state.Value;
-        object loadKey = (object?)current.CurrentLoad ?? FallbackLoadKey;
-        if (!_correctionSubmitsInFlight.TryAdd(loadKey, 0))
+        string roundKey = current.Review?.DecisionSlotId ?? action.CommandId;
+        if (current.CurrentRound is { } guarded && (!current.IsSubmitting || guarded.CorrectionCommandId != action.CommandId) ||
+            !_correctionSubmitsInFlight.TryAdd(roundKey, 0))
         {
             return;
         }
@@ -227,19 +228,16 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
                 return;
             }
 
-            // This gate is the single authority on correction eligibility (lifecycle, server blocks, authoritative
-            // source, evidence freshness, and distinct destination) so the surface and effect enforce identical preconditions.
-            string? authoritativeSource = string.IsNullOrWhiteSpace(current.Review.CorrectedProjectId)
-                ? current.Review.PriorProjectId
-                : current.Review.CorrectedProjectId;
+            // Keep field-specific messages aligned with the form. The service also requires
+            // current source evidence and membership in the independently authorized target list.
             if (AssociationReviewActionPolicy.ResolveCorrectionDisabledReasonCode(
                     AssociationReviewModelExtensions.CanCorrect(current.Review.LifecycleState),
                     isSubmitting: false,
-                    current.SelectedCandidate is not null,
+                    current.SelectedCandidateId is not null,
                     current.Review.DisabledActionReasonCodes,
-                    authoritativeSource,
-                    current.SelectedCandidate?.ProjectId,
-                    current.SelectedCandidate?.Evidence,
+                    current.Review.CurrentProjectId,
+                    current.SelectedCandidateId,
+                    null,
                     current.Review.Evidence) is { Length: > 0 } blocked)
             {
                 dispatcher.Dispatch(new AssociationCorrectionValidationRejectedAction(
@@ -256,10 +254,17 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
                 AssociationCorrectionSubmitResult result = await _service
                     .SubmitCorrectionAsync(
                         current.Review,
-                        current.SelectedCandidate!.ProjectId,
-                        current.CorrectionRationale)
+                        current.SelectedCandidateId!,
+                        current.CorrectionRationale,
+                        commandId: action.CommandId)
                     .ConfigureAwait(false);
+                bool returned = current.CurrentLoad is not null && !ReferenceEquals(current.CurrentLoad, _state.Value.CurrentLoad)
+                    && _state.Value.CurrentRound?.CorrectionCommandId == action.CommandId;
                 dispatcher.Dispatch(new AssociationCorrectionSubmittedAction(result) { OriginatingLoad = current.CurrentLoad });
+                if (returned)
+                {
+                    dispatcher.Dispatch(new LoadAssociationReviewAction(current.Review.AssociationId, _state.Value.CurrentLoad?.IntakeId));
+                }
             }
             catch (OperationCanceledException cancellation) when (!ChatBotUiFailureCatalog.IsTimeout(cancellation))
             {
@@ -280,8 +285,9 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
                 }
 
                 DispatchCorrectionFailure(current, code);
-                if (problem is { StatusCode: 409, Result.Category: ProblemDetailsCategory.Conflict } &&
-                    code is ChatBotMessageCodes.IdempotencyConflictCorrection or ChatBotMessageCodes.IdempotencyConflictAssociationDecision &&
+                if (problem.StatusCode == 409 &&
+                    code is ChatBotMessageCodes.IdempotencyConflictCorrection or ChatBotMessageCodes.IdempotencyConflictAssociationDecision
+                        or ChatBotMessageCodes.AssociationStaleEvidence or ChatBotMessageCodes.AssociationCorrectionStaleEvidence &&
                     ReferenceEquals(current.CurrentLoad, _state.Value.CurrentLoad))
                 {
                     dispatcher.Dispatch(new LoadAssociationReviewAction(current.Review.AssociationId, current.CurrentLoad?.IntakeId));
@@ -302,15 +308,14 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
         }
         finally
         {
-            _ = _correctionSubmitsInFlight.TryRemove(loadKey, out _);
+            _ = _correctionSubmitsInFlight.TryRemove(roundKey, out _);
         }
 
         void DispatchCorrectionFailure(AssociationReviewState current, string code)
         {
             var failure = new AssociationCorrectionSubmitFailedAction(code) { OriginatingLoad = current.CurrentLoad };
-            bool returned = (failure.IsDefinitiveRefusal || failure.RequiresCurrentRead || failure.IsUncertainActiveOutcome) &&
-                current.CurrentLoad is not null &&
-                ReferenceEquals(current.CurrentLoad, _state.Value.CurrentRound?.OriginatingLoad);
+            bool returned = current.CurrentLoad is not null && !ReferenceEquals(current.CurrentLoad, _state.Value.CurrentLoad)
+                && _state.Value.CurrentRound?.CorrectionCommandId == action.CommandId;
             dispatcher.Dispatch(failure);
             if (returned && current.Review is not null)
             {

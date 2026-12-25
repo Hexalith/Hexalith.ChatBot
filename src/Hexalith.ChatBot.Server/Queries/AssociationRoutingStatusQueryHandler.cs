@@ -1,7 +1,10 @@
+using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.Contracts.Queries;
+using Hexalith.ChatBot.Server.Adapters.Projects;
 using Hexalith.ChatBot.Server.Association;
+using Hexalith.ChatBot.Server.Association.Scoring;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Authentication;
 using Hexalith.ChatBot.Server.Authorization;
@@ -15,9 +18,11 @@ internal sealed class AssociationRoutingStatusQueryHandler(
     ChatBotRequestContextResolver requestContextResolver,
     ChatBotRequestAuthorizer requestAuthorizer,
     IAssociationProjectionStore projectionStore, ChatBotAttemptRecorder? attempts = null,
-    MailboxAssociationContextReader? mailboxContext = null, MailboxAssociationSourceReader? mailboxSource = null, ISystemClock? clock = null)
+    MailboxAssociationContextReader? mailboxContext = null, MailboxAssociationSourceReader? mailboxSource = null, ISystemClock? clock = null,
+    IProjectDirectory? directory = null)
     : ChatBotReadQueryHandler<AssociationRoutingStatusQuery>(requestContextResolver, requestAuthorizer, attempts)
 {
+    private const int MaximumCorrectionTargets = 32;
     private const string ResponseSchemaVersion = "chatbot.association-routing-status.v1";
     /// <summary>Declares this actual protected query handler and its existing output.</summary>
     public static Hexalith.EventStore.Contracts.Routing.RouteContractDeclaration CatalogDeclaration { get; } =
@@ -121,6 +126,11 @@ internal sealed class AssociationRoutingStatusQueryHandler(
         }
 
         RequireCurrentAuthority(principal);
+        view = view with
+        {
+            LearnedSignalEvaluations = CorrectionLearnedSignalScorer.ForAuthorizedScope(
+                view.LearnedSignalEvaluations, view.AssociationId, view.ThresholdPolicyVersion, scope.ProjectIds),
+        };
         if (principal.Context.IsMachine)
         {
             // Exact machine operation and Project authority permit routing status, never human-only mailbox context.
@@ -129,7 +139,7 @@ internal sealed class AssociationRoutingStatusQueryHandler(
                 : QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
         }
 
-        var (status, _) = await mailboxContext!.ReadAsync(query.TenantId, scope.IntakeId, query.CorrelationId, cancellationToken).ConfigureAwait(false);
+        var (status, capture) = await mailboxContext!.ReadAsync(query.TenantId, scope.IntakeId, query.CorrelationId, cancellationToken).ConfigureAwait(false);
         if (status is null) { return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound); }
 
         RequireCurrentAuthority(intakePrincipal!);
@@ -139,14 +149,83 @@ internal sealed class AssociationRoutingStatusQueryHandler(
             return Payload(SafeDegraded(view, query.CorrelationId, status), ResponseSchemaVersion);
         }
 
-        return ViewMatchesAuthorizedScope(view, scope.ProjectIds)
-            ? Payload(ChatBotReadQueryResultMapper.BuildAssociationRoutingStatus(view, query.CorrelationId) with
+        if (!ViewMatchesAuthorizedScope(view, scope.ProjectIds))
+        {
+            return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
+        }
+
+        AssociationRoutingStatus response = ChatBotReadQueryResultMapper.BuildAssociationRoutingStatus(view, query.CorrelationId) with
+        {
+            MailboxAssociationContext = status,
+            CanResume = view.LifecycleState == LifecycleState.Deferred && view.ReviewOwnerId == principal.Context.SubjectId &&
+                view.RevisitAt <= (clock?.UtcNow ?? DateTimeOffset.UtcNow),
+        };
+        if (directory is not null && principal.Context.Origin == ChatBotSurfaceOrigin.Ui &&
+            response.CurrentProjectId is { } source && scope.CurrentProjectId == source && scope.Head == view.SourceVersion &&
+            view.LifecycleState is LifecycleState.Associated or LifecycleState.Corrected &&
+            response.DisabledActionReasonCodes.Count == 0 && capture is not null && AssociationDecisionAudit.Digest(capture.CaptureDigest) &&
+            view.IsCompatibleSource(capture.TenantId, view.AssociationId, capture.IntakeId, capture.MailboxId,
+                capture.ConversationId, capture.ThreadId, view.RetentionClass, view.RedactionState, capture.CaptureDigest))
+        {
+            IReadOnlyList<string> targets = await CorrectionTargetsAsync(
+                directory, query, view, source, principal, cancellationToken).ConfigureAwait(false);
+            if (targets.Count > 0)
+            {
+                response = response with
                 {
-                    MailboxAssociationContext = status,
-                    CanResume = view.LifecycleState == LifecycleState.Deferred && view.ReviewOwnerId == principal.Context.SubjectId &&
-                        view.RevisitAt <= (clock?.UtcNow ?? DateTimeOffset.UtcNow),
-                }, ResponseSchemaVersion)
-            : QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
+                    CorrectionTargetProjectIds = targets,
+                    DecisionEvidenceFingerprint = capture.CaptureDigest,
+                };
+            }
+        }
+
+        return Payload(response, ResponseSchemaVersion);
+    }
+
+    private async Task<IReadOnlyList<string>> CorrectionTargetsAsync(
+        IProjectDirectory projects, QueryEnvelope query, AssociationCandidateView view, string source,
+        ChatBotAuthorityPrincipal principal, CancellationToken cancellationToken)
+    {
+        // A routing read grants no write authority. Check the same operation as admission,
+        // including both endpoint grants, the human UI claim, workflow and intake.
+        try
+        {
+            RequireCurrentAuthority(principal);
+            IReadOnlyList<string> active = await projects.ListCorrectionTargetsAsync(
+                query.TenantId, query.CorrelationId, cancellationToken).ConfigureAwait(false);
+            List<string> permitted = [];
+            foreach (string target in active.Where(id => id != source && id != "*" &&
+                AssociationScoringInput.IsTenantProject(id, query.TenantId) && !id.Contains('@'))
+                .Distinct(StringComparer.Ordinal))
+            {
+                RequireCurrentAuthority(principal);
+                ChatBotAuthorityDecision command = await RequestAuthorizer.AuthorizeAsync(principal.Context,
+                    nameof(CorrectEmailProjectAssociation), false, new
+                    {
+                        view.AssociationId,
+                        view.IntakeId,
+                        PriorProjectId = source,
+                        TargetProjectId = target,
+                    }, cancellationToken).ConfigureAwait(false);
+                if (command.Principal is { } authorized)
+                {
+                    principal.RetainValidatedPrincipal(authorized);
+                    permitted.Add(target);
+                    if (permitted.Count == MaximumCorrectionTargets)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            RequireCurrentAuthority(principal);
+            return permitted;
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Owner lookup failure disables correction without suppressing an authorized routing read.
+            return [];
+        }
     }
 
     private async Task<QueryResult> ExecuteReceivedFallbackAsync(
@@ -287,7 +366,12 @@ internal sealed class AssociationRoutingStatusQueryHandler(
         => view.Candidates is not null && view.Exclusions is not null &&
             new[] { view.ProjectId, view.PriorProjectId, view.CorrectedProjectId }
                 .All(project => project is null || authorized.Contains(project)) &&
-            view.Candidates.All(candidate => candidate is not null && authorized.Contains(candidate.ProjectId)) &&
+            view.Candidates.All(candidate => candidate is not null && authorized.Contains(candidate.ProjectId) &&
+                candidate.ConfidenceInputs is not null && candidate.ConfidenceInputs.All(input => input is not null &&
+                    (input.LearnedProvenance is null || input.LearnedProvenance.TargetProjectId == candidate.ProjectId))) &&
+            (view.LearnedSignalEvaluations is null || view.LearnedSignalEvaluations.All(signal =>
+                signal is { TargetProjectId: { } target } ? authorized.Contains(target) :
+                    signal is { SourceCorrectionId: "redacted", FeatureKey: "redacted", AppliedContribution: 0 })) &&
             view.Exclusions.All(exclusion => exclusion is not null && authorized.Contains(exclusion.ProjectId));
 
     private static object SafeDegraded(AssociationCandidateView view, string correlationId, MailboxAssociationContextStatus status)

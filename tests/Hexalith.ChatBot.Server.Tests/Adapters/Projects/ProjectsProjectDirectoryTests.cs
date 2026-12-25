@@ -470,10 +470,14 @@ public sealed class ProjectsProjectDirectoryTests
             string? projectId,
             string? x_Correlation_Id,
             Generated.ReadConsistencyClass? x_Hexalith_Freshness,
+            bool? inspectDescriptiveMetadata,
             CancellationToken cancellationToken)
-            => getProject is null
+        {
+            inspectDescriptiveMetadata.ShouldBe(true);
+            return getProject is null
                 ? throw new InvalidOperationException("GetProjectAsync was not expected.")
                 : Task.FromResult(getProject(projectId ?? throw new ArgumentNullException(nameof(projectId))));
+        }
 
         public override Task<Generated.ProjectResolution> ResolveProjectFromConversationAsync(
             string conversationId,

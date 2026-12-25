@@ -41,13 +41,20 @@ public sealed record AssociationDecisionAudit(
     string PolicyDigest, DateTimeOffset CheckedAt, DateTimeOffset ExpiresAt, string Reason, string NextAction,
     string? OwnerId, DateTimeOffset? RevisitAt, string? NoteReference, string? SkipProof, string? SuccessorAssociationId = null)
 {
+    /// <summary>Whether the effective tenant policy allowed correction evidence at commit.</summary>
+    public bool CorrectionEvidenceEnabled { get; init; }
+
+    /// <summary>Current correction policy, independent of the immutable source's scoring policy.</summary>
+    public string? CorrectionPolicyVersion { get; init; }
+
     /// <summary>Creates a binding over the normalized request, current source and participating audit envelope.</summary>
     internal static AssociationDecisionAudit Create(AssociationDecisionInput input, AssociationDecisionSourceSnapshot source,
         string delivery, string actor, string actorType, string origin, string correlation,
-        string envelopeDigest, string authorityDigest, DateTimeOffset now, DateTimeOffset expires)
+        string envelopeDigest, string authorityDigest, DateTimeOffset now, DateTimeOffset expires,
+        EffectiveAssociationPolicy? correctionPolicy = null)
         => new(delivery, actor, actorType, origin, correlation, envelopeDigest, input.Slot!, input.Revision!.Value, AssociationRoutingAudit.Digest((object)input.Command),
             AssociationRoutingAudit.Digest(source), authorityDigest, source.CaptureDigest!, source.CaptureVersion,
-            source.PolicyDigest!, now, expires, input.Reason, input.Command switch
+            correctionPolicy is null ? source.PolicyDigest! : AssociationRoutingAudit.PolicyFingerprint(correctionPolicy), now, expires, input.Reason, input.Command switch
             {
                 DeferEmailProjectAssociation => "resume-review",
                 ResumeEmailAssociationReview or MarkEmailAssociationNeedsReview => "review",
@@ -62,7 +69,11 @@ public sealed record AssociationDecisionAudit(
                 string.IsNullOrWhiteSpace(input.Note) ? null :
                 input.Command is CorrectEmailProjectAssociation ? $"correction-rationale:{delivery}" : $"annotation:{delivery}",
             (input.Command as SkipEmailAssociation)?.EvidenceReference,
-            input.Command is SkipEmailAssociation ? Successor(source, delivery) : null);
+            input.Command is SkipEmailAssociation ? Successor(source, delivery) : null)
+        {
+            CorrectionEvidenceEnabled = correctionPolicy?.CorrectionEvidenceEnabled == true,
+            CorrectionPolicyVersion = correctionPolicy?.Thresholds.PolicyVersion,
+        };
 
     private static string Successor(AssociationDecisionSourceSnapshot source, string delivery)
     {
@@ -74,13 +85,18 @@ public sealed record AssociationDecisionAudit(
     }
 
     /// <summary>Adds server-only fields to the protected payload. Initial dispositions establish the source.</summary>
-    internal JsonElement Bind(AssociationDecisionInput input, AssociationDecisionSourceSnapshot source, EffectiveAssociationPolicy? restoredPolicy = null)
+    internal JsonElement Bind(AssociationDecisionInput input, AssociationDecisionSourceSnapshot source, EffectiveAssociationPolicy? restoredPolicy = null,
+        EffectiveAssociationPolicy? correctionPolicy = null)
     {
         JsonObject payload = JsonSerializer.SerializeToNode((object)input.Command)!.AsObject();
         payload["DecisionAudit"] = JsonSerializer.SerializeToNode(this);
         if (restoredPolicy is not null)
         {
             payload["RestoredPolicy"] = JsonSerializer.SerializeToNode(AssociationRoutingAudit.PolicyFacts(restoredPolicy));
+        }
+        if (correctionPolicy is not null)
+        {
+            payload["CorrectionPolicy"] = JsonSerializer.SerializeToNode(AssociationRoutingAudit.PolicyFacts(correctionPolicy));
         }
         if (input.Initial) { payload["ReceivedSource"] = JsonSerializer.SerializeToNode(source); }
         return JsonSerializer.SerializeToElement(payload);
@@ -106,6 +122,27 @@ public sealed record AssociationDecisionAudit(
                 source = source with { Thresholds = thresholds.Deserialize<AssociationThresholdPolicySnapshot>() };
             }
 
+            string? correctionPolicyVersion = null;
+            bool correctionEvidenceEnabled = false;
+            string? correctionPolicyDigest = null;
+            if (input.Command is CorrectEmailProjectAssociation)
+            {
+                if (!root.TryGetProperty("CorrectionKind", out _)) { return null; }
+                if (root.TryGetProperty("CorrectionPolicy", out var current))
+                {
+                    if (!current.TryGetProperty("Thresholds", out var facts) ||
+                        facts.Deserialize<AssociationThresholdPolicySnapshot>() is not { } currentThresholds ||
+                        string.IsNullOrWhiteSpace(currentThresholds.PolicyVersion))
+                    {
+                        return null;
+                    }
+
+                    correctionPolicyVersion = currentThresholds.PolicyVersion;
+                    correctionPolicyDigest = AssociationRoutingAudit.Digest(current);
+                    correctionEvidenceEnabled = current.TryGetProperty("CorrectionEvidenceEnabled", out var enabled) && enabled.GetBoolean();
+                }
+            }
+
             if (source is null || input.RequiresKind && !root.TryGetProperty("DecisionKind", out _) ||
                 !root.TryGetProperty("DecisionAudit", out var proof) ||
                 proof.Deserialize<AssociationDecisionAudit>() is not { } audit ||
@@ -125,7 +162,12 @@ public sealed record AssociationDecisionAudit(
                 audit.InputDigest != AssociationRoutingAudit.Digest(root.Deserialize(input.Command.GetType())) ||
                 audit != Create(input, source, envelope.MessageId, envelope.UserId, envelope.Extensions!["actorType"],
                     envelope.Extensions["surfaceOrigin"], envelope.CorrelationId, audit.EnvelopeDigest, audit.AuthorityDigest,
-                    audit.CheckedAt, audit.ExpiresAt))
+                    audit.CheckedAt, audit.ExpiresAt) with
+                    {
+                        PolicyDigest = correctionPolicyDigest ?? source.PolicyDigest!,
+                        CorrectionPolicyVersion = correctionPolicyVersion,
+                        CorrectionEvidenceEnabled = correctionEvidenceEnabled,
+                    })
             {
                 return null;
             }

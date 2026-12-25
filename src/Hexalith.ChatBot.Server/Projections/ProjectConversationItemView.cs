@@ -1041,7 +1041,7 @@ internal sealed record ProjectConversationItemView(
             PropagationCompletedAtUtc: view.PropagationCompletedAtUtc,
             PropagationEstimatedCompletionAtUtc: view.PropagationEstimatedCompletionAtUtc,
             PropagationStatus: view.PropagationStatus,
-            IsCorrectedContextStale: view.IsCorrectedContextStale,
+            IsCorrectedContextStale: view.IsCorrectedContextStale || view.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed,
             ResponsibleOwnerRole: view.ResponsibleOwnerRole);
     }
 
@@ -1113,6 +1113,7 @@ internal sealed record ProjectConversationItemView(
             participant.RedactionState,
             DownstreamImpactStatus: association.DownstreamImpactStatus,
             PropagationStatus: association.PropagationStatus,
+            PriorProjectId: association.PriorProjectId,
             IsCorrectedContextStale: association.IsCorrectedContextStale == true || association.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed);
     }
 
@@ -1122,7 +1123,8 @@ internal sealed record ProjectConversationItemView(
     {
         ArgumentNullException.ThrowIfNull(attachment);
         ArgumentNullException.ThrowIfNull(association);
-        bool correctionBlocked = association.IsCorrectedContextStale == true ||
+        bool correctionBlocked = IsSupersededPriorProject(association, association.ProjectId, null) ||
+            association.IsCorrectedContextStale == true ||
             association.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed;
         bool canExposeStoredReference = !correctionBlocked &&
             attachment.StorageStatus is ProjectConversationAttachmentStatus.Captured &&
@@ -1176,6 +1178,7 @@ internal sealed record ProjectConversationItemView(
             SourceProviderAttachmentId: attachment.ProviderAttachmentId,
             DownstreamImpactStatus: association.DownstreamImpactStatus,
             PropagationStatus: association.PropagationStatus,
+            PriorProjectId: association.PriorProjectId,
             IsCorrectedContextStale: correctionBlocked);
     }
 
@@ -1524,6 +1527,18 @@ internal sealed record ProjectConversationItemView(
     public static bool IsAssociationContextKind(ProjectConversationItemKind kind)
         => kind is ProjectConversationItemKind.EmailDerived;
 
+    /// <summary>Retains the current association revision for readiness and AI. Child rows use independent cursors.</summary>
+    internal static ProjectConversationItemView[] CurrentContextRows(IEnumerable<ProjectConversationItemView> rows)
+    {
+        ProjectConversationItemView[] items = rows.ToArray();
+        var revisions = items
+            .Where(item => !string.IsNullOrWhiteSpace(item.AssociationId) && IsSourceEmailEnrichableKind(item.Kind))
+            .GroupBy(item => item.AssociationId, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Max(item => item.SourceVersion), StringComparer.Ordinal);
+        return [.. items.Where(item => !IsSourceEmailEnrichableKind(item.Kind) || string.IsNullOrWhiteSpace(item.AssociationId) ||
+            item.SourceVersion == revisions[item.AssociationId])];
+    }
+
     /// <summary>Identifies a prior-Project row superseded by a correction to another Project.</summary>
     internal static bool IsSupersededPriorProject(
         ProjectConversationItemView association,
@@ -1538,13 +1553,19 @@ internal sealed record ProjectConversationItemView(
     /// <summary>Hides destination evidence on historical prior-Project rows, including paired source rows.</summary>
     internal ProjectConversationItemView ForProjectRead(IReadOnlySet<(string Association, long Revision)> priorCorrections,
         IReadOnlySet<(string Association, string Intake)> priorEmails)
-        => IsSourceEmailEnrichableKind(Kind) && priorCorrections.Contains((AssociationId, SourceVersion)) ||
+        => IsSupersededPriorProject(this, ProjectId, null) ||
+            IsSourceEmailEnrichableKind(Kind) && priorCorrections.Contains((AssociationId, SourceVersion)) ||
             Kind is ProjectConversationItemKind.Participant or ProjectConversationItemKind.Attachment &&
             priorEmails.Contains((AssociationId, IntakeId))
             ? this with
             {
                 CorrectedProjectId = null,
                 ProjectDisplayName = null,
+                AttachmentFolderId = null,
+                AttachmentFileId = null,
+                AttachmentAllowedActions = Kind == ProjectConversationItemKind.Attachment ? [] : AttachmentAllowedActions,
+                AttachmentAiContextEligibility = Kind == ProjectConversationItemKind.Attachment ? "corrected-context-stale" : AttachmentAiContextEligibility,
+                IsCorrectedContextStale = true,
                 ConfidenceScore = 0,
                 ThresholdBand = AssociationThresholdBand.FailClosed,
                 EvidenceReferenceSummary = [],

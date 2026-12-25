@@ -10,7 +10,8 @@ internal static class AssociationPolicyFixture
 {
     /// <summary>Builds a version-one snapshot and audit bound to the supplied values and mailbox scope.</summary>
     internal static AssociationPolicyResolution Create(string tenantId, string snapshotId, DateTimeOffset effectiveAtUtc,
-        TenantPolicyChangeSet values, IReadOnlyList<AssociationPolicyApprovedRuleBinding>? ruleBindings = null)
+        TenantPolicyChangeSet values, IReadOnlyList<AssociationPolicyApprovedRuleBinding>? ruleBindings = null,
+        string? evaluationRunReference = null)
     {
         const string AuditReference = "synthetic-policy-audit";
         string defaultId = AssociationThresholdPolicySnapshot.DefaultM0.PolicyVersion;
@@ -23,7 +24,7 @@ internal static class AssociationPolicyFixture
         var intent = new AssociationPolicyApprovalIntent(tenantId, "synthetic-proposal", 0, defaultId, snapshotId, null,
             AssociationPolicyValues.Fingerprint(values), schemaVersion, AssociationPolicyValues.ExpectedScorerVersion(effective),
             "synthetic-initiator", "synthetic-approver", "synthetic-admin-grant", "synthetic-approval-grant", "synthetic-scope",
-            null, "synthetic-approval", "Approved the controlled fixture.", effectiveAtUtc.AddMinutes(5), "synthetic-correlation",
+            evaluationRunReference, "synthetic-approval", "Approved the controlled fixture.", effectiveAtUtc.AddMinutes(5), "synthetic-correlation",
             "synthetic-initiator-tenant-grant", "synthetic-approver-tenant-grant", "ui", WormAuditChainHasher.GenesisPredecessorHash,
             [.. ruleBindings ?? []]);
         var evidence = new AssociationPolicyActivationAudit(intent, AuditReference,
