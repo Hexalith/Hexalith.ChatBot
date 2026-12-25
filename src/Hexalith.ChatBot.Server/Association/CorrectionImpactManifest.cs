@@ -147,13 +147,29 @@ public sealed record CorrectionImpactManifest(
 
     /// <summary>Validates a scheduled workflow against the committed inventory.</summary>
     internal bool Matches(CorrectionPropagationRequest request)
-        => request.ImpactManifest is { } requested && requested.InventoryDigest == InventoryDigest &&
+    {
+        if (request.ExpectedRevision is { } expectedRevision && expectedRevision != SourceVersion - 1)
+        {
+            return false;
+        }
+
+        try
+        {
+            _ = request.ResolveRetryProfile();
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+
+        return request.ImpactManifest is { } requested && requested.InventoryDigest == InventoryDigest &&
             request.TenantId == TenantId && request.AssociationId == AssociationId && request.IntakeId == IntakeId &&
             request.CorrectionId == CorrectionId && request.PriorProjectId == PriorProjectId &&
             request.CorrectedProjectId == CorrectedProjectId && request.SourceVersion == SourceVersion &&
             request.OperationId == OperationId && request.CorrelationId == CorrelationId &&
             request.WorkflowInstanceId == WorkflowInstanceId && request.StartedAtUtc == StartedAtUtc &&
             request.EstimatedCompletionAtUtc == EstimatedCompletionAtUtc && IsValid() && requested.IsValid();
+    }
 
     /// <summary>Checks an owner receipt against its immutable obligation and expected stream head.</summary>
     internal bool Accepts(MailboxAssociationCorrectionStoreInvalidated ack, long expectedRevision)

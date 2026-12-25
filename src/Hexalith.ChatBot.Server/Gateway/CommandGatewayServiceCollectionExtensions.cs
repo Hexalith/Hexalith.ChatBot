@@ -366,9 +366,12 @@ internal static class CommandGatewayServiceCollectionExtensions
 
         services.TryAddSingleton<ICorrectionPropagationCommandWriter, EventStoreCorrectionPropagationCommandWriter>();
         services.TryAddSingleton<ICorrectionPropagationActivityCatalog, CorrectionPropagationActivityCatalog>();
+        services.TryAddSingleton<ICorrectionPropagationDeadLetterStore, InMemoryCorrectionPropagationDeadLetterStore>();
+        services.TryAddSingleton<ICorrectionPropagationActiveTracker, InMemoryCorrectionPropagationActiveTracker>();
         services.TryAddSingleton<ICorrectionPropagationWorkflowRuntime, UnavailableCorrectionPropagationWorkflowRuntime>();
         services.TryAddSingleton<ICorrectionPropagationWorkflowStatusSink, OperationStatusWorkflowStatusSink>();
         services.TryAddSingleton<ICorrectionPropagationCoordinator, DaprCorrectionPropagationCoordinator>();
+        services.TryAddSingleton<CorrectionPropagationSloMonitor>();
         services.TryAddSingleton<ICorrectedContextReadinessPolicy, ProjectionCorrectedContextReadinessPolicy>();
         services.AddSingleton<ICorrectionPropagationStoreActivity>(static services =>
             new MetadataOnlyCorrectionPropagationStoreActivity(Association.CorrectionPropagationStoreKeys.AssociationRouting, services.GetRequiredService<ISystemClock>()));
@@ -415,6 +418,7 @@ internal static class CommandGatewayServiceCollectionExtensions
             options.RegisterActivity<CorrectionPropagationRunStoreActivity>();
             options.RegisterActivity<CorrectionPropagationCompleteActivity>();
             options.RegisterActivity<CorrectionPropagationDelayActivity>();
+            options.RegisterActivity<CorrectionPropagationDeadLetterActivity>();
             options.RegisterActivity<IngestionBindingResolveActivity>();
             options.RegisterActivity<IngestionBindingStartSourceActivity>();
             options.RegisterActivity<IngestionBindingGetStatusActivity>();
@@ -443,6 +447,7 @@ internal static class CommandGatewayServiceCollectionExtensions
         services.RemoveAll<IProjectConversationProjectionStore>();
         services.RemoveAll<IOperationStatusStore>();
         services.RemoveAll<IAiExecutionWorkStore>();
+        services.RemoveAll<ICorrectionPropagationDeadLetterStore>();
         return services
             .AddSingleton<ReviewQueueStore>()
             .AddSingleton<IWorkflowReviewCommandWriter, WorkflowReviewCommandWriter>()
@@ -453,7 +458,8 @@ internal static class CommandGatewayServiceCollectionExtensions
             .AddSingleton<Association.Scoring.ICorrectionLearnedSignalStore, Association.Scoring.ReadModelCorrectionLearnedSignalStore>()
             .AddSingleton<IProjectConversationProjectionStore, ReadModelProjectConversationProjectionStore>()
             .AddSingleton<IAiExecutionWorkStore, ReadModelAiExecutionWorkStore>()
-            .AddSingleton<IOperationStatusStore, ReadModelOperationStatusStore>();
+            .AddSingleton<IOperationStatusStore, ReadModelOperationStatusStore>()
+            .AddSingleton<ICorrectionPropagationDeadLetterStore, ReadModelCorrectionPropagationDeadLetterStore>();
     }
 
     /// <summary>Enables the restart-recovering persisted AI execution loop for a production host.</summary>

@@ -62,8 +62,11 @@ internal sealed class OperationStatusWorkflowStatusSink(
             : workflowLastFailureCode switch
             {
                 CorrectionPropagationWorkflowFailureCodes.Unconfirmed => ChatBotMessageCodes.AssociationCorrectionStoreUnavailable,
+                CorrectionPropagationWorkflowFailureCodes.LeaseExpired => ChatBotMessageCodes.AssociationCorrectionStoreUnavailable,
                 CorrectionPropagationWorkflowFailureCodes.SloExceeded => ChatBotMessageCodes.AssociationCorrectionPropagationDelayed,
-                _ => workflowLastFailureCode,
+                CorrectionPropagationWorkflowFailureCodes.PermanentFailure => ChatBotMessageCodes.AssociationCorrectionPropagationFailed,
+                _ when ChatBotMessageCatalog.IsKnown(workflowLastFailureCode) => workflowLastFailureCode,
+                _ => ChatBotMessageCodes.AssociationCorrectionPropagationFailed,
             };
         bool delayed = string.Equals(workflowStatus, CorrectionPropagationWorkflowStatuses.Delayed, StringComparison.Ordinal);
         bool failed = string.Equals(workflowStatus, CorrectionPropagationWorkflowStatuses.Failed, StringComparison.Ordinal);
@@ -117,6 +120,7 @@ internal sealed class OperationStatusWorkflowStatusSink(
             {
                 return null;
             }
+            int maxAttempts = request.ResolveRetryProfile().MaxTotalAttempts;
             return existing with
             {
                 WorkflowInstanceId = request.WorkflowInstanceId,
@@ -124,6 +128,9 @@ internal sealed class OperationStatusWorkflowStatusSink(
                 WorkflowRetryCount = workflowRetryCount,
                 WorkflowLastFailureCode = currentFailure,
                 FailureReasonCode = currentFailure,
+                OwnerRole = delayed || failed || retrying
+                    ? DaprCorrectionPropagationCoordinator.ResponsibleOwnerRole
+                    : existing.OwnerRole,
                 TerminalReason = failed ? ChatBotMessageCodes.AssociationCorrectionPropagationFailed : null,
                 TerminalReasonCode = failed ? ChatBotMessageCodes.AssociationCorrectionPropagationFailed : null,
                 ReasonCode = reason,
@@ -133,7 +140,7 @@ internal sealed class OperationStatusWorkflowStatusSink(
                     : existing.CompletionStatus == OperationStatusRecord.Failed
                         ? OperationStatusRecord.AcceptedProjectionPending
                         : existing.CompletionStatus,
-                MaxAttempts = retrying || failed ? Math.Max(existing.MaxAttempts, 5) : existing.MaxAttempts,
+                MaxAttempts = retrying || failed ? Math.Max(existing.MaxAttempts, maxAttempts) : existing.MaxAttempts,
                 RetryCount = retrying || failed ? workflowRetryCount : existing.RetryCount,
                 NextRetryAt = retrying ? retryDueAt : null,
                 LastUpdatedAt = now < existing.LastUpdatedAt ? existing.LastUpdatedAt : now,

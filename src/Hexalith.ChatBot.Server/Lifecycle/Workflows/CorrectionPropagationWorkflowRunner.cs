@@ -92,17 +92,22 @@ internal static class CorrectionPropagationWorkflowRunner
     private static async Task<CorrectionPropagationWorkflowResult> RunManifestAsync(
         CorrectionPropagationRequest input, ICorrectionPropagationWorkflowSteps steps)
     {
-        const int maxAttempts = 5;
+        CorrectionPropagationRetryProfile profile = input.ResolveRetryProfile();
+        int maxAttempts = profile.MaxTotalAttempts;
         var scope = input.RequireManifest().StoreKeys;
         HashSet<string> confirmed = new(StringComparer.Ordinal);
+        HashSet<string> permanentlyFailed = new(StringComparer.Ordinal);
         Dictionary<string, string> pending = new(StringComparer.Ordinal);
         bool started = false;
         bool delayed = false;
         bool sloYielded = false;
         int round = 0;
+        int totalAttempts = 0;
         int retries = 0;
         string reason = CorrectionPropagationWorkflowFailureCodes.None;
+        string? permanentReason = null;
         DateTimeOffset deadline = input.EstimatedCompletionAtUtc;
+        string[] Remaining() => scope.Where(key => !confirmed.Contains(key)).ToArray();
 
         while (true)
         {
@@ -132,22 +137,27 @@ internal static class CorrectionPropagationWorkflowRunner
                     {
                         reason = CorrectionPropagationWorkflowFailureCodes.Unconfirmed;
                     }
-                    if (attempt == maxAttempts)
+                    if (attempt >= maxAttempts)
                     {
-                        steps.SetStatus(Progress(input, CorrectionPropagationWorkflowStatuses.Failed, confirmed.Count, reason)
+                        string[] remainingAtExhaustion = Remaining();
+                        int recordedAttempts = Math.Max(attempt, totalAttempts);
+                        steps.SetStatus(Progress(input, CorrectionPropagationWorkflowStatuses.Failed, confirmed.Count, reason, remainingAtExhaustion, profile.Version)
                             with { RetryCount = retries });
                         await PublishRetryStatusSafelyAsync(steps, new(input, retries, reason, CorrectionPropagationWorkflowStatuses.Failed))
                             .ConfigureAwait(true);
+                        await PublishDeadLetterSafelyAsync(steps, new(input, profile.Version, recordedAttempts, reason, remainingAtExhaustion, CorrectionPropagationWorkflowStatuses.Failed, retries))
+                            .ConfigureAwait(true);
                         return new(CorrectionPropagationWorkflowStatuses.Failed, retries, reason, scope);
                     }
-                    await WaitForRetryAsync(input, steps, ++retries, reason, confirmed.Count).ConfigureAwait(true);
+                    DateTimeOffset delayBackoff = ObservedUtc() + profile.ComputeBackoff(input.WorkflowInstanceId, ++retries);
+                    await WaitForRetryAsync(input, steps, retries, reason, confirmed.Count, delayBackoff, Remaining(), profile.Version).ConfigureAwait(true);
                 }
 
                 if (delayOutcome == CorrectionPropagationWorkflowStatuses.Completed)
                 {
                     await steps.CallCompleteAsync(input).ConfigureAwait(true);
                     steps.SetStatus(Progress(input, CorrectionPropagationWorkflowStatuses.Completed, scope.Count,
-                        CorrectionPropagationWorkflowFailureCodes.None));
+                        CorrectionPropagationWorkflowFailureCodes.None, [], profile.Version));
                     return new(CorrectionPropagationWorkflowStatuses.Completed, retries, null, scope);
                 }
 
@@ -155,7 +165,17 @@ internal static class CorrectionPropagationWorkflowRunner
                 sloYielded = false;
                 round = 0;
                 steps.SetStatus(Progress(input, CorrectionPropagationWorkflowStatuses.Delayed, confirmed.Count,
-                    CorrectionPropagationWorkflowFailureCodes.SloExceeded));
+                    CorrectionPropagationWorkflowFailureCodes.SloExceeded, Remaining(), profile.Version));
+
+                // A stricter profile with MaxAutomaticRetries == 0 allows zero automatic retries even after delay.
+                if (profile.MaxAutomaticRetries == 0 && totalAttempts >= maxAttempts)
+                {
+                    string[] remainingZeroRetry = Remaining();
+                    await PublishDeadLetterSafelyAsync(steps, new(input, profile.Version, Math.Max(1, totalAttempts),
+                        CorrectionPropagationWorkflowFailureCodes.SloExceeded, remainingZeroRetry, CorrectionPropagationWorkflowStatuses.Delayed, retries))
+                        .ConfigureAwait(true);
+                    return new(CorrectionPropagationWorkflowStatuses.Delayed, retries, CorrectionPropagationWorkflowFailureCodes.SloExceeded, scope);
+                }
             }
 
             string roundReason = CorrectionPropagationWorkflowFailureCodes.None;
@@ -177,13 +197,14 @@ internal static class CorrectionPropagationWorkflowRunner
             if (started || delayed)
             {
                 round++;
+                totalAttempts++;
             }
 
             if (started)
             {
                 foreach (string key in scope)
                 {
-                    if (confirmed.Contains(key) || (!delayed && round > maxAttempts && !pending.ContainsKey(key))) { continue; }
+                    if (confirmed.Contains(key) || permanentlyFailed.Contains(key) || (!delayed && round > maxAttempts && !pending.ContainsKey(key))) { continue; }
                     if (!delayed && CorrectionPropagationSlo.IsBreached(deadline, ObservedUtc())) { break; }
 
                     CorrectionPropagationActivityResult result;
@@ -216,6 +237,13 @@ internal static class CorrectionPropagationWorkflowRunner
                             sloExceeded = true;
                             break;
                         }
+                        if (profile.IsTerminal(failureCode))
+                        {
+                            // Always-terminal, unrecognized, and stricter-profile non-retryable reasons never blind-retry.
+                            permanentlyFailed.Add(key);
+                            pending.Remove(key);
+                            permanentReason ??= failureCode;
+                        }
                     }
                 }
             }
@@ -226,15 +254,32 @@ internal static class CorrectionPropagationWorkflowRunner
             {
                 await steps.CallCompleteAsync(input).ConfigureAwait(true);
                 steps.SetStatus(Progress(input, CorrectionPropagationWorkflowStatuses.Completed, confirmed.Count,
-                    CorrectionPropagationWorkflowFailureCodes.None));
+                    CorrectionPropagationWorkflowFailureCodes.None, [], profile.Version));
                 return new(CorrectionPropagationWorkflowStatuses.Completed, retries, null, scope);
+            }
+
+            if (permanentlyFailed.Count > 0 && confirmed.Count + permanentlyFailed.Count == scope.Count)
+            {
+                string terminalCode = permanentReason ?? CorrectionPropagationWorkflowFailureCodes.PermanentFailure;
+                string[] remainingPermanent = Remaining();
+                steps.SetStatus(Progress(input, CorrectionPropagationWorkflowStatuses.Failed, confirmed.Count,
+                    terminalCode, remainingPermanent, profile.Version) with { RetryCount = retries });
+                await PublishRetryStatusSafelyAsync(steps, new(input, retries, terminalCode, CorrectionPropagationWorkflowStatuses.Failed))
+                    .ConfigureAwait(true);
+                await PublishDeadLetterSafelyAsync(steps, new(input, profile.Version, Math.Max(1, totalAttempts), terminalCode, remainingPermanent, CorrectionPropagationWorkflowStatuses.Failed, retries))
+                    .ConfigureAwait(true);
+                return new(CorrectionPropagationWorkflowStatuses.Failed, retries, terminalCode, scope);
             }
 
             if (delayed && round >= maxAttempts)
             {
                 // A late owner receipt can still complete the same aggregate after automatic retries stop.
+                string[] remainingAtDelayExhaustion = Remaining();
                 steps.SetStatus(Progress(input, CorrectionPropagationWorkflowStatuses.Delayed, confirmed.Count,
-                    CorrectionPropagationWorkflowFailureCodes.SloExceeded) with { RetryCount = retries });
+                    CorrectionPropagationWorkflowFailureCodes.SloExceeded, remainingAtDelayExhaustion, profile.Version) with { RetryCount = retries });
+                await PublishDeadLetterSafelyAsync(steps, new(input, profile.Version, Math.Max(1, totalAttempts),
+                    CorrectionPropagationWorkflowFailureCodes.SloExceeded, remainingAtDelayExhaustion, CorrectionPropagationWorkflowStatuses.Delayed, retries))
+                    .ConfigureAwait(true);
                 return new(CorrectionPropagationWorkflowStatuses.Delayed, retries, CorrectionPropagationWorkflowFailureCodes.SloExceeded, scope);
             }
 
@@ -247,9 +292,13 @@ internal static class CorrectionPropagationWorkflowRunner
             sloYielded = false;
 
             retries++;
-            // Pending remote work polls independently. Once hard failures exhaust their budget,
-            // wake just after the inclusive deadline for a durable P2 and bounded late retries.
-            DateTimeOffset due = ObservedUtc() + RemoteStatusPollDelay;
+            // Pending remote work polls independently; retryable failures use Retry Profile v1 deterministic
+            // exponential full-jitter backoff. Once automatic retries exhaust their budget, wake just after
+            // the inclusive deadline for a durable P2 and bounded late retries.
+            TimeSpan retryDelay = pending.Count > 0 && reason == CorrectionPropagationWorkflowFailureCodes.None
+                ? RemoteStatusPollDelay
+                : profile.ComputeBackoff(input.WorkflowInstanceId, retries);
+            DateTimeOffset due = ObservedUtc() + retryDelay;
             if (!delayed && (due > deadline || (started && round >= maxAttempts && pending.Count == 0)))
             {
                 due = deadline.AddMilliseconds(1);
@@ -260,7 +309,7 @@ internal static class CorrectionPropagationWorkflowRunner
             }
             else
             {
-                await WaitForRetryAsync(input, steps, retries, reason, confirmed.Count, due).ConfigureAwait(true);
+                await WaitForRetryAsync(input, steps, retries, reason, confirmed.Count, due, Remaining(), profile.Version).ConfigureAwait(true);
             }
         }
     }
@@ -311,19 +360,21 @@ internal static class CorrectionPropagationWorkflowRunner
         int retryCount,
         string failureCode,
         int storesCompleted,
-        DateTimeOffset? scheduledAt = null)
+        DateTimeOffset? scheduledAt = null,
+        IReadOnlyList<string>? remainingStores = null,
+        string? retryProfileVersion = null)
     {
         // ISystemClock is the observable UTC authority. Reading it in an activity records
         // the result in workflow history; replay never reads wall time directly.
         DateTimeOffset dueAt = scheduledAt ?? (await steps.ReadUtcAsync().ConfigureAwait(true)).Add(RemoteStatusPollDelay);
         Task timer = steps.CreateTimerAtAsync(dueAt);
-        steps.SetStatus(Progress(input, CorrectionPropagationWorkflowStatuses.Retrying, storesCompleted, failureCode)
+        steps.SetStatus(Progress(input, CorrectionPropagationWorkflowStatuses.Retrying, storesCompleted, failureCode, remainingStores, retryProfileVersion)
             with { RetryCount = retryCount, RetryDueAt = dueAt });
         await PublishRetryStatusSafelyAsync(steps, new CorrectionPropagationRetryStatusInput(
             input, retryCount, failureCode, RetryDueAt: dueAt)).ConfigureAwait(true);
         await timer.ConfigureAwait(true);
         // Custom workflow status is authoritative if publishing the projection is unavailable.
-        steps.SetStatus(Progress(input, CorrectionPropagationWorkflowStatuses.Started, storesCompleted, failureCode)
+        steps.SetStatus(Progress(input, CorrectionPropagationWorkflowStatuses.Started, storesCompleted, failureCode, remainingStores, retryProfileVersion)
             with { RetryCount = retryCount });
         await PublishRetryStatusSafelyAsync(steps, new CorrectionPropagationRetryStatusInput(
             input, retryCount, failureCode, CorrectionPropagationWorkflowStatuses.Started)).ConfigureAwait(true);
@@ -343,11 +394,27 @@ internal static class CorrectionPropagationWorkflowRunner
         }
     }
 
+    private static async Task PublishDeadLetterSafelyAsync(
+        ICorrectionPropagationWorkflowSteps steps,
+        CorrectionPropagationDeadLetterInput input)
+    {
+        try
+        {
+            _ = await steps.CallDeadLetterAsync(input).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // Dead-lettering is fail-closed via pre-commit audit; an unavailable sink cannot turn exhaustion into success.
+        }
+    }
+
     private static CorrectionPropagationWorkflowProgress Progress(
         CorrectionPropagationRequest request,
         string status,
         int storesCompleted,
-        string failureCode)
+        string failureCode,
+        IReadOnlyList<string>? remainingStores = null,
+        string? retryProfileVersion = null)
         => new(
             status,
             request.WorkflowInstanceId,
@@ -356,5 +423,7 @@ internal static class CorrectionPropagationWorkflowRunner
             request.SourceVersion,
             storesCompleted,
             failureCode,
-            request.CorrelationId);
+            request.CorrelationId,
+            RemainingStores: remainingStores,
+            RetryProfileVersion: retryProfileVersion);
 }

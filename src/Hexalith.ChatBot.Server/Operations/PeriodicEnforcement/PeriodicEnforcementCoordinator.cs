@@ -4,6 +4,7 @@ using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Queries;
 using Hexalith.ChatBot.Server.Audit;
+using Hexalith.ChatBot.Server.Lifecycle.Workflows;
 using Hexalith.ChatBot.Server.Notifications;
 using Hexalith.ChatBot.Server.Observability;
 using Hexalith.ChatBot.Server.Projections;
@@ -33,7 +34,9 @@ internal sealed class PeriodicEnforcementCoordinator(
     IOperatorAlertSink operatorAlertSink,
     IPeriodicEnforcementStatusStore statusStore,
     ISystemClock clock,
-    IOptions<PeriodicEnforcementOptions> options)
+    IOptions<PeriodicEnforcementOptions> options,
+    ICorrectionPropagationActiveTracker? activeCorrections = null,
+    IServiceProvider? serviceProvider = null)
 {
     // Committed only after a sweep completes — see RunM2SweepAsync.
     private readonly ConcurrentDictionary<string, string> _lastM2SweepPartitionByJob = new(StringComparer.Ordinal);
@@ -230,6 +233,33 @@ internal sealed class PeriodicEnforcementCoordinator(
                     .ConfigureAwait(false);
                 lagSource.Publish(checkpoints);
             }).ConfigureAwait(false);
+
+            if (activeCorrections is not null && serviceProvider is not null)
+            {
+                IReadOnlyList<CorrectionPropagationRequest> tracked = activeCorrections.Snapshot();
+                if (tracked.Count > 0)
+                {
+                    failures += await RunEvaluatorAsync("correction-propagation-slo", async () =>
+                    {
+                        CorrectionPropagationSloMonitor? monitor = serviceProvider.GetService<CorrectionPropagationSloMonitor>();
+                        if (monitor is null)
+                        {
+                            return;
+                        }
+
+                        foreach (CorrectionPropagationRequest active in tracked)
+                        {
+                            CorrectionPropagationSloMonitorResult result = await monitor
+                                .EvaluateOverdueAsync(active, cancellationToken: cancellationToken)
+                                .ConfigureAwait(false);
+                            if (string.Equals(result.Outcome, "already-completed", StringComparison.Ordinal))
+                            {
+                                activeCorrections.Untrack(active.WorkflowInstanceId);
+                            }
+                        }
+                    }).ConfigureAwait(false);
+                }
+            }
 
             DateTimeOffset completed = clock.UtcNow;
             TimeSpan duration = completed - started;

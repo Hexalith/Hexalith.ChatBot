@@ -30,5 +30,8 @@ internal interface ICorrectionPropagationWorkflowSteps
 
     Task<string> CallDelayAsync(CorrectionPropagationDelayInput input);
 
+    /// <summary>Records a tenant-partitioned dead-letter entry on retry exhaustion or non-retryable fault.</summary>
+    Task<bool> CallDeadLetterAsync(CorrectionPropagationDeadLetterInput input) => Task.FromResult(true);
+
     DateTimeOffset CurrentUtc { get; }
 }

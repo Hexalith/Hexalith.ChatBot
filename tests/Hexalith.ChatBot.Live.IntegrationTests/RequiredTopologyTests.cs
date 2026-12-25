@@ -30,4 +30,10 @@ public sealed class RequiredTopologyTests(ITestOutputHelper output)
     public async Task CorrectionPropagationWorkflowRuntimeShouldBeHealthyInRealDaprTopology()
         => await _deadline.RunAsync(new TrivialGovernedCommandAspireE2eTests(output).RunCorrectionPropagationRuntimeHealthAsync,
             TestContext.Current.CancellationToken).ConfigureAwait(true);
+
+    /// <summary>Requires live Dapr Workflow + Redis end-state proof across all six Story 2.12 scenarios.</summary>
+    [Fact]
+    public async Task CorrectionPropagationHostedWorkflowShouldPassSixScenarioMatrixInRealDaprTopology()
+        => await _deadline.RunAsync(new CorrectionPropagationHostedTopologyLiveTests(output).RunHostedTopologySixScenarioMatrixAsync,
+            TestContext.Current.CancellationToken).ConfigureAwait(true);
 }

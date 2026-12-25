@@ -10,7 +10,8 @@ internal sealed class CorrectionPropagationCompleteActivity(
     ICorrectionPropagationCommandWriter writer,
     ISystemClock clock,
     IChatBotMetrics? metrics = null,
-    ICorrectionPropagationWorkflowStatusSink? statusSink = null)
+    ICorrectionPropagationWorkflowStatusSink? statusSink = null,
+    ICorrectionPropagationActiveTracker? activeTracker = null)
     : WorkflowActivity<CorrectionPropagationRequest, bool>
 {
     private readonly IChatBotMetrics _metrics = metrics ?? NullChatBotMetrics.Instance;
@@ -53,6 +54,7 @@ internal sealed class CorrectionPropagationCompleteActivity(
                 .ConfigureAwait(false);
         }
 
+        activeTracker?.Untrack(request.WorkflowInstanceId);
         _metrics.RecordWorkflowLifecycle(
             request.TenantId,
             CorrectionPropagationWorkflowStatuses.Completed,

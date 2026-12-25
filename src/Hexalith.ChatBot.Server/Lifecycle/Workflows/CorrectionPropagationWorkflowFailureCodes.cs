@@ -11,4 +11,10 @@ internal static class CorrectionPropagationWorkflowFailureCodes
     public const string CaseResolutionUnavailable = "association_correction_case_resolution_unavailable";
     public const string AuditUnavailable = "association_correction_audit_unavailable";
     public const string StoreUnavailable = "association_correction_store_unavailable";
+
+    /// <summary>An activity execution lease expired before the owner confirmed its effect.</summary>
+    public const string LeaseExpired = "association_correction_lease_expired";
+
+    /// <summary>An always-terminal or stricter-profile non-retryable owner/workflow fault occurred.</summary>
+    public const string PermanentFailure = "association_correction_permanent_failure";
 }

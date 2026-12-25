@@ -60,7 +60,8 @@ internal sealed class AcceptedCommandDispatcher(
     Adapters.Projects.IProjectDirectory? directory = null,
     ICorrectedContextReadinessPolicy? correctedContextReadiness = null,
     ICorrectionImpactInventory? correctionInventory = null,
-    ICorrectionPropagationActivityCatalog? correctionCatalog = null) : ICommandDispatcher
+    ICorrectionPropagationActivityCatalog? correctionCatalog = null,
+    Microsoft.Extensions.Options.IOptions<CorrectionPropagationWorkflowOptions>? workflowOptions = null) : ICommandDispatcher
 {
     // Story 8.2: always-on operational metrics seam. Defaults to no-op so existing call sites/tests keep working;
     // DI injects the real singleton in production.
@@ -121,13 +122,35 @@ internal sealed class AcceptedCommandDispatcher(
                 plan = plan with { Payload = binding.Payload, DecisionTime = binding.CheckedAt };
                 if (binding.Manifest is { } manifest)
                 {
+                    CorrectionPropagationRetryProfile retryProfile = (workflowOptions?.Value ?? new CorrectionPropagationWorkflowOptions())
+                        .ValidateAndResolveProfile();
+                    string? authorityReference = context.Actor.Principal is ChatBotAuthorityPrincipal principal
+                        && principal.ScoringAuthorityReferences is { Count: > 0 }
+                        ? AssociationRoutingAudit.Digest(principal.ScoringAuthorityReferences)
+                        : null;
+                    string? policyVersion = context.AdmissionEnvelope?.PolicySnapshotId;
+
                     // Projects case resolution remains a retryable workflow activity after acceptance.
                     plan = plan with
                     {
                         CorrectionPropagation = new(manifest.TenantId, context.Actor.ActorId, manifest.AssociationId,
                             manifest.IntakeId, manifest.CorrectionId, manifest.WorkflowInstanceId, manifest.PriorProjectId,
                             manifest.CorrectedProjectId, manifest.SourceVersion, manifest.CorrelationId, manifest.StartedAtUtc,
-                            manifest.EstimatedCompletionAtUtc, OperationId: manifest.OperationId) { ImpactManifest = manifest },
+                            manifest.EstimatedCompletionAtUtc, OperationId: manifest.OperationId)
+                        {
+                            ImpactManifest = manifest,
+                            ExpectedRevision = manifest.SourceVersion - 1,
+                            AuthorityReference = authorityReference,
+                            PolicySnapshotVersion = policyVersion,
+                            RetryProfileVersion = retryProfile.Version,
+                            MaxAutomaticRetries = retryProfile.MaxAutomaticRetries,
+                            InitialBackoff = retryProfile.InitialBackoff,
+                            MaxBackoff = retryProfile.MaxBackoff,
+                            ActivityLeaseDuration = retryProfile.ActivityLeaseDuration,
+                            AdditionalTerminalReasons = retryProfile.AdditionalTerminalReasons.Count > 0
+                                ? retryProfile.AdditionalTerminalReasons.Order(StringComparer.Ordinal).ToArray()
+                                : null,
+                        },
                     };
                 }
                 if (decision.Command is AssociateEmailToProject confirm)

@@ -1,4 +1,5 @@
 using Hexalith.ChatBot.Server.Audit;
+using Hexalith.ChatBot.Server.Projections;
 
 namespace Hexalith.ChatBot.Server.Lifecycle.Workflows;
 
@@ -17,6 +18,8 @@ internal sealed class UnavailableCorrectionPropagationWorkflowRuntime(ISystemClo
             false,
             CorrectionPropagationWorkflowStatuses.RuntimeUnavailable,
             CorrectionPropagationWorkflowFailureCodes.WorkflowUnavailable,
-            clock.UtcNow));
+            clock.UtcNow,
+            ChatBotReadModelStoreNames.WorkflowStateStoreName,
+            CorrectionPropagationRetryProfile.VersionV1));
     }
 }

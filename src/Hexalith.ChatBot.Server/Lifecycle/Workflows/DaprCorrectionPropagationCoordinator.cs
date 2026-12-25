@@ -7,7 +7,8 @@ namespace Hexalith.ChatBot.Server.Lifecycle.Workflows;
 internal sealed class DaprCorrectionPropagationCoordinator(
     ICorrectionPropagationWorkflowRuntime runtime,
     IChatBotMetrics? metrics = null,
-    ICorrectionPropagationWorkflowStatusSink? statusSink = null) : ICorrectionPropagationCoordinator
+    ICorrectionPropagationWorkflowStatusSink? statusSink = null,
+    ICorrectionPropagationActiveTracker? activeTracker = null) : ICorrectionPropagationCoordinator
 {
     public const string SchemaVersion = "chatbot.association-correction-propagation.v1";
     public const string ResponsibleOwnerRole = "operations";
@@ -40,6 +41,7 @@ internal sealed class DaprCorrectionPropagationCoordinator(
         try
         {
             await runtime.ScheduleAsync(scheduledRequest, cancellationToken).ConfigureAwait(false);
+            activeTracker?.Track(scheduledRequest);
             _metrics.RecordWorkflowLifecycle(
                 request.TenantId,
                 CorrectionPropagationWorkflowStatuses.Started,

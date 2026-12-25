@@ -22,7 +22,10 @@ public static class CorrectionPropagationWorkflowConformanceTests
         gateway.ShouldContain("AddDaprWorkflow");
         gateway.ShouldContain("RegisterWorkflow<CorrectionPropagationWorkflow>");
         gateway.ShouldContain("RegisterActivity<CorrectionPropagationRunStoreActivity>");
+        gateway.ShouldContain("RegisterActivity<CorrectionPropagationDeadLetterActivity>");
         program.ShouldContain("UseDaprWorkflowRuntime");
+        program.ShouldContain("CorrectionPropagationWorkflowHealthCheck");
+        program.ShouldContain("\"chatbot-workflow\"");
     }
 
     [Fact]

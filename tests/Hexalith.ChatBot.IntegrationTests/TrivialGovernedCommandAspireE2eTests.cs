@@ -1297,14 +1297,28 @@ public sealed class TrivialGovernedCommandAspireE2eTests
             using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(true));
             body.RootElement.GetProperty("isAvailable").GetBoolean().ShouldBeTrue();
             body.RootElement.GetProperty("status").GetString().ShouldBe("available");
+            body.RootElement.GetProperty("workflowStateStoreName").GetString().ShouldBe("chatbot-workflow-statestore");
+            body.RootElement.GetProperty("retryProfileVersion").GetString().ShouldBe("retry-profile.v1");
+
+            // ASP.NET Core /ready must report healthy with the dedicated workflow state store and runtime checks active.
+            using HttpResponseMessage readyResponse = await client.GetAsync("/ready", cancellationToken).ConfigureAwait(true);
+            readyResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+            // Verify chatbot sidecar metadata exposes chatbot-workflow-statestore, chatbot-statestore, chatbot-pubsub
+            // and never EventStore's actor "statestore".
+            Uri daprHttp = ResolveChatBotDaprHttpEndpoint(app);
+            using HttpClient daprClient = new() { BaseAddress = daprHttp, Timeout = TimeSpan.FromSeconds(30) };
+            string sidecarMetadata = await daprClient.GetStringAsync("/v1.0/metadata", cancellationToken).ConfigureAwait(true);
+            sidecarMetadata.ShouldContain("\"name\":\"chatbot-workflow-statestore\"");
+            sidecarMetadata.ShouldContain("\"name\":\"chatbot-statestore\"");
+            sidecarMetadata.ShouldContain("\"name\":\"chatbot-pubsub\"");
+            sidecarMetadata.ShouldNotContain("\"name\":\"statestore\"");
 
             // Primary-path schedule + inspect: start a deterministic correction-propagation instance through the
             // chatbot Dapr sidecar workflow HTTP API, then read its runtime status metadata.
-            Uri daprHttp = ResolveChatBotDaprHttpEndpoint(app);
             // Dapr's HTTP workflow API accepts only alphanumeric characters, underscores, and dashes in IDs.
             string instanceId =
                 $"tier3-correction-propagation-smoke-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
-            using HttpClient daprClient = new() { BaseAddress = daprHttp, Timeout = TimeSpan.FromSeconds(30) };
             using StringContent scheduleBody = new(
                 """
                 {

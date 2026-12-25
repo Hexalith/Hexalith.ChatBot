@@ -13,16 +13,26 @@ internal sealed class CorrectionPropagationWorkflow
         {
             throw new InvalidOperationException(CorrectionPropagationWorkflowFailureCodes.Unconfirmed);
         }
-        return CorrectionPropagationWorkflowRunner.RunAsync(input, new DaprWorkflowSteps(context));
+        CorrectionPropagationRetryProfile profile = input.ResolveRetryProfile();
+        return CorrectionPropagationWorkflowRunner.RunAsync(
+            input,
+            new DaprWorkflowSteps(context, profile, manifestManagedRetries: input.ImpactManifest is not null));
     }
 
-    private sealed class DaprWorkflowSteps(WorkflowContext context) : ICorrectionPropagationWorkflowSteps
+    private sealed class DaprWorkflowSteps(
+        WorkflowContext context,
+        CorrectionPropagationRetryProfile profile,
+        bool manifestManagedRetries) : ICorrectionPropagationWorkflowSteps
     {
         private readonly WorkflowTaskOptions _retryOptions = new(new WorkflowRetryPolicy(
-            maxNumberOfAttempts: 5,
-            firstRetryInterval: TimeSpan.FromSeconds(2),
+            maxNumberOfAttempts: Math.Max(1, profile.MaxTotalAttempts),
+            firstRetryInterval: profile.InitialBackoff,
             backoffCoefficient: 2.0,
-            maxRetryInterval: TimeSpan.FromMinutes(1)));
+            maxRetryInterval: profile.MaxBackoff));
+
+        // Manifest workflows own jittered retry scheduling inside CorrectionPropagationWorkflowRunner so
+        // Dapr's unjittered WorkflowRetryPolicy does not multiply attempts beyond Retry Profile v1 ceilings.
+        private WorkflowTaskOptions? RunnerManagedRetryOptions => manifestManagedRetries ? null : _retryOptions;
 
         public DateTimeOffset CurrentUtc => context.CurrentUtcDateTime;
 
@@ -44,16 +54,14 @@ internal sealed class CorrectionPropagationWorkflow
             => context.CallActivityAsync<bool>(nameof(CorrectionPropagationRetryStatusActivity), input, _retryOptions);
 
         public Task CallStartAsync(CorrectionPropagationStartInput input)
-            => context.CallActivityAsync<bool>(
-                nameof(CorrectionPropagationStartActivity),
-                input,
-                _retryOptions);
+            => RunnerManagedRetryOptions is { } options
+                ? context.CallActivityAsync<bool>(nameof(CorrectionPropagationStartActivity), input, options)
+                : context.CallActivityAsync<bool>(nameof(CorrectionPropagationStartActivity), input);
 
         public Task<CorrectionPropagationActivityResult> CallStoreAsync(CorrectionPropagationStoreActivityInput input)
-            => context.CallActivityAsync<CorrectionPropagationActivityResult>(
-                nameof(CorrectionPropagationRunStoreActivity),
-                input,
-                _retryOptions);
+            => RunnerManagedRetryOptions is { } options
+                ? context.CallActivityAsync<CorrectionPropagationActivityResult>(nameof(CorrectionPropagationRunStoreActivity), input, options)
+                : context.CallActivityAsync<CorrectionPropagationActivityResult>(nameof(CorrectionPropagationRunStoreActivity), input);
 
         public Task CreateTimerAsync(TimeSpan delay)
             => context.CreateTimer(delay);
@@ -71,8 +79,13 @@ internal sealed class CorrectionPropagationWorkflow
                 _retryOptions);
 
         public Task<string> CallDelayAsync(CorrectionPropagationDelayInput input)
-            => context.CallActivityAsync<string>(
-                nameof(CorrectionPropagationDelayActivity),
+            => RunnerManagedRetryOptions is { } options
+                ? context.CallActivityAsync<string>(nameof(CorrectionPropagationDelayActivity), input, options)
+                : context.CallActivityAsync<string>(nameof(CorrectionPropagationDelayActivity), input);
+
+        public Task<bool> CallDeadLetterAsync(CorrectionPropagationDeadLetterInput input)
+            => context.CallActivityAsync<bool>(
+                nameof(CorrectionPropagationDeadLetterActivity),
                 input,
                 _retryOptions);
     }

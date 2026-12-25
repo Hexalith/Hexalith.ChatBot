@@ -10,4 +10,6 @@ internal sealed record CorrectionPropagationWorkflowProgress(
     string LastFailureCode,
     string CorrelationId,
     int RetryCount = 0,
-    DateTimeOffset? RetryDueAt = null);
+    DateTimeOffset? RetryDueAt = null,
+    IReadOnlyList<string>? RemainingStores = null,
+    string? RetryProfileVersion = null);

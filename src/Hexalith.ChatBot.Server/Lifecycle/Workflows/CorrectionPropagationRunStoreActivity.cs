@@ -125,11 +125,12 @@ internal sealed class CorrectionPropagationRunStoreActivity(
         }
 
         long revision = state.LastAppliedSourceVersion;
+        CorrectionPropagationRetryProfile profile = request.ResolveRetryProfile();
         AuditEnvelope envelope = new(request.TenantId, CorrectionImpactManifest.Coordinator, "system",
             nameof(CorrectionPropagationRunStoreActivity), request.AssociationId, "dispatch", "correction_propagation_attempt",
-            request.CorrelationId, input.StartedAtUtc, "chatbot.gateway.policy-snapshot.v1",
+            request.CorrelationId, input.StartedAtUtc, request.PolicySnapshotVersion ?? "chatbot.gateway.policy-snapshot.v1",
             [$"operation:{manifest.OperationId}", $"correction:{manifest.CorrectionId}", $"item:{item.ItemId}",
-                $"expected-revision:{revision}", $"attempt:{input.Attempt}"],
+                $"expected-revision:{revision}", $"attempt:{input.Attempt}", $"retry-profile:{profile.Version}"],
             attemptId, "Propagating", CoarseUserFacingRedactionStage.MetadataOnlyDecision, "dispatch",
             AuditCommitPhase.PreCommit, "chatbot.audit-envelope.v1", null, "worker");
         if (audit is null || !(await audit.RecordPreCommitAsync(envelope, CancellationToken.None).ConfigureAwait(false)).Succeeded)
@@ -138,11 +139,16 @@ internal sealed class CorrectionPropagationRunStoreActivity(
         }
 
         CorrectionPropagationActivityResult response;
+        using CancellationTokenSource lease = new(profile.ActivityLeaseDuration);
         try
         {
-            using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(30));
-            response = await DispatchOwnerAsync(input, item, revision, attemptId, state.CorrectionIncident?.IncidentId, timeout.Token)
-                .AsTask().WaitAsync(timeout.Token).ConfigureAwait(false);
+            response = await DispatchOwnerAsync(input, item, revision, attemptId, state.CorrectionIncident?.IncidentId, lease.Token)
+                .AsTask().WaitAsync(lease.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (lease.IsCancellationRequested)
+        {
+            // Bounded activity lease expired before the owner confirmed its effect.
+            response = new(input.StoreKey, "failed", CorrectionPropagationWorkflowFailureCodes.LeaseExpired, input.StartedAtUtc);
         }
         catch (Exception exception) when (exception is not (OutOfMemoryException or StackOverflowException))
         {
@@ -173,10 +179,12 @@ internal sealed class CorrectionPropagationRunStoreActivity(
             return new(input.StoreKey, "failed", CorrectionPropagationWorkflowFailureCodes.Unconfirmed, input.StartedAtUtc);
         }
 
-        string reason = response.StoreKey == input.StoreKey && response.Outcome == "failed" &&
-            response.FailureReasonCode is CorrectionPropagationWorkflowFailureCodes.StoreUnavailable or
-                CorrectionPropagationWorkflowFailureCodes.CaseResolutionUnavailable
-                ? response.FailureReasonCode : CorrectionPropagationWorkflowFailureCodes.Unconfirmed;
+        string reason = response.StoreKey == input.StoreKey && response.Outcome == "failed"
+            ? (CorrectionImpactProof.ValidReason(response.FailureReasonCode) &&
+                (profile.IsRetryable(response.FailureReasonCode) || profile.IsTerminal(response.FailureReasonCode))
+                    ? response.FailureReasonCode!
+                    : CorrectionPropagationWorkflowFailureCodes.PermanentFailure)
+            : CorrectionPropagationWorkflowFailureCodes.Unconfirmed;
         AcknowledgeMailboxAssociationCorrectionStoreInvalidated failure = new(
             request.AssociationId, request.CorrectionId, request.WorkflowInstanceId, item.StoreKey,
             request.SourceVersion, request.PriorProjectId, request.CorrectedProjectId, input.StartedAtUtc,

@@ -2,16 +2,21 @@ using Dapr.Workflow;
 
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Observability;
+using Hexalith.ChatBot.Server.Projections;
+
+using Microsoft.Extensions.Options;
 
 namespace Hexalith.ChatBot.Server.Lifecycle.Workflows;
 
 internal sealed class DaprCorrectionPropagationWorkflowRuntime(
     DaprWorkflowClient workflowClient,
     ISystemClock clock,
-    IChatBotMetrics? metrics = null) : ICorrectionPropagationWorkflowRuntime
+    IChatBotMetrics? metrics = null,
+    IOptions<CorrectionPropagationWorkflowOptions>? options = null) : ICorrectionPropagationWorkflowRuntime
 {
-    private const string ReadinessProbeInstanceId = "chatbot:correction-propagation:readiness-probe";
+    private const string ReadinessProbeInstanceId = "chatbot-correction-propagation-readiness-probe";
     private readonly IChatBotMetrics _metrics = metrics ?? NullChatBotMetrics.Instance;
+    private readonly CorrectionPropagationWorkflowOptions _options = options?.Value ?? new CorrectionPropagationWorkflowOptions();
     public bool IsAvailable => true;
 
     public bool HasAuthoritativeProgress => true;
@@ -67,6 +72,25 @@ internal sealed class DaprCorrectionPropagationWorkflowRuntime(
     public async ValueTask<CorrectionPropagationWorkflowRuntimeStatus> CheckAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        string storeName = string.IsNullOrWhiteSpace(_options.StateStoreName)
+            ? ChatBotReadModelStoreNames.WorkflowStateStoreName
+            : _options.StateStoreName.Trim();
+        string retryProfileVersion;
+        try
+        {
+            retryProfileVersion = _options.ValidateAndResolveProfile().Version;
+        }
+        catch (InvalidOperationException)
+        {
+            return new CorrectionPropagationWorkflowRuntimeStatus(
+                false,
+                CorrectionPropagationWorkflowStatuses.RuntimeUnavailable,
+                CorrectionPropagationWorkflowFailureCodes.WorkflowUnavailable,
+                clock.UtcNow,
+                storeName,
+                _options.RetryProfileVersion);
+        }
+
         try
         {
             _ = await workflowClient
@@ -76,7 +100,9 @@ internal sealed class DaprCorrectionPropagationWorkflowRuntime(
                 true,
                 "available",
                 CorrectionPropagationWorkflowFailureCodes.None,
-                clock.UtcNow);
+                clock.UtcNow,
+                storeName,
+                retryProfileVersion);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException and not OperationCanceledException)
         {
@@ -84,7 +110,9 @@ internal sealed class DaprCorrectionPropagationWorkflowRuntime(
                 false,
                 CorrectionPropagationWorkflowStatuses.RuntimeUnavailable,
                 CorrectionPropagationWorkflowFailureCodes.WorkflowUnavailable,
-                clock.UtcNow);
+                clock.UtcNow,
+                storeName,
+                retryProfileVersion);
         }
     }
 }

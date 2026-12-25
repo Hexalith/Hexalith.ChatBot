@@ -92,11 +92,52 @@ _ = builder.Services.AddChatBotAiExecutionCoordinatorHostedService();
 _ = builder.AddEventStoreDomainTelemetry("chatbot");
 _ = builder.Services.ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter(ChatBotMetrics.MeterName, ChatBotMessageCatalog.FallbackMeterName));
 _ = builder.Services
+    .AddOptions<CorrectionPropagationWorkflowOptions>()
+    .Bind(builder.Configuration.GetSection(CorrectionPropagationWorkflowOptions.SectionName))
+    .Validate(
+        static options =>
+        {
+            try
+            {
+                _ = options.ValidateAndResolveProfile();
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        },
+        "ChatBot:Workflow requires an isolated workflow state store (never 'statestore' or 'chatbot-statestore') "
+        + "and retry settings equal to or strictly tighter than Retry Profile v1.")
+    .ValidateOnStart();
+
+bool useDaprWorkflowRuntime = string.Equals(
+    builder.Configuration["ChatBot:UseDaprWorkflowRuntime"],
+    "true",
+    StringComparison.OrdinalIgnoreCase);
+
+IHealthChecksBuilder healthChecks = builder.Services
     .AddHealthChecks()
     .AddEventStoreDomainStateStoreHealthCheck(
         "chatbot",
         stateStoreName: ChatBotReadModelStoreNames.StateStoreName,
         tags: ["ready", "chatbot"]);
+
+if (useDaprWorkflowRuntime)
+{
+    CorrectionPropagationWorkflowOptions workflowOptions = new();
+    builder.Configuration.GetSection(CorrectionPropagationWorkflowOptions.SectionName).Bind(workflowOptions);
+    _ = workflowOptions.ValidateAndResolveProfile();
+    _ = healthChecks
+        .AddEventStoreDomainStateStoreHealthCheck(
+            "chatbot-workflow",
+            stateStoreName: workflowOptions.StateStoreName.Trim(),
+            probeKey: "workflow-health-probe",
+            tags: ["ready", "chatbot", "workflows"])
+        .AddCheck<CorrectionPropagationWorkflowHealthCheck>(
+            CorrectionPropagationWorkflowHealthCheck.CheckName,
+            tags: ["ready", "chatbot", "workflows"]);
+}
 ConfigureChatBotDataProtection(builder);
 _ = builder.Services.AddEventStoreQueryCursorCodec("Hexalith.ChatBot.QueryCursor.v1");
 _ = builder.Services.Configure<PeriodicEnforcementOptions>(builder.Configuration.GetSection("ChatBot:PeriodicEnforcement"));
@@ -105,7 +146,7 @@ bool jwtAuthentication = ChatBotJwtAuthentication.IsConfigured(builder.Configura
 _ = builder.Services.AddChatBotJwtAuthentication(builder.Configuration);
 _ = builder.Services.AddChatBotM2ReleaseGateAuthentication(builder.Configuration);
 
-if (string.Equals(builder.Configuration["ChatBot:UseDaprWorkflowRuntime"], "true", StringComparison.OrdinalIgnoreCase))
+if (useDaprWorkflowRuntime)
 {
     _ = builder.Services.AddChatBotCorrectionPropagationWorkflow();
 }
