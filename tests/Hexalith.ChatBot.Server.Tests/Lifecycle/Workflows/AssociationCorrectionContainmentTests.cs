@@ -223,7 +223,13 @@ public sealed class AssociationCorrectionContainmentTests
         };
         var current = ProjectConversationItemView.FromAssociationDecision(completed).ShouldNotBeNull();
         var currentEmail = ProjectConversationItemView.FromAssociationSourceContext(completed).ShouldNotBeNull();
-        var stored = ProjectConversationItemView.FromAttachment(reference, currentEmail);
+        // Unscoped legacy references cannot prove that the file belongs to this destination.
+        ProjectConversationItemView.FromAttachment(reference, currentEmail).AttachmentFileId.ShouldBeNull();
+        var stored = ProjectConversationItemView.FromAttachment(reference with
+        {
+            StorageProjectId = currentEmail.ProjectId,
+            StorageAssociationId = currentEmail.AssociationId,
+        }, currentEmail);
         stored.AttachmentFileId.ShouldBe("file-001");
         var attachment = AttachmentItem(TargetProject, ContractLifecycleState.Corrected);
         ProjectConversationItemView[] all = [historical, current, currentEmail, attachment];

@@ -4,7 +4,8 @@ namespace Hexalith.ChatBot.Server.Tests;
 
 /// <summary>Changes project readiness after a controlled number of successful checks.</summary>
 /// <param name="allowedChecks">Number of calls before the correction becomes active.</param>
-internal sealed class SequencedCorrectionReadiness(int allowedChecks) : ICorrectedContextReadinessPolicy
+/// <param name="onPause">Optional competing work before the caller learns the context is stale.</param>
+internal sealed class SequencedCorrectionReadiness(int allowedChecks, Func<Task>? onPause = null) : ICorrectedContextReadinessPolicy
 {
     private int _calls;
 
@@ -16,11 +17,12 @@ internal sealed class SequencedCorrectionReadiness(int allowedChecks) : ICorrect
         long sourceVersion, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     /// <inheritdoc />
-    public ValueTask<CorrectedContextReadiness> EvaluateProjectAsync(string tenantId, string projectId,
+    public async ValueTask<CorrectedContextReadiness> EvaluateProjectAsync(string tenantId, string projectId,
         CancellationToken cancellationToken)
     {
         bool ready = Interlocked.Increment(ref _calls) <= allowedChecks;
-        return ValueTask.FromResult(new CorrectedContextReadiness(ready, ready ? "complete" : "correcting",
-            ready ? "none" : "association_ai_context_blocked", []));
+        if (!ready && onPause is not null) { await onPause().ConfigureAwait(true); }
+        return new CorrectedContextReadiness(ready, ready ? "complete" : "correcting",
+            ready ? "none" : "association_ai_context_blocked", []);
     }
 }

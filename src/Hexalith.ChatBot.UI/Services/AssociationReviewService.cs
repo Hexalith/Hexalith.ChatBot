@@ -5,6 +5,7 @@ using Hexalith.ChatBot.Client;
 using Hexalith.ChatBot.Client.Generated;
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
+using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.UI.Design;
 using Hexalith.ChatBot.UI.Localization;
 using Hexalith.ChatBot.UI.State.AssociationReview;
@@ -19,6 +20,7 @@ using ContractCorrectEmailProjectAssociation = Hexalith.ChatBot.Contracts.Comman
 using ContractRejectEmailProjectAssociation = Hexalith.ChatBot.Contracts.Commands.RejectEmailProjectAssociation;
 using ContractDeferEmailProjectAssociation = Hexalith.ChatBot.Contracts.Commands.DeferEmailProjectAssociation;
 using Commands = Hexalith.ChatBot.Contracts.Commands;
+using Queries = Hexalith.ChatBot.Contracts.Queries;
 
 namespace Hexalith.ChatBot.UI.Services;
 
@@ -56,6 +58,7 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
         AssociationEvidenceModel[] evidence = status.EvidenceRefs
             .Select(item => MapEvidence(item, status.DetectedAt))
             .ToArray();
+        Queries.AssociationCorrectionProgress? progress = MapCorrectionProgress(status);
 
         return new AssociationReviewModel(
             status.AssociationId,
@@ -97,6 +100,8 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
         {
             MailboxAssociationContext = MailboxAssociationReviewStatus.FromRouting(status),
             CurrentProjectId = status.CurrentProjectId,
+            CorrectionOperationId = progress is null ? null : status.OperationId,
+            CorrectionProgress = progress,
             CorrectionTargetProjectIds = status.CorrectionTargetProjectIds?
                 .Where(id => !string.IsNullOrWhiteSpace(id) && id != status.CurrentProjectId)
                 .Distinct(StringComparer.Ordinal).ToArray() ?? [],
@@ -109,6 +114,41 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
             SupersededByAssociationId = status.SupersededByAssociationId,
             LearnedSignalEvaluations = MapLearnedSignals(status.LearnedSignalEvaluations),
         };
+    }
+
+    // Keep an immutable copy of the authorized read. Legacy store keys and correction actor data never
+    // stand in for owner outcomes. A degraded mailbox context cannot carry correction details.
+    private static Queries.AssociationCorrectionProgress? MapCorrectionProgress(AssociationRoutingStatus status)
+    {
+        if (status.MailboxAssociationContext?.State != Client.Generated.MailboxAssociationContextState.Current ||
+            status.LifecycleState is not (Client.Generated.LifecycleState.Correcting or
+                Client.Generated.LifecycleState.CorrectionDelayed or Client.Generated.LifecycleState.Corrected) ||
+            status.CorrectionProgress is not { } progress)
+        {
+            return null;
+        }
+
+        // NSwag enforces required fields but not the identifier patterns. Refuse the entire read
+        // instead of rendering a raw owner resource or silently dropping an obligation.
+        if (!ChatBotIdentity.IsValidUlid(status.OperationId) || !ChatBotIdentity.IsValidUlid(status.CorrelationId) ||
+            progress.Items.Count == 0 || progress.Items.Any(item => item is null || !OpaqueId(item.ItemId)) ||
+            progress.Incidents.Any(incident => incident is null || !OpaqueId(incident.IncidentId)))
+        {
+            throw new InvalidDataException("Invalid correction progress reference.");
+        }
+
+        return new(progress.SourceVersion, progress.StartedAtUtc,
+            [.. progress.Items.Select(item => new Queries.AssociationCorrectionItem(
+                item.ItemId, item.Kind, item.Owner, item.SourceVersion, item.RequiredOutcome, item.State,
+                [.. item.Attempts.Select(attempt => new Queries.AssociationCorrectionAttempt(
+                    attempt.Revision, attempt.StartedAtUtc, attempt.CompletedAtUtc,
+                    attempt.OldSourceVersion, attempt.NewSourceVersion, attempt.Outcome))]))],
+            [.. progress.Incidents.Select(incident => new Queries.AssociationCorrectionIncident(
+                incident.IncidentId, incident.Severity, incident.Revision, incident.DelayedAtUtc,
+                incident.ResponsibleOwnerRole, incident.SafeNextAction))],
+            progress.CompletedAtUtc);
+
+        static bool OpaqueId(string id) => id is { Length: 64 } && id.All(char.IsAsciiHexDigitLower);
     }
 
     /// <summary>Submits a decision that needs no supplementary input.</summary>

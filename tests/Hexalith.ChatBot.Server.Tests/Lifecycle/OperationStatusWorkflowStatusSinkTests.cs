@@ -14,6 +14,30 @@ namespace Hexalith.ChatBot.Server.Tests.Lifecycle;
 
 public sealed class OperationStatusWorkflowStatusSinkTests
 {
+    /// <summary>A bounded workflow cause preserves progress at the HTTP receipt boundary.</summary>
+    [Theory]
+    [InlineData(CorrectionPropagationWorkflowFailureCodes.Unconfirmed, CorrectionPropagationWorkflowStatuses.Retrying,
+        ChatBotMessageCodes.AssociationCorrectionStoreUnavailable)]
+    [InlineData(CorrectionPropagationWorkflowFailureCodes.SloExceeded, CorrectionPropagationWorkflowStatuses.Delayed,
+        ChatBotMessageCodes.AssociationCorrectionPropagationDelayed)]
+    public async Task ManifestReceiptPreservesWorkflowProgress(string cause, string status, string expected)
+    {
+        var harness = new Workflows.CorrectionPropagationHarness();
+        var request = harness.Request with { OperationAcceptedAtUtc = harness.UtcNow, OperationClass = "correction" };
+        var store = new ReadModelOperationStatusStore(new AtomicOperationStatusReadModelStore());
+        var sink = new OperationStatusWorkflowStatusSink(store, harness);
+        var token = TestContext.Current.CancellationToken;
+        await sink.ReportAsync(request, status, 2, cause, token);
+        var stored = (await store.TryGetAsync(request.TenantId, request.OperationId, token)).ShouldNotBeNull();
+        var wire = OperationStatusHttpResults.ToJsonElement(stored, harness.UtcNow);
+        wire.GetProperty("reasonCode").GetString().ShouldBe(expected);
+        wire.GetProperty("failureReasonCode").GetString().ShouldBe(expected);
+        wire.GetProperty("workflowLastFailureCode").GetString().ShouldBe(expected);
+        wire.GetProperty("workflowStatus").GetString().ShouldBe(status);
+        wire.GetProperty("workflowRetryCount").GetInt32().ShouldBe(2);
+        wire.GetProperty("workflowInstanceId").GetString().ShouldBe(request.WorkflowInstanceId);
+    }
+
     [Theory]
     [InlineData("association_correction_case_resolution_unavailable", "association_correction_case_resolution_unavailable")]
     [InlineData("association_correction_store_unavailable", "association_correction_store_unavailable")]

@@ -3,7 +3,7 @@ title: 'Correct and Supersede a Project Association'
 type: feature
 ticket: 10
 created: '2026-12-20'
-status: in-progress
+status: built
 baseline_revision: '348ad7fae9f31431083757facbd6b590f46ecdac'
 route: full
 route_source: auto
@@ -11,7 +11,7 @@ risk: high
 review: quick
 review_source: pinned
 lenses_ran: [quick]
-review_loop_iteration: 1
+review_loop_iteration: 2
 context:
   - _bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/epic-email-intake-association-production-correction.md
   - _bmad-output/initiative-chatbot/architecture-chatbot-2026-09-14/architecture-chatbot-2026-09-14.md
@@ -83,7 +83,8 @@ context:
 - [x] `src/Hexalith.ChatBot.Server/{Association/Scoring,Governance/Policy}/` -- implement separately versioned M1 correction-derived learned-signal dataset/store with full provenance/redaction/calibration validation and scorer integration emitting inspectable score influence or zero-influence typed explainable exclusion/conflict reasons -- satisfies FR96 without allowing silent auto-association.
 - [x] `src/Hexalith.ChatBot.UI/` -- update S2 correction entry (`AssociationReview.razor`, `ChatBotAssociationReviewActions.razor`, Fluxor state/effects/reducers, `AssociationReviewService`, EN/FR resources) to send `DecisionSlotId`/`ExpectedRevision` on `CorrectEmailProjectAssociation`, render predecessor/successor identity, wire target/rationale field-scoped error focus, handle `evidence-expired`, F4 timeout lock, 409 reload, and non-claiming `Correcting` state -- satisfies UX-DR34/47/59 and WCAG 2.2 AA.
 - [x] `tests/` -- add/update unit, integration, contract, UI, and live Kestrel + Chromium + axe-core EN/FR E2E tests covering every I/O matrix row and existing propagation compatibility -- proves zero regressions and Story 2.10 acceptance.
-- [ ] Verify mapped Debug with ChatBot's shared Git index and repeat the pinned quick review. The isolated checks and remaining revision mismatch are recorded below.
+- [x] Verify mapped Debug with the exact ChatBot index and repeat the pinned quick review.
+- [x] Resolve the third review's findings, run the verification commands on the resulting tree and check the seven acceptance scenarios.
 
 **Acceptance Criteria:**
 - R7, R8, R23 (FR7, FR8, FR63, FR90): WHEN an authorized Project owner submits `CorrectEmailProjectAssociation` with target, rationale, evidence, `operation_id`, `decisionSlotId`, and `expectedRevision`, the system shall validate current tenant, workflow, intake, source/target Project authority, policy, source, evidence, and reversibility through `CommandGateway`, deny invalid/stale/unauthorized/unsupported/irreversible attempts before state change with a safe reason, and commit an immutable superseding correction entering `Correcting` with distinct predecessor/successor identity while leaving original source and prior decisions unchanged.
@@ -94,6 +95,71 @@ context:
 
 ## Implementation Notes
 
+### Resume on 2026-12-25
+
+ChatBot `8096008423f58c8ce5226475de932b9d068c9cc8` contains the first review loop's patches. Builds, Parties and Tenants have newer local checkouts. The solution compiled all 92 mapped projects with zero errors and seven existing Platform `CS0618` warnings. The isolated mapped AppHost started, reported resources still starting through `aspire describe` and stopped cleanly. This checks startup only.
+
+To reproduce the pin check without changing a checkout, use `run-with-temp`. Copy the ChatBot working files and its Git index under `$TMPDIR`. For each stage-zero gitlink returned by `git ls-files --stage references`, make a local `git clone --shared --no-checkout` from the corresponding root module and check out that exact object detached **in the disposable copy only**. Compare the parent index bytes, then compare the 16 gitlinks and verify `git diff --exit-code -- references` before running the commands below. The unmodified index selected Builds `12496d72`, Parties `5b7f7d3f` and Tenants `962198fb`. The mapping tool reported `HXW009` for Platform's different catalog pin and accepted the root catalog. No fetch, index override, dependency bump or nested checkout was needed. Running the wrapper against a mismatched working copy can still correctly refuse it with `HXW004`.
+
+The attachment projection now binds storage evidence and pending confirmations to the submitting Project and association. An older non-pristine reference with no recorded binding stays withheld on materialization until the owner proves its binding. Never infer the original owner from the new Project. A disabled M1 policy returns a redacted zero-contribution reason without reading learned records. When the combined routing scope would exceed 32 Projects, scoring fails closed to avoid dropping a possible conflict.
+
+<details>
+<summary>Repeat the mapped Debug build from this workspace root</summary>
+
+This local check uses the original index, the working source including untracked files, and the existing submodule object databases. It stops if a recorded object is missing.
+
+```bash
+run-with-temp bash <<'CHECK'
+set -euo pipefail
+export ROOT=$PWD
+export WORK="$TMPDIR/chatbot" MSBUILDDISABLENODEREUSE=1
+mkdir -p "$WORK/.git/objects/info" "$WORK/.git/refs"
+cp .git/index "$WORK/.git/index"
+git rev-parse HEAD > "$WORK/.git/HEAD"
+printf '%s\n' "$ROOT/.git/objects" > "$WORK/.git/objects/info/alternates"
+git ls-files -co --exclude-standard -z -- . ':!references' | rsync -a --from0 --files-from=- . "$WORK/"
+git ls-files --stage references > "$TMPDIR/gitlinks"
+while read -r mode sha stage path; do
+  test "$mode" = 160000 && test "$stage" = 0 || exit 1
+  git -C "$path" cat-file -e "$sha^{commit}"
+  git clone -q --shared --no-checkout "$ROOT/$path" "$WORK/$path"
+  git -C "$WORK/$path" -c advice.detachedHead=false checkout -q --detach "$sha"
+  test "$(git -C "$WORK/$path" rev-parse HEAD)" = "$sha"
+done < "$TMPDIR/gitlinks"
+cd "$WORK"
+cmp "$ROOT/.git/index" .git/index
+git ls-files --stage references | cmp "$TMPDIR/gitlinks" -
+git diff --exit-code -- references
+python3 .github/scripts/with-source-mapping.py dotnet build Hexalith.ChatBot.slnx --configuration Debug -m:1
+CHECK
+```
+
+</details>
+
+## Verification & AC Proof
+
+The Release commands in [Verification](#verification) passed on the uncommitted changes over `80960084`. The build reported zero warnings and zero errors. All 7,337 ordinary tests passed with zero skips, up from 7,308 on the unchanged baseline. The project totals were AppHost 21, Architecture 136, Cli 64, Client 159, Conformance 263, Contracts 661, Mcp 74, Server 5,017, Testing 65, UI 816 and Workers 61. The two Python suites passed 15 and 1 checks. The generated client SHA-256 matched. The 17 browser cases passed separately with no skips or reported axe violations. The 1,482 focused server tests overlap the full suite.
+
+The final attachment retry check covers a pause before `retrying` as well as a pause after it. `ManualAttachmentRetryPausedByCorrectionCanRejoin` and `PausedInitialAttachmentCaptureRecoversOnOwnerRedeliveryOnly` verify that review receives a fresh failure version for a paused attempt and that a valid redelivery can resume it.
+
+The focused runs use Release packages. The live UI tests host Kestrel with a test client. The owner and receipt tests use controlled fixtures. A6 and A13 remain open. Live owner execution and manual screen-reader testing are **NOT VERIFIED**.
+
+| Requirement | Implementation | Executed regression | Observed result |
+| --- | --- | --- | --- |
+| R7, R23 | `GovernedOperationAggregate.cs:3517`, `ChatBotReceiptFingerprint.cs:34` | `CorrectionUsesCurrentOptInAndCommittedReceiptRequiresBothProjectsForReplayAndCompetition` | A committed equivalent request replays only with both grants. |
+| R8 | `CoarseIdempotencyComposer.cs:17` | `CorrectionRetryWithSameIdentityUsesNormalizedRationale` | Both stores replay the original identity. Changed rationale conflicts. |
+| R21 | `AttachmentCaptureCoordinator.cs:78`, `ProjectConversationAttachmentReferenceView.cs:100`, `TaskIntentReviewQueryHandler.cs:57` | `ReassignmentCannotRetargetAttachmentOrExposeStoredEvidence`, `TaskIntentReviewEndpointShouldFailClosedWhenCorrectedContextIsStale` | Both stores withhold prior evidence. A change during the read blocks source content and actions. |
+| R29 | `AssociationProjectionHandler.cs:615`, `AssociationScoringOrchestrator.cs:270`, `AcceptedCommandDispatcher.cs:321` | `FailedInvalidationStillPersistsLearnedSignalBeforeRedelivery`, `DisabledPolicyPreservesAutomaticRoutingWhenTheLearnedStoreStallsAsync`, `LearnedRoutingKeepsCommittedScopeReadableAsync`, `LearnedConflictRequiresCurrentProjectAuthorityAtDispatchAsync`, `LearnedProjectRevocationWithholdsAnAutomaticScoringReceiptAsync` | Repair persisted the signal. Deterministic output stayed intact. The 32/33 boundary and grant withdrawal passed. |
+| R7, R8, R21, R23, R29 | `AssociationReviewReducers.cs:337`, `AssociationReviewEffects.cs:296`, `ProjectConversationService.cs:121` | `DelayedRefreshCannotRestorePreCorrectionReview`, `UnreadableCorrectionResponsePurgesDeniedDataOrLocksOriginalIdentityAsync`, `AutomaticAssociationShowsSourceEvidenceAndSmallLearnedContributionsAsync`, `Story210CorrectionEntryCommitValidationConflictTimeoutAndAuthDenialPassAxe` | All 203 focused UI tests and 17 live browser tests passed with no skips. Both locales retained evidence and displayed small positive contributions. |
+
+### Additional browser coverage during Story 2.11
+
+The expanded browser run on the Story 2.10 source passed 24 of 25 checks. `PendingCompetitionPreservesDraftStaleResumeRecoversAndCorrectionRequiresDistinctDestination` failed again in isolation. Its simulated response omitted the current Project and authorized destinations. The test now supplies both, checks that the current Project is excluded and verifies the user must select the other Project. The isolated Kestrel and Chromium rerun passed with zero skips. No production authorization rule changed.
+
+During [Story 2.11 integration](story-coordinate-complete-correction-propagation-result.md#integration-review), the additional checks covered a stale refresh denying access after local validation, an unreadable conflict, a pending upload racing intake replay and a second capture observing a provisional upload. The owner assignment now distinguishes a historical correction from a new manifest-backed correction. The latter assigns operations as soon as the plan is committed. A previous Project's stored file stays excluded after a verified reassignment without suppressing the corrected destination's authorized email evidence.
+
+The [final integrated verification](story-coordinate-complete-correction-propagation-result.md#verification--ac-proof) passed after the additional fixes. The 7,415 ordinary tests and 52 browser checks include the earlier scenarios. The separate counts above describe the Story 2.10 checkpoint before starting Story 2.11.
+
 ### Review loop 1 · 2026-12-25
 
 - Q01–Q08 and D2–D4. Admission distinguishes authorized retries from fresh work. A fresh request verifies the capture, predecessor, revision, owner grants, current policy and active destination before reservation and again at dispatch. Equivalence includes normalized rationale. Refusals use safe attempt evidence.
@@ -103,7 +169,7 @@ context:
 - The Projects v1 list and detail calls explicitly request the required audited metadata. The response exposes at most 32 authorized IDs. Denied rows do not consume those 32 choices. The default local Projects identity lacks the additional inspection permission. No credential grants, owner gates or dependency pins changed.
 - Before enabling reads over a prior installation with active corrections, replay the association projection to populate the new tenant-scoped active correction index. Historical per-project index entries alone do not populate it. The A6/A13 refusal remains in force. Browser evidence covers the live UI against a test client. Owner integration and manual screen-reader testing are outside this run.
 
-### Verification on 2026-12-25
+### Earlier verification before the index was reconciled
 
 The working tree based on `e2382900eebcede4232eb69f19809e49cf9862c1` contains the changes for Q01–Q25 and the 48 Chunk 2 patches. The approved intent and acceptance criteria are unchanged. The two existing deferrals remain open. No completion or live owner claim is made.
 
@@ -159,6 +225,21 @@ Q01–Q25 exposed gaps between the approved criteria and the implementation task
 - **R7/R8/UX-DR47/59** · In `AssociationRoutingStatusQueryHandler.cs`, the OpenAPI contract, generated client, association UI service, components and reducers, provide the real current source and a separately authorized destination choice without restoring discarded alternatives. Use the existing owner lookup and current evidence. Keep one operation identity across navigation and uncertain responses until reconciliation, reload stale 409s and link field errors. Cover the actual server response shape and EN/FR keyboard and accessibility behavior.
 
 ## Review Triage Log
+
+### Pass 3 (pinned quick, 2026-12-25)
+
+All 13 groups of fixes passed verification. The final mapped Debug run compiled 92 projects with seven existing Platform warnings and zero errors. The source and test files in both verification copies matched the working tree. `git diff --check` passed. The two earlier deferrals are unchanged at the Story 2.10 boundary. The story is ready for review, with no completion decision.
+
+Three independent reviewers checked the Story 2.10 changes from `348ad7fa` through `80960084`, including callers, tests and the acceptance matrix. They covered 66 admission, scoring and aggregate files, 36 containment and projection files, and 45 contract and UI files. Their findings group into these fixes.
+
+| Requirement | Regression to check |
+| --- | --- |
+| R8, R23 | Equivalent retries with the same operation ID, normalized rationale and committed receipts agree with the decision slot. |
+| R21 | Paused attachment work stays recoverable. A pending confirmation cannot change owner or disclose an earlier Project's files. A correction during a task-intent read suppresses content and actions. |
+| R21, R29 | Proposal invalidation uses a stable accepted transport ID. A failed invalidation cannot starve independent signal recording. |
+| R29 | A stalled disabled store cannot change M0. Dispatch rechecks learned-only conflicts. Combined routing scope remains readable at the 32-Project limit. |
+| R7, R29 | Source evidence remains visible through validation, and confirmed learned provenance and small contributions remain inspectable. |
+| R8, R21 | A stale refresh cannot restore old data. Malformed responses preserve uncertain operation identity or purge private state on denial. |
 
 ### Pass 1 (`quick`, 2026-12-20) — Verdicts: 7 high, 4 medium, 0 low, 0 false, 0 maybe-false (11 patches, 0 deferred, 0 loopbacks)
 
@@ -334,3 +415,31 @@ Run local checks with `run-with-temp` and place disposable source copies, feeds 
 - `R3` (`REFUTED` — `src/Hexalith.ChatBot.Server/Audit/AuditEnvelopeFactory.cs:1223-1260` does not emit `decision-slot` or `revision` for any association decision command; `AcceptedCommandDispatcher.cs:1476-1489` binds both uniformly on the participating envelope for all decision types).
 - `R5` (`REFUTED` — `src/Hexalith.ChatBot.Server/Operations/GovernedOperationAggregate.cs:3559,3662,3719` requires `PredecessorAssociationId` to be a ULID `AssociationWorkflowId`, while distinct per-revision successor identity is modeled via `CorrectionId = "{associationId}:correction:{nextSourceVersion}"`).
 - `R31` (`REFUTED` — `src/Hexalith.ChatBot.Contracts/` defines `idempotency_conflict_correction` / `idempotency_conflict_association_decision` / `association_stale_evidence` as the platform 409 codes rather than literal `revision-conflict`/`decision-conflict`/`operation-conflict`, and `ChatBotCommandAdmissionPipeline.cs:778-782` intentionally returns `CanonicalExecutionUnavailable` on pending/non-disclosable collisions to prevent cross-actor enumeration).
+
+### 2026-12-25 — Uncommitted working tree over `80960084` (Medium Review)
+
+**Code review complete.** 0 `decision-needed`, 17 `patch`, 0 `defer`, 0 rejected.
+
+#### Patch
+
+- [x] [Review][Patch] In-flight background refresh settling between `ReduceCorrectionSubmitStarted` and `ReduceCorrectionRejected` drops 401/403 authority denials and leaves `IsRefreshing` permanently stuck `true` [`src/Hexalith.ChatBot.UI/State/AssociationReview/AssociationReviewReducers.cs:339-349`, `src/Hexalith.ChatBot.UI/State/AssociationReview/AssociationReviewReducers.cs:508-514`]
+- [x] [Review][Patch] `UpsertAttachmentStorageOutcomeAsync` and `UpsertAttachmentSafetyOutcomeAsync` filter re-materialization by `outcome.ProjectId`, leaving reassigned destination Project attachment rows stale (leaking AI context evidence) or permanently withheld after fence rollback [`src/Hexalith.ChatBot.Server/Projections/ReadModelProjectConversationProjectionStore.cs:405-416`, `src/Hexalith.ChatBot.Server/Projections/InMemoryProjectConversationProjectionStore.cs:343-356`]
+- [x] [Review][Patch] `ProjectConversationAttachmentReferenceView.WithSafetyOutcome` unconditionally clears `SubmissionFenceId = null` during `RetryState == "awaiting-confirmation"`, breaking unsubmitted-fence rollback [`src/Hexalith.ChatBot.Server/Projections/ProjectConversationAttachmentReferenceView.cs:210`]
+- [x] [Review][Patch] Contended submission fence on manual attachment retry (`Attempt > 0`) skips without recording failure, stranding the review stream in `"retrying"` and blocking recovery and subsequent retries [`src/Hexalith.ChatBot.Server/Lifecycle/Attachments/AttachmentCaptureCoordinator.cs:91-99`, `src/Hexalith.ChatBot.Server/Lifecycle/Attachments/AttachmentCaptureCoordinator.cs:165-170`]
+- [x] [Review][Patch] `GovernedOperationState.Apply(MailboxEmailAssociationCorrected)` overwrites `_requiresCorrectionManifest` instead of latching it (`|=`), letting a post-manifest correction without a manifest fall back to unverified legacy completion [`src/Hexalith.ChatBot.Server/Operations/GovernedOperationState.cs:1122`]
+- [x] [Review][Patch] `DelayMailboxAssociationCorrectionPropagation` validates only the 64-hex shape of `AuditDigest` without reconstructing the P2 audit envelope, and omits UTC offset enforcement on `DelayedAtUtc` [`src/Hexalith.ChatBot.Server/Operations/GovernedOperationAggregate.cs:3787-3807`, `src/Hexalith.ChatBot.Server/Operations/GovernedOperationState.cs:1293`, `src/Hexalith.ChatBot.Server/Projections/CorrectionProgressProjection.cs:120`]
+- [x] [Review][Patch] Concurrent stream commits or transient poll failures discard tracked async `RemoteOperationId`s and abandon pre-deadline polling after round 5, forcing artificial P2 SLO breaches [`src/Hexalith.ChatBot.Server/Lifecycle/Workflows/CorrectionPropagationRunStoreActivity.cs:165-174`, `src/Hexalith.ChatBot.Server/Lifecycle/Workflows/CorrectionPropagationWorkflowRunner.cs:164`]
+- [x] [Review][Patch] `AssociationRoutingStatusQueryHandler.BuildAuthorizedStatusAsync` calls `RequireCurrentAuthority` inside a `try` whose `catch` swallows `ChatBotAuthorityLapsedException` [`src/Hexalith.ChatBot.Server/Queries/AssociationRoutingStatusQueryHandler.cs:148`, `src/Hexalith.ChatBot.Server/Queries/AssociationRoutingStatusQueryHandler.cs:160`]
+- [x] [Review][Patch] `AssociationScoringOrchestrator` >32-project M1 fail-closed guard only preserves `ConflictingDeterministicEvidence`, clobbering `ExternalSenderParanoidFailClosed` and `AuthenticityParanoidFailClosed` [`src/Hexalith.ChatBot.Server/Gateway/Stages/AssociationScoringOrchestrator.cs:310-319`]
+- [x] [Review][Patch] `ReadModelProjectConversationProjectionStore` executes `ReadModelWritePolicy.UpdateAsync` (`store.TrySaveAsync`) on no-op attachment transforms (`ReferenceEquals(current, next)`), mutating ETags under contention [`src/Hexalith.ChatBot.Server/Projections/ReadModelProjectConversationProjectionStore.cs:224-229`, `src/Hexalith.ChatBot.Server/Projections/ReadModelProjectConversationProjectionStore.cs:394-403`]
+- [x] [Review][Patch] `CorrectionImpactProof.RecordAsync` omits UTC offset validation and normalization before pre-commit audit write and digest computation [`src/Hexalith.ChatBot.Server/Association/CorrectionImpactProof.cs:23-37`]
+- [x] [Review][Patch] `CorrectionPropagationWorkflowRunner.RunManifestAsync` ignores activity-observed `SloExceeded` when workflow time lags `ISystemClock`, continuing store calls and sleeping 30s before recording P2 delay [`src/Hexalith.ChatBot.Server/Lifecycle/Workflows/CorrectionPropagationWorkflowRunner.cs:162-194`, `src/Hexalith.ChatBot.Server/Lifecycle/Workflows/CorrectionPropagationWorkflowRunner.cs:212-225`]
+- [x] [Review][Patch] `CorrectionPropagationWorkflowRunner.RunManifestAsync` shares the 5-round counter between failed `CallStartAsync` attempts and store attempts, starving store retries [`src/Hexalith.ChatBot.Server/Lifecycle/Workflows/CorrectionPropagationWorkflowRunner.cs:145-164`, `src/Hexalith.ChatBot.Server/Lifecycle/Workflows/CorrectionPropagationWorkflowRunner.cs:204-225`]
+- [x] [Review][Patch] `CorrectionPropagationWorkflowRunner.RunManifestAsync` never clears `reason` after transient failures recover, publishing a stale store-outage code to `OperationStatusWorkflowStatusSink` during subsequent healthy pending polls [`src/Hexalith.ChatBot.Server/Lifecycle/Workflows/CorrectionPropagationWorkflowRunner.cs:103`, `src/Hexalith.ChatBot.Server/Gateway/Status/OperationStatusWorkflowStatusSink.cs:59-77`]
+- [x] [Review][Patch] `CorrectionPropagationDelayActivity` conflates "already completed on time" with "P2 incident recorded" via `bool` return, causing `RunManifestAsync` to stamp `Delayed`/`SloExceeded` on an on-time completed correction [`src/Hexalith.ChatBot.Server/Lifecycle/Workflows/CorrectionPropagationDelayActivity.cs:42-48`, `src/Hexalith.ChatBot.Server/Lifecycle/Workflows/CorrectionPropagationWorkflowRunner.cs:113-143`]
+- [x] [Review][Patch] Single-shot `ReadCurrentAsync` after async `EventStoreCorrectionPropagationCommandWriter.SubmitAsync` races EventStore commit latency and leaves `EventStoreCorrectionPropagationCommandWriter.ReadAsync` untested [`src/Hexalith.ChatBot.Server/Lifecycle/Workflows/CorrectionPropagationStartActivity.cs:58-60`, `src/Hexalith.ChatBot.Server/Lifecycle/Workflows/CorrectionPropagationDelayActivity.cs:90-126`, `src/Hexalith.ChatBot.Server/Lifecycle/Workflows/CorrectionPropagationRunStoreActivity.cs:192-196`, `src/Hexalith.ChatBot.Server/Lifecycle/Workflows/EventStoreCorrectionPropagationCommandWriter.cs:19-26`]
+- [x] [Review][Patch] Stale ADR contradicts updated per-resource `IVectorReindexLedger.RebuildIfNewerAsync`, manifest-bound vector-reindex receipts, and coordinator readiness/scope contracts [`docs/adrs/correction-driven-vector-reindexing.md:45-64`]
+
+#### Rejected
+
+None.

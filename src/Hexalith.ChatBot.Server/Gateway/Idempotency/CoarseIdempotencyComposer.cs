@@ -13,8 +13,15 @@ internal static class CoarseIdempotencyComposer
         ChatBotGatewayContext context,
         DateTimeOffset now)
     {
-        CoarseIdempotencyRecord record = ComposeCore(context, now);
-        string bodyHash = HashCommandInput(context.Submission.Request.Command);
+        ArgumentNullException.ThrowIfNull(context);
+        var correction = IsAssociationCorrection(context)
+            ? (CorrectEmailProjectAssociation)Association.AssociationDecisionInput.Parse(
+                nameof(CorrectEmailProjectAssociation), context.Submission.Request.Command).Command
+            : null;
+        CoarseIdempotencyRecord record = correction is not null
+            ? ComposeAssociationCorrectionRecord(context, correction, now)
+            : ComposeCore(context, now);
+        string bodyHash = HashCommandInput(correction ?? context.Submission.Request.Command);
         string identityKey = HashParts(context.TenantBinding.TenantId, "command-identity", context.Submission.Request.CommandId);
         string fingerprint = HashParts(
             context.TenantBinding.TenantId,
@@ -67,11 +74,6 @@ internal static class CoarseIdempotencyComposer
         if (IsAssociationThresholdPolicy(context))
         {
             return ComposeAssociationThresholdPolicyRecord(context, now);
-        }
-
-        if (IsAssociationCorrection(context))
-        {
-            return ComposeAssociationCorrectionRecord(context, now);
         }
 
         if (IsAssociationDecision(context))
@@ -382,10 +384,9 @@ internal static class CoarseIdempotencyComposer
     private static bool IsAssociationDecision(ChatBotGatewayContext context)
         => Association.AssociationDecisionInput.Supports(context.Submission.Request.CommandType);
 
-    private static CoarseIdempotencyRecord ComposeAssociationCorrectionRecord(ChatBotGatewayContext context, DateTimeOffset now)
+    private static CoarseIdempotencyRecord ComposeAssociationCorrectionRecord(
+        ChatBotGatewayContext context, CorrectEmailProjectAssociation command, DateTimeOffset now)
     {
-        var input = Association.AssociationDecisionInput.Parse(nameof(CorrectEmailProjectAssociation), context.Submission.Request.Command);
-        var command = (CorrectEmailProjectAssociation)input.Command;
         CoarseIdempotencyOperationClass operation = CoarseIdempotencyOperationClass.Correction;
         string commandName = nameof(CorrectEmailProjectAssociation);
         string revision = command.SourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture);

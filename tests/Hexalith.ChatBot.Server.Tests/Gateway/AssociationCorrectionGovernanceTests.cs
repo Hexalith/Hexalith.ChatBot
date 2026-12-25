@@ -13,6 +13,7 @@ using Hexalith.ChatBot.Server.Gateway.Stages;
 using Hexalith.ChatBot.Server.Governance.Policy;
 using Hexalith.ChatBot.Server.Operations;
 using Hexalith.ChatBot.Server.Projections;
+using Hexalith.ChatBot.Server.Tests.Association;
 using Hexalith.ChatBot.Tests.TrustedAuthority;
 using Hexalith.EventStore.Contracts.Commands;
 using Hexalith.EventStore.Contracts.Results;
@@ -352,7 +353,8 @@ public sealed class AssociationCorrectionGovernanceTests
             Now.AddMinutes(5));
         return UiEnvelope(messageId, nameof(CorrectEmailProjectAssociation)) with
         {
-            Payload = JsonSerializer.SerializeToUtf8Bytes(audit.Bind(input, source)),
+            Payload = JsonSerializer.SerializeToUtf8Bytes(audit.Bind(input, source, impactManifest:
+                TestCorrectionImpactInventory.For(Tenant, command, messageId, CorrelationId, Now))),
         };
     }
 

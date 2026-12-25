@@ -13,6 +13,7 @@ using Hexalith.ChatBot.Contracts.Messages;
 using Shouldly;
 
 using Generated = Hexalith.ChatBot.Client.Generated;
+using Queries = Hexalith.ChatBot.Contracts.Queries;
 
 namespace Hexalith.ChatBot.Client.Tests;
 
@@ -67,6 +68,31 @@ public static class ClientGenerationTests
             ProjectConversationItemSourceProvenance provenance = Newtonsoft.Json.JsonConvert
                 .DeserializeObject<ProjectConversationItemSourceProvenance>($"\"{token}\"");
             GetWireValue(provenance).ShouldBe(token);
+        }
+    }
+
+    [Fact]
+    public static void CorrectionProgressShouldRetainTypedFailuresDispositionsAndIncidentsOnTheWire()
+    {
+        DateTimeOffset start = new(2026, 12, 19, 10, 15, 0, TimeSpan.Zero);
+        const long revision = 4_000_000_000L;
+        Queries.AssociationCorrectionProgress progress = new(revision, start,
+            [new(new string('a', 64), "sent-mail", "Mailbox", revision - 1, "disposition", "cannot-repair",
+                [new(revision + 2, start, start.AddMinutes(2), revision - 1, revision - 1, "failed"),
+                 new(revision + 4, start.AddMinutes(11), start.AddMinutes(12), revision - 1, revision - 1, "cannot-repair")])],
+            [new(new string('b', 64), "P2", revision + 3, start.AddMinutes(10), "operations", "escalate-to-operations")]);
+
+        JsonElement pending = JsonSerializer.SerializeToElement(progress, JsonSerializerOptions.Web);
+        pending.TryGetProperty("completedAtUtc", out _).ShouldBeFalse();
+        foreach (var snapshot in new[] { progress, progress with { CompletedAtUtc = start.AddMinutes(13) } })
+        {
+            string json = JsonSerializer.Serialize(snapshot, JsonSerializerOptions.Web);
+            var client = Newtonsoft.Json.JsonConvert.DeserializeObject<Generated.AssociationCorrectionProgress>(json).ShouldNotBeNull();
+            client.CompletedAtUtc.ShouldBe(snapshot.CompletedAtUtc);
+            client.Items.Single().Attempts.Select(attempt => attempt.Outcome).ShouldBe(["failed", "cannot-repair"]);
+            client.Incidents.Single().Revision.ShouldBe(revision + 3);
+            JsonElement.DeepEquals(JsonSerializer.SerializeToElement(snapshot, JsonSerializerOptions.Web),
+                JsonSerializer.Deserialize<JsonElement>(Newtonsoft.Json.JsonConvert.SerializeObject(client))).ShouldBeTrue();
         }
     }
 

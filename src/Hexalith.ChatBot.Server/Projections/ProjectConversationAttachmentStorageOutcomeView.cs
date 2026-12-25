@@ -19,6 +19,15 @@ internal sealed record ProjectConversationAttachmentStorageOutcomeView(
     long SourceVersion,
     string CorrelationId)
 {
+    /// <summary>Unique invocation installing the provisional confirmation fence.</summary>
+    internal string? SubmissionFenceId { get; init; }
+
+    /// <summary>Original immutable reference for compare-and-set and exact non-submission rollback.</summary>
+    internal ProjectConversationAttachmentReferenceView? BeforeSubmission { get; init; }
+
+    /// <summary>True only when this invocation has made no call to Folders.</summary>
+    internal bool UndoUnsubmitted { get; init; }
+
     public static ProjectConversationAttachmentStorageOutcomeView Stored(
         ProjectConversationAttachmentStorageCandidate candidate,
         string folderId,

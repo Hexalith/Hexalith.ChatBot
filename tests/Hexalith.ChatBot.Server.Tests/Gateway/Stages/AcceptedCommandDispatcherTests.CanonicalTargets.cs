@@ -5,6 +5,7 @@ using Hexalith.ChatBot.Server.Authorization;
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Identities;
 using Hexalith.ChatBot.Server.Authentication;
+using Hexalith.ChatBot.Server.Tests.Association;
 using Hexalith.ChatBot.Tests.TrustedAuthority;
 using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Stages;
@@ -143,6 +144,7 @@ public sealed partial class AcceptedCommandDispatcherTests
             associationPolicy: correctionFixture?.AssociationPolicy,
             associationSource: correctionFixture?.AssociationSource,
             directory: new ActiveProjectDirectory(),
+            correctionInventory: new TestCorrectionImpactInventory(),
             admissionEvidence: correctionFixture?.AdmissionEvidence);
         await dispatcher.DispatchAsync(context, TestContext.Current.CancellationToken);
         decision.Principal!.IsCurrent(clock.UtcNow).ShouldBeFalse();

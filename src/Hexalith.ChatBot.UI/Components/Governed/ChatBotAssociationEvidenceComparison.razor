@@ -29,6 +29,9 @@
     else
     {
         <div class="chatbot-association-comparison__grid" data-chatbot-comparison-count="@ComparedCandidates.Count">
+            @{
+                HashSet<(string Reference, string Fingerprint)> shownFreshness = new();
+            }
             @for (int candidateIndex = 0; candidateIndex < ComparedCandidates.Count; candidateIndex++)
             {
                 int currentCandidateIndex = candidateIndex;
@@ -70,7 +73,7 @@
                                     @foreach (AssociationLearnedSignalModel learned in item.LearnedSignals)
                                     {
                                         @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalReasonLabel], learned.ReasonCode)
-                                        @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.WhyProjectConfidenceContributionLabel], learned.AppliedContribution.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture))
+                                        @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.WhyProjectConfidenceContributionLabel], learned.AppliedContribution.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture))
                                         @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalDatasetLabel], learned.DatasetVersion)
                                         @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewCorrectionSuccessor], learned.SourceCorrectionId)
                                         @if (!string.IsNullOrWhiteSpace(learned.CalibrationRunReference))
@@ -88,11 +91,15 @@
                                     AssociationEvidenceModel evidence = item.Evidence[index];
                                     string chipId = EvidenceStableId(currentCandidateIndex, index);
                                     bool canOpen = OnEvidenceSelected.HasDelegate && AssociationReviewRendering.CanOpenEvidence(evidence);
+                                    bool showFreshness = ShowFreshness && !evidence.IsRestricted &&
+                                        shownFreshness.Add((evidence.Reference, evidence.Fingerprint));
                                     <ChatBotEvidenceChip Text="@AssociationReviewRendering.EvidenceText(evidence, UiText)"
                                                          State="@evidence.State"
                                                          CanOpenEvidence="@canOpen"
                                                          UnavailableReason="@evidence.UnavailableReason"
-                                                         ShowFreshnessIndicator="false"
+                                                         ShowFreshnessIndicator="@showFreshness"
+                                                         FreshnessState="@(showFreshness ? evidence.FreshnessState : null)"
+                                                         ObservedAtUtc="@(showFreshness ? evidence.ObservedAtUtc : null)"
                                                          StableId="@chipId"
                                                          ActivationId="@chipId"
                                                          IsExpanded="@(canOpen ? string.Equals(ExpandedChipId, chipId, StringComparison.Ordinal) : null)"
@@ -119,6 +126,10 @@
     /// <summary>Gets or sets all authorized candidates for desktop side-by-side comparison.</summary>
     [Parameter]
     public IReadOnlyList<AssociationCandidateModel>? Candidates { get; set; }
+
+    /// <summary>Shows one freshness indicator per reference when the candidate rows are hidden.</summary>
+    [Parameter]
+    public bool ShowFreshness { get; set; }
 
     /// <summary>Gets or sets the currently selected candidate project identifier.</summary>
     [Parameter]
@@ -149,7 +160,7 @@
     public EventCallback<(AssociationCandidateModel Candidate, AssociationEvidenceModel Evidence, string ChipId)> OnEvidenceSelected { get; set; }
 
     private IReadOnlyList<AssociationCandidateModel> ComparedCandidates
-        => Candidates is { Count: >= 2 } list
+        => Candidates is { Count: > 0 } list
             ? list
             : Candidate is { } single
                 ? [single]

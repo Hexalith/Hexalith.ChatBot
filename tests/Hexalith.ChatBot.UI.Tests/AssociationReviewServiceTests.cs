@@ -32,15 +32,102 @@ public sealed class AssociationReviewServiceTests
         review.Candidates.Single().DisplayLabel.ShouldBe("Authorized candidate");
     }
 
-    [Fact]
-    public async Task ServicesShouldMapLearnedSignalEvaluationsAndCandidateLearnedProvenance()
+    /// <summary>Progress belongs to an authorized human correction read and is detached from the transport DTO.</summary>
+    [Theory]
+    [InlineData(LifecycleState.CorrectionDelayed, MailboxAssociationContextState.Current, true)]
+    [InlineData(LifecycleState.Correcting, MailboxAssociationContextState.Stale, false)]
+    [InlineData(LifecycleState.Corrected, MailboxAssociationContextState.Unavailable, false)]
+    [InlineData(LifecycleState.Corrected, null, false)]
+    [InlineData(LifecycleState.Associated, MailboxAssociationContextState.Current, false)]
+    public async Task CorrectionProgressRequiresCurrentCorrectionContextAsync(
+        LifecycleState lifecycle, MailboxAssociationContextState? context, bool visible)
     {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        AssociationLearnedSignalProvenance learnedProvenance = new()
+        const string operation = "01ARZ3NDEKTSV4RRFFQ69G5FCM";
+        DateTimeOffset start = new(2026, 12, 19, 10, 15, 0, TimeSpan.Zero);
+        AssociationCorrectionProgress progress = new()
+        {
+            SourceVersion = 3,
+            StartedAtUtc = start,
+            Items = [new()
+            {
+                ItemId = new string('a', 64), Kind = "sent-mail", Owner = "Mailbox", SourceVersion = 4,
+                RequiredOutcome = "disposition", State = "failed",
+                Attempts = [new() { Revision = 5, Outcome = "failed", OldSourceVersion = 4, NewSourceVersion = 4,
+                    StartedAtUtc = start, CompletedAtUtc = start.AddMinutes(2) }],
+            }],
+            Incidents = [new()
+            {
+                IncidentId = new string('b', 64), Revision = 6, Severity = "P2", DelayedAtUtc = start.AddMinutes(11),
+                ResponsibleOwnerRole = "operations", SafeNextAction = "escalate-to-operations",
+            }],
+        };
+        AssociationReviewService service = new(new FakeChatBotClient
+        {
+            ConfigureAssociationRead = status =>
+            {
+                status.LifecycleState = lifecycle;
+                status.MailboxAssociationContext = context is null ? null : new() { State = context.Value };
+                status.OperationId = operation;
+                status.CorrectionProgress = progress;
+            },
+        }, AssociationReviewTestText.Create());
+
+        var review = await service.GetAssociationReviewAsync("01ARZ3NDEKTSV4RRFFQ69G5FAZ", TestContext.Current.CancellationToken);
+        progress.Items.Single().Attempts.Clear();
+        progress.Items.Clear();
+        progress.Incidents.Clear();
+        review.CanCorrect.ShouldBeFalse();
+        if (visible)
+        {
+            review.CorrectionOperationId.ShouldBe(operation);
+            var snapshot = review.CorrectionProgress.ShouldNotBeNull();
+            snapshot.Items.Single().Attempts.Single().Outcome.ShouldBe("failed");
+            snapshot.Incidents.Single().Severity.ShouldBe("P2");
+        }
+        else
+        {
+            review.CorrectionOperationId.ShouldBeNull();
+            review.CorrectionProgress.ShouldBeNull();
+        }
+    }
+
+    /// <summary>Malformed identifiers must never render or turn a partial owner list into an apparent success.</summary>
+    [Theory]
+    [InlineData("item")]
+    [InlineData("incident")]
+    [InlineData("operation")]
+    [InlineData("correlation")]
+    public async Task CorrectionProgressRejectsRawIdentifiersAsync(string field)
+    {
+        const string privateReference = "owner@example.test";
+        AssociationReviewService service = new(new FakeChatBotClient
+        {
+            ConfigureAssociationRead = status =>
+            {
+                status.LifecycleState = LifecycleState.CorrectionDelayed;
+                status.MailboxAssociationContext = new() { State = MailboxAssociationContextState.Current };
+                status.OperationId = field == "operation" ? privateReference : "01ARZ3NDEKTSV4RRFFQ69G5FCM";
+                if (field == "correlation") { status.CorrelationId = privateReference; }
+                status.CorrectionProgress = new()
+                {
+                    Items = [new() { ItemId = field == "item" ? privateReference : new string('a', 64) }],
+                    Incidents = [new() { IncidentId = field == "incident" ? privateReference : new string('b', 64) }],
+                };
+            },
+        }, AssociationReviewTestText.Create());
+
+        InvalidDataException failure = await Should.ThrowAsync<InvalidDataException>(() =>
+            service.GetAssociationReviewAsync("01ARZ3NDEKTSV4RRFFQ69G5FAZ", TestContext.Current.CancellationToken));
+        failure.Message.ShouldNotContain(privateReference);
+    }
+
+    private static AssociationLearnedSignalProvenance LearnedProvenance(string? targetProjectId)
+        => new()
         {
             DatasetVersion = "association-learned.dataset.m1.v1",
             SourceCorrectionId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ:correction:3",
             SourceAssociationId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+            TargetProjectId = targetProjectId,
             PolicySnapshotVersion = "policy-m1-v1",
             AuthorizationEvidenceRef = "correction-decision:01ARZ3NDEKTSV4RRFFQ69G5FB1",
             FeatureKind = "conversation-thread-correction",
@@ -54,23 +141,18 @@ public sealed class AssociationReviewServiceTests
             RecordedAtUtc = new DateTimeOffset(2026, 5, 31, 9, 0, 0, TimeSpan.Zero),
             ExpiresAtUtc = new DateTimeOffset(2026, 6, 30, 9, 0, 0, TimeSpan.Zero),
         };
+
+    [Fact]
+    public async Task ServicesShouldMapLearnedSignalEvaluationsAndCandidateLearnedProvenance()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        AssociationLearnedSignalProvenance learnedProvenance = LearnedProvenance(null);
         FakeChatBotClient client = new()
         {
             ConfigureAssociationRead = status =>
             {
                 status.LearnedSignalEvaluations = [learnedProvenance];
-                status.Candidates.Single().ConfidenceInputs =
-                [
-                    new AssociationConfidenceInput
-                    {
-                        SignalClass = AssociationSignalClass.Correction,
-                        ReasonCode = AssociationReasonCode.CorrectionLearnedSignalApplied,
-                        Weight = 0.15,
-                        EvidenceReference = "correction-learned:01ARZ3NDEKTSV4RRFFQ69G5FAZ:correction:3",
-                        EvidenceFingerprint = "fp-learned-1",
-                        LearnedProvenance = learnedProvenance,
-                    },
-                ];
+                status.Candidates.Single().ConfidenceInputs = [CorrectionInput(learnedProvenance)];
             },
         };
         AssociationReviewService reviewService = new(client, AssociationReviewTestText.Create());
@@ -91,6 +173,57 @@ public sealed class AssociationReviewServiceTests
             .GetAssociationWhyPanelAsync("01ARZ3NDEKTSV4RRFFQ69G5FBB", "01ARZ3NDEKTSV4RRFFQ69G5FAZ", token);
         whyPanel.LearnedSignalEvaluations.ShouldHaveSingleItem().ShouldBe(reviewLearned);
     }
+
+    /// <summary>After confirmation only the current Project's retained confidence inputs explain the decision.</summary>
+    [Fact]
+    public async Task ConfirmedWhyPanelUsesOnlyCurrentCandidateLearnedProvenanceAsync()
+    {
+        const string currentProject = "01ARZ3NDEKTSV4RRFFQ69G5FBB";
+        const string otherProject = "01ARZ3NDEKTSV4RRFFQ69G5FBC";
+        const string associationId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ";
+        AssociationLearnedSignalProvenance current = LearnedProvenance(currentProject);
+        current.AppliedContribution = 0.0004;
+        AssociationLearnedSignalProvenance other = LearnedProvenance(otherProject);
+        other.SourceCorrectionId = "01ARZ3NDEKTSV4RRFFQ69G5FAX:correction:4";
+        FakeChatBotClient client = new()
+        {
+            ConfigureAssociationRead = status =>
+            {
+                status.LifecycleState = LifecycleState.Associated;
+                status.CurrentProjectId = currentProject;
+                status.LearnedSignalEvaluations = [];
+                status.Candidates.Single().ConfidenceInputs = [CorrectionInput(current), CorrectionInput(other)];
+                status.Candidates.Add(new()
+                {
+                    ProjectId = otherProject,
+                    Rank = 2,
+                    EvidenceRefs = [],
+                    ReasonCodes = [other.ReasonCode],
+                    ConfidenceInputs = [CorrectionInput(other)],
+                });
+            },
+        };
+        ProjectConversationService service = new(client);
+        var panel = await service.GetAssociationWhyPanelAsync(currentProject, associationId, TestContext.Current.CancellationToken);
+        AssociationLearnedSignalModel retained = panel.LearnedSignalEvaluations.ShouldHaveSingleItem();
+        retained.SourceCorrectionId.ShouldBe(current.SourceCorrectionId);
+        retained.AppliedContribution.ShouldBe(current.AppliedContribution);
+        retained.CalibrationRunReference.ShouldBe(current.CalibrationRunReference);
+
+        var otherPanel = await service.GetAssociationWhyPanelAsync(otherProject, associationId, TestContext.Current.CancellationToken);
+        otherPanel.LearnedSignalEvaluations.ShouldBeEmpty();
+    }
+
+    private static AssociationConfidenceInput CorrectionInput(AssociationLearnedSignalProvenance signal)
+        => new()
+        {
+            SignalClass = AssociationSignalClass.Correction,
+            ReasonCode = signal.ReasonCode,
+            Weight = signal.AppliedContribution,
+            EvidenceReference = $"correction-learned:{signal.SourceCorrectionId}",
+            EvidenceFingerprint = "fp-learned-1",
+            LearnedProvenance = signal,
+        };
 
     [Fact]
     public async Task ServiceShouldSubmitChooseCandidateThroughClientAndRefreshRoutingStatus()

@@ -10,6 +10,6 @@ internal sealed class CorrectionPropagationScopeActivity(ICorrectionPropagationA
         CorrectionPropagationRequest input)
     {
         ArgumentNullException.ThrowIfNull(input);
-        return Task.FromResult(activityCatalog.Scope);
+        return Task.FromResult(input.ImpactManifest is null ? activityCatalog.Scope : input.RequireManifest().StoreKeys);
     }
 }

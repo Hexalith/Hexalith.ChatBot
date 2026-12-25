@@ -58,7 +58,9 @@ internal sealed class AcceptedCommandDispatcher(
     IChatBotAdmissionEvidenceValidator? admissionEvidence = null,
     ChatBotAttemptRecorder? attempts = null,
     Adapters.Projects.IProjectDirectory? directory = null,
-    ICorrectedContextReadinessPolicy? correctedContextReadiness = null) : ICommandDispatcher
+    ICorrectedContextReadinessPolicy? correctedContextReadiness = null,
+    ICorrectionImpactInventory? correctionInventory = null,
+    ICorrectionPropagationActivityCatalog? correctionCatalog = null) : ICommandDispatcher
 {
     // Story 8.2: always-on operational metrics seam. Defaults to no-op so existing call sites/tests keep working;
     // DI injects the real singleton in production.
@@ -117,6 +119,17 @@ internal sealed class AcceptedCommandDispatcher(
             {
                 var binding = await BindDecisionAsync(context, decision, cancellationToken).ConfigureAwait(false);
                 plan = plan with { Payload = binding.Payload, DecisionTime = binding.CheckedAt };
+                if (binding.Manifest is { } manifest)
+                {
+                    // Projects case resolution remains a retryable workflow activity after acceptance.
+                    plan = plan with
+                    {
+                        CorrectionPropagation = new(manifest.TenantId, context.Actor.ActorId, manifest.AssociationId,
+                            manifest.IntakeId, manifest.CorrectionId, manifest.WorkflowInstanceId, manifest.PriorProjectId,
+                            manifest.CorrectedProjectId, manifest.SourceVersion, manifest.CorrelationId, manifest.StartedAtUtc,
+                            manifest.EstimatedCompletionAtUtc, OperationId: manifest.OperationId) { ImpactManifest = manifest },
+                    };
+                }
                 if (decision.Command is AssociateEmailToProject confirm)
                 {
                     // The confirmation produces the Project item. A following note advances only the review cursor.
@@ -319,7 +332,8 @@ internal sealed class AcceptedCommandDispatcher(
 
                 reason = ChatBotAuthorizationReasonCodes.AuthorizationDenied;
                 string[] projects = [.. prepared.RuleTargets, .. score.Candidates!.Select(candidate => candidate.ProjectId),
-                    .. score.Exclusions!.Select(exclusion => exclusion.ProjectId)];
+                    .. score.Exclusions!.Select(exclusion => exclusion.ProjectId),
+                    .. (result.LearnedSignalEvaluations ?? []).Select(evaluation => evaluation.TargetProjectId).OfType<string>()];
                 if (!await authorizer.RefreshAssociationAsync(principal, score.AssociationId, score.IntakeId,
                     projects, token).ConfigureAwait(false))
                 {
@@ -1206,36 +1220,7 @@ internal sealed class AcceptedCommandDispatcher(
                 throw new CommandDispatchValidationException("Invalid association decision.", exception);
             }
 
-            CorrectionPropagationRequest? propagation = null;
-            if (decision.Command is CorrectEmailProjectAssociation corr)
-            {
-                long propagationSourceVersion = (corr.ExpectedRevision ?? corr.SourceVersion) + 1;
-                string correctionId = DaprCorrectionPropagationCoordinator.CorrectionIdFor(corr.AssociationId, propagationSourceVersion);
-                string workflowInstanceId = DaprCorrectionPropagationCoordinator.WorkflowInstanceIdFor(
-                    context.TenantBinding.TenantId,
-                    corr.AssociationId,
-                    correctionId,
-                    propagationSourceVersion);
-                propagation = new(
-                    context.TenantBinding.TenantId,
-                    context.Actor.ActorId,
-                    corr.AssociationId,
-                    corr.IntakeId,
-                    correctionId,
-                    workflowInstanceId,
-                    corr.PriorProjectId,
-                    corr.TargetProjectId,
-                    propagationSourceVersion,
-                    context.Submission.CorrelationId,
-                    clock.UtcNow,
-                    clock.UtcNow.Add(DaprCorrectionPropagationCoordinator.M0M1P95Target),
-                    // Projects remains the case authority, but resolution is a retryable activity inside the durable
-                    // correction workflow. Admission persists the accepted command before that external read occurs.
-                    CorrectedCaseId: string.Empty,
-                    OperationId: context.Submission.Request.CommandId);
-            }
-
-            return new EventStoreDispatchPlan(decision.AssociationId, commandType, default, CorrectionPropagation: propagation, Decision: decision);
+            return new EventStoreDispatchPlan(decision.AssociationId, commandType, default, Decision: decision);
         }
 
         if (commandType is nameof(CaptureTaskIntent) or nameof(MarkTaskIntentDisposition))
@@ -1317,7 +1302,7 @@ internal sealed class AcceptedCommandDispatcher(
         }
     }
 
-    private async ValueTask<(JsonElement Payload, DateTimeOffset CheckedAt)> BindDecisionAsync(ChatBotGatewayContext context, AssociationDecisionInput input,
+    private async ValueTask<(JsonElement Payload, DateTimeOffset CheckedAt, CorrectionImpactManifest? Manifest)> BindDecisionAsync(ChatBotGatewayContext context, AssociationDecisionInput input,
         CancellationToken token, bool preflight = false)
     {
         string tenant = context.TenantBinding.TenantId;
@@ -1540,6 +1525,31 @@ internal sealed class AcceptedCommandDispatcher(
                 throw new AssociationCommitRefusedException(reason);
             }
 
+            CorrectionImpactManifest? manifest = null;
+            if (input.Command is CorrectEmailProjectAssociation change)
+            {
+                // Both preflight and final participation resolve the trusted inventory independently.
+                // Neither the public request nor the workflow can supply, select or trim membership.
+                DateTimeOffset started = clock.UtcNow;
+                if (correctionInventory is null ||
+                    await correctionInventory.ReadAsync(tenant, change, delivery, context.Submission.CorrelationId, started, token)
+                        .ConfigureAwait(false) is not { } inventory)
+                {
+                    throw new AssociationCommitRefusedException(ChatBotMessageCodes.DependencyDegraded);
+                }
+
+                manifest = inventory.Snapshot();
+                if (manifest.TenantId != tenant || manifest.OperationId != delivery || manifest.StartedAtUtc != started ||
+                    started < source.DetectedAt ||
+                    manifest.CorrelationId != context.Submission.CorrelationId || manifest.AssociationId != input.AssociationId ||
+                    manifest.IntakeId != input.IntakeId || manifest.PriorProjectId != change.PriorProjectId ||
+                    manifest.CorrectedProjectId != change.TargetProjectId || manifest.SourceVersion != input.Version + 1 ||
+                    correctionCatalog?.SloScope == CorrectionPropagationScope.M2 && !manifest.IncludesVector || !manifest.IsValid())
+                {
+                    throw new AssociationCommitRefusedException(ChatBotMessageCodes.DependencyDegraded);
+                }
+            }
+
             var correctionPolicy = input.Command is CorrectEmailProjectAssociation ? policy : null;
             string before = (state?.AssociationLifecycleState ?? LifecycleState.Received).ToString();
             string after = input.Target?.ToString() ?? before;
@@ -1555,6 +1565,7 @@ internal sealed class AcceptedCommandDispatcher(
                     $"decision-envelope:{delivery}", $"decision-slot:{input.Slot}", $"revision:{input.Revision}",
                     $"capture:{source.CaptureDigest}", $"policy:{(correctionPolicy is null ? source.PolicyDigest : policyDigest)}", $"kernel:{source.DerivationKernelVersion}",
                     $"decision:{AssociationRoutingAudit.Digest((object)input.Command)}",
+                    .. manifest is null ? Array.Empty<string>() : [$"correction-inventory:{manifest.InventoryDigest}"],
                 ],
             };
             context.SetAdmissionEnvelope(participating);
@@ -1568,13 +1579,14 @@ internal sealed class AcceptedCommandDispatcher(
                 {
                     throw new AssociationCommitRefusedException(ChatBotAuthorizationReasonCodes.AuthorizationDenied);
                 }
-                if (proof.ObservedAt <= now && now < proof.ExpiresAt && source.DetectedAt <= now && input.Valid(now))
+                if (proof.ObservedAt <= now && now < proof.ExpiresAt && source.DetectedAt <= now && input.Valid(now) &&
+                    (manifest is null || manifest.StartedAtUtc <= now && now < manifest.EstimatedCompletionAtUtc))
                 {
                     return (AssociationDecisionAudit.Create(input, source, delivery, context.Actor.ActorId, principal.Context.ActorClass,
                         ChatBotSurfaceOrigins.ToWireValue(context.Submission.Origin), context.Submission.CorrelationId,
                         AssociationRoutingAudit.Digest(participating),
                         AssociationRoutingAudit.Digest(scope), now, proof.ExpiresAt, correctionPolicy)
-                        .Bind(input, source, restoreThresholds ? policy : null, correctionPolicy), now);
+                        .Bind(input, source, restoreThresholds ? policy : null, correctionPolicy, manifest), now, manifest);
                 }
             }
         }

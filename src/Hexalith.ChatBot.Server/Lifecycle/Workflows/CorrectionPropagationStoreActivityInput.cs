@@ -4,4 +4,5 @@ internal sealed record CorrectionPropagationStoreActivityInput(
     CorrectionPropagationRequest Request,
     string StoreKey,
     DateTimeOffset StartedAtUtc,
-    string? RemoteOperationId = null);
+    string? RemoteOperationId = null,
+    int Attempt = 1);

@@ -191,7 +191,14 @@ internal sealed class AssociationScoringOrchestrator(
         MailboxRoutingRule[] matchedRules = effective is null ? [] : [.. effective.Rules.Where(rule => MatchesSource(rule, effective.RuleBindings, capture))];
         string[] additionalRuleTargets = [.. matchedRules.Select(static rule => rule.TargetRef)
             .Where(project => !authority.HasProject(project)).Distinct(StringComparer.Ordinal)];
-        bool missingProjectScope = matchedRules.Any(rule => !AssociationScoringInput.IsTenantProject(rule.TargetRef, tenant)) ||
+        // Count every project the owner would need to re-authorize, including archived
+        // exclusions and supplemental rules. Never work around the limit with single probes.
+        HashSet<string> routingProjects = authority.ReceiptScope
+            .Where(item => item is { Owner: "Projects", Authority: "project" })
+            .Select(item => item.ResourceId).ToHashSet(StringComparer.Ordinal);
+        routingProjects.UnionWith(additionalRuleTargets);
+        bool missingProjectScope = routingProjects.Count > AssociationRoutingScope.MaximumProjects ||
+            matchedRules.Any(rule => !AssociationScoringInput.IsTenantProject(rule.TargetRef, tenant)) ||
             additionalRuleTargets.Length > 0 && !await authorizer.HasAssociationRuleProjectAuthoritiesAsync(
                 authority, additionalRuleTargets, cancellationToken).ConfigureAwait(false);
         report(new(source, effective, missingProjectScope ? [] : additionalRuleTargets, string.Empty));
@@ -266,62 +273,60 @@ internal sealed class AssociationScoringOrchestrator(
             preparationFailure,
             directory.ConversationAmbiguous);
         AssociationScoringComputation computation = DeterministicAssociationScorer.Score(input);
-        if (effective is not null && learnedSignalStore is not null)
+        if (effective is { CorrectionEvidenceEnabled: false } && learnedSignalStore is not null)
         {
-            IReadOnlyList<CorrectionLearnedSignalRecord> learnedSignals;
-            if (!effective.CorrectionEvidenceEnabled)
+            // M0 must not depend on either the existence or the latency of a learned dataset.
+            computation = computation with
             {
-                try
+                Result = computation.Result with
                 {
-                    learnedSignals = await learnedSignalStore
-                        .FindMatchingAsync(tenant, source.MailboxId, source.ThreadId, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                catch (Exception) when (!cancellationToken.IsCancellationRequested)
-                {
-                    learnedSignals = [];
-                }
-
-                if (learnedSignals.Count > 0)
-                {
-                    HashSet<string> excludedProjects = directory.Exclusions
-                        .Select(static exclusion => exclusion.ProjectId)
-                        .ToHashSet(StringComparer.Ordinal);
-                    HashSet<string> knownAuthorizedProjects = directory.Candidates
-                        .Select(static candidate => candidate.ProjectId)
-                        .Where(project => !excludedProjects.Contains(project) &&
-                            (authority.HasProject(project) || (!missingProjectScope && additionalRuleTargets.Contains(project, StringComparer.Ordinal))))
-                        .ToHashSet(StringComparer.Ordinal);
-                    computation = CorrectionLearnedSignalScorer.Apply(
-                        computation,
-                        input,
-                        tenant,
-                        correctionEvidenceEnabled: false,
-                        learnedSignals,
-                        knownAuthorizedProjects,
-                        detectedAt);
-                }
-            }
-            else
+                    LearnedSignalEvaluations = [CorrectionLearnedSignalScorer.DisabledByPolicy(input)],
+                },
+            };
+        }
+        else if (effective is { CorrectionEvidenceEnabled: true } && learnedSignalStore is not null)
+        {
+            var learnedSignals = await learnedSignalStore
+                .FindMatchingAsync(tenant, source.MailboxId, source.ThreadId, cancellationToken)
+                .ConfigureAwait(false);
+            if (learnedSignals.Count > 0)
             {
-                learnedSignals = await learnedSignalStore
-                    .FindMatchingAsync(tenant, source.MailboxId, source.ThreadId, cancellationToken)
-                    .ConfigureAwait(false);
-                if (learnedSignals.Count > 0)
-                {
-                    HashSet<string> excludedProjects = directory.Exclusions
-                        .Select(static exclusion => exclusion.ProjectId)
-                        .ToHashSet(StringComparer.Ordinal);
-                    HashSet<string> verifiedDirectoryProjects = directory.Candidates
-                        .Select(static candidate => candidate.ProjectId)
-                        .Where(project => !excludedProjects.Contains(project))
-                        .ToHashSet(StringComparer.Ordinal);
+                HashSet<string> excludedProjects = directory.Exclusions
+                    .Select(static exclusion => exclusion.ProjectId)
+                    .ToHashSet(StringComparer.Ordinal);
+                HashSet<string> verifiedDirectoryProjects = directory.Candidates
+                    .Select(static candidate => candidate.ProjectId)
+                    .Where(project => !excludedProjects.Contains(project))
+                    .ToHashSet(StringComparer.Ordinal);
 
-                    string[] candidateLearnedTargets = [.. learnedSignals
-                        .Where(static signal => signal is not null && !string.IsNullOrWhiteSpace(signal.TargetProjectId))
-                        .Select(static signal => signal.TargetProjectId)
-                        .Where(project => AssociationScoringInput.IsTenantProject(project, tenant) && !excludedProjects.Contains(project))
-                        .Distinct(StringComparer.Ordinal)];
+                string[] candidateLearnedTargets = [.. learnedSignals
+                    .Where(static signal => signal is not null && !string.IsNullOrWhiteSpace(signal.TargetProjectId))
+                    .Select(static signal => signal.TargetProjectId)
+                    .Where(project => AssociationScoringInput.IsTenantProject(project, tenant) && !excludedProjects.Contains(project))
+                    .Distinct(StringComparer.Ordinal)];
+                routingProjects.UnionWith(computation.Candidates.Select(candidate => candidate.ProjectId));
+                routingProjects.UnionWith(computation.Exclusions.Select(exclusion => exclusion.ProjectId));
+                routingProjects.UnionWith(candidateLearnedTargets);
+                if (routingProjects.Count > AssociationRoutingScope.MaximumProjects)
+                {
+                    // Truncation could hide a conflict with deterministic evidence and allow an automatic decision.
+                    // Preserve all existing fail-closed M0 reasons (scorer error, paranoid external/authenticity blocks,
+                    // authorization unavailability, and deterministic conflict).
+                    if (!computation.Result.ReasonCodes.Any(static code => code is
+                        AssociationReasonCode.ScorerError or
+                        AssociationReasonCode.AuthorizationEvidenceUnavailable or
+                        AssociationReasonCode.ExternalSenderParanoidFailClosed or
+                        AssociationReasonCode.AuthenticityParanoidFailClosed or
+                        AssociationReasonCode.ConflictingDeterministicEvidence))
+                    {
+                        computation = DeterministicAssociationScorer.Score(input with
+                        {
+                            PreparationFailure = AssociationReasonCode.AuthorizationEvidenceUnavailable,
+                        });
+                    }
+                }
+                else
+                {
                     string[] additionalLearnedTargets = [.. candidateLearnedTargets
                         .Where(project => !authority.HasProject(project))];
                     HashSet<string> authorizedLearnedTargets = new(StringComparer.Ordinal);
@@ -373,7 +378,8 @@ internal sealed class AssociationScoringOrchestrator(
                                 .ToHashSet(StringComparer.Ordinal);
                             foreach (ProjectAssociationCandidateEvidence candidate in learnedDirectory.Candidates)
                             {
-                                if (!learnedExcluded.Contains(candidate.ProjectId))
+                                if (unverifiedLearnedTargets.Contains(candidate.ProjectId, StringComparer.Ordinal) &&
+                                    !learnedExcluded.Contains(candidate.ProjectId))
                                 {
                                     verifiedLearnedTargets.Add(candidate.ProjectId);
                                 }

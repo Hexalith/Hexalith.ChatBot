@@ -44,24 +44,22 @@ outstanding until the composed acceptance lane can run.
    lives behind `ReindexVectorsAsync(tenantId, correctionId, sourceVersion, affectedResourceIds, startedAt, ct)` and
    returns a metadata-only `VectorReindexOutcome` (counts + flags + deadline; never content). For each of the four
    `DerivedStorePartition.AllClasses`, the in-memory default consults the **single version-guard authority** — a
-   tenant-partitioned ledger recording the last-applied correction `sourceVersion` per `DerivedStorePartition` key.
-   `TryAdvance` returns `false` when `sourceVersion <= lastApplied` (order-tolerant last-writer-wins, mirroring
-   `GovernedOperationProjectionHandler`'s `existing.SourceVersion >= notification.SourceVersion ⇒ Ignored`), so a
-   re-delivered/older correction is a no-op (`VersionGuardSkipped`). Otherwise it `InvalidateAsync`-es each affected
-   resource id and **rebuilds** the corrected entries as metadata-only `DerivedStoreEntry` values (a correction-stamped
-   digest). A store/ledger throw is a fail-closed `vector_reindex_failed`, never a silent success.
+   tenant-partitioned ledger that serializes and watermarks per `(tenant, class, resource)` via
+   `RebuildIfNewerAsync` (retaining partition-only `ShouldReindex`/`TryAdvance` only for empty deliveries that cannot
+   suppress a resource). A stale or already-applied `sourceVersion <= lastApplied` for that resource is a no-op
+   (`VersionGuardSkipped`); otherwise the ledger invalidates and rebuilds the affected resource as a metadata-only
+   `DerivedStoreEntry` (correction-stamped digest) under a per-resource lock before advancing the watermark. A
+   store/ledger throw is a fail-closed `vector_reindex_failed`, never a silent success.
 
-4. **M2-scope wiring into the existing coordinator (not a parallel coordinator).** A
+4. **Manifest-bound M2-scope wiring into the existing coordinator (not a parallel coordinator).** A
    `VectorReindexCorrectionPropagationStoreActivity : ICorrectionPropagationStoreActivity` (StoreKey =
-   `vector-reindex`) calls the reindexer and maps the outcome onto a `CorrectionPropagationActivityResult` —
-   `success` for a clean reindex (and for an idempotent version-guard skip within SLO), `failed` +
-   `vector_reindex_slo_exceeded` for a completed-but-late reindex, `failed` + `vector_reindex_failed` for a throw. The
-   affected resource id is derived deterministically from the correction identity (association id + prior project id) —
-   the richer "every entry that referenced the prior association" enumeration is left to the live M2 binding if it needs
-   a store-side index. `CorrectionPropagationStoreKeys.RequiredM2 = RequiredM0 + VectorReindex`; the coordinator runs the
-   **M2 scope when the vector-reindex activity is registered**, and the unchanged **M0 scope** otherwise, so an M0
-   deployment behaves exactly as Story 2.8 did (`IsReady`, the fan-out set, and the completion/delay path all stay
-   backward-compatible).
+   `vector-reindex`) calls the reindexer and returns a work result for the mapped owner adapter. Under the frozen
+   `CorrectionImpactManifest` contract (Story 2.11), a version-guard skip or pending remote operation never proves
+   completion or acknowledges the obligation on its own; `CorrectionPropagationRunStoreActivity` refuses non-manifest
+   vector calls (`StoreUnavailable`), and only a verified owner receipt bound to the frozen manifest item and expected
+   revision can satisfy the obligation. `DaprCorrectionPropagationCoordinator.IsReady` checks `runtime.IsAvailable` so
+   missing owners remain visible to the deadline workflow, and scope and M0/M1 vs. M2 SLO deadlines come directly from
+   the frozen `CorrectionImpactManifest` (preserving backward-compatible replay for pre-manifest historical workflows).
 
 5. **Fail-closed P2 audit-then-deliver delay (net-new).** The prior delayed path wrote only the delay command + a bare
    `CorrectionDelayed` alert (no audit, no severity). Story 9.6 upgrades `MarkDelayedAsync` to the 9.1/9.4/9.5 standard:

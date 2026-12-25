@@ -1,6 +1,7 @@
 # Preserve the authored CRLF bytes in these files.
 docs/adrs/isolated-policy-snapshots.md whitespace=cr-at-eol
 src/Hexalith.ChatBot.UI/Components/Governed/ChatBotGovernedComposer.razor whitespace=cr-at-eol
+src/Hexalith.ChatBot.UI/Components/Governed/ChatBotWhyProjectPanel.razor whitespace=cr-at-eol
 tests/Hexalith.ChatBot.Architecture.Tests/LiveRecoveryValidationArchitectureTests.cs whitespace=cr-at-eol
 tests/Hexalith.ChatBot.Server.Tests/Gateway/CommandGatewayTests.AuthorityExpiry.cs whitespace=cr-at-eol
 tests/Hexalith.ChatBot.Server.Tests/Gateway/CommandGatewayTests.SdkConfirmation.cs whitespace=cr-at-eol
@@ -81,4 +82,17 @@ tests/Hexalith.ChatBot.Server.Tests/TrustedAuthorityReviewTests.cs whitespace=cr
 _bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/tickets.toml whitespace=cr-at-eol
 tests/Hexalith.ChatBot.Server.Tests/Gateway/SyntheticCommittedReceiptReader.cs whitespace=cr-at-eol
 tests/Hexalith.ChatBot.Server.Tests/TrustedAuthorityTests.cs whitespace=cr-at-eol
+tests/Hexalith.ChatBot.Server.Tests/TrustedAuthorityInternalProducerTests.cs whitespace=cr-at-eol
 tests/Hexalith.ChatBot.Server.Tests/Adapters/OwnerServices/OwnerServiceAuthenticationTests.cs whitespace=cr-at-eol
+tests/Hexalith.ChatBot.UI.E2E.Tests/WhyProjectCorrectionProgressBrowserTests.cs whitespace=cr-at-eol
+src/Hexalith.ChatBot.Contracts/Queries/AssociationCorrectionHistoryEntry.cs whitespace=cr-at-eol
+src/Hexalith.ChatBot.Server/Association/CorrectionImpactCoverage.cs whitespace=cr-at-eol
+src/Hexalith.ChatBot.Server/Association/CorrectionImpactItem.cs whitespace=cr-at-eol
+src/Hexalith.ChatBot.Server/Association/CorrectionImpactManifest.cs whitespace=cr-at-eol
+src/Hexalith.ChatBot.Server/Association/CorrectionImpactProof.cs whitespace=cr-at-eol
+src/Hexalith.ChatBot.Server/Association/ICorrectionImpactInventory.cs whitespace=cr-at-eol
+tests/Hexalith.ChatBot.Server.Tests/Association/TestCorrectionImpactInventory.cs whitespace=cr-at-eol
+tests/Hexalith.ChatBot.Server.Tests/Gateway/Stages/FaultingCorrectionLearnedSignalStore.cs whitespace=cr-at-eol
+tests/Hexalith.ChatBot.Server.Tests/Lifecycle/Workflows/ControlledCorrectionOwner.cs whitespace=cr-at-eol
+tests/Hexalith.ChatBot.Server.Tests/Lifecycle/Workflows/CorrectionPropagationHarness.cs whitespace=cr-at-eol
+tests/Hexalith.ChatBot.Server.Tests/Lifecycle/Workflows/CorrectionPropagationManifestTests.cs whitespace=cr-at-eol

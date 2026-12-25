@@ -32,6 +32,10 @@ internal static class ChatBotReceiptFingerprint
 
         RequireUnambiguousNames(payload, contract);
         object? normalized = payload.Deserialize(contract, Options);
+        if (normalized is CorrectEmailProjectAssociation)
+        {
+            normalized = Association.AssociationDecisionInput.Parse(nameof(CorrectEmailProjectAssociation), payload).Command;
+        }
         JsonElement identity = JsonSerializer.SerializeToElement(new
         {
             Version = 1,

@@ -91,6 +91,10 @@ public sealed record AssociationCandidateView(
     /// <summary>Identifies the individual propagation transition before its store results are merged.</summary>
     public string? PropagationDeliveryDigest { get; init; }
 
+    /// <summary>Frozen correction progress and internal receipt verification metadata.</summary>
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    internal CorrectionProgressProjection? CorrectionProgress { get; init; }
+
     /// <summary>Whether the effective tenant policy allowed correction evidence at commit.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool CorrectionEvidenceEnabled { get; init; }

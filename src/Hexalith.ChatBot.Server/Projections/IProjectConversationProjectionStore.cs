@@ -42,7 +42,8 @@ internal interface IProjectConversationProjectionStore
         string intakeId,
         CancellationToken cancellationToken = default);
 
-    Task UpsertAttachmentStorageOutcomeAsync(
+    /// <summary>Returns true only if this invocation applied its storage transition to the current reference.</summary>
+    Task<bool> UpsertAttachmentStorageOutcomeAsync(
         ProjectConversationAttachmentStorageOutcomeView outcome,
         CancellationToken cancellationToken = default);
 

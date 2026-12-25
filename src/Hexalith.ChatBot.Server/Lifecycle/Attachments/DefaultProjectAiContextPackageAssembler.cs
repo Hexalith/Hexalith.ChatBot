@@ -198,7 +198,8 @@ internal sealed class DefaultProjectAiContextPackageAssembler : IProjectAiContex
 
     private static bool ShouldSurfacePackageEvidence(ProjectConversationItemView item, string policySnapshotId)
         => IsMetadataVisible(item.RedactionState) &&
-            (item.Kind is not ProjectConversationItemKind.Attachment || !IsRedactedReason(ExclusionReasonFor(item, policySnapshotId)));
+            (item.Kind is not ProjectConversationItemKind.Attachment ||
+                item.AttachmentAiContextEligibility != "corrected-context-stale" && !IsRedactedReason(ExclusionReasonFor(item, policySnapshotId)));
 
     private static bool IsMetadataVisible(string? redactionState)
         => string.Equals(redactionState, "metadata_only", StringComparison.Ordinal);

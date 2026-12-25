@@ -274,6 +274,7 @@ internal static class ChatBotReadQueryResultMapper
         {
             CurrentProjectId = view.CanProject ? view.ProjectId : null,
             OperationId = view.OperationId,
+            CorrectionProgress = view.CorrectionProgress?.Progress,
             ScoringPending = view.ScoringPending,
             DecisionEnvelopeId = view.DecisionEnvelopeId,
             DecisionEvidenceFingerprint = view.DecisionEvidenceFingerprint,
@@ -690,6 +691,8 @@ internal static class ChatBotReadQueryResultMapper
             { LifecycleState: LifecycleState.Skipped, DecisionEnvelopeId: not null } => [ChatBotMessageCodes.AssociationDecisionAccepted],
             { LifecycleState: LifecycleState.NeedsReview, DecisionEnvelopeId: not null } => [ChatBotMessageCodes.AssociationDecisionNeedsReview],
             { LifecycleState: LifecycleState.Failed or LifecycleState.Skipped } => [ChatBotMessageCodes.AssociationScorerFailedClosed],
+            { LifecycleState: LifecycleState.Corrected, DownstreamImpactStatus: "complete", IsCorrectedContextStale: false } =>
+                [ChatBotMessageCodes.AssociationCorrectionPropagationComplete],
             { Candidates.Count: 0 } => [ChatBotMessageCodes.AssociationContextUnavailable],
             { Exclusions.Count: > 0 } => [ChatBotMessageCodes.AssociationCandidateSuppressed],
             { DownstreamImpactStatus: "complete" } => [ChatBotMessageCodes.AssociationCorrectionPropagationComplete],

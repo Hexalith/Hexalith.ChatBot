@@ -18,6 +18,7 @@ using Hexalith.ChatBot.Server.Gateway.Status;
 using Hexalith.ChatBot.Server.Governance.AiMediation;
 using Hexalith.ChatBot.Server.Observability;
 using Hexalith.ChatBot.Server.Lifecycle.Workflows;
+using Hexalith.ChatBot.Server.Tests.Association;
 using Hexalith.ChatBot.Server.Tests.Observability;
 using Hexalith.EventStore.Client.Gateway;
 using Hexalith.EventStore.Contracts.Commands;
@@ -455,6 +456,21 @@ public sealed partial class AcceptedCommandDispatcherTests
             commandType: nameof(Hexalith.ChatBot.Contracts.Commands.AssociateEmailToProject));
         await Should.ThrowAsync<CommandDispatchValidationException>(() =>
             dispatcher.DispatchAsync(malformed, TestContext.Current.CancellationToken).AsTask());
+        gateway.Submitted.ShouldBeEmpty();
+    }
+
+    /// <summary>An owner-only vector deployment requires full M2 inventory at admission.</summary>
+    [Fact]
+    public async Task DispatchRefusesReducedInventoryForActorBoundVectorCatalog()
+    {
+        var token = TestContext.Current.CancellationToken;
+        RecordingEventStoreGatewayClient gateway = new();
+        var harness = new Lifecycle.Workflows.CorrectionPropagationHarness(includesVector: true);
+        harness.Catalog.Scope.ShouldBe(Hexalith.ChatBot.Server.Association.CorrectionPropagationStoreKeys.RequiredM0);
+        var (dispatcher, context) = await CreateWiredAssociationCorrectionAsync(
+            gateway, new FixedClock(), token, correctionCatalog: harness.Catalog);
+        var refusal = await Should.ThrowAsync<AssociationCommitRefusedException>(dispatcher.DispatchAsync(context, token).AsTask());
+        refusal.Reason.ShouldBe(Hexalith.ChatBot.Contracts.Messages.ChatBotMessageCodes.DependencyDegraded);
         gateway.Submitted.ShouldBeEmpty();
     }
 
@@ -2457,7 +2473,8 @@ public sealed partial class AcceptedCommandDispatcherTests
         RecordingEventStoreGatewayClient gateway,
         ISystemClock clock,
         CancellationToken cancellationToken,
-        ICorrectionPropagationCoordinator? correctionPropagation = null)
+        ICorrectionPropagationCoordinator? correctionPropagation = null,
+        ICorrectionPropagationActivityCatalog? correctionCatalog = null)
     {
         JsonElement wire = WireAssociationCorrectionCommand();
         var owner = new Hexalith.ChatBot.Tests.TrustedAuthority.SyntheticOwnerAuthorityProvider(clock);
@@ -2499,6 +2516,8 @@ public sealed partial class AcceptedCommandDispatcherTests
             associationPolicy: fixture.AssociationPolicy,
             associationSource: fixture.AssociationSource,
             directory: new ActiveProjectDirectory(),
+            correctionInventory: new TestCorrectionImpactInventory(),
+            correctionCatalog: correctionCatalog,
             admissionEvidence: fixture.AdmissionEvidence);
         return (dispatcher, context);
     }

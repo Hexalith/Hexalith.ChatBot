@@ -8,6 +8,7 @@ using Hexalith.ChatBot.Server.Lifecycle.Workflows;
 using Hexalith.ChatBot.Server.Observability;
 using Hexalith.ChatBot.Server.Projections.DerivedStores;
 using Hexalith.ChatBot.Server.Tests.Observability;
+using Hexalith.ChatBot.Server.Tests.Lifecycle.Workflows;
 
 using Shouldly;
 
@@ -21,11 +22,9 @@ public sealed class CorrectionPropagationCoordinatorTests
     public async Task CoordinatorShouldScheduleHostedWorkflowWithDeterministicWorkflowId()
     {
         RecordingWorkflowRuntime runtime = new();
-        CorrectionPropagationActivityCatalog catalog = new(
-            CorrectionPropagationStoreKeys.RequiredM0.Select(static key => new SucceedingActivity(key, StartedAt.AddSeconds(5))));
         RecordingChatBotMetrics metrics = new();
-        DaprCorrectionPropagationCoordinator coordinator = new(runtime, catalog, metrics);
-        CorrectionPropagationRequest request = Request();
+        DaprCorrectionPropagationCoordinator coordinator = new(runtime, metrics);
+        CorrectionPropagationRequest request = new CorrectionPropagationHarness().Request;
 
         await coordinator.StartAsync(request, TestContext.Current.CancellationToken);
 
@@ -50,10 +49,8 @@ public sealed class CorrectionPropagationCoordinatorTests
             OnSchedule = (request, token) => sink.ReportAsync(
                 request, CorrectionPropagationWorkflowStatuses.Failed, 1, null, token),
         };
-        CorrectionPropagationActivityCatalog catalog = new(
-            CorrectionPropagationStoreKeys.RequiredM0.Select(static key => new SucceedingActivity(key, StartedAt.AddSeconds(5))));
-        DaprCorrectionPropagationCoordinator coordinator = new(runtime, catalog, statusSink: sink);
-        CorrectionPropagationRequest request = Request() with
+        DaprCorrectionPropagationCoordinator coordinator = new(runtime, statusSink: sink);
+        CorrectionPropagationRequest request = new CorrectionPropagationHarness().Request with
         {
             OperationAcceptedAtUtc = StartedAt,
             OperationClass = "correction",
@@ -73,13 +70,11 @@ public sealed class CorrectionPropagationCoordinatorTests
     public async Task CoordinatorShouldFailClosedWhenWorkflowRuntimeIsUnavailable()
     {
         RecordingWorkflowRuntime runtime = new() { IsAvailable = false };
-        CorrectionPropagationActivityCatalog catalog = new(
-            CorrectionPropagationStoreKeys.RequiredM0.Select(static key => new SucceedingActivity(key, StartedAt.AddSeconds(5))));
         RecordingChatBotMetrics metrics = new();
-        DaprCorrectionPropagationCoordinator coordinator = new(runtime, catalog, metrics);
+        DaprCorrectionPropagationCoordinator coordinator = new(runtime, metrics);
 
         InvalidOperationException exception = await Should.ThrowAsync<InvalidOperationException>(
-            coordinator.StartAsync(Request(), TestContext.Current.CancellationToken).AsTask());
+            coordinator.StartAsync(new CorrectionPropagationHarness().Request, TestContext.Current.CancellationToken).AsTask());
 
         exception.Message.ShouldBe(CorrectionPropagationWorkflowFailureCodes.WorkflowUnavailable);
         runtime.Scheduled.ShouldBeEmpty();
@@ -310,35 +305,34 @@ public sealed class CorrectionPropagationCoordinatorTests
         alerts.Alerts.ShouldBeEmpty();
     }
 
-    [Fact]
-    public async Task CoordinatorShouldRewriteEstimatedCompletionForM2Scope()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CoordinatorShouldPreserveTheCommittedDeadlineAndRefuseUnboundInputs(bool includesVector)
     {
         RecordingWorkflowRuntime runtime = new();
-        CorrectionPropagationActivityCatalog catalog = new(
-            CorrectionPropagationStoreKeys.RequiredM2.Select(static key => new SucceedingActivity(key, StartedAt.AddSeconds(5))));
-        DaprCorrectionPropagationCoordinator coordinator = new(runtime, catalog);
-        CorrectionPropagationRequest request = Request() with
-        {
-            EstimatedCompletionAtUtc = StartedAt.AddMinutes(10),
-        };
+        DaprCorrectionPropagationCoordinator coordinator = new(runtime);
+        CorrectionPropagationRequest request = new CorrectionPropagationHarness(includesVector).Request;
+        await Should.ThrowAsync<InvalidOperationException>(coordinator.StartAsync(
+            request with { ImpactManifest = null }, TestContext.Current.CancellationToken).AsTask());
+        await Should.ThrowAsync<InvalidOperationException>(coordinator.StartAsync(
+            request with { EstimatedCompletionAtUtc = request.EstimatedCompletionAtUtc.AddMinutes(1) },
+            TestContext.Current.CancellationToken).AsTask());
 
         await coordinator.StartAsync(request, TestContext.Current.CancellationToken);
-
-        CorrectionPropagationRequest scheduled = runtime.Scheduled.ShouldHaveSingleItem();
-        scheduled.EstimatedCompletionAtUtc.ShouldBe(CorrectionPropagationSlo.DeadlineFor(catalog.SloScope, request.StartedAtUtc));
-        catalog.SloScope.ShouldBe(CorrectionPropagationScope.M2);
+        var scheduled = runtime.Scheduled.ShouldHaveSingleItem();
+        scheduled.EstimatedCompletionAtUtc.ShouldBe(request.EstimatedCompletionAtUtc);
+        scheduled.RequireManifest().StoreKeys.ShouldBe(request.RequireManifest().StoreKeys);
     }
 
     [Fact]
     public async Task CoordinatorShouldPropagateCancellationWithoutRemappingToWorkflowUnavailable()
     {
         RecordingWorkflowRuntime runtime = new() { ThrowOnSchedule = new OperationCanceledException() };
-        CorrectionPropagationActivityCatalog catalog = new(
-            CorrectionPropagationStoreKeys.RequiredM0.Select(static key => new SucceedingActivity(key, StartedAt.AddSeconds(5))));
-        DaprCorrectionPropagationCoordinator coordinator = new(runtime, catalog);
+        DaprCorrectionPropagationCoordinator coordinator = new(runtime);
 
         await Should.ThrowAsync<OperationCanceledException>(
-            coordinator.StartAsync(Request(), TestContext.Current.CancellationToken).AsTask());
+            coordinator.StartAsync(new CorrectionPropagationHarness().Request, TestContext.Current.CancellationToken).AsTask());
     }
 
     private static async Task ExecuteWorkflowActivitiesAsync(
@@ -436,7 +430,7 @@ public sealed class CorrectionPropagationCoordinatorTests
         public async Task CallCompleteAsync(CorrectionPropagationRequest request)
             => _ = await new CorrectionPropagationCompleteActivity(writer, new FixedClock()).RunAsync(null!, request).ConfigureAwait(false);
 
-        public async Task<bool> CallDelayAsync(CorrectionPropagationDelayInput input)
+        public async Task<string> CallDelayAsync(CorrectionPropagationDelayInput input)
             => await new CorrectionPropagationDelayActivity(writer, alerts, audit, new FixedClock()).RunAsync(null!, input).ConfigureAwait(false);
     }
 

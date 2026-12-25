@@ -20,6 +20,21 @@ internal sealed class CorrectionPropagationStartActivity(
         ArgumentNullException.ThrowIfNull(input.Request);
         CorrectionPropagationRequest request = input.Request;
 
+        if (request.ImpactManifest is not null)
+        {
+            if (!request.RequireManifest().StoreKeys.SequenceEqual(input.Scope, StringComparer.Ordinal))
+            {
+                throw new InvalidOperationException(CorrectionPropagationWorkflowFailureCodes.Unconfirmed);
+            }
+
+            var previous = await request.ReadCurrentAsync(writer, requireStart: false).ConfigureAwait(false);
+            if (previous.CorrectionPropagationStartedAtUtc is not null)
+            {
+                _ = await request.ReadCurrentAsync(writer).ConfigureAwait(false);
+                return true;
+            }
+        }
+
         await writer.SubmitAsync(
             request,
             nameof(StartMailboxAssociationCorrectionPropagation),
@@ -39,6 +54,15 @@ internal sealed class CorrectionPropagationStartActivity(
                 DaprCorrectionPropagationCoordinator.SchemaVersion),
             CancellationToken.None)
             .ConfigureAwait(false);
+
+        if (request.ImpactManifest is not null)
+        {
+            var current = await request.WaitForCommitAsync(writer, static _ => true, requireStart: true).ConfigureAwait(false);
+            if (current.CorrectionIncident is not null || current.CorrectionPropagationCompletedAtUtc is not null)
+            {
+                return true;
+            }
+        }
 
         await _statusSink
             .ReportAsync(

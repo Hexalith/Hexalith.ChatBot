@@ -55,34 +55,26 @@ internal sealed class InMemoryVectorReindexer(
         {
             foreach (DerivedStoreClass cls in DerivedStorePartition.AllClasses)
             {
-                // Single version-guard authority: an older/duplicate correction advances no partition (idempotent no-op).
-                // ShouldReindex is a PURE read — the watermark is committed (TryAdvance) only AFTER the invalidate/rebuild
-                // is applied, so a mid-reindex throw leaves the watermark un-advanced and a redelivery re-does this
-                // partition rather than skipping it (FR91a/NFR9a: stale material must never survive a correction).
-                if (!ledger.ShouldReindex(cls, tenantId, sourceVersion))
+                if (affectedResourceIds.Count == 0 && ledger.TryAdvance(cls, tenantId, sourceVersion))
                 {
-                    continue;
+                    advanced++;
                 }
-
-                advanced++;
-
                 foreach (string resourceId in affectedResourceIds)
                 {
-                    // Invalidate means structural removal of the prior association's entry, not a filter flag.
-                    if (await store.InvalidateAsync(cls, tenantId, resourceId, cancellationToken).ConfigureAwait(false))
+                    if (await ledger.RebuildIfNewerAsync(cls, tenantId, resourceId, sourceVersion, async () =>
                     {
-                        invalidated++;
+                        if (await store.InvalidateAsync(cls, tenantId, resourceId, cancellationToken).ConfigureAwait(false))
+                        {
+                            invalidated++;
+                        }
+                        await store.PutAsync(cls, tenantId, resourceId, DerivedStoreEntry.Create(resourceId, rebuiltDigest),
+                            cancellationToken).ConfigureAwait(false);
+                        rebuilt++;
+                    }, cancellationToken).ConfigureAwait(false))
+                    {
+                        advanced++;
                     }
-
-                    // Rebuild the corrected entry — metadata-only by construction.
-                    await store
-                        .PutAsync(cls, tenantId, resourceId, DerivedStoreEntry.Create(resourceId, rebuiltDigest), cancellationToken)
-                        .ConfigureAwait(false);
-                    rebuilt++;
                 }
-
-                // Commit the watermark only now that this partition's invalidate+rebuild has actually been applied.
-                ledger.TryAdvance(cls, tenantId, sourceVersion);
             }
         }
         catch (Exception) when (cancellationToken is { IsCancellationRequested: false })

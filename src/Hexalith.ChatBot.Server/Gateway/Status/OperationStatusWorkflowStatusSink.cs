@@ -9,6 +9,39 @@ internal sealed class OperationStatusWorkflowStatusSink(
     IOperationStatusStore statusStore,
     ISystemClock clock) : ICorrectionPropagationWorkflowStatusSink
 {
+    /// <summary>Completes only the matching outstanding correction receipt, including after workflow exhaustion.</summary>
+    internal ValueTask ReconcileCompletionAsync(string tenant, string operation, string correlation, string workflow,
+        CancellationToken token)
+    {
+        var now = clock.UtcNow;
+        return statusStore.UpdateAsync(tenant, operation, correlation, current =>
+        {
+            if (current is null || current.CanonicalRevision is not null ||
+                current.OperationClass != Idempotency.CoarseIdempotencyOperationClass.Correction.Code ||
+                current.TenantId != tenant || current.OperationId != operation || current.CommandId != operation ||
+                current.CorrelationId != correlation || current.WorkflowInstanceId != workflow ||
+                current.WorkflowStatus is not (CorrectionPropagationWorkflowStatuses.Started or
+                    CorrectionPropagationWorkflowStatuses.Retrying or CorrectionPropagationWorkflowStatuses.Delayed) ||
+                current.CompletionStatus is OperationStatusRecord.Failed or OperationStatusRecord.Completed)
+            {
+                return null;
+            }
+
+            const string reason = ChatBotMessageCodes.AssociationCorrectionPropagationComplete;
+            return current with
+            {
+                WorkflowStatus = CorrectionPropagationWorkflowStatuses.Completed,
+                WorkflowLastFailureCode = null,
+                FailureReasonCode = null,
+                NextRetryAt = null,
+                ReasonCode = reason,
+                SafeNextActions = [ChatBotMessageCatalog.Resolve(reason).NextAction],
+                CompletionStatus = OperationStatusRecord.Completed,
+                LastUpdatedAt = now < current.LastUpdatedAt ? current.LastUpdatedAt : now,
+            };
+        }, token);
+    }
+
     public async ValueTask ReportAsync(
         CorrectionPropagationRequest request,
         string workflowStatus,
@@ -26,7 +59,12 @@ internal sealed class OperationStatusWorkflowStatusSink(
         string? currentFailure = string.IsNullOrWhiteSpace(workflowLastFailureCode)
             || string.Equals(workflowLastFailureCode, CorrectionPropagationWorkflowFailureCodes.None, StringComparison.Ordinal)
             ? null
-            : workflowLastFailureCode;
+            : workflowLastFailureCode switch
+            {
+                CorrectionPropagationWorkflowFailureCodes.Unconfirmed => ChatBotMessageCodes.AssociationCorrectionStoreUnavailable,
+                CorrectionPropagationWorkflowFailureCodes.SloExceeded => ChatBotMessageCodes.AssociationCorrectionPropagationDelayed,
+                _ => workflowLastFailureCode,
+            };
         bool delayed = string.Equals(workflowStatus, CorrectionPropagationWorkflowStatuses.Delayed, StringComparison.Ordinal);
         bool failed = string.Equals(workflowStatus, CorrectionPropagationWorkflowStatuses.Failed, StringComparison.Ordinal);
         bool retrying = string.Equals(workflowStatus, CorrectionPropagationWorkflowStatuses.Retrying, StringComparison.Ordinal);

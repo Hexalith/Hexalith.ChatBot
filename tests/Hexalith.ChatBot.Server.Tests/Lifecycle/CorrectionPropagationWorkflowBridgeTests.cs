@@ -11,7 +11,9 @@ using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Server.Adapters.Projects;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Gateway;
+using Hexalith.ChatBot.Server.Gateway.Stages;
 using Hexalith.ChatBot.Server.Gateway.Status;
+using Hexalith.ChatBot.Server.Tests.Lifecycle.Workflows;
 using Hexalith.ChatBot.Server.Lifecycle.Workflows;
 using Hexalith.ChatBot.Server.Queries;
 using Hexalith.EventStore.Contracts.Queries;
@@ -25,6 +27,41 @@ namespace Hexalith.ChatBot.Server.Tests.Lifecycle;
 
 public sealed class CorrectionPropagationWorkflowBridgeTests
 {
+    /// <summary>Serialized manifests reach the registered activities and use the recorded UTC clock even with workflow-clock skew.</summary>
+    [Fact]
+    public async Task RegisteredManifestWorkflowUsesActualActivitiesAndCommittedProofs()
+    {
+        CorrectionPropagationHarness harness = new(includesVector: true);
+        RegisteredCorrectionWorkflowContext context = new()
+        {
+            ManifestWorkflowId = harness.Request.WorkflowInstanceId, UtcNow = harness.UtcNow, AutoAdvanceTimers = true,
+        };
+        ServiceCollection services = new();
+        services.AddLogging();
+        services.AddChatBotCorrectionPropagationWorkflow();
+        services.AddSingleton<ISystemClock>(context);
+        services.AddSingleton<IMemoriesCaseResolver>(harness);
+        services.AddSingleton<ICorrectionPropagationActivityCatalog>(harness.Catalog);
+        services.AddSingleton<ICorrectionPropagationCommandWriter>(harness);
+        services.AddSingleton<IAuditWriter>(harness.Audit);
+        services.AddSingleton<IOperatorAlertSink>(harness.Alerts);
+        services.AddSingleton<ICorrectionPropagationWorkflowStatusSink>(NullCorrectionPropagationWorkflowStatusSink.Instance);
+        using ServiceProvider provider = services.BuildServiceProvider();
+        context.Services = provider;
+        context.Factory = provider.GetRequiredService<IWorkflowsFactory>();
+        (provider.GetService<WorkflowRuntimeOptions>() ?? provider.GetRequiredService<IOptions<WorkflowRuntimeOptions>>().Value)
+            .ApplyRegistrations(context.Factory);
+        context.Factory.TryCreateWorkflow(new TaskIdentifier(nameof(CorrectionPropagationWorkflow)), provider, out var workflow, out Exception? failure)
+            .ShouldBeTrue(failure?.Message);
+        var request = JsonSerializer.Deserialize<CorrectionPropagationRequest>(JsonSerializer.Serialize(harness.Request))!;
+        await workflow!.RunAsync(context, request);
+
+        context.Progress!.Status.ShouldBe(CorrectionPropagationWorkflowStatuses.Completed);
+        context.Progress.StoresCompleted.ShouldBe(harness.Manifest.Items.Count);
+        (await request.ReadCurrentAsync(harness)).CorrectionPropagationCompletedAtUtc.ShouldBe(harness.UtcNow);
+        context.TimerDueAt.ShouldBeNull();
+    }
+
     [Fact]
     public async Task RegisteredResolverMustExecuteAtMostFiveTimesAndExposeTerminalEscalationWithOriginalCause()
     {

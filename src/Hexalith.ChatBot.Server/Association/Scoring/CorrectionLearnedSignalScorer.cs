@@ -484,6 +484,10 @@ internal static class CorrectionLearnedSignalScorer
             TargetProjectId = signal.TargetProjectId,
         };
 
+    /// <summary>Records a policy exclusion without implying that any particular correction was read.</summary>
+    internal static AssociationLearnedSignalProvenance DisabledByPolicy(AssociationScoringInput input)
+        => BuildRedactedProvenance(input, AssociationReasonCode.CorrectionLearnedSignalDisabled);
+
     private static AssociationLearnedSignalProvenance BuildRedactedProvenance(
         AssociationScoringInput input,
         AssociationReasonCode reasonCode)

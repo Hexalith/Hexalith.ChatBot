@@ -21,6 +21,14 @@ internal sealed class InMemoryOperatorAlertSink : IOperatorAlertSink
         ArgumentNullException.ThrowIfNull(alert);
         lock (_gate)
         {
+            const string prefix = "correction-propagation-p2:";
+            if (alert.Kind == OperatorAlertKind.CorrectionDelayed && alert.FirstBreakLocator is { } locator &&
+                locator.StartsWith(prefix, StringComparison.Ordinal) && locator.Length == prefix.Length + 64 &&
+                _alerts.Any(existing => existing.Kind == alert.Kind && existing.TenantId == alert.TenantId &&
+                    existing.FirstBreakLocator == locator))
+            {
+                return ValueTask.CompletedTask;
+            }
             _alerts.Add(alert);
         }
 

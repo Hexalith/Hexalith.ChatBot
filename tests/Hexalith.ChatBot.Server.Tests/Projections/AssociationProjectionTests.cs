@@ -1016,7 +1016,7 @@ public sealed class AssociationProjectionTests
     [Theory]
     [InlineData("start", CorrectionPropagationStatuses.Correcting)]
     [InlineData("success", CorrectionPropagationStatuses.Correcting)]
-    [InlineData("failure", CorrectionPropagationStatuses.Failed)]
+    [InlineData("failure", CorrectionPropagationStatuses.Correcting)]
     [InlineData("delay", CorrectionPropagationStatuses.Delayed)]
     [InlineData("completion", CorrectionPropagationStatuses.Complete)]
     public async Task SparsePropagationRetryAfterNoteRepairsOnlyTheMatchingProjectTransition(string transition, string expectedStatus)
@@ -1038,6 +1038,11 @@ public sealed class AssociationProjectionTests
         before.SourceVersion.ShouldBe(revision);
         before.PropagationStatus.ShouldBe(expectedStatus);
         before.PropagationGeneration.ShouldBe(3);
+        if (transition == "failure")
+        {
+            before.FailedStoreKeys.ShouldNotBeNull().ShouldHaveSingleItem();
+            before.CorrectionProgress.ShouldNotBeNull().Progress.Items.Count(item => item.State == "failed").ShouldBe(1);
+        }
         if (transition == "completion")
         {
             before.ResponsibleOwnerRole.ShouldBeNull();
@@ -1047,7 +1052,7 @@ public sealed class AssociationProjectionTests
         before.CorrectionId.ShouldNotBeNull();
         before.WorkflowInstanceId.ShouldNotBeNull();
 
-        var body = JsonSerializer.Deserialize<PublishedAssociationEvent>(progress.Payload).ShouldNotBeNull() with
+        var body = JsonSerializer.Deserialize<PublishedAssociationEvent>(progress.Payload, JsonSerializerOptions.Web).ShouldNotBeNull() with
         {
             EventTypeName = progress.EventTypeName, Domain = "chatbot", AggregateId = AssociationId,
             SequenceNumber = revision, Timestamp = progress.Timestamp,

@@ -44,6 +44,12 @@ public sealed record AssociationReviewModel(
     /// <summary>Current source Project, independent of historical correction endpoints.</summary>
     public string? CurrentProjectId { get; init; }
 
+    /// <summary>Operation bound to the committed correction, distinct from the original association.</summary>
+    public string? CorrectionOperationId { get; init; }
+
+    /// <summary>Authorized obligations and their history on the current correction.</summary>
+    public Contracts.Queries.AssociationCorrectionProgress? CorrectionProgress { get; init; }
+
     /// <summary>Independent destination choices authorized for this correction revision.</summary>
     public IReadOnlyList<string> CorrectionTargetProjectIds { get; init; } = [];
 

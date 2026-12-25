@@ -1,3 +1,5 @@
+using System.Net;
+
 using Fluxor;
 
 using Hexalith.ChatBot.Client;
@@ -647,6 +649,276 @@ public sealed class AssociationReviewEffectsTests
         denied.LastAcceptedOperation.ShouldBeNull();
     }
 
+    /// <summary>A local rejection sends no command, so the pending authority read still owns the review.</summary>
+    [Theory]
+    [InlineData(401, "authentication_denied")]
+    [InlineData(403, "authorization_denied")]
+    public async Task DeniedBackgroundReadClearsPrivateReviewAfterInvalidCorrectionAsync(int status, string reason)
+    {
+        RecordingClient client = new() { LifecycleState = LifecycleState.Associated };
+        var initial = StateOf(client) with { CorrectionRationale = "Bearer\nsecret-token" };
+        var review = initial.Review.ShouldNotBeNull();
+        review.CanCorrect.ShouldBeTrue();
+        review.Evidence.ShouldNotBeEmpty();
+        var refresh = new LoadAssociationReviewAction(review.AssociationId, PreserveContentWhileRefreshing: true);
+        FakeState state = new(AssociationReviewReducers.ReduceLoad(initial, refresh));
+        state.Value.IsRefreshing.ShouldBeTrue();
+        var effects = new AssociationReviewEffects(new AssociationReviewService(client, AssociationReviewTestText.Create()), state);
+        RecordingDispatcher dispatcher = new();
+        client.PendingRoutingRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task reading = effects.HandleLoadAsync(refresh, dispatcher);
+        reading.IsCompleted.ShouldBeFalse();
+
+        var submit = new SubmitAssociationCorrectionAction();
+        state.Value = AssociationReviewReducers.ReduceCorrectionSubmitStarted(state.Value, submit);
+        await effects.HandleCorrectionAsync(submit, dispatcher);
+        client.SubmitCount.ShouldBe(0);
+        if (dispatcher.Actions.OfType<AssociationCorrectionValidationRejectedAction>().SingleOrDefault() is { } invalid)
+        {
+            invalid.ValidationErrorCode.ShouldBe("association-review-note-invalid");
+            state.Value = AssociationReviewReducers.ReduceCorrectionRejected(state.Value, invalid);
+        }
+        else
+        {
+            state.Value.IsRefreshing.ShouldBeTrue();
+            state.Value.IsSubmitting.ShouldBeFalse();
+        }
+
+        client.PendingRoutingRead.SetException(new HexalithChatBotApiException<ProblemDetails>(
+            "denied", status, null, new Dictionary<string, IEnumerable<string>>(), new ProblemDetails(), null));
+        await reading.ConfigureAwait(true);
+        var failure = dispatcher.Actions.OfType<AssociationReviewFailedAction>().ShouldHaveSingleItem();
+        failure.OriginatingLoad.ShouldBeSameAs(refresh);
+        var denied = AssociationReviewReducers.ReduceFailed(state.Value, failure);
+        denied.ErrorCode.ShouldBe(reason);
+        denied.Review.ShouldBeNull();
+        denied.SelectedCandidateId.ShouldBeNull();
+        denied.CorrectionRationale.ShouldBeEmpty();
+        denied.CurrentRound.ShouldBeNull();
+        denied.LastAcceptedOperation.ShouldBeNull();
+        denied.IsRefreshing.ShouldBeFalse();
+    }
+
+    /// <summary>An in-flight refresh settling between ReduceCorrectionSubmitStarted and ReduceCorrectionRejected must apply 401/403 denials and never stick IsRefreshing true.</summary>
+    [Theory]
+    [InlineData(401, "authentication_denied")]
+    [InlineData(403, "authorization_denied")]
+    public async Task BackgroundRefreshSettlingDuringLocalCorrectionRejectionClearsDeniedReviewAsync(int status, string reason)
+    {
+        RecordingClient client = new() { LifecycleState = LifecycleState.Associated };
+        var initial = StateOf(client) with { CorrectionRationale = "Bearer\nsecret-token" };
+        var review = initial.Review.ShouldNotBeNull();
+        var refresh = new LoadAssociationReviewAction(review.AssociationId, PreserveContentWhileRefreshing: true);
+        FakeState state = new(AssociationReviewReducers.ReduceLoad(initial, refresh));
+        var effects = new AssociationReviewEffects(new AssociationReviewService(client, AssociationReviewTestText.Create()), state);
+        RecordingDispatcher dispatcher = new();
+        client.PendingRoutingRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task reading = effects.HandleLoadAsync(refresh, dispatcher);
+
+        var submit = new SubmitAssociationCorrectionAction();
+        state.Value = AssociationReviewReducers.ReduceCorrectionSubmitStarted(state.Value, submit);
+
+        // Background read denies authority BEFORE ReduceCorrectionRejected reduces the local validation failure.
+        client.PendingRoutingRead.SetException(new HexalithChatBotApiException<ProblemDetails>(
+            "denied", status, null, new Dictionary<string, IEnumerable<string>>(), new ProblemDetails(), null));
+        await reading.ConfigureAwait(true);
+        var failure = dispatcher.Actions.OfType<AssociationReviewFailedAction>().ShouldHaveSingleItem();
+        state.Value = AssociationReviewReducers.ReduceFailed(state.Value, failure);
+
+        await effects.HandleCorrectionAsync(submit, dispatcher);
+        var rejected = dispatcher.Actions.OfType<AssociationCorrectionValidationRejectedAction>().ShouldHaveSingleItem();
+        var finalState = AssociationReviewReducers.ReduceCorrectionRejected(state.Value, rejected);
+
+        finalState.ErrorCode.ShouldBe(reason);
+        finalState.ErrorScope.ShouldBe(AssociationReviewErrorScope.Load);
+        finalState.Review.ShouldBeNull();
+        finalState.SelectedCandidateId.ShouldBeNull();
+        finalState.CorrectionRationale.ShouldBeEmpty();
+        finalState.CurrentRound.ShouldBeNull();
+        finalState.IsSubmitting.ShouldBeFalse();
+        finalState.IsRefreshing.ShouldBeFalse();
+    }
+
+    /// <summary>An in-flight refresh completing successfully during local validation rejection must clear IsRefreshing.</summary>
+    [Fact]
+    public async Task BackgroundRefreshCompletingDuringLocalCorrectionRejectionNeverSticksIsRefreshingAsync()
+    {
+        RecordingClient client = new() { LifecycleState = LifecycleState.Associated };
+        var initial = StateOf(client) with { CorrectionRationale = "Bearer\nsecret-token" };
+        var review = initial.Review.ShouldNotBeNull();
+        var refresh = new LoadAssociationReviewAction(review.AssociationId, PreserveContentWhileRefreshing: true);
+        FakeState state = new(AssociationReviewReducers.ReduceLoad(initial, refresh));
+        var effects = new AssociationReviewEffects(new AssociationReviewService(client, AssociationReviewTestText.Create()), state);
+        RecordingDispatcher dispatcher = new();
+        client.PendingRoutingRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task reading = effects.HandleLoadAsync(refresh, dispatcher);
+
+        var submit = new SubmitAssociationCorrectionAction();
+        state.Value = AssociationReviewReducers.ReduceCorrectionSubmitStarted(state.Value, submit);
+
+        client.PendingRoutingRead.SetResult(new AssociationRoutingStatus
+        {
+            AssociationId = review.AssociationId,
+            IntakeId = review.IntakeId,
+            LifecycleState = LifecycleState.Associated,
+            SourceVersion = review.ExpectedRevision,
+            CurrentProjectId = review.CurrentProjectId,
+            CorrectionTargetProjectIds = [.. review.CorrectionTargetProjectIds],
+            MailboxAssociationContext = new() { State = Hexalith.ChatBot.Client.Generated.MailboxAssociationContextState.Current },
+            DecisionEvidenceFingerprint = review.DecisionEvidenceFingerprint,
+            DisabledActionReasonCodes = [],
+            Candidates = [],
+            EvidenceRefs = [new Hexalith.ChatBot.Client.Generated.AssociationEvidenceReference { EvidenceReference = "mailbox:source", EvidenceFingerprint = "fp", EvidenceKind = "source" }],
+        });
+        await reading.ConfigureAwait(true);
+        var loaded = dispatcher.Actions.OfType<AssociationReviewLoadedAction>().ShouldHaveSingleItem();
+        state.Value = AssociationReviewReducers.ReduceLoaded(state.Value, loaded);
+
+        await effects.HandleCorrectionAsync(submit, dispatcher);
+        var rejected = dispatcher.Actions.OfType<AssociationCorrectionValidationRejectedAction>().ShouldHaveSingleItem();
+        var finalState = AssociationReviewReducers.ReduceCorrectionRejected(state.Value, rejected);
+
+        finalState.IsRefreshing.ShouldBeFalse();
+        finalState.IsSubmitting.ShouldBeFalse();
+        finalState.CurrentRound.ShouldBeNull();
+        finalState.ValidationErrorCode.ShouldBe("association-review-note-invalid");
+    }
+
+    /// <summary>Even an unreadable or unfamiliar 409 must lock the old revision and request fresh authority.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UnrecognizedCorrectionConflictLocksAndReloadsOnlyTheOriginalRouteAsync(bool unreadable)
+    {
+        RecordingClient typed = new()
+        {
+            LifecycleState = LifecycleState.Associated,
+            SubmitException = new HexalithChatBotApiException<ProblemDetails>(
+                "unknown conflict", 409, null, new Dictionary<string, IEnumerable<string>>(),
+                new ProblemDetails { Code = "unknown-owner-conflict", Category = ProblemDetailsCategory.Conflict }, null),
+        };
+        var initial = StateOf(typed) with { CorrectionRationale = "private draft" };
+        var review = initial.Review.ShouldNotBeNull();
+        var original = new LoadAssociationReviewAction(review.AssociationId, review.IntakeId);
+        var attempt = new SubmitAssociationCorrectionAction();
+        var submitting = AssociationReviewReducers.ReduceCorrectionSubmitStarted(initial with { CurrentLoad = original }, attempt);
+        using var handler = new UnreadableCorrectionResponseHandler(HttpStatusCode.Conflict);
+        using HttpClient http = new(handler) { BaseAddress = new Uri("https://chatbot.invalid/") };
+        IChatBotClient client = unreadable ? new ChatBotClient(new Hexalith.ChatBot.Client.Generated.Client(http)) : typed;
+        RecordingDispatcher dispatcher = new();
+        await EffectsFor(client, submitting).HandleCorrectionAsync(attempt, dispatcher);
+        (unreadable ? handler.SubmittedCommandId : typed.SubmittedCommandId).ShouldBe(attempt.CommandId);
+        var failure = dispatcher.Actions.OfType<AssociationCorrectionSubmitFailedAction>().ShouldHaveSingleItem();
+        failure.ErrorCode.ShouldNotBe("unknown-owner-conflict");
+        var failed = AssociationReviewReducers.ReduceCorrectionFailed(submitting, failure);
+        var reload = dispatcher.Actions.OfType<LoadAssociationReviewAction>().ShouldHaveSingleItem();
+        reload.AssociationId.ShouldBe(review.AssociationId);
+        reload.IntakeId.ShouldBe(review.IntakeId);
+        failed.CurrentRound.ShouldNotBeNull().CorrectionCommandId.ShouldBe(attempt.CommandId);
+        failed.Review.ShouldBeNull();
+        var loading = AssociationReviewReducers.ReduceLoad(failed, reload);
+        var unchanged = AssociationReviewReducers.ReduceLoaded(loading, new(review) { OriginatingLoad = reload });
+        unchanged.CurrentRound.ShouldNotBeNull().CorrectionCommandId.ShouldBe(attempt.CommandId);
+        var duplicate = new SubmitAssociationCorrectionAction();
+        var retry = AssociationReviewReducers.ReduceCorrectionSubmitStarted(unchanged, duplicate);
+        await EffectsFor(client, retry).HandleCorrectionAsync(duplicate, dispatcher);
+        (unreadable ? handler.RequestCount : typed.SubmitCount).ShouldBe(1);
+
+        var winner = review with { LifecycleState = "Correcting", SourceVersion = review.SourceVersion + 1 };
+        var advanced = AssociationReviewReducers.ReduceLoaded(loading, new(winner) { OriginatingLoad = reload });
+        advanced.CurrentRound.ShouldBeNull();
+        advanced.Review.ShouldBeSameAs(winner);
+        advanced.Review.ShouldNotBeNull().CanCorrect.ShouldBeFalse();
+    }
+
+    /// <summary>A preserved refresh started before correction cannot replace the subsequent outcome.</summary>
+    /// <param name="denied">Whether the submission lost authorization instead of entering Correcting.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DelayedRefreshCannotRestorePreCorrectionReview(bool denied)
+    {
+        var initial = StateOf(new RecordingClient { LifecycleState = LifecycleState.Associated })
+            with { CorrectionRationale = "private draft" };
+        var review = initial.Review.ShouldNotBeNull();
+        var refresh = new LoadAssociationReviewAction(review.AssociationId, PreserveContentWhileRefreshing: true);
+        var refreshing = AssociationReviewReducers.ReduceLoad(initial, refresh);
+        refreshing.IsRefreshing.ShouldBeTrue();
+        refreshing.Review.ShouldBeSameAs(review);
+        var submit = new SubmitAssociationCorrectionAction();
+        var submitting = AssociationReviewReducers.ReduceCorrectionSubmitStarted(refreshing, submit);
+        submitting.IsSubmitting.ShouldBeTrue();
+
+        var successor = review with { LifecycleState = "Correcting", SourceVersion = review.SourceVersion + 1 };
+        var settled = denied
+            ? AssociationReviewReducers.ReduceCorrectionFailed(submitting,
+                new("authorization_denied") { OriginatingLoad = submitting.CurrentLoad })
+            : AssociationReviewReducers.ReduceCorrectionSubmitted(submitting,
+                new(new(submit.CommandId, review.CorrelationId, null, "Correcting", successor)) { OriginatingLoad = submitting.CurrentLoad });
+        var afterDelayedRead = AssociationReviewReducers.ReduceLoaded(settled, new(review) { OriginatingLoad = refresh });
+
+        afterDelayedRead.IsRefreshing.ShouldBeFalse();
+        afterDelayedRead.CorrectionRationale.ShouldBeEmpty();
+        if (denied)
+        {
+            afterDelayedRead.Review.ShouldBeNull();
+            afterDelayedRead.ErrorCode.ShouldBe("authorization_denied");
+            afterDelayedRead.LastAcceptedOperation.ShouldBeNull();
+        }
+        else
+        {
+            afterDelayedRead.Review.ShouldBeSameAs(successor);
+            afterDelayedRead.LastAcceptedOperation.ShouldNotBeNull().CommandId.ShouldBe(submit.CommandId);
+        }
+    }
+
+    /// <summary>Exercises the generated client's base exception when the gateway body is unreadable.</summary>
+    /// <param name="status">HTTP status received by the generated client.</param>
+    [Theory]
+    [InlineData(HttpStatusCode.Accepted)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.BadGateway)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    public async Task UnreadableCorrectionResponsePurgesDeniedDataOrLocksOriginalIdentityAsync(HttpStatusCode status)
+    {
+        var initial = StateOf(new RecordingClient { LifecycleState = LifecycleState.Associated })
+            with { CorrectionRationale = "private draft" };
+        var attempt = new SubmitAssociationCorrectionAction();
+        var submitting = AssociationReviewReducers.ReduceCorrectionSubmitStarted(initial, attempt);
+        using var handler = new UnreadableCorrectionResponseHandler(status);
+        using HttpClient http = new(handler) { BaseAddress = new Uri("https://chatbot.invalid/") };
+        ChatBotClient client = new(new Hexalith.ChatBot.Client.Generated.Client(http));
+        RecordingDispatcher dispatcher = new();
+        await EffectsFor(client, submitting).HandleCorrectionAsync(attempt, dispatcher);
+        handler.SubmittedCommandId.ShouldBe(attempt.CommandId);
+        var failure = dispatcher.Actions.ShouldHaveSingleItem().ShouldBeOfType<AssociationCorrectionSubmitFailedAction>();
+        var failed = AssociationReviewReducers.ReduceCorrectionFailed(submitting, failure);
+        if (status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            failure.IsAuthorityDenial.ShouldBeTrue();
+            failed.ErrorCode.ShouldBe(status == HttpStatusCode.Unauthorized ? "authentication_denied" : "authorization_denied");
+            failed.Review.ShouldBeNull();
+            failed.CorrectionRationale.ShouldBeEmpty();
+            failed.SelectedCandidateId.ShouldBeNull();
+            failed.CurrentRound.ShouldBeNull();
+            return;
+        }
+
+        failure.IsUncertainActiveOutcome.ShouldBeTrue();
+        failed.CurrentRound.ShouldNotBeNull().CorrectionCommandId.ShouldBe(attempt.CommandId);
+        var review = initial.Review.ShouldNotBeNull();
+        var reload = new LoadAssociationReviewAction(review.AssociationId);
+        var refreshed = AssociationReviewReducers.ReduceLoaded(
+            AssociationReviewReducers.ReduceLoad(failed, reload), new(review) { OriginatingLoad = reload });
+        refreshed.CurrentRound.ShouldNotBeNull().CorrectionCommandId.ShouldBe(attempt.CommandId);
+        refreshed.CorrectionRationale.ShouldBe(initial.CorrectionRationale);
+        var duplicate = new SubmitAssociationCorrectionAction();
+        var retry = AssociationReviewReducers.ReduceCorrectionSubmitStarted(refreshed, duplicate);
+        await EffectsFor(client, retry).HandleCorrectionAsync(duplicate, dispatcher);
+        handler.RequestCount.ShouldBe(1);
+    }
+
     [Fact]
     public void FailedReconciliationPreservesDraftAndLocksTheOriginalCorrection()
     {
@@ -754,7 +1026,7 @@ public sealed class AssociationReviewEffectsTests
         return new AssociationReviewEffects(service, new FakeState(EmptyState));
     }
 
-    private static AssociationReviewEffects EffectsFor(RecordingClient client, AssociationReviewState state)
+    private static AssociationReviewEffects EffectsFor(IChatBotClient client, AssociationReviewState state)
         => new(new AssociationReviewService(client, AssociationReviewTestText.Create()), new FakeState(state));
 
     private static AssociationReviewState EmptyState

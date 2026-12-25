@@ -1233,6 +1233,7 @@ public sealed class CorrectionLearnedSignalScorerTests
         var before = correction with
         {
             SourceVersion = 1, CorrectionId = null, WorkflowInstanceId = null, PropagationStatus = null,
+            CorrectionProgress = null, PropagationGeneration = null, OperationId = null,
             LifecycleState = LifecycleState.NeedsReview, IsCorrectedContextStale = false,
             CorrectedProjectId = null, PriorProjectId = null, CorrectionKind = null, ProjectId = null,
             DecisionEnvelopeId = null, CorrectionEvidenceEnabled = false, LearnedSignalEvaluations = [evaluation],
@@ -1289,12 +1290,15 @@ public sealed class CorrectionLearnedSignalScorerTests
     public void CorrectionTranslationRequiresBoundProofAndSafeEvidenceAndIgnoresPrematureLifecycle()
     {
         var published = CorrectionEvent() with { LifecycleState = LifecycleState.Corrected };
+        published.ImpactManifest.ShouldNotBeNull();
         var accepted = AssociationProjectionTranslator.TryCreateNotification(published).ShouldNotBeNull();
         accepted.CorrectionEvidenceEnabled.ShouldBeTrue();
         accepted.LifecycleState.ShouldBe(LifecycleState.Correcting);
-        accepted.ResponsibleOwnerRole.ShouldBe("project-owner");
+        accepted.ResponsibleOwnerRole.ShouldBe("operations");
         accepted.SafeNextAction.ShouldBe("wait-for-propagation");
         var audit = published.DecisionAudit.ShouldNotBeNull();
+        var historical = published with { ImpactManifest = null, DecisionAudit = audit with { ImpactManifestDigest = null } };
+        AssociationProjectionTranslator.TryCreateNotification(historical).ShouldNotBeNull().ResponsibleOwnerRole.ShouldBe("project-owner");
         foreach (var invalid in new[]
         {
             published with { DecisionAudit = null },
@@ -1344,6 +1348,27 @@ public sealed class CorrectionLearnedSignalScorerTests
             _ => correction,
         }, token);
         (await effects.FindMatchingAsync(Tenant, "mailbox-001", "thread-001", token)).ShouldBeEmpty();
+    }
+
+    /// <summary>A temporarily unavailable proposal owner cannot suppress learned evidence.</summary>
+    [Fact]
+    public async Task FailedInvalidationStillPersistsLearnedSignalBeforeRedelivery()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var effects = new CorrectionEffectRecorder { FailInvalidation = true };
+        var bytes = new FakeReadModelStore();
+        var handler = new AssociationProjectionHandler(new InMemoryAssociationProjectionStore(), new FixedClock(Now),
+            aiActionProposalInvalidationCoordinator: effects, learnedSignalStore: new ReadModelCorrectionLearnedSignalStore(bytes));
+        var correction = AssociationProjectionTranslator.TryCreateNotification(CorrectionEvent()).ShouldNotBeNull();
+        await Should.ThrowAsync<IOException>(() => handler.HandleAsync(correction, token));
+
+        var reloaded = new ReadModelCorrectionLearnedSignalStore(bytes);
+        (await reloaded.FindMatchingAsync(Tenant, "mailbox-001", "thread-001", token)).ShouldHaveSingleItem()
+            .SourceCorrectionId.ShouldBe(correction.CorrectionId);
+        effects.FailInvalidation = false;
+        await handler.HandleAsync(correction, token);
+        effects.Invalidations.ShouldHaveSingleItem().ShouldBe((correction.CorrectionId, 3L));
+        (await reloaded.FindMatchingAsync(Tenant, "mailbox-001", "thread-001", token)).ShouldHaveSingleItem();
     }
 
     [Theory]

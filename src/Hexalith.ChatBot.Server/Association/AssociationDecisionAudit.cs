@@ -44,6 +44,10 @@ public sealed record AssociationDecisionAudit(
     /// <summary>Whether the effective tenant policy allowed correction evidence at commit.</summary>
     public bool CorrectionEvidenceEnabled { get; init; }
 
+    /// <summary>Digest of the protected, independently inventoried impact of this correction.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ImpactManifestDigest { get; init; }
+
     /// <summary>Current correction policy, independent of the immutable source's scoring policy.</summary>
     public string? CorrectionPolicyVersion { get; init; }
 
@@ -86,10 +90,14 @@ public sealed record AssociationDecisionAudit(
 
     /// <summary>Adds server-only fields to the protected payload. Initial dispositions establish the source.</summary>
     internal JsonElement Bind(AssociationDecisionInput input, AssociationDecisionSourceSnapshot source, EffectiveAssociationPolicy? restoredPolicy = null,
-        EffectiveAssociationPolicy? correctionPolicy = null)
+        EffectiveAssociationPolicy? correctionPolicy = null, CorrectionImpactManifest? impactManifest = null)
     {
         JsonObject payload = JsonSerializer.SerializeToNode((object)input.Command)!.AsObject();
-        payload["DecisionAudit"] = JsonSerializer.SerializeToNode(this);
+        payload["DecisionAudit"] = JsonSerializer.SerializeToNode(this with { ImpactManifestDigest = impactManifest?.InventoryDigest });
+        if (impactManifest is not null)
+        {
+            payload["ImpactManifest"] = JsonSerializer.SerializeToNode(impactManifest);
+        }
         if (restoredPolicy is not null)
         {
             payload["RestoredPolicy"] = JsonSerializer.SerializeToNode(AssociationRoutingAudit.PolicyFacts(restoredPolicy));
@@ -104,8 +112,9 @@ public sealed record AssociationDecisionAudit(
 
     /// <summary>Verifies envelope identity, expiry and immutable source at the owner boundary.</summary>
     internal static AssociationDecisionAudit? Read(AssociationDecisionInput input, GovernedOperationState? state,
-        CommandEnvelope envelope, out AssociationDecisionSourceSnapshot? source)
+        CommandEnvelope envelope, out AssociationDecisionSourceSnapshot? source, out CorrectionImpactManifest? impactManifest)
     {
+        impactManifest = null;
         source = state?.AssociationDecisionSource;
         try
         {
@@ -125,9 +134,20 @@ public sealed record AssociationDecisionAudit(
             string? correctionPolicyVersion = null;
             bool correctionEvidenceEnabled = false;
             string? correctionPolicyDigest = null;
-            if (input.Command is CorrectEmailProjectAssociation)
+            if (input.Command is CorrectEmailProjectAssociation correction)
             {
-                if (!root.TryGetProperty("CorrectionKind", out _)) { return null; }
+                if (!root.TryGetProperty("CorrectionKind", out _) ||
+                    !root.TryGetProperty("ImpactManifest", out var inventory) ||
+                    inventory.Deserialize<CorrectionImpactManifest>() is not { } frozen ||
+                    frozen.TenantId != envelope.TenantId || frozen.AssociationId != correction.AssociationId ||
+                    frozen.IntakeId != correction.IntakeId || frozen.SourceVersion != correction.SourceVersion + 1 ||
+                    frozen.OperationId != envelope.MessageId || frozen.CorrelationId != envelope.CorrelationId ||
+                    frozen.PriorProjectId != correction.PriorProjectId || frozen.CorrectedProjectId != correction.TargetProjectId ||
+                    !frozen.IsValid())
+                {
+                    return null;
+                }
+                impactManifest = frozen.Snapshot();
                 if (root.TryGetProperty("CorrectionPolicy", out var current))
                 {
                     if (!current.TryGetProperty("Thresholds", out var facts) ||
@@ -164,6 +184,7 @@ public sealed record AssociationDecisionAudit(
                     envelope.Extensions["surfaceOrigin"], envelope.CorrelationId, audit.EnvelopeDigest, audit.AuthorityDigest,
                     audit.CheckedAt, audit.ExpiresAt) with
                     {
+                        ImpactManifestDigest = impactManifest?.InventoryDigest,
                         PolicyDigest = correctionPolicyDigest ?? source.PolicyDigest!,
                         CorrectionPolicyVersion = correctionPolicyVersion,
                         CorrectionEvidenceEnabled = correctionEvidenceEnabled,

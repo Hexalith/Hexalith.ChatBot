@@ -131,11 +131,46 @@ internal sealed class AssociationRoutingStatusQueryHandler(
             LearnedSignalEvaluations = CorrectionLearnedSignalScorer.ForAuthorizedScope(
                 view.LearnedSignalEvaluations, view.AssociationId, view.ThresholdPolicyVersion, scope.ProjectIds),
         };
+        async Task<AssociationRoutingStatus> BuildAuthorizedStatusAsync()
+        {
+            var status = ChatBotReadQueryResultMapper.BuildAssociationRoutingStatus(view, query.CorrelationId);
+            if (scope.CorrectionCount < 2 || scope.Head != view.SourceVersion || view.CorrectionProgress is null)
+            {
+                return status;
+            }
+
+            // Prior endpoints have their own authority. A missing grant must neither disclose the
+            // previous generation nor suppress the separately authorized current routing status.
+            List<AssociationCorrectionHistoryEntry> history = [];
+            HashSet<string> earlierProjects = new(StringComparer.Ordinal);
+            try
+            {
+                RequireCurrentAuthority(principal);
+                var state = await mailboxSource.ReadDecisionStateAsync(query.TenantId, view.AssociationId,
+                    scope.Head, cancellationToken, (history, earlierProjects)).ConfigureAwait(false);
+                RequireCurrentAuthority(principal);
+                if (state?.CorrectionImpactManifest is not { } current || current.IntakeId != view.IntakeId ||
+                    current.InventoryDigest != view.CorrectionProgress.ManifestDigest || current.OperationId != view.OperationId ||
+                    history.Count == 0 ||
+                    !await RequestAuthorizer.HasProjectAuthoritiesAsync(principal.Context, earlierProjects,
+                        QueryType, cancellationToken, principal).ConfigureAwait(false))
+                {
+                    return status;
+                }
+            }
+            catch (Exception exception) when (exception is not (Gateway.Stages.ChatBotAuthorityLapsedException or OperationCanceledException or OutOfMemoryException or StackOverflowException))
+            {
+                return status;
+            }
+            RequireCurrentAuthority(principal);
+            return status with { CorrectionHistory = history };
+        }
+
         if (principal.Context.IsMachine)
         {
             // Exact machine operation and Project authority permit routing status, never human-only mailbox context.
             return ViewMatchesAuthorizedScope(view, scope.ProjectIds)
-                ? Payload(ChatBotReadQueryResultMapper.BuildAssociationRoutingStatus(view, query.CorrelationId), ResponseSchemaVersion)
+                ? Payload(await BuildAuthorizedStatusAsync().ConfigureAwait(false), ResponseSchemaVersion)
                 : QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
         }
 
@@ -154,7 +189,7 @@ internal sealed class AssociationRoutingStatusQueryHandler(
             return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
         }
 
-        AssociationRoutingStatus response = ChatBotReadQueryResultMapper.BuildAssociationRoutingStatus(view, query.CorrelationId) with
+        AssociationRoutingStatus response = (await BuildAuthorizedStatusAsync().ConfigureAwait(false)) with
         {
             MailboxAssociationContext = status,
             CanResume = view.LifecycleState == LifecycleState.Deferred && view.ReviewOwnerId == principal.Context.SubjectId &&
@@ -221,7 +256,7 @@ internal sealed class AssociationRoutingStatusQueryHandler(
             RequireCurrentAuthority(principal);
             return permitted;
         }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception exception) when (exception is not (Gateway.Stages.ChatBotAuthorityLapsedException or OperationCanceledException or OutOfMemoryException or StackOverflowException) && !cancellationToken.IsCancellationRequested)
         {
             // Owner lookup failure disables correction without suppressing an authorized routing read.
             return [];

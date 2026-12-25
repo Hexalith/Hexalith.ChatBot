@@ -2,7 +2,7 @@ namespace Hexalith.ChatBot.Server.Projections.DerivedStores;
 
 /// <summary>
 /// The single version-guard authority for vector reindexing (Story 9.6, AC1) — records the last-applied correction
-/// <c>sourceVersion</c> per <see cref="DerivedStorePartition"/> key (tenant + derived-store class). It is the same
+/// <c>sourceVersion</c> per <see cref="DerivedStorePartition"/> key (tenant, class and resource). It is the same
 /// order-tolerant last-writer-wins idea the projection path already uses
 /// (<c>GovernedOperationProjectionHandler</c>: <c>existing.SourceVersion &gt;= notification.SourceVersion ⇒ Ignored</c>):
 /// a re-delivered or out-of-order correction whose <c>sourceVersion</c> is <b>≤</b> the last applied to a partition is a
@@ -10,6 +10,10 @@ namespace Hexalith.ChatBot.Server.Projections.DerivedStores;
 /// </summary>
 internal interface IVectorReindexLedger
 {
+    /// <summary>Serializes one resource mutation and commits its watermark only after a successful rebuild.</summary>
+    ValueTask<bool> RebuildIfNewerAsync(DerivedStoreClass cls, string tenantId, string resourceId,
+        long sourceVersion, Func<ValueTask> rebuild, CancellationToken cancellationToken);
+
     /// <summary>
     /// Returns whether a correction at <paramref name="sourceVersion"/> still needs to be applied to the (class, tenant)
     /// partition — i.e. <paramref name="sourceVersion"/> is strictly greater than the last <b>committed</b> watermark. A

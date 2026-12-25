@@ -31,6 +31,47 @@ public sealed class VectorReindexerTests
         }
     }
 
+    /// <summary>Two different associations at the same revision both need their own rebuild.</summary>
+    [Fact]
+    public async Task IndependentResourcesAtTheSameVersionRebuildEveryPartition()
+    {
+        var token = TestContext.Current.CancellationToken;
+        InMemoryDerivedStore store = new();
+        var reindexer = NewReindexer(store, new FixedClock(StartedAt));
+        foreach (var resource in new[] { "first", "second" })
+        {
+            var result = await reindexer.ReindexVectorsAsync(TenantAlpha, resource, 2, [resource], StartedAt, token);
+            result.EntriesRebuilt.ShouldBe(DerivedStorePartition.AllClasses.Count);
+            foreach (var cls in DerivedStorePartition.AllClasses)
+            {
+                (await store.GetAsync(cls, TenantAlpha, resource, token))!.ContentDigest.ShouldBe($"reindex:{resource}:2");
+            }
+        }
+    }
+
+    /// <summary>A paused older delivery cannot overwrite a newer resource after the latter has advanced.</summary>
+    [Fact]
+    public async Task ConcurrentDeliverySerializesTheMutationAndResourceWatermark()
+    {
+        var token = TestContext.Current.CancellationToken;
+        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        FlakyDerivedStore store = new() { PauseNextPut = release.Task };
+        InMemoryVectorReindexLedger ledger = new();
+        InMemoryVectorReindexer first = new(store, ledger, new FixedClock(StartedAt));
+        InMemoryVectorReindexer second = new(store, ledger, new FixedClock(StartedAt));
+        var old = first.ReindexVectorsAsync(TenantAlpha, "old", 2, Affected, StartedAt, token).AsTask();
+        old.IsCompleted.ShouldBeFalse();
+        var current = second.ReindexVectorsAsync(TenantAlpha, "latest", 3, Affected, StartedAt, token).AsTask();
+        var unrelated = second.ReindexVectorsAsync(TenantAlpha, "other", 2, ["other"], StartedAt, token).AsTask();
+        release.SetResult();
+        await Task.WhenAll(old, current, unrelated);
+        foreach (var cls in DerivedStorePartition.AllClasses)
+        {
+            (await store.GetAsync(cls, TenantAlpha, ResourceId, token))!.ContentDigest.ShouldBe("reindex:latest:3");
+            (await store.GetAsync(cls, TenantAlpha, "other", token))!.ContentDigest.ShouldBe("reindex:other:2");
+        }
+    }
+
     [Fact]
     public async Task ACorrectionInvalidatesPriorEntriesAndRebuildsAcrossAllFourClasses()
     {
@@ -250,7 +291,9 @@ public sealed class VectorReindexerTests
 
         public bool FailNextPut { get; set; }
 
-        public ValueTask PutAsync(DerivedStoreClass cls, string tenantId, string resourceId, DerivedStoreEntry entry, CancellationToken cancellationToken)
+        public Task? PauseNextPut { get; set; }
+
+        public async ValueTask PutAsync(DerivedStoreClass cls, string tenantId, string resourceId, DerivedStoreEntry entry, CancellationToken cancellationToken)
         {
             if (FailNextPut)
             {
@@ -258,7 +301,12 @@ public sealed class VectorReindexerTests
                 throw new InvalidOperationException("simulated transient store failure");
             }
 
-            return _inner.PutAsync(cls, tenantId, resourceId, entry, cancellationToken);
+            if (PauseNextPut is { } pause)
+            {
+                PauseNextPut = null;
+                await pause.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            await _inner.PutAsync(cls, tenantId, resourceId, entry, cancellationToken).ConfigureAwait(false);
         }
 
         public ValueTask<DerivedStoreEntry?> GetAsync(DerivedStoreClass cls, string tenantId, string resourceId, CancellationToken cancellationToken)

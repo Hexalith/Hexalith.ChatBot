@@ -522,6 +522,11 @@ public sealed class AssociationReviewRenderingTests
                 "metadata_only",
                 "correction-learned-signal-applied");
 
+            AssociationLearnedSignalModel small = learned with
+            {
+                SourceCorrectionId = "01ARZ3NDEKTSV4RRFFQ69G5FAV:correction:4",
+                AppliedContribution = 0.0004,
+            };
             ProjectAssociationWhyPanelModel whyModel = new(
                 "project-002",
                 "01ARZ3NDEKTSV4RRFFQ69G5FAV",
@@ -544,7 +549,7 @@ public sealed class AssociationReviewRenderingTests
                 1,
                 "01ARZ3NDEKTSV4RRFFQ69G5FAW",
                 ["correction-learned-signal-applied"],
-                [],
+                [new("thread", "correction", "thread-01", "fp-01", "ref-01", "available", "metadata_only", "fresh", 0.000456)],
                 null,
                 null,
                 null,
@@ -558,7 +563,7 @@ public sealed class AssociationReviewRenderingTests
                 false,
                 "review")
             {
-                LearnedSignalEvaluations = [learned],
+                LearnedSignalEvaluations = [learned, small],
             };
 
             string whyHtml = WebUtility.HtmlDecode(await RenderSingleAsync<ChatBotWhyProjectPanel>(new()
@@ -576,6 +581,8 @@ public sealed class AssociationReviewRenderingTests
             whyHtml.ShouldContain("01ARZ3NDEKTSV4RRFFQ69G5FAV:correction:3");
             whyHtml.ShouldContain("eval-run-m1-2026-06");
             whyHtml.ShouldContain("0.15");
+            whyHtml.ShouldContain("0.0004<");
+            whyHtml.ShouldContain("0.000456<");
 
             AssociationCandidateModel candidate = new(
                 "project-002",
@@ -586,7 +593,7 @@ public sealed class AssociationReviewRenderingTests
                 [],
                 false)
             {
-                LearnedSignals = [learned],
+                LearnedSignals = [learned, small],
             };
 
             string comparisonHtml = WebUtility.HtmlDecode(await RenderSingleAsync<ChatBotAssociationEvidenceComparison>(new()
@@ -602,6 +609,7 @@ public sealed class AssociationReviewRenderingTests
             comparisonHtml.ShouldContain("association-learned.dataset.m1.v1");
             comparisonHtml.ShouldContain("01ARZ3NDEKTSV4RRFFQ69G5FAV:correction:3");
             comparisonHtml.ShouldContain("eval-run-m1-2026-06");
+            comparisonHtml.ShouldContain("0.0004<");
         }
         finally
         {

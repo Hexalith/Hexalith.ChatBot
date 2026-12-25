@@ -337,7 +337,7 @@
             @if (State.Value is { RefusedDecision: not null, IsLoading: false, ErrorScope: not AssociationReviewErrorScope.Load }
                 || State.Value is { AwaitingProjection: not null, IsLoading: false, ErrorScope: not AssociationReviewErrorScope.Load }
                 || CurrentReview is { IsMailboxContextBlocked: false } refreshable &&
-                (refreshable.IsStaleOrDegraded || refreshable.IsDeferred || refreshable.ScoringPending ||
+                (refreshable.IsStaleOrDegraded || refreshable.IsDeferred || refreshable.ScoringPending || refreshable.IsPropagationBlocking ||
                 State.Value.ErrorScope == AssociationReviewErrorScope.Submit ||
                 AssociationReviewActionPolicy.DisabledReason(refreshable, "choose-candidate", false, State.Value.SelectedCandidate)
                     is "evidence-expired" or "stale-evidence" ||
@@ -385,14 +385,13 @@
 
         @if (CurrentReview is { IsMailboxContextBlocked: false } review)
         {
-            @* UX "Page sections" rule (Story 13.7): the two sibling titled complementary sections (evidence
-               comparison + source metadata) group in one FluentAccordion (each item expanded by default). The
-               MainContent candidates radiogroup + review actions stay outside. The <section> landmarks are kept;
-               the duplicate inner <h2> headings are removed (the accordion item Header is the heading). *@
+            @* Keep owner responses and history alongside evidence. The decision controls and persistent
+               correction status stay outside this accordion. *@
             <FluentAccordion ExpandMode="AccordionExpandMode.Multi" Block="true">
                 <FluentAccordionItem Header="@UiText[ChatBotUiTextKey.AssociationReviewComparison]" HeadingLevel="2" Expanded="true">
                     <ChatBotAssociationEvidenceComparison Candidate="@State.Value.SelectedCandidate"
                                                           Candidates="@review.Candidates"
+                                                          ShowFreshness="@review.CanCorrect"
                                                           SelectedCandidateId="@State.Value.SelectedCandidateId"
                                                           ThresholdBand="@review.ThresholdBand"
                                                           ShowHeading="false"
@@ -400,11 +399,15 @@
                                                           ExpandedChipId="@(ActiveEvidence?.ChipId)"
                                                           EvidencePanelId="@EvidencePanelId" />
                 </FluentAccordionItem>
+                @if (review.CorrectionProgress is { } progress)
+                {
+                    <ChatBotCorrectionProgress Progress="@progress" />
+                }
                 <FluentAccordionItem Header="@UiText[ChatBotUiTextKey.AssociationReviewSourceMetadata]" HeadingLevel="2" Expanded="true">
                     <section class="chatbot-section" aria-label="@UiText[ChatBotUiTextKey.AssociationReviewSourceMetadata]">
                         <FluentCard>
                             <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
-                                @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.OperationLabel], review.AssociationId)
+                                @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.OperationLabel], review.CorrectionOperationId ?? review.AssociationId)
                                 @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewIntakeIdLabel], review.IntakeId)
                                 @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewSourceMailboxLabel], review.SourceMailboxId)
                                 @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.ConversationContext], review.SourceConversationId)
@@ -413,19 +416,22 @@
                                     @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewSourceThreadLabel], review.SourceThreadId)
                                 }
                                 @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.AssociationReviewDetectedAtLabel], Formatter.FormatDateTime(review.DetectedAt))
-                                @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.LifecycleStateLabel], review.LifecycleState)
+                                @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.LifecycleStateLabel], UiText.AssociationLifecycleStateLabel(review.LifecycleState))
                                 @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.AssociationReviewPolicyVersionLabel], $"{UiText.ConfidenceBandLabel(review.ThresholdBand)} · {review.ThresholdPolicyVersion}")
                                 @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewKernelVersionLabel], review.KernelVersion)
-                                @if (!string.IsNullOrWhiteSpace(review.ResponsibleOwnerRole))
+                                @if (review.CorrectionProgress is null && !string.IsNullOrWhiteSpace(review.ResponsibleOwnerRole))
                                 {
                                     @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.AssociationReviewCorrectionResponsibleOwner], review.ResponsibleOwnerRole)
                                 }
-                                @if (!string.IsNullOrWhiteSpace(review.SafeNextAction))
+                                @if (review.CorrectionProgress is null && !string.IsNullOrWhiteSpace(review.SafeNextAction))
                                 {
                                     @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.NextActionLabel], review.SafeNextAction)
                                 }
                                 @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.ReasonCodesLabel], string.Join(", ", review.ReasonCodes))
-                                @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.SafeNextActionsLabel], string.Join(", ", review.NextActionReasonCodes))
+                                @if (review.CorrectionProgress is null)
+                                {
+                                    @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.SafeNextActionsLabel], string.Join(", ", review.NextActionReasonCodes))
+                                }
                                 @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewMetadata], $"{review.SourceProvenance} · {review.SchemaVersion}")
                                 @if (review.LearnedSignalEvaluations.Count > 0)
                                 {
@@ -436,7 +442,7 @@
                                         @foreach (AssociationLearnedSignalModel learned in review.LearnedSignalEvaluations)
                                         {
                                             @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalReasonLabel], learned.ReasonCode)
-                                            @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.WhyProjectConfidenceContributionLabel], learned.AppliedContribution.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture))
+                                            @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.WhyProjectConfidenceContributionLabel], learned.AppliedContribution.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture))
                                             @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalDatasetLabel], learned.DatasetVersion)
                                             @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewCorrectionSuccessor], learned.SourceCorrectionId)
                                             @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalFeatureLabel], learned.FeatureKind)
@@ -495,6 +501,7 @@
     private ElementReference? _refreshedStatus;
     private long _focusedConflict = -1;
     private string? _pendingFocusRadioId;
+    private string? _refreshingCorrectionState;
     private string _selectionAnnouncement = string.Empty;
     private string _freshnessAnnouncement = string.Empty;
 
@@ -552,6 +559,7 @@
             _selectionAnnouncement = string.Empty;
             _freshnessAnnouncement = string.Empty;
             _pendingFocusRadioId = null;
+            _refreshingCorrectionState = null;
             ResetInputs();
             _controls.Clear();
             _openEvidence = null;
@@ -608,6 +616,15 @@
         }
 
         AssociationReviewState state = State.Value;
+        if (_refreshingCorrectionState is { } previous && !state.IsRefreshing && !state.IsLoading)
+        {
+            _refreshingCorrectionState = null;
+            if (CurrentReview is { CorrectionProgress: not null } current && current.LifecycleState != previous)
+            {
+                await InvokeFocusScriptAsync("HexalithChatBot.focusFirstSelector", "[data-chatbot-correction-heading]").ConfigureAwait(true);
+            }
+        }
+
         if (state.RefreshedAfterConflict && _focusedConflict != state.FailureActivation && _refreshedStatus is { } refreshed)
         {
             _focusedConflict = state.FailureActivation;
@@ -969,6 +986,7 @@
 
     private void RetryLoad()
     {
+        _refreshingCorrectionState = CurrentReview is { CorrectionProgress: not null } review ? review.LifecycleState : null;
         bool preserve = CurrentReview is not null && State.Value.RefusedDecision is null && State.Value.ErrorScope != AssociationReviewErrorScope.Load;
         Dispatcher.Dispatch(new LoadAssociationReviewAction(AssociationId, IntakeId, PreserveContentWhileRefreshing: preserve));
     }

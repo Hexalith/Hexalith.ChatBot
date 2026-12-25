@@ -824,11 +824,40 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
         // Throwing learned-signal store must not degrade M0 scoring when CorrectionEvidenceEnabled is false.
         AssociationScoringOrchestrator throwingStoreOrchestrator = Create(
             new RecordingProjectDirectory(EchoVerified),
-            learnedSignalStore: new ThrowingCorrectionLearnedSignalStore());
+            learnedSignalStore: new FaultingCorrectionLearnedSignalStore());
         ScoreMailboxMessageAssociation insulated = await throwingStoreOrchestrator.ScoreAsync(
             Command(null), await AdmittedContextAsync(), token);
         insulated.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.AutoAssociated);
         insulated.Result.KernelVersion.ShouldBe(DeterministicAssociationScorer.CurrentKernelVersion);
+    }
+
+    /// <summary>A disabled learned store cannot exhaust the deterministic scoring budget.</summary>
+    [Fact]
+    public async Task DisabledPolicyPreservesAutomaticRoutingWhenTheLearnedStoreStallsAsync()
+    {
+        var baseline = await Create(new RecordingProjectDirectory(EchoVerified)).ScoreAsync(
+            Command(null), await AdmittedContextAsync(), TestContext.Current.CancellationToken);
+        var store = new FaultingCorrectionLearnedSignalStore(stall: true);
+        AssociationScoringOrchestrator orchestrator = Create(new RecordingProjectDirectory(EchoVerified), learnedSignalStore: store);
+
+        ScoreMailboxMessageAssociation scored = await orchestrator.ScoreAsync(
+            Command(null), await AdmittedContextAsync(), TestContext.Current.CancellationToken);
+
+        scored.Result.ShouldNotBeNull().Outcome.ShouldBe(AssociationScoringOutcome.AutoAssociated);
+        scored.Result.KernelVersion.ShouldBe(DeterministicAssociationScorer.CurrentKernelVersion);
+        scored.Candidates.ShouldNotBeNull().ShouldHaveSingleItem().ProjectId.ShouldBe("project-001");
+        var excluded = scored.Result.LearnedSignalEvaluations.ShouldNotBeNull().ShouldHaveSingleItem();
+        excluded.ReasonCode.ShouldBe(AssociationReasonCode.CorrectionLearnedSignalDisabled);
+        excluded.TargetProjectId.ShouldBeNull();
+        excluded.SourceCorrectionId.ShouldBe("redacted");
+        excluded.AuthorizationEvidenceRef.ShouldBe("redacted");
+        excluded.CalibrationRunReference.ShouldBeNull();
+        excluded.RawWeight.ShouldBe(0.0);
+        excluded.AppliedContribution.ShouldBe(0.0);
+        store.LookupAttempted.ShouldBeFalse();
+
+        var deterministic = scored with { Result = scored.Result with { LearnedSignalEvaluations = null } };
+        JsonSerializer.Serialize(deterministic).ShouldBe(JsonSerializer.Serialize(baseline));
     }
 
     [Fact]
@@ -954,17 +983,132 @@ public sealed class AssociationScoringOrchestratorTests(ITestOutputHelper output
         denied.ShouldAllBe(static e => e.AppliedContribution == 0.0 && e.SourceCorrectionId == "redacted" && e.FeatureKey == "redacted");
     }
 
-    private sealed class ThrowingCorrectionLearnedSignalStore : ICorrectionLearnedSignalStore
+    /// <summary>When M1 learned targets push routing scope past 32 Projects, paranoid M0 fail-closed reasons must not be replaced by AuthorizationEvidenceUnavailable.</summary>
+    [Fact]
+    public async Task LearnedScopeOverflowPreservesParanoidFailClosedReasonCodesAsync()
     {
-        public ValueTask RecordAsync(CorrectionLearnedSignalRecord record, CancellationToken cancellationToken = default)
-            => ValueTask.CompletedTask;
+        CancellationToken token = TestContext.Current.CancellationToken;
+        InMemoryCorrectionLearnedSignalStore store = new();
+        for (int index = 1; index <= Hexalith.ChatBot.Server.Projections.AssociationRoutingScope.MaximumProjects + 2; index++)
+        {
+            await store.RecordAsync(new CorrectionLearnedSignalRecord(
+                $"sig-overflow-{index:D2}",
+                Tenant,
+                $"project-overflow-{index:D2}",
+                "project-001",
+                $"{AssociationId}:correction:{index}",
+                AssociationId,
+                "controlled-mailbox-001",
+                "thread-001",
+                CorrectionLearnedSignalRecord.CurrentDatasetVersion,
+                "approved-policy-v2",
+                $"correction-decision:01ARZ3NDEKTSV4RRFFQ69G5F{index:D2}",
+                "conversation-thread-correction",
+                "thread-001",
+                "bounded-m1-candidate",
+                0.20,
+                "eval-run-m1-2026-06",
+                true,
+                DeterministicAssociationScorer.MetadataOnlyRedactionState,
+                "human-project-reassignment",
+                DetectedAt.AddDays(-1),
+                DetectedAt.AddDays(30),
+                $"fp-overflow-{index:D2}"), token);
+        }
 
-        public ValueTask<IReadOnlyList<CorrectionLearnedSignalRecord>> FindMatchingAsync(
-            string tenantId,
-            string sourceMailboxId,
-            string? sourceThreadId,
-            CancellationToken cancellationToken = default)
-            => throw new InvalidOperationException("Simulated M1 store outage.");
+        AssociationPolicyResolution enabledPolicy = Policy(
+            new TenantPolicyValue(TenantPolicyKnobIds.AssociationCorrectionEvidenceEnabled, BoolValue: true));
+        RecordingProjectDirectory directory = new(new ProjectDirectoryAssociationResult(true, [], []));
+
+        // Build a real captured intake with Paranoid authenticity strictness and an external unresolved sender.
+        var paranoidCapture = new Hexalith.ChatBot.Server.Association.Intake.MailboxMessageIntakeCaptured(
+            IntakeId,
+            "provider",
+            "source@example.invalid",
+            "conversation-001",
+            "thread-001",
+            "controlled-mailbox-001",
+            new MailboxParticipantIdentity("external@outside.invalid", null),
+            [],
+            DetectedAt,
+            null,
+            null,
+            [],
+            "UTC",
+            "intake",
+            "mail-provenance",
+            "source-derivation",
+            "metadata-only",
+            "source-email",
+            1,
+            IntakeOutcomeState: MailboxIntakeOutcomeState.Captured,
+            ExternalSender: new MailboxExternalSenderPosture(
+                ExternalSender: true,
+                MailboxPartyResolutionState.Unresolved,
+                ResolvedPartyRef: null,
+                ["external-sender:true", "party-resolution:unresolved"]),
+            Authenticity: new MailboxAuthenticityMetadata(
+                new MailboxAuthenticationResultSnapshot(
+                    MailboxAuthenticationVerdictKind.Pass,
+                    MailboxAuthenticationVerdictKind.Pass,
+                    MailboxAuthenticationVerdictKind.Pass,
+                    MailboxAuthenticationVerdictKind.NotSupplied,
+                    null,
+                    []),
+                new MailboxHeaderInspectionSnapshot(
+                    [],
+                    [],
+                    MailboxHeaderValueState.Supplied,
+                    MailboxHeaderValueState.Supplied,
+                    MailboxHeaderValueState.Supplied,
+                    MailboxHeaderValueState.Supplied,
+                    []),
+                new MailboxAuthenticityStrictnessPolicySnapshot(
+                    MailboxAuthenticityStrictness.Paranoid,
+                    "strictness-paranoid-v1",
+                    "external-strict")));
+        var capturedDto = new Hexalith.EventStore.Contracts.Projections.ProjectionEventDto(
+            typeof(Hexalith.ChatBot.Server.Association.Intake.MailboxMessageIntakeCaptured).FullName!,
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(paranoidCapture, System.Text.Json.JsonSerializerOptions.Web),
+            "json",
+            2,
+            DetectedAt,
+            CorrelationId,
+            "01ARZ3NDEKTSV4RRFFQ69G5FB1");
+        Hexalith.EventStore.Contracts.Projections.ProjectionEventDto[] intakeEvents =
+        [
+            new("fixture.initial", "{}"u8.ToArray(), "json", 1, DetectedAt, CorrelationId, "01ARZ3NDEKTSV4RRFFQ69G5FB0"),
+            capturedDto,
+        ];
+        var binding = new Hexalith.ChatBot.Server.Projections.MailboxAssociationProjectionBinding(Tenant, $"mailbox-association-{Tenant}");
+        var contextStore = new MailboxAssociationProjectionTestStore(binding)
+        {
+            Entry = new(Hexalith.ChatBot.Server.Projections.MailboxAssociationContextFold.Normalize(Tenant, IntakeId, capturedDto), "projection"),
+        };
+        var contextReader = new Hexalith.ChatBot.Server.Projections.MailboxAssociationContextReader(
+            new([binding]),
+            new(new MailboxAssociationProjectionTestSource(intakeEvents)),
+            new(Microsoft.Extensions.Logging.Abstractions.NullLogger<Hexalith.ChatBot.Server.Projections.MailboxAssociationProjectionDiagnostics>.Instance),
+            contextStore);
+
+        var clock = new FixedClock();
+        var owner = new SyntheticOwnerAuthorityProvider(clock);
+        AssociationScoringOrchestrator orchestrator = new(
+            directory,
+            clock,
+            metrics: null,
+            contextReader,
+            TrustedAuthorityFixture.Authorizer(clock, owner),
+            policyResolver: new(new ObservedPolicySource(enabledPolicy), clock),
+            learnedSignalStore: store);
+
+        ScoreMailboxMessageAssociation paranoidCommand = Command(null) with { DeterministicSignals = [] };
+        ScoreMailboxMessageAssociation scored = await orchestrator.ScoreAsync(
+            paranoidCommand, await AdmittedContextAsync("service", paranoidCommand), token);
+
+        scored.Result.ShouldNotBeNull();
+        scored.Result.ReasonCodes.ShouldContain(AssociationReasonCode.ExternalSenderParanoidFailClosed);
+        scored.Result.ReasonCodes.ShouldNotContain(AssociationReasonCode.AuthorizationEvidenceUnavailable);
     }
 
     private sealed class FixedClock : ISystemClock

@@ -19,8 +19,8 @@ internal sealed class MetadataOnlyCorrectionPropagationStoreActivity(
 
         return ValueTask.FromResult(new CorrectionPropagationActivityResult(
             StoreKey,
-            "success",
-            null,
+            "failed",
+            CorrectionPropagationWorkflowFailureCodes.StoreUnavailable,
             clock.UtcNow));
     }
 }

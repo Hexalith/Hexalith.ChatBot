@@ -81,6 +81,20 @@ public sealed class ProjectConversationService(IChatBotClient client)
             .GetAssociationRoutingStatusAsync(associationId, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
+        // Confirmation clears the comparison set. Only the current candidate's retained
+        // confidence inputs may explain that Project's decision.
+        IEnumerable<AssociationLearnedSignalProvenance>? learned = status.LearnedSignalEvaluations;
+        if (status.CurrentProjectId is { } current)
+        {
+            learned = current != projectId ? [] : status.LearnedSignalEvaluations is { Count: > 0 } evaluations
+                ? evaluations.Where(signal => signal?.TargetProjectId is null || signal.TargetProjectId == current)
+                : status.Candidates?.Where(candidate => candidate?.ProjectId == current)
+                    .SelectMany(candidate => candidate.ConfidenceInputs ?? [])
+                    .Select(input => input?.LearnedProvenance)
+                    .OfType<AssociationLearnedSignalProvenance>()
+                    .Where(signal => signal.TargetProjectId == current);
+        }
+
         return new ProjectAssociationWhyPanelModel(
             projectId,
             status.AssociationId,
@@ -118,7 +132,7 @@ public sealed class ProjectConversationService(IChatBotClient client)
             string.IsNullOrWhiteSpace(status.SafeNextAction) ? "none" : status.SafeNextAction)
         {
             MailboxAssociationContext = MailboxAssociationReviewStatus.FromRouting(status),
-            LearnedSignalEvaluations = AssociationReviewService.MapLearnedSignals(status.LearnedSignalEvaluations),
+            LearnedSignalEvaluations = AssociationReviewService.MapLearnedSignals(learned),
         };
     }
 

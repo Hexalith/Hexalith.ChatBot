@@ -38,7 +38,10 @@ internal sealed class RegisteredCorrectionWorkflowContext : WorkflowContext, ISy
     private int _scheduledPublications;
     private int _storeCalls;
     public override string Name => nameof(CorrectionPropagationWorkflow);
-    public override string InstanceId => "wf-production-bridge";
+    /// <summary>Activates every registered activity for a frozen manifest instead of simulating historical results.</summary>
+    internal string? ManifestWorkflowId { get; init; }
+
+    public override string InstanceId => ManifestWorkflowId ?? "wf-production-bridge";
     public override DateTime CurrentUtcDateTime => UtcNow.AddHours(-3).UtcDateTime;
     public override bool IsReplaying => false;
     public bool IsAvailable => true;
@@ -95,7 +98,8 @@ internal sealed class RegisteredCorrectionWorkflowContext : WorkflowContext, ISy
             return (T)(object)new CorrectionPropagationActivityResult(store.StoreKey, "success", null, UtcNow);
         }
 
-        if (name is nameof(CorrectionPropagationRetryStatusActivity) or nameof(CorrectionPropagationClockActivity) or nameof(CorrectionPropagationResolveCaseActivity))
+        if (ManifestWorkflowId is not null ||
+            name is nameof(CorrectionPropagationRetryStatusActivity) or nameof(CorrectionPropagationClockActivity) or nameof(CorrectionPropagationResolveCaseActivity))
         {
             if (!Factory.TryCreateActivity(new TaskIdentifier(name), Services, out var activity, out Exception? activationFailure))
             {
@@ -112,7 +116,9 @@ internal sealed class RegisteredCorrectionWorkflowContext : WorkflowContext, ISy
 
         return name == nameof(CorrectionPropagationScopeActivity)
             ? (T)(object)(PendingStoreCycles ? new[] { "store-1" } : Array.Empty<string>())
-            : (T)(object)true;
+            : name == nameof(CorrectionPropagationDelayActivity)
+                ? (T)(object)CorrectionPropagationWorkflowStatuses.Delayed
+                : (T)(object)true;
     }
 
     public override Task CreateTimer(DateTime fireAt, CancellationToken cancellationToken)

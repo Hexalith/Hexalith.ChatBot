@@ -1,11 +1,14 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 using Hexalith.ChatBot.Client.Generated;
 
 using Shouldly;
 
 using GeneratedClient = Hexalith.ChatBot.Client.Generated.Client;
+using Queries = Hexalith.ChatBot.Contracts.Queries;
 
 namespace Hexalith.ChatBot.Client.Tests;
 
@@ -34,6 +37,8 @@ public sealed class AssociationRoutingStatusTransportTests
         handler.LastTaskId.ShouldBe(TaskId);
         status.AssociationId.ShouldBe(AssociationId);
         status.LifecycleState.ShouldBe(LifecycleState.NeedsReview);
+        status.CorrectionHistory.ShouldBeNull();
+        status.CorrectionProgress.ShouldBeNull();
         status.Outcome.ShouldBe(AssociationScoringOutcome.CandidatesGenerated);
         status.ThresholdBand.ShouldBe(AssociationThresholdBand.Ambiguous);
         status.Candidates.ShouldHaveSingleItem().ProjectId.ShouldBe("project-001");
@@ -69,6 +74,46 @@ public sealed class AssociationRoutingStatusTransportTests
         status.PriorProjectId.ShouldBeNull();
         status.Candidates.ShouldHaveSingleItem().ProjectId.ShouldBe("project-001");
         status.CorrectionTargetProjectIds.ShouldNotBeNull().ShouldHaveSingleItem().ShouldBe("project-003");
+    }
+
+    /// <summary>Earlier completed corrections retain their own receipts and incidents beside an active correction.</summary>
+    [Fact]
+    public async Task RoutingStatusReadsCompletedCorrectionHistoryInRevisionOrderAsync()
+    {
+        DateTimeOffset start = new(2026, 12, 19, 10, 15, 0, TimeSpan.Zero);
+        Queries.AssociationCorrectionHistoryEntry[] history =
+        [
+            Completed(3, "project-001", "project-002", "01ARZ3NDEKTSV4RRFFQ69G5FB1", "01ARZ3NDEKTSV4RRFFQ69G5FB2", 'a'),
+            Completed(8, "project-002", "project-003", "01ARZ3NDEKTSV4RRFFQ69G5FB3", "01ARZ3NDEKTSV4RRFFQ69G5FB4", 'b'),
+        ];
+        Queries.AssociationCorrectionProgress current = new(13, start.AddHours(13),
+            [new(new string('e', 64), "folder-record", "Folders", 12, "repair", "outstanding", [])], []);
+        var body = JsonNode.Parse(SuccessBody())!.AsObject();
+        body["lifecycleState"] = "Correcting";
+        body["sourceVersion"] = 13;
+        body["correctionHistory"] = JsonSerializer.SerializeToNode(history, JsonSerializerOptions.Web);
+        body["correctionProgress"] = JsonSerializer.SerializeToNode(current, JsonSerializerOptions.Web);
+        var client = NewClient(new CapturingHandler(HttpStatusCode.OK, body.ToJsonString()));
+
+        var status = await client.GetAssociationRoutingStatusAsync(
+            AssociationId, null, CorrelationId, TaskId, TestContext.Current.CancellationToken);
+
+        status.CorrectionProgress.ShouldNotBeNull().Items.Single().State.ShouldBe("outstanding");
+        var previous = status.CorrectionHistory.ShouldNotBeNull();
+        previous.Select(entry => entry.Progress.SourceVersion).ShouldBe([3L, 8L]);
+        JsonElement.DeepEquals(JsonSerializer.SerializeToElement(history, JsonSerializerOptions.Web),
+            JsonSerializer.Deserialize<JsonElement>(Newtonsoft.Json.JsonConvert.SerializeObject(previous))).ShouldBeTrue();
+
+        Queries.AssociationCorrectionHistoryEntry Completed(long revision, string from, string to, string operation, string correlation, char id)
+        {
+            DateTimeOffset began = start.AddHours(revision);
+            return new(AssociationId, $"{AssociationId}:correction:{revision}", from, to, operation, correlation, began.AddMinutes(10),
+                new(revision, began,
+                    [new(new string(id, 64), "sent-mail", "Mailbox", 2, "disposition", "contained",
+                        [new(revision + 3, began.AddMinutes(12), began.AddMinutes(13), 2, 2, "contained")])],
+                    [new(new string((char)(id + 2), 64), "P2", revision + 2, began.AddMinutes(11), "operations", "escalate-to-operations")],
+                    began.AddMinutes(14)));
+        }
     }
 
     /// <summary>A deferred response carries the authorized resume flag and its evidence binding.</summary>

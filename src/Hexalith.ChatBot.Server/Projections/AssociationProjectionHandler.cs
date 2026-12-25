@@ -4,7 +4,9 @@ using Hexalith.ChatBot.Server.Association;
 using Hexalith.ChatBot.Server.Association.Intake;
 using Hexalith.ChatBot.Server.Association.Scoring;
 using Hexalith.ChatBot.Server.Audit;
+using Hexalith.ChatBot.Server.Gateway.Status;
 using Hexalith.ChatBot.Server.Lifecycle.Attachments;
+using Hexalith.ChatBot.Server.Lifecycle.Workflows;
 using Hexalith.ChatBot.Server.Operations;
 
 namespace Hexalith.ChatBot.Server.Projections;
@@ -17,6 +19,7 @@ internal sealed class AssociationProjectionHandler
     private readonly IAttachmentCaptureCoordinator? _attachmentCaptureCoordinator;
     private readonly IAiActionProposalInvalidationCoordinator? _aiActionProposalInvalidationCoordinator;
     private readonly ICorrectionLearnedSignalStore? _learnedSignalStore;
+    private readonly OperationStatusWorkflowStatusSink? _workflowStatus;
 
     public AssociationProjectionHandler(
         IAssociationProjectionStore store,
@@ -24,7 +27,8 @@ internal sealed class AssociationProjectionHandler
         IProjectConversationProjectionStore? conversationStore = null,
         IAttachmentCaptureCoordinator? attachmentCaptureCoordinator = null,
         IAiActionProposalInvalidationCoordinator? aiActionProposalInvalidationCoordinator = null,
-        ICorrectionLearnedSignalStore? learnedSignalStore = null)
+        ICorrectionLearnedSignalStore? learnedSignalStore = null,
+        IOperationStatusStore? operationStatus = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
@@ -32,6 +36,7 @@ internal sealed class AssociationProjectionHandler
         _attachmentCaptureCoordinator = attachmentCaptureCoordinator;
         _aiActionProposalInvalidationCoordinator = aiActionProposalInvalidationCoordinator;
         _learnedSignalStore = learnedSignalStore;
+        _workflowStatus = operationStatus is null ? null : new(operationStatus, clock);
     }
 
     public enum ProjectionOutcome
@@ -42,6 +47,17 @@ internal sealed class AssociationProjectionHandler
 
     /// <summary>Creates a request-local fold so SDK replay can reconstruct earlier correction generations.</summary>
     internal AssociationProjectionHandler CreateReplay() => new(new InMemoryAssociationProjectionStore(), _clock);
+
+    /// <summary>Keeps the local correction cursor aligned after the durable handler validates a note.</summary>
+    internal async Task AdvanceReplayAnnotationAsync(PublishedAssociationEvent note, CancellationToken token)
+    {
+        var prior = await _store.GetAsync(note.TenantId!, note.AggregateId!, token).ConfigureAwait(false);
+        if (prior?.CorrectionProgress is not null && prior.SourceVersion == note.SequenceNumber - 1 &&
+            prior.IntakeId == note.IntakeId && prior.DecisionEvidenceFingerprint == note.DecisionAudit?.CaptureDigest)
+        {
+            await _store.SaveAsync(prior with { SourceVersion = note.SequenceNumber }, token).ConfigureAwait(false);
+        }
+    }
 
     /// <summary>Advances the revision of an existing decision without producing another queue or Project item.</summary>
     internal async Task<bool> ApplyAnnotationAsync(PublishedAssociationEvent note, CancellationToken cancellationToken)
@@ -118,13 +134,16 @@ internal sealed class AssociationProjectionHandler
         }
 
         AssociationNotification? complete = AssociationProjectionTranslator.TryCreateNotification(published);
-        if (complete is not null || !AssociationProjectionTranslator.IsSparsePropagation(published)
-            || published.Domain != ChatBotEventStore.DomainName || published.SequenceNumber <= 0
-            || string.IsNullOrWhiteSpace(published.TenantId) || string.IsNullOrWhiteSpace(published.AggregateId)
-            || string.IsNullOrWhiteSpace(published.IntakeId) || string.IsNullOrWhiteSpace(published.CorrectionId)
-            || string.IsNullOrWhiteSpace(published.WorkflowInstanceId))
+        if (!AssociationProjectionTranslator.IsPropagationEvent(published.EventTypeName))
         {
             return complete;
+        }
+
+        if (published.Domain != ChatBotEventStore.DomainName || published.SequenceNumber <= 0
+            || string.IsNullOrWhiteSpace(published.TenantId) || string.IsNullOrWhiteSpace(published.AggregateId)
+            || string.IsNullOrWhiteSpace(published.IntakeId))
+        {
+            return null;
         }
 
         AssociationCandidateView? existing = await _store.GetAsync(published.TenantId, published.AggregateId, cancellationToken)
@@ -133,15 +152,44 @@ internal sealed class AssociationProjectionHandler
         {
             existing = await fallback._store.GetAsync(published.TenantId, published.AggregateId, cancellationToken)
                 .ConfigureAwait(false);
+            if (existing?.CorrectionProgress is not null)
+            {
+                // A request starting mid-correction can contain a note between receipts.
+                // Carry the complete verified predecessor into the request-local fold.
+                await _store.SaveAsync(existing, cancellationToken).ConfigureAwait(false);
+            }
         }
 
-        if (existing is null || (requireConsecutive && published.SequenceNumber - existing.SourceVersion > 1))
+        // A self-contained historical event can be projected alone. A flattened set of
+        // scores or store keys must never bypass the frozen membership of a newer correction.
+        if (existing?.CorrectionProgress is null)
+        {
+            if (published.ImpactProof is not null || published.IncidentId is not null || published.ImpactManifest is not null ||
+                published.SchemaVersion == DaprCorrectionPropagationCoordinator.SchemaVersion &&
+                published.PayloadSourceVersion is > 0 && (existing?.CorrectionId is null || existing.CorrectionId != published.CorrectionId))
+            {
+                if (existing is null || published.SequenceNumber - existing.SourceVersion > 1)
+                {
+                    throw new InvalidOperationException("The correction manifest projection is pending.");
+                }
+                return null;
+            }
+            if (complete is not null || !AssociationProjectionTranslator.IsSparsePropagation(published)) { return complete; }
+        }
+
+        if (string.IsNullOrWhiteSpace(published.CorrectionId) || string.IsNullOrWhiteSpace(published.WorkflowInstanceId))
+        {
+            return null;
+        }
+        if (existing is null || (requireConsecutive || existing.CorrectionProgress is not null) &&
+            published.SequenceNumber - existing.SourceVersion > 1)
         {
             // A retry can see the prerequisite revision after the subscription or SDK projects it.
             throw new InvalidOperationException("The association correction projection has not reached the preceding revision.");
         }
 
         if (published.SourceMailboxId is null || published.SourceConversationId is null ||
+            existing.CorrectionProgress is not null && published.SourceThreadId != existing.SourceThreadId ||
             published.RetentionClass is null || published.RedactionState is null ||
             !existing.IsCompatibleSource(published.TenantId, published.AggregateId, published.IntakeId,
                 published.SourceMailboxId, published.SourceConversationId, published.SourceThreadId ?? existing.SourceThreadId,
@@ -154,7 +202,7 @@ internal sealed class AssociationProjectionHandler
             return null;
         }
 
-        return AssociationProjectionTranslator.TryCreateNotification(published with
+        var enriched = AssociationProjectionTranslator.TryCreateNotification(published with
         {
             SourceThreadId = existing.SourceThreadId,
             ProjectId = existing.ProjectId,
@@ -187,7 +235,15 @@ internal sealed class AssociationProjectionHandler
             CorrectedAt = existing.CorrectedAt,
             LearnedSignalEvaluations = existing.LearnedSignalEvaluations,
             CorrectionEvidenceEnabled = existing.CorrectionEvidenceEnabled,
+            EvidenceRefs = null,
+            ConfidenceInputs = null,
+            ExternalSender = existing.ExternalSender,
+            StrictnessPolicy = existing.StrictnessPolicy,
+            RoutingReason = existing.RoutingReason,
         });
+        return enriched is not null && existing.CorrectionProgress is { } progress
+            ? progress.Advance(existing, published, enriched)
+            : enriched;
     }
 
     public Task<ProjectionOutcome> HandleAsync(
@@ -211,7 +267,10 @@ internal sealed class AssociationProjectionHandler
             notification.RetentionClass, notification.RedactionState, notification.DecisionEvidenceFingerprint))
         {
             // A newer self-contained delivery can replace the head, but cannot inherit its links or progress.
-            if (existing.SourceVersion >= notification.SourceVersion) { return ProjectionOutcome.Ignored; }
+            if (existing.CorrectionProgress is not null || existing.SourceVersion >= notification.SourceVersion)
+            {
+                return ProjectionOutcome.Ignored;
+            }
             existing = null;
         }
         if (existing is not null && existing.SourceVersion == notification.SourceVersion &&
@@ -244,6 +303,7 @@ internal sealed class AssociationProjectionHandler
                     };
                 }
                 await ProjectConversationAsync(repair, runSideEffects, cancellationToken).ConfigureAwait(false);
+                await ReconcileCompletionAsync(repair, cancellationToken).ConfigureAwait(false);
             }
 
             return ProjectionOutcome.Ignored;
@@ -335,6 +395,13 @@ internal sealed class AssociationProjectionHandler
 
         bool startsNewCorrection = notification.PropagationStatus == Association.CorrectionPropagationStatuses.Pending
             && (existing is null || existing.SourceVersion < notification.SourceVersion);
+        if (existing?.CorrectionProgress is { } frozen && notification.SourceVersion > existing.SourceVersion &&
+            (notification.CorrectionProgress is not { } next ||
+                (startsNewCorrection ? frozen.Progress.CompletedAtUtc is null :
+                    existing.SourceVersion != notification.SourceVersion - 1 || frozen.ManifestDigest != next.ManifestDigest)))
+        {
+            return ProjectionOutcome.Ignored;
+        }
         AssociationCandidateView? priorPropagation = startsNewCorrection ? null : existing;
         PropagationProjectionState propagation = PropagationProjectionState.Merge(priorPropagation, notification);
 
@@ -416,6 +483,7 @@ internal sealed class AssociationProjectionHandler
             ProjectSourceVersion = notification.SourceVersion,
             PropagationGeneration = notification.PropagationGeneration,
             PropagationDeliveryDigest = ProgressDigest(notification),
+            CorrectionProgress = notification.CorrectionProgress,
             DecisionEnvelopeRevision = notification.DecisionEnvelopeId is null
                 ? existing?.DecisionEnvelopeRevision : notification.SourceVersion,
             CorrectionEvidenceEnabled = startsNewCorrection ? notification.CorrectionEvidenceEnabled : priorPropagation?.CorrectionEvidenceEnabled == true,
@@ -430,7 +498,33 @@ internal sealed class AssociationProjectionHandler
 
         await _store.SaveAsync(view, cancellationToken).ConfigureAwait(false);
         await ProjectConversationAsync(view, runSideEffects, cancellationToken).ConfigureAwait(false);
+        await ReconcileCompletionAsync(view, cancellationToken).ConfigureAwait(false);
         return ProjectionOutcome.Applied;
+    }
+
+    private async Task ReconcileCompletionAsync(AssociationCandidateView view, CancellationToken token)
+    {
+        if (_workflowStatus is null || view.LifecycleState != LifecycleState.Corrected ||
+            view.PropagationStatus != CorrectionPropagationStatuses.Complete || view.IsCorrectedContextStale ||
+            view.CorrectionProgress is not { Progress.CompletedAtUtc: not null, EventDigest: not null } terminal ||
+            view.OperationId is null || view.WorkflowInstanceId is null || view.CorrectionId is null ||
+            view.WorkflowInstanceId != DaprCorrectionPropagationCoordinator.WorkflowInstanceIdFor(
+                view.TenantId, view.AssociationId, view.CorrectionId, terminal.Progress.SourceVersion))
+        {
+            return;
+        }
+
+        // A concurrent save may have advanced to a different generation. Only the persisted,
+        // verified terminal view can reconcile a receipt, including redelivery after a failed write.
+        var saved = await _store.GetAsync(view.TenantId, view.AssociationId, token).ConfigureAwait(false);
+        if (saved?.CorrectionProgress?.EventDigest == terminal.EventDigest &&
+            saved.OperationId == view.OperationId && saved.WorkflowInstanceId == view.WorkflowInstanceId &&
+            saved.CorrelationId == view.CorrelationId && saved.TenantId == view.TenantId &&
+            saved.AssociationId == view.AssociationId && saved.ProjectSourceVersion == view.ProjectSourceVersion)
+        {
+            await _workflowStatus.ReconcileCompletionAsync(view.TenantId, view.OperationId, view.CorrelationId,
+                view.WorkflowInstanceId, token).ConfigureAwait(false);
+        }
     }
 
     private async Task RecordCorrectionLearnedSignalAsync(AssociationCandidateView view, CancellationToken cancellationToken)
@@ -530,7 +624,8 @@ internal sealed class AssociationProjectionHandler
             return false;
         }
 
-        if (view.PropagationStatus != delivery.PropagationStatus) { return false; }
+        if (view.PropagationStatus != delivery.PropagationStatus ||
+            view.CorrectionProgress?.ManifestDigest != delivery.CorrectionProgress?.ManifestDigest) { return false; }
         if (delivery.PropagationStatus is not (null or CorrectionPropagationStatuses.Pending))
         {
             // The merged sets cannot identify which store changed at this revision.
@@ -581,6 +676,7 @@ internal sealed class AssociationProjectionHandler
             {
                 AssociationCandidateView priorProjectView = view with
                 {
+                    CorrectionProgress = null,
                     ProjectId = view.PriorProjectId,
                     ProjectDisplayName = null,
                     CorrectedProjectId = null,
@@ -614,11 +710,17 @@ internal sealed class AssociationProjectionHandler
 
     private async Task ApplyCorrectionEffectsAsync(AssociationCandidateView view, CancellationToken cancellationToken)
     {
-        if (_aiActionProposalInvalidationCoordinator is not null)
+        cancellationToken.ThrowIfCancellationRequested();
+        // Both effects are independently idempotent. Allow either to finish before redelivery repairs a failure.
+        async Task InvalidateAsync()
         {
-            await _aiActionProposalInvalidationCoordinator.InvalidateAsync(view, cancellationToken).ConfigureAwait(false);
+            if (_aiActionProposalInvalidationCoordinator is not null)
+            {
+                await _aiActionProposalInvalidationCoordinator.InvalidateAsync(view, cancellationToken).ConfigureAwait(false);
+            }
         }
-        await RecordCorrectionLearnedSignalAsync(view, cancellationToken).ConfigureAwait(false);
+
+        await Task.WhenAll(InvalidateAsync(), RecordCorrectionLearnedSignalAsync(view, cancellationToken)).ConfigureAwait(false);
     }
 
     private AssociationCandidateView BuildStrippedPriorProjectView(AssociationNotification notification)
@@ -809,6 +911,16 @@ internal sealed class AssociationProjectionHandler
     {
         public static PropagationProjectionState Merge(AssociationCandidateView? existing, AssociationNotification notification)
         {
+            if (notification.CorrectionProgress is not null)
+            {
+                // The validated fold already carries the complete, ordered membership. Sorting
+                // or unioning it with legacy keys would break the one-to-one item correspondence.
+                return new(notification.RequiredStoreKeys!, notification.CompletedStoreKeys!, notification.FailedStoreKeys!,
+                    notification.PropagationProgressNumerator, notification.PropagationProgressDenominator,
+                    notification.PropagationStartedAtUtc, notification.PropagationCompletedAtUtc,
+                    notification.PropagationEstimatedCompletionAtUtc, notification.PropagationStatus,
+                    notification.IsCorrectedContextStale);
+            }
             if (string.Equals(notification.PropagationStatus, Association.CorrectionPropagationStatuses.Complete, StringComparison.Ordinal))
             {
                 string[] completedOnly = MergeKeys(null, notification.CompletedStoreKeys);

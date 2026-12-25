@@ -284,14 +284,18 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
                     code = ChatBotMessageCodes.DependencyDegraded;
                 }
 
-                DispatchCorrectionFailure(current, code);
-                if (problem.StatusCode == 409 &&
-                    code is ChatBotMessageCodes.IdempotencyConflictCorrection or ChatBotMessageCodes.IdempotencyConflictAssociationDecision
-                        or ChatBotMessageCodes.AssociationStaleEvidence or ChatBotMessageCodes.AssociationCorrectionStaleEvidence &&
-                    ReferenceEquals(current.CurrentLoad, _state.Value.CurrentLoad))
+                DispatchCorrectionFailure(current, code, isConflict: problem.StatusCode == 409);
+            }
+            catch (HexalithChatBotApiException response)
+            {
+                // A missing or unreadable response body cannot prove that a write was refused.
+                DispatchCorrectionFailure(current, response.StatusCode switch
                 {
-                    dispatcher.Dispatch(new LoadAssociationReviewAction(current.Review.AssociationId, current.CurrentLoad?.IntakeId));
-                }
+                    401 => ChatBotMessageCodes.AuthenticationDenied,
+                    403 => ChatBotMessageCodes.AuthorizationDenied,
+                    >= 200 and < 300 or 408 or 429 or >= 500 => ChatBotMessageCodes.DependencyDegraded,
+                    _ => ChatBotUiFailureCatalog.Resolve(response),
+                }, isConflict: response.StatusCode == 409);
             }
             catch (InvalidOperationException invalid) when (IsSafeValidationCode(invalid.Message))
             {
@@ -311,13 +315,13 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
             _ = _correctionSubmitsInFlight.TryRemove(roundKey, out _);
         }
 
-        void DispatchCorrectionFailure(AssociationReviewState current, string code)
+        void DispatchCorrectionFailure(AssociationReviewState current, string code, bool isConflict = false)
         {
-            var failure = new AssociationCorrectionSubmitFailedAction(code) { OriginatingLoad = current.CurrentLoad };
+            var failure = new AssociationCorrectionSubmitFailedAction(code) { OriginatingLoad = current.CurrentLoad, IsConflict = isConflict };
             bool returned = current.CurrentLoad is not null && !ReferenceEquals(current.CurrentLoad, _state.Value.CurrentLoad)
                 && _state.Value.CurrentRound?.CorrectionCommandId == action.CommandId;
             dispatcher.Dispatch(failure);
-            if (returned && current.Review is not null)
+            if (current.Review is not null && (returned || isConflict && ReferenceEquals(current.CurrentLoad, _state.Value.CurrentLoad)))
             {
                 dispatcher.Dispatch(new LoadAssociationReviewAction(current.Review.AssociationId, current.CurrentLoad?.IntakeId));
             }

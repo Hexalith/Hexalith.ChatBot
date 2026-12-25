@@ -175,6 +175,61 @@ public static class ChatBotUiTextKey
     public const string AssociationReviewCandidateAccessibleLabel = "AssociationReview_Candidate_AccessibleLabel";
     public const string AssociationReviewCandidates = "AssociationReview_Candidates";
     public const string AssociationReviewComparison = "AssociationReview_Comparison";
+    public const string CorrectionOwnerProgress = "Correction_OwnerProgress";
+    public const string CorrectionHistory = "Correction_History";
+    public const string CorrectionItem = "Correction_Item";
+    public const string CorrectionRequired = "Correction_Required";
+    public const string CorrectionOutcome = "Correction_Outcome";
+    public const string CorrectionRebuild = "Correction_Rebuild";
+    public const string CorrectionRepair = "Correction_Repair";
+    public const string CorrectionDisposition = "Correction_Disposition";
+    public const string CorrectionRebuilt = "Correction_Rebuilt";
+    public const string CorrectionRepaired = "Correction_Repaired";
+    public const string CorrectionOutstanding = "Correction_Outstanding";
+    public const string CorrectionPastFailure = "Correction_PastFailure";
+    public const string CorrectionFailed = "Correction_Failed";
+    public const string CorrectionContained = "Correction_Contained";
+    public const string CorrectionCompensation = "Correction_Compensation";
+    public const string CorrectionCannotRepair = "Correction_CannotRepair";
+    public const string CorrectionVersions = "Correction_Versions";
+    public const string CorrectionUnchanged = "Correction_Unchanged";
+    public const string CorrectionAttempt = "Correction_Attempt";
+    public const string CorrectionIncident = "Correction_Incident";
+    public const string CorrectionEscalation = "Correction_Escalation";
+    public const string CorrectionOperations = "Correction_Operations";
+    public const string CorrectionProjectOwner = "Correction_ProjectOwner";
+    public const string CorrectionOwnerMailbox = "Correction_OwnerMailbox";
+    public const string CorrectionOwnerFolders = "Correction_OwnerFolders";
+    public const string CorrectionOwnerTools = "Correction_OwnerTools";
+    public const string CorrectionOwnerExternal = "Correction_OwnerExternal";
+    public const string CorrectionOwnerProjects = "Correction_OwnerProjects";
+    public const string CorrectionOwnerConversations = "Correction_OwnerConversations";
+    public const string CorrectionOwnerMemories = "Correction_OwnerMemories";
+    public const string CorrectionRouting = "Correction_Routing";
+    public const string CorrectionEvidence = "Correction_Evidence";
+    public const string CorrectionOperation = "Correction_Operation";
+    public const string CorrectionReadiness = "Correction_Readiness";
+    public const string CorrectionRanking = "Correction_Ranking";
+    public const string CorrectionProposals = "Correction_Proposals";
+    public const string CorrectionQueue = "Correction_Queue";
+    public const string CorrectionVector = "Correction_Vector";
+    public const string CorrectionEmbedding = "Correction_Embedding";
+    public const string CorrectionPrompt = "Correction_Prompt";
+    public const string CorrectionConversationRecord = "Correction_ConversationRecord";
+    public const string CorrectionConversationIndex = "Correction_ConversationIndex";
+    public const string CorrectionFolderRecord = "Correction_FolderRecord";
+    public const string CorrectionFolderIndex = "Correction_FolderIndex";
+    public const string CorrectionApproved = "Correction_Approved";
+    public const string CorrectionExecuted = "Correction_Executed";
+    public const string CorrectionAppended = "Correction_Appended";
+    public const string CorrectionConverted = "Correction_Converted";
+    public const string CorrectionMail = "Correction_Mail";
+    public const string CorrectionExternal = "Correction_External";
+    public const string CorrectionTool = "Correction_Tool";
+    public const string CorrectionDisclosure = "Correction_Disclosure";
+    public const string CorrectionInProgress = "Correction_InProgress";
+    public const string CorrectionCompleted = "Correction_Completed";
+    public const string CorrectionCount = "Correction_Count";
     public const string AssociationReviewCorrectionAffectedContext = "AssociationReview_Correction_AffectedContext";
     public const string AssociationReviewCorrectionAlreadyCorrected = "AssociationReview_Correction_AlreadyCorrected";
     public const string AssociationReviewCorrectionAuditUnavailable = "AssociationReview_Correction_AuditUnavailable";
@@ -771,6 +826,8 @@ public static class ChatBotUiTextKey
     public const string WhyProjectSignalClassLabel = "WhyProject_SignalClass_Label";
     public const string WhyProjectSignalClassMailboxRoutingRule = "WhyProject_SignalClass_MailboxRoutingRule";
     public const string WhyProjectSignalClassThreadIdentifier = "WhyProject_SignalClass_ThreadIdentifier";
+    /// <summary>Opens the authorized review for this association's correction.</summary>
+    public const string WhyProjectViewCorrectionProgress = "WhyProject_ViewCorrectionProgress";
     public const string WhyProjectSupersedingCorrectionTemplate = "WhyProject_SupersedingCorrection_Template";
     public const string WhyProjectUnavailable = "WhyProject_Unavailable";
 
@@ -1235,6 +1292,61 @@ public static class ChatBotUiTextKey
         AssociationReviewCandidateAccessibleLabel,
         AssociationReviewCandidates,
         AssociationReviewComparison,
+        CorrectionOwnerProgress,
+        CorrectionHistory,
+        CorrectionItem,
+        CorrectionRequired,
+        CorrectionOutcome,
+        CorrectionRebuild,
+        CorrectionRepair,
+        CorrectionDisposition,
+        CorrectionRebuilt,
+        CorrectionRepaired,
+        CorrectionOutstanding,
+        CorrectionPastFailure,
+        CorrectionFailed,
+        CorrectionContained,
+        CorrectionCompensation,
+        CorrectionCannotRepair,
+        CorrectionVersions,
+        CorrectionUnchanged,
+        CorrectionAttempt,
+        CorrectionIncident,
+        CorrectionEscalation,
+        CorrectionOperations,
+        CorrectionProjectOwner,
+        CorrectionOwnerMailbox,
+        CorrectionOwnerFolders,
+        CorrectionOwnerTools,
+        CorrectionOwnerExternal,
+        CorrectionOwnerProjects,
+        CorrectionOwnerConversations,
+        CorrectionOwnerMemories,
+        CorrectionRouting,
+        CorrectionEvidence,
+        CorrectionOperation,
+        CorrectionReadiness,
+        CorrectionRanking,
+        CorrectionProposals,
+        CorrectionQueue,
+        CorrectionVector,
+        CorrectionEmbedding,
+        CorrectionPrompt,
+        CorrectionConversationRecord,
+        CorrectionConversationIndex,
+        CorrectionFolderRecord,
+        CorrectionFolderIndex,
+        CorrectionApproved,
+        CorrectionExecuted,
+        CorrectionAppended,
+        CorrectionConverted,
+        CorrectionMail,
+        CorrectionExternal,
+        CorrectionTool,
+        CorrectionDisclosure,
+        CorrectionInProgress,
+        CorrectionCompleted,
+        CorrectionCount,
         AssociationReviewCorrectionAffectedContext,
         AssociationReviewCorrectionAlreadyCorrected,
         AssociationReviewCorrectionAuditUnavailable,
@@ -1821,6 +1933,7 @@ public static class ChatBotUiTextKey
         WhyProjectSignalClassLabel,
         WhyProjectSignalClassMailboxRoutingRule,
         WhyProjectSignalClassThreadIdentifier,
+        WhyProjectViewCorrectionProgress,
         WhyProjectSupersedingCorrectionTemplate,
         WhyProjectUnavailable,
         ClassificationAccessible,

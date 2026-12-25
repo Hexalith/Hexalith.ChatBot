@@ -5,7 +5,8 @@ internal sealed record CorrectionPropagationActivityResult(
     string Outcome,
     string? FailureReasonCode,
     DateTimeOffset CompletedAtUtc,
-    string? RemoteOperationId = null)
+    string? RemoteOperationId = null,
+    bool Confirmed = false)
 {
     public bool IsSuccessful => string.Equals(Outcome, "success", StringComparison.Ordinal);
 

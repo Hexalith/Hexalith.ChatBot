@@ -102,7 +102,8 @@
     @if (CanCorrect || ShowCorrectionStatus)
     {
         <section class="chatbot-section chatbot-association-correction" aria-labelledby="@Id("association-correction-title")">
-            <h3 id="@Id("association-correction-title")" class="chatbot-section-title">@UiText[ChatBotUiTextKey.AssociationReviewCorrectionTitle]</h3>
+            <h3 id="@Id("association-correction-title")" class="chatbot-section-title" tabindex="-1"
+                data-chatbot-correction-heading="true">@UiText[ChatBotUiTextKey.AssociationReviewCorrectionTitle]</h3>
             <ChatBotStatusBanner Kind="@CorrectionStatusKind"
                                  Message="@CorrectionStatusText"
                                  AccessibleLabel="@CorrectionStatusText"
@@ -111,7 +112,15 @@
                                  LiveRegionPoliteness="@ChatBotLiveRegionPoliteness.Polite" />
             <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
                 @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.AssociationReviewCorrectionAffectedContext], CorrectionAffectedContext)
-                @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewCorrectionDownstreamImpact], CorrectionDownstreamImpact)
+                @if (Review?.CorrectionProgress is not null)
+                {
+                    @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.OperationLabel], Review.CorrectionOperationId)
+                    @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.CorrelationIdLabel], Review.CorrelationId)
+                }
+                else
+                {
+                    @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewCorrectionDownstreamImpact], CorrectionDownstreamImpact)
+                }
                 @if (!string.IsNullOrWhiteSpace(PriorProjectId))
                 {
                     @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewCorrectionPriorProject], PriorProjectId)
@@ -130,7 +139,7 @@
                         @UiText[ChatBotUiTextKey.AssociationReviewCorrectionContextBlocked]
                     </FluentText>
                 }
-                @if (PropagationEstimatedCompletionAtUtc is { } eta)
+                @if (PropagationEstimatedCompletionAtUtc is { } eta && Review?.CorrectionProgress?.CompletedAtUtc is null)
                 {
                     @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.AssociationReviewPropagationEtaLabel], Formatter.FormatDateTime(eta))
                 }
@@ -140,9 +149,12 @@
                 }
                 @if (!string.IsNullOrWhiteSpace(ResponsibleOwnerRole))
                 {
-                    @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.AssociationReviewCorrectionResponsibleOwner], ResponsibleOwnerRole)
+                    @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.AssociationReviewCorrectionResponsibleOwner], CorrectionOwner)
                 }
-                @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.NextActionLabel], CorrectionSafeNextActionText)
+                @if (Review?.CorrectionProgress?.CompletedAtUtc is null)
+                {
+                    @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.NextActionLabel], CorrectionSafeNextActionText)
+                }
             </FluentStack>
             @if (CanCorrect && Review is not null)
             {
@@ -514,7 +526,7 @@
             : $"{Id("association-correction-status")} {Id("association-correction-rationale-counter")}";
 
     private string CorrectionAffectedContext
-        => (CanCorrect ? SelectedCorrectionTargetId : CorrectedProjectId) is { Length: > 0 } destination
+        => (ShowCorrectionStatus ? CorrectedProjectId ?? Review?.CorrectedProjectId : SelectedCorrectionTargetId) is { Length: > 0 } destination
             ? UiText.Get(ChatBotUiTextKey.AssociationReviewCorrectionPreviewTemplate, destination)
             : UiText[ChatBotUiTextKey.AssociationReviewCorrectionPreviewPending];
 
@@ -525,9 +537,16 @@
 
     private string PropagationProgressText
         => UiText.Get(
-            ChatBotUiTextKey.AssociationReviewCorrectionPropagationProgressTemplate,
+            Review?.CorrectionProgress is null ? ChatBotUiTextKey.AssociationReviewCorrectionPropagationProgressTemplate : ChatBotUiTextKey.CorrectionCount,
             (PropagationProgressNumerator ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture),
             (PropagationProgressDenominator ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+    private string? CorrectionOwner => ResponsibleOwnerRole switch
+    {
+        "project-owner" => UiText[ChatBotUiTextKey.CorrectionProjectOwner],
+        "operations" => UiText[ChatBotUiTextKey.CorrectionOperations],
+        _ => Review?.CorrectionProgress is null ? ResponsibleOwnerRole : UiText[ChatBotUiTextKey.DecisionUnavailableValue],
+    };
 
     private string CorrectionSafeNextActionText
         => SafeNextAction switch
@@ -556,7 +575,15 @@
             _ => ChatBotFeedbackStateFamily.CurrentUserCommandAcceptedProjectionPending,
         };
 
-    private string CorrectionStatusText => UiText[CorrectionStatusTextKey];
+    private string CorrectionStatusText => Review?.CorrectionProgress is null
+        ? UiText[CorrectionStatusTextKey]
+        : UiText[CorrectionStatus switch
+        {
+            AssociationCorrectionStatus.Delayed => ChatBotUiTextKey.AssociationReviewCorrectionStatusDelayed,
+            AssociationCorrectionStatus.Success when Review.LifecycleState == "Corrected" && Review.CorrectionProgress.CompletedAtUtc is not null
+                => ChatBotUiTextKey.CorrectionCompleted,
+            _ => ChatBotUiTextKey.CorrectionInProgress,
+        }];
 
     private bool IsDecisionNoteValidationError
         => !CanCorrect && ValidationErrorCode is "association-review-note-invalid" or "association-review-note-too-long";

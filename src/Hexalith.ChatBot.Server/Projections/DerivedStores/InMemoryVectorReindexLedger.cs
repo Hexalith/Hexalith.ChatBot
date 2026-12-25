@@ -13,11 +13,43 @@ internal sealed class InMemoryVectorReindexLedger : IVectorReindexLedger
     // foreign tenant indexing only into its own subtree (it can never read or advance another tenant's watermark).
     private readonly Dictionary<string, Dictionary<string, long>> _byTenant = new(StringComparer.Ordinal);
 
-    public bool ShouldReindex(DerivedStoreClass cls, string tenantId, long sourceVersion)
-    {
-        // PartitionPrefix validates the tenant id (fail-closed) and yields the single-source partition key.
-        string prefix = DerivedStorePartition.PartitionPrefix(cls, tenantId);
+    // Independent resource keys share the ledger across all activity instances. The original
+    // partition-only API remains for empty deliveries, which cannot suppress any resource.
+    private readonly Dictionary<(string Tenant, string Key), SemaphoreSlim> _resources = [];
 
+    /// <inheritdoc />
+    public async ValueTask<bool> RebuildIfNewerAsync(DerivedStoreClass cls, string tenantId, string resourceId,
+        long sourceVersion, Func<ValueTask> rebuild, CancellationToken cancellationToken)
+    {
+        string key = DerivedStorePartition.KeyFor(cls, tenantId, resourceId);
+        SemaphoreSlim gate;
+        lock (_gate)
+        {
+            if (!_resources.TryGetValue((tenantId, key), out gate!))
+            {
+                _resources.Add((tenantId, key), gate = new SemaphoreSlim(1, 1));
+            }
+        }
+
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (!ShouldReindex(tenantId, key, sourceVersion)) { return false; }
+            await rebuild().ConfigureAwait(false);
+            return TryAdvance(tenantId, key, sourceVersion);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    /// <inheritdoc />
+    public bool ShouldReindex(DerivedStoreClass cls, string tenantId, long sourceVersion)
+        => ShouldReindex(tenantId, DerivedStorePartition.PartitionPrefix(cls, tenantId), sourceVersion);
+
+    private bool ShouldReindex(string tenantId, string prefix, long sourceVersion)
+    {
         lock (_gate)
         {
             // Pure read — never creates or mutates a partition entry: a redelivery whose work failed last time must still
@@ -29,10 +61,10 @@ internal sealed class InMemoryVectorReindexLedger : IVectorReindexLedger
     }
 
     public bool TryAdvance(DerivedStoreClass cls, string tenantId, long sourceVersion)
-    {
-        // PartitionPrefix validates the tenant id (fail-closed) and yields the single-source partition key.
-        string prefix = DerivedStorePartition.PartitionPrefix(cls, tenantId);
+        => TryAdvance(tenantId, DerivedStorePartition.PartitionPrefix(cls, tenantId), sourceVersion);
 
+    private bool TryAdvance(string tenantId, string prefix, long sourceVersion)
+    {
         lock (_gate)
         {
             if (!_byTenant.TryGetValue(tenantId, out Dictionary<string, long>? partitions))

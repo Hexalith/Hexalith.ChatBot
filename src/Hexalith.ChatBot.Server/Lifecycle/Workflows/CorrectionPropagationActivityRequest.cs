@@ -1,3 +1,5 @@
+using Hexalith.ChatBot.Server.Association;
+
 namespace Hexalith.ChatBot.Server.Lifecycle.Workflows;
 
 internal sealed record CorrectionPropagationActivityRequest(
@@ -13,4 +15,10 @@ internal sealed record CorrectionPropagationActivityRequest(
     string CorrectedCaseId,
     DateTimeOffset StartedAtUtc,
     string CorrelationId,
-    string? RemoteOperationId = null);
+    string? RemoteOperationId = null,
+    CorrectionImpactItem? ImpactItem = null,
+    string? OperationId = null,
+    long ExpectedRevision = 0,
+    string? AttemptId = null,
+    DateTimeOffset? CorrectionStartedAtUtc = null,
+    string? CommittedIncidentId = null);

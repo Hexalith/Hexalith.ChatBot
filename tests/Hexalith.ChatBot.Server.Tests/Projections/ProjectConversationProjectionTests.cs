@@ -625,17 +625,21 @@ public sealed class ProjectConversationProjectionTests
         json.ShouldNotContain("restricted@example.com", Case.Insensitive);
     }
 
-    [Fact]
-    public async Task TaskIntentReviewEndpointShouldFailClosedWhenCorrectedContextIsStale()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TaskIntentReviewEndpointShouldFailClosedWhenCorrectedContextIsStale(bool blockedBeforeFetch)
     {
         InMemoryProjectConversationProjectionStore store = new();
         await store.UpsertTaskIntentAsync(TaskIntentRecord(8) with
         {
-            ConversionReadinessBlocked = true,
+            ConversionReadinessBlocked = blockedBeforeFetch,
         }, TestContext.Current.CancellationToken);
+        var readiness = new SequencedCorrectionReadiness(1);
         using WebApplicationFactory<Program> factory = new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
             {
+                services.AddSingleton<Hexalith.ChatBot.Server.Lifecycle.Workflows.ICorrectedContextReadinessPolicy>(readiness);
                 Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.AddOwners(services);
                 Hexalith.ChatBot.Tests.TrustedAuthority.RegressionAuthorityFixture.AddSyntheticAdmission(services);
                 services.AddSingleton<IProjectConversationProjectionStore>(store);
@@ -656,6 +660,8 @@ public sealed class ProjectConversationProjectionTests
         review.Record.ShouldBeNull();
         review.SourceMessage.ShouldBeNull();
         review.ReasonCode.ShouldBe(TaskIntentReasonCodes.StaleCorrectedContext);
+        review.AvailableTransitions.ShouldBeEmpty();
+        if (!blockedBeforeFetch) { readiness.Calls.ShouldBe(2); }
         json.ShouldNotContain("authorized body", Case.Insensitive);
         json.ShouldNotContain("graph-message-001", Case.Insensitive);
     }
@@ -2565,5 +2571,162 @@ public sealed class ProjectConversationProjectionTests
                 });
                 next(app);
             };
+    }
+
+    /// <summary>WithSafetyOutcome during awaiting-confirmation must preserve SubmissionFenceId so UndoUnsubmitted succeeds.</summary>
+    [Fact]
+    public void SafetyOutcomeDuringAwaitingConfirmationPreservesSubmissionFenceForRollback()
+    {
+        const string intakeId = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        ProjectConversationAttachmentReferenceView pristine = ProjectConversationAttachmentReferenceView.FromReference(
+            Tenant, intakeId,
+            new MailboxAttachmentReference("graph-att-001", "doc.pdf", "application/pdf", 1024),
+            0, "metadata_only", "collaboration_input", 1, CorrelationId);
+        var candidate = new ProjectConversationAttachmentStorageCandidate(
+            Tenant, "project-001", AssociationId, intakeId, "mailbox-001", "msg-001", "graph-att-001", 0,
+            "doc.pdf", "application/pdf", 1024, ProjectConversationAttachmentStatus.Pending, null, null,
+            "metadata_only", 1, CorrelationId, "not-retryable", pristine);
+        var fence = ProjectConversationAttachmentStorageOutcomeView.Failed(
+            candidate, ProjectConversationAttachmentStatus.Retryable, "not-evaluated", "awaiting-confirmation", "not-eligible",
+            2, CorrelationId) with
+        {
+            SubmissionFenceId = "fence-001",
+            BeforeSubmission = pristine,
+        };
+        ProjectConversationAttachmentReferenceView fenced = pristine.WithStorageOutcome(fence);
+        fenced.SubmissionFenceId.ShouldBe("fence-001");
+        fenced.RetryState.ShouldBe("awaiting-confirmation");
+
+        var safety = new ProjectConversationAttachmentSafetyOutcomeView(
+            Tenant, "project-001", AssociationId, intakeId, "graph-att-001", 0,
+            ProjectConversationAttachmentStatus.Rejected, "blocked", [], "not-retryable",
+            "review-attachment", "policy-blocked", 2, CorrelationId, "quarantine");
+        ProjectConversationAttachmentReferenceView afterSafety = fenced.WithSafetyOutcome(safety);
+        afterSafety.SubmissionFenceId.ShouldBe("fence-001");
+        afterSafety.RetryState.ShouldBe("awaiting-confirmation");
+
+        ProjectConversationAttachmentReferenceView rolledBack = afterSafety.WithStorageOutcome(fence with { UndoUnsubmitted = true });
+        rolledBack.StorageProjectId.ShouldBeNull();
+        rolledBack.StorageAssociationId.ShouldBeNull();
+        rolledBack.SubmissionFenceId.ShouldBeNull();
+        rolledBack.StorageStatus.ShouldBe(ProjectConversationAttachmentStatus.Pending);
+        rolledBack.IsForOwner("project-002", AssociationId).ShouldBeTrue();
+    }
+
+    /// <summary>Storage and safety outcomes must re-materialize reassigned destination Project rows in both claim and rollback directions.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AttachmentOutcomesRematerializeReassignedDestinationProjectInBothDirections(bool useReadModelStore)
+    {
+        const string intakeId = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        var token = TestContext.Current.CancellationToken;
+        IProjectConversationProjectionStore store = useReadModelStore
+            ? new ReadModelProjectConversationProjectionStore(new AtomicOperationStatusReadModelStore())
+            : new InMemoryProjectConversationProjectionStore();
+
+        var pristine = ProjectConversationAttachmentReferenceView.FromReference(
+            Tenant, intakeId,
+            new MailboxAttachmentReference("graph-att-001", "doc.pdf", "application/pdf", 1024),
+            0, "metadata_only", "collaboration_input", 1, CorrelationId);
+        var attachments = new ProjectConversationAttachmentSetView(Tenant, intakeId, [pristine], 1, CorrelationId);
+        await store.UpsertAttachmentReferencesAsync(attachments, token);
+
+        var associationStore = new InMemoryAssociationProjectionStore();
+        var handler = new AssociationProjectionHandler(associationStore, new FixedClock(), store);
+        _ = await handler.HandleAsync(Notification(1), token);
+        // Capture the in-flight project-001 candidate before the correction to project-002 lands.
+        var candidate = (await store.GetAttachmentStorageCandidatesAsync(Tenant, intakeId, token))
+            .Single(c => c.ProjectId == "project-001");
+        _ = await handler.HandleAsync(Notification(2) with
+        {
+            ProjectId = "project-002",
+            ProjectDisplayName = "Project Two",
+            PriorProjectId = "project-001",
+            LifecycleState = LifecycleState.Corrected,
+        }, token);
+
+        // Direction 1: project-2 materialized pristine, then project-1 installs a fence / claims ownership.
+        var fence = ProjectConversationAttachmentStorageOutcomeView.Failed(
+            candidate, ProjectConversationAttachmentStatus.Retryable, "not-evaluated", "awaiting-confirmation", "not-eligible",
+            2, CorrelationId) with
+        {
+            SubmissionFenceId = "fence-002",
+            BeforeSubmission = candidate.Snapshot,
+        };
+        (await store.UpsertAttachmentStorageOutcomeAsync(fence, token)).ShouldBeTrue();
+
+        var destAfterClaim = (await store.ReadPageAsync(Tenant, "project-002", null, 25, token)).Items
+            .Single(item => item.Kind == ProjectConversationItemKind.Attachment);
+        destAfterClaim.SourceProviderAttachmentId.ShouldBeNull();
+        destAfterClaim.AttachmentAiContextEligibility.ShouldBe("corrected-context-stale");
+
+        // Direction 2: project-1 rolls back the unsubmitted fence; project-2 must immediately recover from corrected-context-stale.
+        (await store.UpsertAttachmentStorageOutcomeAsync(fence with { UndoUnsubmitted = true }, token)).ShouldBeTrue();
+        var destAfterUndo = (await store.ReadPageAsync(Tenant, "project-002", null, 25, token)).Items
+            .Single(item => item.Kind == ProjectConversationItemKind.Attachment);
+        destAfterUndo.SourceProviderAttachmentId.ShouldBe("graph-att-001");
+        destAfterUndo.AttachmentStorageStatus.ShouldBe(ProjectConversationAttachmentStatus.Pending);
+        destAfterUndo.AttachmentAiContextEligibility.ShouldBe("not-evaluated");
+    }
+
+    /// <summary>ReadModelProjectConversationProjectionStore must skip TrySaveAsync on no-op attachment transforms.</summary>
+    [Fact]
+    public async Task ReadModelAttachmentUpsertsSkipTrySaveOnNoOpTransforms()
+    {
+        const string intakeId = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+        var token = TestContext.Current.CancellationToken;
+        var readModel = new CountingReadModelStore(new AtomicOperationStatusReadModelStore());
+        var store = new ReadModelProjectConversationProjectionStore(readModel);
+
+        var pristine = ProjectConversationAttachmentReferenceView.FromReference(
+            Tenant, intakeId,
+            new MailboxAttachmentReference("graph-att-001", "doc.pdf", "application/pdf", 1024),
+            0, "metadata_only", "collaboration_input", 2, CorrelationId);
+        var attachments = new ProjectConversationAttachmentSetView(Tenant, intakeId, [pristine], 2, CorrelationId);
+        await store.UpsertAttachmentReferencesAsync(attachments, token);
+        int savesAfterSeed = readModel.AttachmentSetTrySaveCount;
+        savesAfterSeed.ShouldBe(1);
+
+        // Stale UpsertAttachmentReferencesAsync is a no-op -> zero TrySaveAsync calls.
+        var stale = attachments with { SourceVersion = 1 };
+        await store.UpsertAttachmentReferencesAsync(stale, token);
+        readModel.AttachmentSetTrySaveCount.ShouldBe(savesAfterSeed);
+
+        // Non-matching storage/safety outcomes are no-ops -> zero TrySaveAsync calls.
+        var wrongOutcome = new ProjectConversationAttachmentStorageOutcomeView(
+            Tenant, "project-001", AssociationId, intakeId, "missing-att", 0,
+            ProjectConversationAttachmentStatus.Captured, "f1", "file1", "unique", "not-retryable", "eligible",
+            [], 3, CorrelationId);
+        (await store.UpsertAttachmentStorageOutcomeAsync(wrongOutcome, token)).ShouldBeFalse();
+        readModel.AttachmentSetTrySaveCount.ShouldBe(savesAfterSeed);
+
+        var wrongSafety = new ProjectConversationAttachmentSafetyOutcomeView(
+            Tenant, "project-001", AssociationId, intakeId, "missing-att", 0,
+            ProjectConversationAttachmentStatus.Captured, "eligible", [], "not-retryable",
+            "none", "clean", 3, CorrelationId, "none");
+        await store.UpsertAttachmentSafetyOutcomeAsync(wrongSafety, token);
+        readModel.AttachmentSetTrySaveCount.ShouldBe(savesAfterSeed);
+    }
+
+    private sealed class CountingReadModelStore(Hexalith.EventStore.Client.Projections.IReadModelStore inner) : Hexalith.EventStore.Client.Projections.IReadModelStore
+    {
+        public int AttachmentSetTrySaveCount { get; private set; }
+
+        public Task<Hexalith.EventStore.Client.Projections.ReadModelEntry<TValue>> GetAsync<TValue>(string storeName, string key, CancellationToken cancellationToken = default)
+            where TValue : class => inner.GetAsync<TValue>(storeName, key, cancellationToken);
+
+        public Task<bool> TrySaveAsync<TValue>(string storeName, string key, TValue value, string etag, CancellationToken cancellationToken = default)
+            where TValue : class
+        {
+            if (typeof(TValue) == typeof(ProjectConversationAttachmentSetView))
+            {
+                AttachmentSetTrySaveCount++;
+            }
+            return inner.TrySaveAsync(storeName, key, value, etag, cancellationToken);
+        }
+
+        public Task SaveAsync<TValue>(string storeName, string key, TValue value, CancellationToken cancellationToken = default)
+            where TValue : class => inner.SaveAsync(storeName, key, value, cancellationToken);
     }
 }

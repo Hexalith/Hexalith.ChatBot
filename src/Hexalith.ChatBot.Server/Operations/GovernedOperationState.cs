@@ -289,6 +289,18 @@ public sealed class GovernedOperationState
 
     public string? SupersedesAssociationId { get; private set; }
 
+    private readonly List<MailboxAssociationCorrectionStoreInvalidated> _correctionAttempts = [];
+    private bool _requiresCorrectionManifest;
+
+    /// <summary>All committed attempts, including failed attempts superseded by later successes.</summary>
+    public IReadOnlyList<MailboxAssociationCorrectionStoreInvalidated> CorrectionAttempts => _correctionAttempts;
+
+    /// <summary>Immutable owner obligations bound when the correction entered Correcting.</summary>
+    public CorrectionImpactManifest? CorrectionImpactManifest { get; private set; }
+
+    /// <summary>First recorded P2 breach for this generation, retained across late completion.</summary>
+    public MailboxAssociationCorrectionPropagationDelayed? CorrectionIncident { get; private set; }
+
     public string? CorrectionPropagationCorrectionId { get; private set; }
 
     public string? CorrectionPropagationWorkflowInstanceId { get; private set; }
@@ -1093,6 +1105,10 @@ public sealed class GovernedOperationState
     {
         ArgumentNullException.ThrowIfNull(e);
         NoteApplied();
+        if (_requiresCorrectionManifest && e.SourceVersion <= CorrectionPropagationSourceVersion)
+        {
+            return;
+        }
         _ = _associationIds.Add(e.AssociationId);
         _ = _associationCorrectionIds.Add($"{e.AssociationId}:{e.CorrectionKind}:{e.SourceVersion}");
         string slotId = e.DecisionAudit?.DecisionSlotId
@@ -1103,6 +1119,10 @@ public sealed class GovernedOperationState
         CorrectionPropagationCorrectionId = e.CorrectionId
             ?? (e.SourceVersion > 0 ? DaprCorrectionPropagationCoordinator.CorrectionIdFor(e.AssociationId, e.SourceVersion) : null);
         CorrectionPropagationSourceVersion = e.SourceVersion;
+        _requiresCorrectionManifest |= e.ImpactManifest is not null || e.DecisionAudit?.ImpactManifestDigest is not null;
+        CorrectionImpactManifest = e.ImpactManifest is { } manifest && manifest.Matches(e) ? manifest.Snapshot() : null;
+        CorrectionIncident = null;
+        _correctionAttempts.Clear();
         CorrectionPropagationWorkflowInstanceId = null;
         CorrectionPropagationStartedAtUtc = null;
         CorrectionPropagationEstimatedCompletionAtUtc = null;
@@ -1110,6 +1130,13 @@ public sealed class GovernedOperationState
         CorrectionPropagationResponsibleOwnerRole = null;
         CorrectionPropagationNextSafeAction = null;
         _correctionPropagationRequiredStores.Clear();
+        if (CorrectionImpactManifest is { } frozen)
+        {
+            _correctionPropagationRequiredStores.UnionWith(frozen.StoreKeys);
+            CorrectionPropagationEstimatedCompletionAtUtc = frozen.EstimatedCompletionAtUtc;
+            CorrectionPropagationResponsibleOwnerRole = DaprCorrectionPropagationCoordinator.ResponsibleOwnerRole;
+            CorrectionPropagationNextSafeAction = DaprCorrectionPropagationCoordinator.PendingNextSafeAction;
+        }
         _correctionPropagationStores.Clear();
         IsCorrectionPropagationDelayed = false;
         CurrentCorrectionFingerprint = e.EvidenceRefs?.FirstOrDefault(reference =>
@@ -1141,6 +1168,24 @@ public sealed class GovernedOperationState
             return;
         }
 
+        if (_requiresCorrectionManifest)
+        {
+            if (CorrectionImpactManifest is { } frozen &&
+                MatchesCorrection(e.TenantId, e.AssociationId, e.IntakeId, e.PriorProjectId, e.CorrectedProjectId, e.CorrelationId) &&
+                e.WorkflowInstanceId == frozen.WorkflowInstanceId && e.StartedAtUtc == frozen.StartedAtUtc &&
+                e.EstimatedCompletionAtUtc == frozen.EstimatedCompletionAtUtc &&
+                e.SchemaVersion == DaprCorrectionPropagationCoordinator.SchemaVersion &&
+                e.ResponsibleOwnerRole == DaprCorrectionPropagationCoordinator.ResponsibleOwnerRole &&
+                e.NextSafeAction == DaprCorrectionPropagationCoordinator.PendingNextSafeAction &&
+                e.RequiredStoreKeys is not null && frozen.StoreKeys.SequenceEqual(e.RequiredStoreKeys, StringComparer.Ordinal))
+            {
+                CorrectionPropagationWorkflowInstanceId = e.WorkflowInstanceId;
+                CorrectionPropagationStartedAtUtc = e.StartedAtUtc;
+            }
+            return;
+        }
+
+        // Historical events selected stores at workflow start.
         CorrectionPropagationCorrectionId = e.CorrectionId;
         CorrectionPropagationWorkflowInstanceId = e.WorkflowInstanceId;
         CorrectionPropagationSourceVersion = e.SourceVersion;
@@ -1170,6 +1215,13 @@ public sealed class GovernedOperationState
             return;
         }
 
+        if (_requiresCorrectionManifest &&
+            (CorrectionImpactManifest is not { } frozen || !frozen.Accepts(e, LastAppliedSourceVersion - 1) ||
+             !CanRecordAttempt(e)))
+        {
+            return;
+        }
+        _correctionAttempts.Add(e);
         _correctionPropagationStores[e.StoreKey] = new CorrectionPropagationStoreAcknowledgement(
             e.StoreKey,
             e.SourceVersion,
@@ -1179,8 +1231,20 @@ public sealed class GovernedOperationState
             e.FailureReasonCode,
             e.RedactionState,
             e.RetentionClass,
-            e.SchemaVersion);
+            e.SchemaVersion) { ImpactProof = e.ImpactProof };
     }
+
+    /// <summary>Forbids stale retries, audit reuse, overwrites of completed items and silent missed deadlines.</summary>
+    internal bool CanRecordAttempt(MailboxAssociationCorrectionStoreInvalidated attempt)
+        => CorrectionImpactManifest is { } frozen &&
+            AssociationLifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed &&
+            attempt.ImpactProof is { } proof &&
+            (CorrectionIncident is { } incident ? proof.ObservedAtUtc >= incident.DelayedAtUtc :
+                !CorrectionPropagationSlo.IsBreached(frozen.EstimatedCompletionAtUtc, proof.ObservedAtUtc)) &&
+            (!_correctionPropagationStores.TryGetValue(attempt.StoreKey, out var previous) ||
+                !previous.IsSuccessful && attempt.StartedAtUtc >= previous.CompletedAtUtc) &&
+            !_correctionAttempts.Any(prior => prior.ImpactProof?.AuditDigest == attempt.ImpactProof?.AuditDigest ||
+                prior.StoreKey == attempt.StoreKey && prior.ImpactProof?.EvidenceDigest == attempt.ImpactProof?.EvidenceDigest);
 
     public void Apply(MailboxAssociationCorrectionPropagationCompleted e)
     {
@@ -1188,6 +1252,20 @@ public sealed class GovernedOperationState
         NoteApplied();
 
         if (!IsCurrentCorrectionPropagation(e.CorrectionId, e.WorkflowInstanceId, e.SourceVersion))
+        {
+            return;
+        }
+
+        if (_requiresCorrectionManifest &&
+            (!MatchesCorrection(e.TenantId, e.AssociationId, e.IntakeId, e.PriorProjectId, e.CorrectedProjectId, e.CorrelationId) ||
+             AssociationLifecycleState is not (LifecycleState.Correcting or LifecycleState.CorrectionDelayed) ||
+             e.DownstreamImpactStatus != CorrectionPropagationStatuses.Complete ||
+             e.SchemaVersion != DaprCorrectionPropagationCoordinator.SchemaVersion ||
+             _correctionAttempts.LastOrDefault()?.ImpactProof?.ExpectedRevision != LastAppliedSourceVersion - 2 ||
+             e.CompletedStoreKeys is null || e.CompletedStoreKeys.Count != _correctionPropagationRequiredStores.Count ||
+             !_correctionPropagationRequiredStores.SetEquals(e.CompletedStoreKeys) ||
+             CorrectionPropagationCompletedStoreCount != CorrectionPropagationRequiredStoreCount ||
+             _correctionAttempts.Any(ack => ack.ImpactProof!.ObservedAtUtc > e.CompletedAtUtc)))
         {
             return;
         }
@@ -1203,11 +1281,31 @@ public sealed class GovernedOperationState
         ArgumentNullException.ThrowIfNull(e);
         NoteApplied();
 
-        if (!IsCurrentCorrectionPropagation(e.CorrectionId, e.WorkflowInstanceId, e.SourceVersion))
+        if (_requiresCorrectionManifest)
+        {
+            if (CorrectionImpactManifest is not { } frozen || AssociationLifecycleState != LifecycleState.Correcting ||
+                !MatchesCorrection(e.TenantId, e.AssociationId, e.IntakeId, e.PriorProjectId, e.CorrectedProjectId, e.CorrelationId) ||
+                e.CorrectionId != frozen.CorrectionId || e.SourceVersion != frozen.SourceVersion ||
+                e.WorkflowInstanceId != frozen.WorkflowInstanceId || e.IncidentId != frozen.IncidentId || e.Severity != "P2" ||
+                e.SchemaVersion != DaprCorrectionPropagationCoordinator.SchemaVersion ||
+                e.ResponsibleOwnerRole != DaprCorrectionPropagationCoordinator.ResponsibleOwnerRole ||
+                e.NextSafeAction != DaprCorrectionPropagationCoordinator.DelayedNextSafeAction ||
+                !CorrectionImpactProof.ValidReason(e.ReasonCode) || e.DelayedAtUtc.Offset != TimeSpan.Zero ||
+                !AssociationDecisionAudit.Digest(e.AuditDigest) ||
+                e.AuditDigest != CorrectionImpactProof.DelayAuditDigest(
+                    frozen.TenantId, frozen.AssociationId, frozen.CorrectionId, frozen.IncidentId,
+                    e.ReasonCode, frozen.CorrelationId, e.DelayedAtUtc) ||
+                !CorrectionPropagationSlo.IsBreached(frozen.EstimatedCompletionAtUtc, e.DelayedAtUtc))
+            {
+                return;
+            }
+        }
+        else if (!IsCurrentCorrectionPropagation(e.CorrectionId, e.WorkflowInstanceId, e.SourceVersion))
         {
             return;
         }
 
+        CorrectionIncident = e;
         IsCorrectionPropagationDelayed = true;
         CorrectionPropagationResponsibleOwnerRole = e.ResponsibleOwnerRole;
         CorrectionPropagationNextSafeAction = e.NextSafeAction;
@@ -1223,6 +1321,11 @@ public sealed class GovernedOperationState
         _associationTLow = e.TLow;
         _associationThresholdPolicyVersion = e.PolicyVersion;
     }
+
+    private bool MatchesCorrection(string tenant, string association, string intake, string prior, string target, string correlation)
+        => CorrectionImpactManifest is { } frozen && frozen.TenantId == tenant && frozen.AssociationId == association &&
+            frozen.IntakeId == intake && frozen.PriorProjectId == prior && frozen.CorrectedProjectId == target &&
+            frozen.CorrelationId == correlation;
 
     private bool IsCurrentCorrectionPropagation(string correctionId, string workflowInstanceId, long sourceVersion)
         => sourceVersion == CorrectionPropagationSourceVersion &&

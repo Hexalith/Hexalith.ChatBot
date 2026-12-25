@@ -24,4 +24,9 @@ public sealed record MailboxAssociationCorrectionStoreInvalidated(
     string RedactionState,
     string RetentionClass,
     string SchemaVersion,
-    string CorrelationId) : IEventPayload;
+    string CorrelationId) : IEventPayload
+{
+    /// <summary>Versioned owner or failed activity receipt. Absent on historical deliveries.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CorrectionImpactProof? ImpactProof { get; init; }
+}

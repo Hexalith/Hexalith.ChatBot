@@ -54,7 +54,11 @@ internal sealed class AiActionProposalInvalidationCoordinator(
                 StateOwnerAggregateId = proposal.StateOwnerAggregateId ?? projectId,
             };
 
-            string messageId = $"{correctedAssociation.CorrectionId}:{proposal.ProposalId}:invalidated-by-correction";
+            string messageId = ProjectConversationStableId.Hash(JsonSerializer.Serialize(new[]
+            {
+                nameof(MarkAiActionProposalInvalidatedByCorrection), correctedAssociation.TenantId,
+                command.StateOwnerAggregateId, correctedAssociation.AssociationId, correctedAssociation.CorrectionId, proposal.ProposalId,
+            }));
             const string actorId = "ai-action-proposal-invalidation-coordinator";
             JsonElement payload = JsonSerializer.SerializeToElement(command);
             SubmitCommandRequest request = new(

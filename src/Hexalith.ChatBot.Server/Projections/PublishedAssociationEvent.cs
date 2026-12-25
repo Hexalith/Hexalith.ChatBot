@@ -79,4 +79,10 @@ internal sealed record PublishedAssociationEvent(
     [property: JsonPropertyName("delayedAtUtc"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? DelayedAtUtc = null,
     [property: JsonPropertyName("reasonCode"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DelayReasonCode = null,
     [property: JsonPropertyName("learnedSignalEvaluations"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AssociationLearnedSignalProvenance>? LearnedSignalEvaluations = null,
-    [property: JsonPropertyName("correctionEvidenceEnabled"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CorrectionEvidenceEnabled = false);
+    [property: JsonPropertyName("correctionEvidenceEnabled"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CorrectionEvidenceEnabled = false,
+    [property: JsonPropertyName("impactManifest"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Association.CorrectionImpactManifest? ImpactManifest = null,
+    [property: JsonPropertyName("impactProof"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Association.CorrectionImpactProof? ImpactProof = null,
+    [property: JsonPropertyName("incidentId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IncidentId = null,
+    [property: JsonPropertyName("severity"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Severity = null,
+    [property: JsonPropertyName("auditDigest"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DelayAuditDigest = null,
+    [property: JsonPropertyName("schemaVersion"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SchemaVersion = null);

@@ -240,7 +240,8 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
 
         ProjectConversationAttachmentStorageCandidate[] candidates = associations
             .SelectMany(association => attachmentSet.Attachments
-                .Where(static attachment => attachment.StorageStatus is ProjectConversationAttachmentStatus.Pending or ProjectConversationAttachmentStatus.Retryable)
+                .Where(attachment => attachment.IsForOwner(association.ProjectId, association.AssociationId) &&
+                    attachment.StorageStatus is ProjectConversationAttachmentStatus.Pending or ProjectConversationAttachmentStatus.Retryable)
                 .Select(attachment => new ProjectConversationAttachmentStorageCandidate(
                     tenantId,
                     association.ProjectId,
@@ -258,7 +259,7 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
                     attachment.FileId,
                     attachment.RedactionState,
                     Math.Max(association.SourceVersion, attachment.SourceVersion),
-                    string.IsNullOrWhiteSpace(association.CorrelationId) ? attachment.CorrelationId : association.CorrelationId, attachment.RetryState)))
+                    string.IsNullOrWhiteSpace(association.CorrelationId) ? attachment.CorrelationId : association.CorrelationId, attachment.RetryState, attachment)))
             .ToArray();
 
         return Task.FromResult<IReadOnlyList<ProjectConversationAttachmentStorageCandidate>>(candidates);
@@ -321,7 +322,7 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
             association.CorrelationId));
     }
 
-    public Task UpsertAttachmentStorageOutcomeAsync(
+    public Task<bool> UpsertAttachmentStorageOutcomeAsync(
         ProjectConversationAttachmentStorageOutcomeView outcome,
         CancellationToken cancellationToken = default)
     {
@@ -329,26 +330,15 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         cancellationToken.ThrowIfCancellationRequested();
 
         string attachmentKey = ProjectConversationAttachmentSetView.KeyFor(outcome.TenantId, outcome.IntakeId);
-        if (!_attachments.TryGetValue(attachmentKey, out ProjectConversationAttachmentSetView? existing))
+        ProjectConversationAttachmentSetView updated;
+        while (true)
         {
-            return Task.CompletedTask;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!_attachments.TryGetValue(attachmentKey, out var existing)) { return Task.FromResult(false); }
+            updated = existing.Apply(attachment => attachment.WithStorageOutcome(outcome), outcome.SourceVersion, outcome.CorrelationId);
+            if (ReferenceEquals(existing, updated)) { return Task.FromResult(false); }
+            if (_attachments.TryUpdate(attachmentKey, updated, existing)) { break; }
         }
-
-        ProjectConversationAttachmentReferenceView[] updatedAttachments = existing.Attachments
-            .Select(attachment => attachment.WithStorageOutcome(outcome))
-            .ToArray();
-        if (updatedAttachments.SequenceEqual(existing.Attachments))
-        {
-            return Task.CompletedTask;
-        }
-
-        ProjectConversationAttachmentSetView updated = existing with
-        {
-            Attachments = updatedAttachments,
-            SourceVersion = Math.Max(existing.SourceVersion, outcome.SourceVersion),
-            CorrelationId = outcome.CorrelationId,
-        };
-        _attachments[attachmentKey] = updated;
 
         string intakeKey = IntakeIndexKeyFor(outcome.TenantId, outcome.IntakeId);
         if (_itemsByIntake.TryGetValue(intakeKey, out ConcurrentDictionary<string, byte>? itemKeys))
@@ -357,7 +347,6 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
             {
                 if (_items.TryGetValue(itemKey, out ProjectConversationItemView? association) &&
                     ProjectConversationItemView.IsAssociationContextKind(association.Kind) &&
-                    string.Equals(association.ProjectId, outcome.ProjectId, StringComparison.Ordinal) &&
                     string.Equals(association.AssociationId, outcome.AssociationId, StringComparison.Ordinal))
                 {
                     UpsertMaterializedAttachments(updated, association);
@@ -365,7 +354,7 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
             }
         }
 
-        return Task.CompletedTask;
+        return Task.FromResult(true);
     }
 
     public Task UpsertAttachmentSafetyOutcomeAsync(
@@ -376,26 +365,15 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         cancellationToken.ThrowIfCancellationRequested();
 
         string attachmentKey = ProjectConversationAttachmentSetView.KeyFor(outcome.TenantId, outcome.IntakeId);
-        if (!_attachments.TryGetValue(attachmentKey, out ProjectConversationAttachmentSetView? existing))
+        ProjectConversationAttachmentSetView updated;
+        while (true)
         {
-            return Task.CompletedTask;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!_attachments.TryGetValue(attachmentKey, out var existing)) { return Task.CompletedTask; }
+            updated = existing.Apply(attachment => attachment.WithSafetyOutcome(outcome), outcome.SourceVersion, outcome.CorrelationId);
+            if (ReferenceEquals(existing, updated)) { return Task.CompletedTask; }
+            if (_attachments.TryUpdate(attachmentKey, updated, existing)) { break; }
         }
-
-        ProjectConversationAttachmentReferenceView[] updatedAttachments = existing.Attachments
-            .Select(attachment => attachment.WithSafetyOutcome(outcome))
-            .ToArray();
-        if (updatedAttachments.SequenceEqual(existing.Attachments))
-        {
-            return Task.CompletedTask;
-        }
-
-        ProjectConversationAttachmentSetView updated = existing with
-        {
-            Attachments = updatedAttachments,
-            SourceVersion = Math.Max(existing.SourceVersion, outcome.SourceVersion),
-            CorrelationId = outcome.CorrelationId,
-        };
-        _attachments[attachmentKey] = updated;
 
         string intakeKey = IntakeIndexKeyFor(outcome.TenantId, outcome.IntakeId);
         if (_itemsByIntake.TryGetValue(intakeKey, out ConcurrentDictionary<string, byte>? itemKeys))
@@ -404,7 +382,6 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
             {
                 if (_items.TryGetValue(itemKey, out ProjectConversationItemView? association) &&
                     ProjectConversationItemView.IsAssociationContextKind(association.Kind) &&
-                    string.Equals(association.ProjectId, outcome.ProjectId, StringComparison.Ordinal) &&
                     string.Equals(association.AssociationId, outcome.AssociationId, StringComparison.Ordinal))
                 {
                     UpsertMaterializedAttachments(updated, association);

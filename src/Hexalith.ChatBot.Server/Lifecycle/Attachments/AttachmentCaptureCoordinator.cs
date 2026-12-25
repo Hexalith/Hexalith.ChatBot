@@ -54,7 +54,6 @@ internal sealed class AttachmentCaptureCoordinator(
             }
 
             string failureState = request.Attempt >= Retry.RetryFailurePolicy.DefaultMaxAttempts - 1 ? "exhausted" : "failed";
-            if (request.Attempt > 0) { await RecordAsync("retrying", "retry_started").ConfigureAwait(false); }
 
             async ValueTask<T> ObserveDependencyAsync<T>(Func<ValueTask<T>> operation, string unavailable)
             {
@@ -75,12 +74,28 @@ internal sealed class AttachmentCaptureCoordinator(
                     candidate.TenantId, candidate.ProjectId, cancellationToken).ConfigureAwait(false)).IsUsable;
             }
 
-            // A correction pauses work. Preserve pending and awaiting-confirmation so that
-            // redelivery can resume at the same owner operation without a second upload.
+            // A retry request already references the previous failure. Advance that
+            // version even for a pause before retry-start so the next retry can rejoin.
+            async Task PauseAsync()
+            {
+                await RecordAsync("failed", "corrected_context_stale").ConfigureAwait(false);
+                degraded++;
+            }
+
             if (!await ReadyAsync().ConfigureAwait(false))
             {
-                degraded++;
+                await PauseAsync().ConfigureAwait(false);
                 continue;
+            }
+
+            if (request.Attempt > 0)
+            {
+                await RecordAsync("retrying", "retry_started").ConfigureAwait(false);
+                if (!await ReadyAsync().ConfigureAwait(false))
+                {
+                    await PauseAsync().ConfigureAwait(false);
+                    continue;
+                }
             }
 
             AttachmentAuthorizationResult authorization = _authorizationService.Authorize(candidate);
@@ -113,6 +128,12 @@ internal sealed class AttachmentCaptureCoordinator(
             ProjectConversationAttachmentSafetyOutcomeView? safety = null;
             if (_safetyPolicy is not null)
             {
+                if (!await ReadyAsync().ConfigureAwait(false))
+                {
+                    await PauseAsync().ConfigureAwait(false);
+                    continue;
+                }
+
                 safety = await ObserveDependencyAsync(() => EvaluateSafetyAsync(candidate, content, request,
                     ProjectConversationAttachmentStatus.Pending, null, null, cancellationToken), "attachment_scan_unavailable").ConfigureAwait(false);
                 if (safety.ScanStatus is not ProjectConversationAttachmentStatus.Captured)
@@ -126,16 +147,32 @@ internal sealed class AttachmentCaptureCoordinator(
 
             if (!await ReadyAsync().ConfigureAwait(false))
             {
-                degraded++;
+                await PauseAsync().ConfigureAwait(false);
                 continue;
             }
 
             bool confirmationOnly = candidate.RetryState == "awaiting-confirmation";
+            ProjectConversationAttachmentStorageOutcomeView? fence = null;
             if (!confirmationOnly && folderStore.NeedsSubmissionFence)
             {
-                await projectionStore.UpsertAttachmentStorageOutcomeAsync(ProjectConversationAttachmentStorageOutcomeView.Failed(candidate,
+                fence = ProjectConversationAttachmentStorageOutcomeView.Failed(candidate,
                     ProjectConversationAttachmentStatus.Retryable, "not-evaluated", "awaiting-confirmation", "not-eligible",
-                    Math.Max(request.SourceVersion, candidate.SourceVersion), request.CorrelationId), cancellationToken).ConfigureAwait(false);
+                    Math.Max(request.SourceVersion, candidate.SourceVersion), request.CorrelationId) with
+                {
+                    SubmissionFenceId = ByteAether.Ulid.Ulid.New().ToString(),
+                    BeforeSubmission = candidate.Snapshot,
+                };
+                if (!await projectionStore.UpsertAttachmentStorageOutcomeAsync(fence, cancellationToken).ConfigureAwait(false))
+                {
+                    // Another writer already owns this attempt. Never resubmit or undo its work,
+                    // but release the retry stream so subsequent manual retries can rejoin cleanly.
+                    if (request.Attempt > 0)
+                    {
+                        await RecordAsync("failed", "attachment_capture_in_progress").ConfigureAwait(false);
+                    }
+                    degraded++;
+                    continue;
+                }
             }
             var upload = new StoreMailboxAttachmentRequest(
                         candidate.TenantId,
@@ -154,15 +191,12 @@ internal sealed class AttachmentCaptureCoordinator(
                         request.CorrelationId);
             if (!await ReadyAsync().ConfigureAwait(false))
             {
-                if (!confirmationOnly && folderStore.NeedsSubmissionFence)
+                if (fence is not null)
                 {
-                    // This invocation knows it has made no submission. Undo only its own
-                    // provisional confirmation fence and keep the original retry state.
-                    await projectionStore.UpsertAttachmentStorageOutcomeAsync(ProjectConversationAttachmentStorageOutcomeView.Failed(candidate,
-                        ProjectConversationAttachmentStatus.Retryable, "not-evaluated", candidate.RetryState ?? "retryable", "not-eligible",
-                        upload.SourceVersion, request.CorrelationId), cancellationToken).ConfigureAwait(false);
+                    await projectionStore.UpsertAttachmentStorageOutcomeAsync(
+                        fence with { UndoUnsubmitted = true }, cancellationToken).ConfigureAwait(false);
                 }
-                degraded++;
+                await PauseAsync().ConfigureAwait(false);
                 continue;
             }
 
@@ -175,7 +209,6 @@ internal sealed class AttachmentCaptureCoordinator(
             // already have its queue fact. The Folders adapter rejoins the original operation on retry.
             if (storage.Failure is { } failure)
             {
-                if (confirmationOnly) { outcome = outcome with { StorageStatus = ProjectConversationAttachmentStatus.Retryable, RetryState = "awaiting-confirmation" }; }
                 await RecordAsync(!confirmationOnly && failure.RetryState == "not-retryable" ? "nonretryable" : failureState, failure.ReasonCode).ConfigureAwait(false);
             }
             else if (storage.Stored is { ContentConfirmed: true })
@@ -189,7 +222,12 @@ internal sealed class AttachmentCaptureCoordinator(
                 outcome = ProjectConversationAttachmentStorageOutcomeView.Failed(candidate, ProjectConversationAttachmentStatus.Retryable,
                     "not-evaluated", "awaiting-confirmation", "not-eligible", upload.SourceVersion, request.CorrelationId);
             }
-            await projectionStore.UpsertAttachmentStorageOutcomeAsync(outcome, cancellationToken).ConfigureAwait(false);
+            // A lookup without confirmation cannot supersede the submitting invocation's
+            // provisional fence. It may still need to undo that fence before sending.
+            if (!confirmationOnly || storage.Stored is { ContentConfirmed: true })
+            {
+                await projectionStore.UpsertAttachmentStorageOutcomeAsync(outcome, cancellationToken).ConfigureAwait(false);
+            }
             if (storage.Stored is { ContentConfirmed: true })
             {
                 if (safety is not null)

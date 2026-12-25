@@ -86,9 +86,17 @@ public sealed record AssociationRoutingStatus(
     /// <summary>Whether this reviewer owns a deferral whose revisit time has arrived.</summary>
     public bool CanResume { get; init; }
 
-    /// <summary>Stable scoring operation across pending and completed deliveries.</summary>
+    /// <summary>Stable operation for the current correction or, before correction, the scoring request.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? OperationId { get; init; }
+
+    /// <summary>Frozen obligations, outcomes and incidents for the authorized correction.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AssociationCorrectionProgress? CorrectionProgress { get; init; }
+
+    /// <summary>Earlier completed corrections in revision order, only with authority over every involved Project.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<AssociationCorrectionHistoryEntry>? CorrectionHistory { get; init; }
 
     /// <summary>Whether scoring still awaits completion while the association remains in review.</summary>
     public bool ScoringPending { get; init; }

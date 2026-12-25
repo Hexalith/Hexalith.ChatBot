@@ -36,6 +36,7 @@ internal sealed class DaprCorrectionPropagationWorkflowRuntime(
     {
         ArgumentNullException.ThrowIfNull(request);
         cancellationToken.ThrowIfCancellationRequested();
+        _ = request.RequireManifest();
 
         try
         {

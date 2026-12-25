@@ -7,8 +7,11 @@ public sealed record AssociationCorrectionSubmitFailedAction(string ErrorCode)
     /// <summary>Gets the review load that was active when the submission started.</summary>
     internal LoadAssociationReviewAction? OriginatingLoad { get; init; }
 
+    /// <summary>An HTTP conflict requires a new read even if the body could not be decoded.</summary>
+    internal bool IsConflict { get; init; }
+
     /// <summary>A pending competitor may release the slot. Its outcome is unknown until a fresh read.</summary>
-    internal bool RequiresCurrentRead => ErrorCode == ChatBotMessageCodes.CanonicalExecutionUnavailable;
+    internal bool RequiresCurrentRead => IsConflict || ErrorCode == ChatBotMessageCodes.CanonicalExecutionUnavailable;
 
     /// <summary>An uncertain active-route transport or timeout failure requires Refresh reconciliation before retry (F4).</summary>
     internal bool IsUncertainActiveOutcome => ErrorCode is ChatBotMessageCodes.DependencyDegraded

@@ -19,4 +19,5 @@ internal sealed record ProjectConversationAttachmentStorageCandidate(
     string? FileId,
     string RedactionState,
     long SourceVersion,
-    string CorrelationId, string? RetryState = null);
+    string CorrelationId, string? RetryState = null,
+    ProjectConversationAttachmentReferenceView? Snapshot = null);

@@ -29,7 +29,10 @@ internal sealed record ProjectConversationAttachmentReferenceView(
     string CorrelationId,
     long StorageSourceVersion = 0,
     long ScanSourceVersion = 0,
-    bool SafetyGateEvaluated = false)
+    bool SafetyGateEvaluated = false,
+    string? StorageProjectId = null,
+    string? StorageAssociationId = null,
+    string? SubmissionFenceId = null)
 {
     public static string KeyFor(string tenantId, string intakeId, int ordinal, string providerAttachmentId)
     {
@@ -94,6 +97,12 @@ internal sealed record ProjectConversationAttachmentReferenceView(
         return $"attachment:{associationId}:{Ordinal}:{ProjectConversationStableId.Hash(ProviderAttachmentId)}";
     }
 
+    /// <summary>Only a pristine intake reference may be joined without an established owner.</summary>
+    internal bool IsForOwner(string projectId, string associationId)
+        => StorageProjectId == projectId && StorageAssociationId == associationId ||
+            StorageProjectId is null && StorageAssociationId is null && !SafetyGateEvaluated &&
+            StorageStatus == ProjectConversationAttachmentStatus.Pending && RetryState != "awaiting-confirmation";
+
     public bool MatchesStorageOutcome(ProjectConversationAttachmentStorageOutcomeView outcome)
     {
         ArgumentNullException.ThrowIfNull(outcome);
@@ -106,9 +115,31 @@ internal sealed record ProjectConversationAttachmentReferenceView(
     public ProjectConversationAttachmentReferenceView WithStorageOutcome(ProjectConversationAttachmentStorageOutcomeView outcome)
     {
         ArgumentNullException.ThrowIfNull(outcome);
-        if (!MatchesStorageOutcome(outcome) || outcome.SourceVersion < StorageSourceVersion)
+        if (!MatchesStorageOutcome(outcome) || !IsForOwner(outcome.ProjectId, outcome.AssociationId) ||
+            outcome.SourceVersion < StorageSourceVersion)
         {
             return this;
+        }
+
+        if (outcome.SubmissionFenceId is { } fence)
+        {
+            if (outcome.BeforeSubmission is not { } prior || !prior.MatchesStorageOutcome(outcome)) { return this; }
+            if (outcome.UndoUnsubmitted)
+            {
+                // Restore the prior ownership and status at the fence revision. Both the page
+                // materializer and the storage writer must still reject older outcomes.
+                return SubmissionFenceId == fence && RetryState == "awaiting-confirmation"
+                    ? prior with { SourceVersion = SourceVersion, StorageSourceVersion = StorageSourceVersion }
+                    : this;
+            }
+            // Revalidate the snapshot on every conditional save. Never replace a pending upload
+            // even if its owner, source version and correlation match this invocation.
+            if (SubmissionFenceId is not null || RetryState == "awaiting-confirmation" ||
+                this with { AllowedActions = prior.AllowedActions } != prior ||
+                !AllowedActions.SequenceEqual(prior.AllowedActions, StringComparer.Ordinal))
+            {
+                return this;
+            }
         }
 
         if (StorageStatus is ProjectConversationAttachmentStatus.Captured &&
@@ -124,6 +155,9 @@ internal sealed record ProjectConversationAttachmentReferenceView(
             (ScanSourceVersion > outcome.SourceVersion || IsTerminalSafetyState(ScanStatus));
         return this with
         {
+            StorageProjectId = outcome.ProjectId,
+            StorageAssociationId = outcome.AssociationId,
+            SubmissionFenceId = outcome.SubmissionFenceId,
             StorageStatus = outcome.StorageStatus,
             FolderId = metadataVisible ? outcome.FolderId : null,
             FileId = metadataVisible ? outcome.FileId : null,
@@ -155,7 +189,8 @@ internal sealed record ProjectConversationAttachmentReferenceView(
     public ProjectConversationAttachmentReferenceView WithSafetyOutcome(ProjectConversationAttachmentSafetyOutcomeView outcome)
     {
         ArgumentNullException.ThrowIfNull(outcome);
-        if (!MatchesSafetyOutcome(outcome) || outcome.SourceVersion < ScanSourceVersion)
+        if (!MatchesSafetyOutcome(outcome) || !IsForOwner(outcome.ProjectId, outcome.AssociationId) ||
+            outcome.SourceVersion < ScanSourceVersion)
         {
             return this;
         }
@@ -170,6 +205,9 @@ internal sealed record ProjectConversationAttachmentReferenceView(
         bool metadataVisible = IsMetadataVisible(RedactionState);
         return this with
         {
+            StorageProjectId = outcome.ProjectId,
+            StorageAssociationId = outcome.AssociationId,
+            SubmissionFenceId = RetryState == "awaiting-confirmation" ? SubmissionFenceId : null,
             ScanStatus = outcome.ScanStatus,
             RetryState = RetryState == "awaiting-confirmation" ? RetryState : SafeMetadataToken(outcome.RetryState, RetryState),
             AiContextEligibility = metadataVisible

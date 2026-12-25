@@ -9753,15 +9753,177 @@ namespace Hexalith.ChatBot.Client.Generated
 
     }
 
+    /// <summary>
+    /// An earlier completed correction with its original operation, correlation and owner outcomes.
+    /// </summary>
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class AssociationCorrectionHistoryEntry
+    {
+
+        [Newtonsoft.Json.JsonProperty("associationId", Required = Newtonsoft.Json.Required.Always)]
+        public string AssociationId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("correctionId", Required = Newtonsoft.Json.Required.Always)]
+        public string CorrectionId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("priorProjectId", Required = Newtonsoft.Json.Required.Always)]
+        public string PriorProjectId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("correctedProjectId", Required = Newtonsoft.Json.Required.Always)]
+        public string CorrectedProjectId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("operationId", Required = Newtonsoft.Json.Required.Always)]
+        public string OperationId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("correlationId", Required = Newtonsoft.Json.Required.Always)]
+        public string CorrelationId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("estimatedCompletionAtUtc", Required = Newtonsoft.Json.Required.Always)]
+        public System.DateTimeOffset EstimatedCompletionAtUtc { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("progress", Required = Newtonsoft.Json.Required.Always)]
+        public AssociationCorrectionProgress Progress { get; set; } = new AssociationCorrectionProgress();
+
+    }
+
+    /// <summary>
+    /// Frozen obligations for the authorized correction operation and correlation. Omitted on legacy or degraded reads.
+    /// </summary>
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class AssociationCorrectionProgress
+    {
+
+        /// <summary>
+        /// Association revision at correction commit.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("sourceVersion", Required = Newtonsoft.Json.Required.Always)]
+        public long SourceVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("startedAtUtc", Required = Newtonsoft.Json.Required.Always)]
+        public System.DateTimeOffset StartedAtUtc { get; set; } = default!;
+
+        /// <summary>
+        /// All completed and outstanding items in their original order.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("items", Required = Newtonsoft.Json.Required.Always)]
+        public System.Collections.Generic.ICollection<AssociationCorrectionItem> Items { get; set; } = new System.Collections.Generic.List<AssociationCorrectionItem>();
+
+        /// <summary>
+        /// Recorded escalations retained after completion.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("incidents", Required = Newtonsoft.Json.Required.Always)]
+        public System.Collections.Generic.ICollection<AssociationCorrectionIncident> Incidents { get; set; } = new System.Collections.Generic.List<AssociationCorrectionIncident>();
+
+        [Newtonsoft.Json.JsonProperty("completedAtUtc", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTimeOffset? CompletedAtUtc { get; set; } = default!;
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class AssociationCorrectionItem
+    {
+
+        /// <summary>
+        /// Opaque reference scoped to the correction.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("itemId", Required = Newtonsoft.Json.Required.Always)]
+        public string ItemId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("kind", Required = Newtonsoft.Json.Required.Always)]
+        public string Kind { get; set; } = default!;
+
+        /// <summary>
+        /// Responsible business or technical context.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("owner", Required = Newtonsoft.Json.Required.Always)]
+        public string Owner { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceVersion", Required = Newtonsoft.Json.Required.Always)]
+        public long SourceVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("requiredOutcome", Required = Newtonsoft.Json.Required.Always)]
+        public string RequiredOutcome { get; set; } = default!;
+
+        /// <summary>
+        /// The latest committed outcome. Failed items still require an owner response.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("state", Required = Newtonsoft.Json.Required.Always)]
+        public string State { get; set; } = default!;
+
+        /// <summary>
+        /// Every committed attempt in revision order, including earlier failures.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("attempts", Required = Newtonsoft.Json.Required.Always)]
+        public System.Collections.Generic.ICollection<AssociationCorrectionAttempt> Attempts { get; set; } = new System.Collections.Generic.List<AssociationCorrectionAttempt>();
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class AssociationCorrectionAttempt
+    {
+
+        [Newtonsoft.Json.JsonProperty("revision", Required = Newtonsoft.Json.Required.Always)]
+        public long Revision { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("startedAtUtc", Required = Newtonsoft.Json.Required.Always)]
+        public System.DateTimeOffset StartedAtUtc { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("completedAtUtc", Required = Newtonsoft.Json.Required.Always)]
+        public System.DateTimeOffset CompletedAtUtc { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("oldSourceVersion", Required = Newtonsoft.Json.Required.Always)]
+        public long OldSourceVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("newSourceVersion", Required = Newtonsoft.Json.Required.Always)]
+        public long NewSourceVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("outcome", Required = Newtonsoft.Json.Required.Always)]
+        public string Outcome { get; set; } = default!;
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class AssociationCorrectionIncident
+    {
+
+        [Newtonsoft.Json.JsonProperty("incidentId", Required = Newtonsoft.Json.Required.Always)]
+        public string IncidentId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("severity", Required = Newtonsoft.Json.Required.Always)]
+        public string Severity { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("revision", Required = Newtonsoft.Json.Required.Always)]
+        public long Revision { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("delayedAtUtc", Required = Newtonsoft.Json.Required.Always)]
+        public System.DateTimeOffset DelayedAtUtc { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("responsibleOwnerRole", Required = Newtonsoft.Json.Required.Always)]
+        public string ResponsibleOwnerRole { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("safeNextAction", Required = Newtonsoft.Json.Required.Always)]
+        public string SafeNextAction { get; set; } = default!;
+
+    }
+
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
     public partial class AssociationRoutingStatus
     {
 
         /// <summary>
-        /// Stable scoring operation ULID, when recorded.
+        /// Stable correction operation ULID or the earlier scoring operation ULID, when recorded.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("operationId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string? OperationId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("correctionProgress", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public AssociationCorrectionProgress? CorrectionProgress { get; set; } = default!;
+
+        /// <summary>
+        /// Earlier completed corrections in revision order. Omitted if none exist or the reader lacks authority over any earlier correction.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("correctionHistory", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.ICollection<AssociationCorrectionHistoryEntry>? CorrectionHistory { get; set; } = default!;
 
         /// <summary>
         /// Canonical decision envelope available for annotation.

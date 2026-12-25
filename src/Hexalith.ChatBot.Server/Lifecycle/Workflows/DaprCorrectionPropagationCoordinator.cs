@@ -6,7 +6,6 @@ namespace Hexalith.ChatBot.Server.Lifecycle.Workflows;
 
 internal sealed class DaprCorrectionPropagationCoordinator(
     ICorrectionPropagationWorkflowRuntime runtime,
-    ICorrectionPropagationActivityCatalog activityCatalog,
     IChatBotMetrics? metrics = null,
     ICorrectionPropagationWorkflowStatusSink? statusSink = null) : ICorrectionPropagationCoordinator
 {
@@ -21,7 +20,8 @@ internal sealed class DaprCorrectionPropagationCoordinator(
     private readonly ICorrectionPropagationWorkflowStatusSink _statusSink =
         statusSink ?? NullCorrectionPropagationWorkflowStatusSink.Instance;
 
-    public bool IsReady => runtime.IsAvailable && activityCatalog.IsReady;
+    // A missing owner must remain visible to the deadline workflow.
+    public bool IsReady => runtime.IsAvailable;
 
     public async ValueTask StartAsync(CorrectionPropagationRequest request, CancellationToken cancellationToken)
     {
@@ -36,10 +36,7 @@ internal sealed class DaprCorrectionPropagationCoordinator(
             throw new InvalidOperationException(CorrectionPropagationWorkflowFailureCodes.WorkflowUnavailable);
         }
 
-        CorrectionPropagationRequest scheduledRequest = request with
-        {
-            EstimatedCompletionAtUtc = CorrectionPropagationSlo.DeadlineFor(activityCatalog.SloScope, request.StartedAtUtc),
-        };
+        CorrectionPropagationRequest scheduledRequest = request with { ImpactManifest = request.RequireManifest().Snapshot() };
         try
         {
             await runtime.ScheduleAsync(scheduledRequest, cancellationToken).ConfigureAwait(false);

@@ -13,4 +13,14 @@ namespace Hexalith.ChatBot.UI.State.AssociationReview;
 internal sealed record AssociationReviewRound(
     string AssociationId, string IntakeId, long Revision, string? Code = null, bool CanDismissAfterRefresh = false,
     LoadAssociationReviewAction? OriginatingLoad = null, bool RejectOnly = false, bool CanResumeAfterRefresh = false,
-    string? CorrectionCommandId = null);
+    string? CorrectionCommandId = null)
+{
+    /// <summary>A pending read to resume only when local validation prevented a submission.</summary>
+    internal LoadAssociationReviewAction? InterruptedRefresh { get; init; }
+
+    /// <summary>A failure from <see cref="InterruptedRefresh"/> observed while local validation was pending.</summary>
+    internal AssociationReviewFailedAction? InterruptedRefreshFailure { get; init; }
+
+    /// <summary>A result from <see cref="InterruptedRefresh"/> observed while local validation was pending.</summary>
+    internal AssociationReviewLoadedAction? InterruptedRefreshResult { get; init; }
+}

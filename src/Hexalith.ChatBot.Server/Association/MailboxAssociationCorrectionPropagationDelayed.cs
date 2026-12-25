@@ -21,4 +21,17 @@ public sealed record MailboxAssociationCorrectionPropagationDelayed(
     string RedactionState,
     string RetentionClass,
     string SchemaVersion,
-    string CorrelationId) : IEventPayload;
+    string CorrelationId) : IEventPayload
+{
+    /// <summary>Stable P2 incident identifier retained after late completion.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? IncidentId { get; init; }
+
+    /// <summary>Severity of the missed deadline.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Severity { get; init; }
+
+    /// <summary>Digest of the recorded P2 pre-commit audit evidence.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? AuditDigest { get; init; }
+}

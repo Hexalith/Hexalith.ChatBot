@@ -56,4 +56,8 @@ public sealed record MailboxEmailAssociationCorrected(
     /// <summary>Destination evidence only. Historical flattened corrections lack this proof.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<AssociationCandidate>? Candidates { get; init; }
+
+    /// <summary>Immutable owner inventory committed with the correction. Historical events have no inventory.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CorrectionImpactManifest? ImpactManifest { get; init; }
 }

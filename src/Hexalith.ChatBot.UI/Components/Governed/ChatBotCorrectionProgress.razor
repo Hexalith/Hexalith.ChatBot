@@ -1,0 +1,118 @@
+@namespace Hexalith.ChatBot.UI.Components.Governed
+@using Hexalith.ChatBot.Contracts.Queries
+@inject ChatBotUiTextLocalizer UiText
+@inject ChatBotCultureFormatter Formatter
+
+<FluentAccordionItem Header="@UiText[ChatBotUiTextKey.CorrectionOwnerProgress]" HeadingLevel="2" Expanded="true">
+    <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.75rem" role="list"
+                 aria-label="@UiText[ChatBotUiTextKey.CorrectionOwnerProgress]">
+        @foreach (AssociationCorrectionItem item in Progress.Items)
+        {
+            <FluentCard @key="item.ItemId" role="listitem" data-chatbot-correction-item="true">
+                <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
+                    <FluentText Weight="TextWeight.Semibold">@ItemKind(item.Kind)</FluentText>
+                    @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.AssociationReviewCorrectionResponsibleOwner], Owner(item.Owner))
+                    @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.CorrectionRequired], Required(item.RequiredOutcome))
+                    @AssociationReviewRendering.TextRow(UiText[ChatBotUiTextKey.CorrectionOutcome], Outcome(item.State, item.RequiredOutcome))
+                    @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.CorrectionItem], item.ItemId)
+                    @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.SourceVersionLabel], ChatBotCultureFormatter.FormatInvariantIdentifier(item.SourceVersion))
+                    @foreach (AssociationCorrectionAttempt attempt in item.Attempts)
+                    {
+                        <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem" data-chatbot-correction-attempt="true">
+                            @AssociationReviewRendering.TextRow(
+                                UiText.Get(ChatBotUiTextKey.CorrectionAttempt, attempt.Revision,
+                                    Formatter.FormatDateTime(attempt.StartedAtUtc), Formatter.FormatDateTime(attempt.CompletedAtUtc)),
+                                attempt.Outcome == "failed" ? UiText[ChatBotUiTextKey.CorrectionPastFailure] : Outcome(attempt.Outcome, item.RequiredOutcome))
+                            <FluentText>@(attempt.OldSourceVersion == attempt.NewSourceVersion
+                                ? UiText.Get(ChatBotUiTextKey.CorrectionUnchanged, attempt.OldSourceVersion)
+                                : UiText.Get(ChatBotUiTextKey.CorrectionVersions, attempt.OldSourceVersion, attempt.NewSourceVersion))</FluentText>
+                        </FluentStack>
+                    }
+                </FluentStack>
+            </FluentCard>
+        }
+    </FluentStack>
+</FluentAccordionItem>
+<FluentAccordionItem Header="@UiText[ChatBotUiTextKey.CorrectionHistory]" HeadingLevel="2" Expanded="true">
+    <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem" data-chatbot-correction-history="true">
+        @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewCorrectionRevision], ChatBotCultureFormatter.FormatInvariantIdentifier(Progress.SourceVersion))
+        @ChatBotMetadataRendering.TimeRow(UiText[ChatBotUiTextKey.PropagationStartedAtLabel], Progress.StartedAtUtc, Formatter.FormatDateTime(Progress.StartedAtUtc))
+        @foreach (AssociationCorrectionIncident incident in Progress.Incidents)
+        {
+            @AssociationReviewRendering.CodeRow(UiText[incident.Severity == "P2" ? ChatBotUiTextKey.CorrectionIncident : ChatBotUiTextKey.DecisionUnavailableValue], incident.IncidentId)
+            @if (incident.ResponsibleOwnerRole == "operations" && incident.SafeNextAction == "escalate-to-operations")
+            {
+                <FluentText>@UiText.Get(ChatBotUiTextKey.CorrectionEscalation, incident.Revision, Formatter.FormatDateTime(incident.DelayedAtUtc))</FluentText>
+            }
+        }
+        @if (Progress.CompletedAtUtc is { } completed)
+        {
+            @ChatBotMetadataRendering.TimeRow(UiText[ChatBotUiTextKey.PropagationCompletedAtLabel], completed, Formatter.FormatDateTime(completed))
+        }
+    </FluentStack>
+</FluentAccordionItem>
+
+@code {
+    /// <summary>Frozen items, owner responses and past escalations from a current routing read.</summary>
+    [Parameter, EditorRequired]
+    public AssociationCorrectionProgress Progress { get; set; } = default!;
+
+    private string Owner(string owner) => owner == "ChatBot" ? owner : UiText[owner switch
+    {
+        "Mailbox" => ChatBotUiTextKey.CorrectionOwnerMailbox,
+        "Tools" => ChatBotUiTextKey.CorrectionOwnerTools,
+        "External" => ChatBotUiTextKey.CorrectionOwnerExternal,
+        "Conversations" => ChatBotUiTextKey.CorrectionOwnerConversations,
+        "Folders" => ChatBotUiTextKey.CorrectionOwnerFolders,
+        "Projects" => ChatBotUiTextKey.CorrectionOwnerProjects,
+        "Memories" => ChatBotUiTextKey.CorrectionOwnerMemories,
+        _ => ChatBotUiTextKey.DecisionUnavailableValue,
+    }];
+
+    private string Required(string required) => UiText[required switch
+    {
+        "repair" => ChatBotUiTextKey.CorrectionRepair,
+        "rebuild" => ChatBotUiTextKey.CorrectionRebuild,
+        "disposition" => ChatBotUiTextKey.CorrectionDisposition,
+        _ => ChatBotUiTextKey.DecisionUnavailableValue,
+    }];
+
+    private string Outcome(string state, string required) => UiText[state switch
+    {
+        "outstanding" => ChatBotUiTextKey.CorrectionOutstanding,
+        "failed" => ChatBotUiTextKey.CorrectionFailed,
+        "success" when required == "repair" => ChatBotUiTextKey.CorrectionRepaired,
+        "success" when required == "rebuild" => ChatBotUiTextKey.CorrectionRebuilt,
+        "contained" => ChatBotUiTextKey.CorrectionContained,
+        "compensation-required" => ChatBotUiTextKey.CorrectionCompensation,
+        "cannot-repair" => ChatBotUiTextKey.CorrectionCannotRepair,
+        _ => ChatBotUiTextKey.DecisionUnavailableValue,
+    }];
+
+    private string ItemKind(string kind) => UiText[kind switch
+    {
+        "association-routing" => ChatBotUiTextKey.CorrectionRouting,
+        "evidence-snapshot" => ChatBotUiTextKey.CorrectionEvidence,
+        "operation-status" => ChatBotUiTextKey.CorrectionOperation,
+        "ai-context-readiness" => ChatBotUiTextKey.CorrectionReadiness,
+        "candidate-ranking" => ChatBotUiTextKey.CorrectionRanking,
+        "ai-proposals" => ChatBotUiTextKey.CorrectionProposals,
+        "operational-queue" => ChatBotUiTextKey.CorrectionQueue,
+        "vector-reindex" => ChatBotUiTextKey.CorrectionVector,
+        "embedding-store" => ChatBotUiTextKey.CorrectionEmbedding,
+        "prompt-context-cache" => ChatBotUiTextKey.CorrectionPrompt,
+        "conversation-record" => ChatBotUiTextKey.CorrectionConversationRecord,
+        "conversation-index" => ChatBotUiTextKey.CorrectionConversationIndex,
+        "folder-record" => ChatBotUiTextKey.CorrectionFolderRecord,
+        "folder-index" => ChatBotUiTextKey.CorrectionFolderIndex,
+        "approved-action" => ChatBotUiTextKey.CorrectionApproved,
+        "executed-action" => ChatBotUiTextKey.CorrectionExecuted,
+        "appended-message" => ChatBotUiTextKey.CorrectionAppended,
+        "converted-intent" => ChatBotUiTextKey.CorrectionConverted,
+        "sent-mail" => ChatBotUiTextKey.CorrectionMail,
+        "external-effect" => ChatBotUiTextKey.CorrectionExternal,
+        "tool-effect" => ChatBotUiTextKey.CorrectionTool,
+        "file-disclosure" => ChatBotUiTextKey.CorrectionDisclosure,
+        _ => ChatBotUiTextKey.DecisionUnavailableValue,
+    }];
+}

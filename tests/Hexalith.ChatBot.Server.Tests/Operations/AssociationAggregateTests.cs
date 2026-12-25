@@ -10,6 +10,7 @@ using Hexalith.ChatBot.Server.Lifecycle.Workflows;
 using Hexalith.ChatBot.Server.Operations;
 using Hexalith.ChatBot.Server.Projections;
 using Hexalith.ChatBot.Server.Queries;
+using Hexalith.ChatBot.Server.Tests.Association;
 using Hexalith.ChatBot.Server.Tests.Gateway.Status;
 using Hexalith.ChatBot.Server.Tests.Projections;
 using Hexalith.ChatBot.Tests.TrustedAuthority;
@@ -295,6 +296,77 @@ public static class AssociationAggregateTests
         replayed.DecisionHistory.ShouldContainKey(rehydrated.EnvelopeId);
     }
 
+    /// <summary>Begins a real correction and rehydrates the committed obligation snapshot.</summary>
+    internal static GovernedOperationState BeginCorrection(bool includesVector)
+    {
+        var state = StateWithAssociatedDecision();
+        var command = CorrectionCommand();
+        var envelope = Admitted(command, state, includesVector: includesVector);
+        var corrected = GovernedOperationAggregate.Handle(command, state, envelope)
+            .Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxEmailAssociationCorrected>();
+        state.Apply(JsonSerializer.Deserialize<MailboxEmailAssociationCorrected>(JsonSerializer.Serialize(corrected))!);
+        return state;
+    }
+
+    [Fact]
+    public static void CorrectionWithoutTrustedInventoryCannotEnterCorrecting()
+    {
+        var state = StateWithAssociatedDecision();
+        var command = CorrectionCommand();
+        var admitted = Admitted(command, state);
+        var payload = System.Text.Json.Nodes.JsonNode.Parse(admitted.Payload)!.AsObject();
+        payload.Remove("ImpactManifest");
+        GovernedOperationAggregate.Handle(command, state, admitted with { Payload = JsonSerializer.SerializeToUtf8Bytes(payload) })
+            .IsRejection.ShouldBeTrue();
+        state.AssociationLifecycleState.ShouldBe(LifecycleState.Associated);
+    }
+
+    [Fact]
+    public static void CorrectionRequiresAnExactApprovedCensusEvenForUnaffectedFamilies()
+    {
+        var state = StateWithAssociatedDecision();
+        var command = CorrectionCommand();
+        var envelope = Admitted(command, state);
+        var payload = System.Text.Json.Nodes.JsonNode.Parse(envelope.Payload)!.AsObject();
+        var complete = payload["ImpactManifest"]!.Deserialize<CorrectionImpactManifest>()!;
+        var first = complete.Items.First();
+        var absent = TestCorrectionImpactInventory.For(Tenant, command, envelope.MessageId, CorrelationId, _now,
+            includeEffects: false);
+
+        foreach (var invalid in new[]
+        {
+            complete with { TenantId = "other" },
+            complete with { OperationId = "01ARZ3NDEKTSV4RRFFQ69G5FAF" },
+            complete with { CorrectedProjectId = "other" },
+            complete with { IncludesVector = true, EstimatedCompletionAtUtc = _now.AddMinutes(60) },
+            complete with { Items = [.. complete.Items.Skip(1)] },
+            complete with { Items = [.. complete.Items, first] },
+            complete with { Items = [first with { ActorId = CorrectionImpactManifest.Coordinator }, .. complete.Items.Skip(1)] },
+            complete with { Items = [first with { ItemId = new string('a', 64) }, .. complete.Items.Skip(1)] },
+            complete with { Coverage = [.. complete.Coverage.Skip(1)] },
+            complete with { Coverage = [complete.Coverage[0] with { AuthorityDigest = "" }, .. complete.Coverage.Skip(1)] },
+            absent with { Coverage = [.. absent.Coverage.Where(item => item.Kind != "file-disclosure")] },
+        })
+        {
+            Submit(invalid).IsRejection.ShouldBeTrue();
+        }
+
+        // An explicit zero result is meaningful. Omitting its evidence above fails closed.
+        var corrected = Submit(absent).Events.ShouldHaveSingleItem().ShouldBeOfType<MailboxEmailAssociationCorrected>();
+        corrected.ImpactManifest!.Items.Count.ShouldBe(7);
+        corrected.ImpactManifest.Coverage.Single(family => family.Kind == "file-disclosure").Count.ShouldBe(0);
+        state.AssociationLifecycleState.ShouldBe(LifecycleState.Associated);
+
+        DomainResult Submit(CorrectionImpactManifest candidate)
+        {
+            candidate = candidate with { InventoryDigest = candidate.Digest() };
+            payload["ImpactManifest"] = JsonSerializer.SerializeToNode(candidate);
+            payload["DecisionAudit"]!["ImpactManifestDigest"] = candidate.InventoryDigest;
+            return GovernedOperationAggregate.Handle(command, state,
+                envelope with { Payload = JsonSerializer.SerializeToUtf8Bytes(payload) });
+        }
+    }
+
     [Fact]
     public static async Task HandleAssociationCorrectionShouldSupersedePriorDecisionWithoutMutatingHistory()
     {
@@ -476,25 +548,7 @@ public static class AssociationAggregateTests
             .ShouldBeOfType<MailboxAssociationCorrectionInvalidRejection>().ReasonCode.ShouldBe("invalid_association_lifecycle_transition");
 
         // Once propagation completes to Corrected, another correction is permitted with fresh revision and fingerprint.
-        string correctionId = first.CorrectionId ?? DaprCorrectionPropagationCoordinator.CorrectionIdFor(AssociationId, first.SourceVersion);
-        string workflowId = DaprCorrectionPropagationCoordinator.WorkflowInstanceIdFor(Tenant, AssociationId, correctionId, first.SourceVersion);
-        var start = new StartMailboxAssociationCorrectionPropagation(AssociationId, IntakeId, correctionId, workflowId,
-            first.PriorProjectId, first.CorrectedProjectId, CorrectionPropagationStoreKeys.RequiredM0,
-            first.SourceVersion, _now, _now.AddMinutes(10), "operations", "monitor", Schema);
-        replay.Apply(GovernedOperationAggregate.Handle(start, replay, DecisionEnvelope(nameof(StartMailboxAssociationCorrectionPropagation)))
-            .Events.Single().ShouldBeOfType<MailboxAssociationCorrectionPropagationStarted>());
-        foreach (string key in start.RequiredStoreKeys)
-        {
-            var ack = new AcknowledgeMailboxAssociationCorrectionStoreInvalidated(AssociationId, correctionId, workflowId, key,
-                first.SourceVersion, start.PriorProjectId, start.CorrectedProjectId, _now, _now.AddSeconds(1),
-                "success", null, "metadata_only", "collaboration_input", Schema);
-            replay.Apply(GovernedOperationAggregate.Handle(ack, replay, DecisionEnvelope(nameof(AcknowledgeMailboxAssociationCorrectionStoreInvalidated)))
-                .Events.Single().ShouldBeOfType<MailboxAssociationCorrectionStoreInvalidated>());
-        }
-        var complete = new CompleteMailboxAssociationCorrectionPropagation(AssociationId, correctionId, workflowId, first.SourceVersion,
-            _now.AddSeconds(2), CorrectionPropagationStatuses.Complete, Schema);
-        replay.Apply(GovernedOperationAggregate.Handle(complete, replay, DecisionEnvelope(nameof(CompleteMailboxAssociationCorrectionPropagation)))
-            .Events.Single().ShouldBeOfType<MailboxAssociationCorrectionPropagationCompleted>());
+        CorrectionPropagationAggregateTests.Propagate(replay, "completion", []);
         replay.AssociationLifecycleState.ShouldBe(LifecycleState.Corrected);
 
         next = next with
@@ -844,7 +898,7 @@ public static class AssociationAggregateTests
 
     private static CommandEnvelope Admitted(IChatBotCommand command, GovernedOperationState state,
         DateTimeOffset? checkedAt = null, string actor = "actor-alpha", bool worker = false,
-        AssociationDecisionSourceSnapshot? received = null, string? delivery = null, string correlation = CorrelationId)
+        AssociationDecisionSourceSnapshot? received = null, string? delivery = null, string correlation = CorrelationId, bool includesVector = false)
     {
         var input = AssociationDecisionInput.From(command);
         var source = received ?? state.AssociationDecisionSource!;
@@ -858,7 +912,9 @@ public static class AssociationAggregateTests
             CommandType = command.GetType().Name,
             MessageId = delivery,
             CorrelationId = correlation,
-            Payload = JsonSerializer.SerializeToUtf8Bytes(proof.Bind(input, source)),
+            Payload = JsonSerializer.SerializeToUtf8Bytes(proof.Bind(input, source, impactManifest:
+                command is CorrectEmailProjectAssociation correction
+                    ? TestCorrectionImpactInventory.For(Tenant, correction, delivery, correlation, now, includesVector) : null)),
             Extensions = new() { ["surfaceOrigin"] = worker ? "worker" : "ui", ["actorType"] = worker ? "service" : "human",
                 ["decidedAt"] = now.ToString("O", System.Globalization.CultureInfo.InvariantCulture) },
         };
@@ -1017,48 +1073,7 @@ public static class AssociationAggregateTests
             .Events.Single().ShouldBeOfType<MailboxEmailAssociationCorrected>();
         state.Apply(correction);
         history.Add(correction);
-        var id = DaprCorrectionPropagationCoordinator.CorrectionIdFor(AssociationId, correction.SourceVersion);
-        var workflow = DaprCorrectionPropagationCoordinator.WorkflowInstanceIdFor(Tenant, AssociationId, id, correction.SourceVersion);
-        var start = new StartMailboxAssociationCorrectionPropagation(AssociationId, IntakeId, id, workflow,
-            correction.PriorProjectId, correction.CorrectedProjectId, CorrectionPropagationStoreKeys.RequiredM0,
-            correction.SourceVersion, _now, _now.AddMinutes(10), "operations", "monitor", Schema);
-        var started = GovernedOperationAggregate.Handle(start, state, DecisionEnvelope(nameof(StartMailboxAssociationCorrectionPropagation)))
-            .Events.Single().ShouldBeOfType<MailboxAssociationCorrectionPropagationStarted>();
-        state.Apply(started);
-        history.Add(started);
-        if (transition != "start")
-        {
-            foreach (string key in start.RequiredStoreKeys)
-            {
-                bool failed = transition == "failure";
-                var ack = new AcknowledgeMailboxAssociationCorrectionStoreInvalidated(AssociationId, id, workflow, key,
-                    correction.SourceVersion, start.PriorProjectId, start.CorrectedProjectId, _now, _now.AddSeconds(1),
-                    failed ? "failed" : "success", failed ? "retry" : null, "metadata_only", "collaboration_input", Schema);
-                var result = GovernedOperationAggregate.Handle(ack, state, DecisionEnvelope(nameof(AcknowledgeMailboxAssociationCorrectionStoreInvalidated)))
-                    .Events.Single().ShouldBeOfType<MailboxAssociationCorrectionStoreInvalidated>();
-                state.Apply(result);
-                history.Add(result);
-                if (transition != "completion") { break; }
-            }
-        }
-        if (transition == "completion")
-        {
-            var complete = new CompleteMailboxAssociationCorrectionPropagation(AssociationId, id, workflow, correction.SourceVersion,
-                _now.AddSeconds(2), CorrectionPropagationStatuses.Complete, Schema);
-            var completed = GovernedOperationAggregate.Handle(complete, state, DecisionEnvelope(nameof(CompleteMailboxAssociationCorrectionPropagation)))
-                .Events.Single().ShouldBeOfType<MailboxAssociationCorrectionPropagationCompleted>();
-            state.Apply(completed);
-            history.Add(completed);
-        }
-        if (transition == "delay")
-        {
-            var delay = new DelayMailboxAssociationCorrectionPropagation(AssociationId, id, workflow, correction.SourceVersion,
-                _now.AddMinutes(11), "operations", "escalate", "timeout", Schema);
-            var delayed = GovernedOperationAggregate.Handle(delay, state, DecisionEnvelope(nameof(DelayMailboxAssociationCorrectionPropagation)))
-                .Events.Single().ShouldBeOfType<MailboxAssociationCorrectionPropagationDelayed>();
-            state.Apply(delayed);
-            history.Add(delayed);
-        }
+        CorrectionPropagationAggregateTests.Propagate(state, transition, history);
         var annotation = new AddWorkflowResolutionAnnotation(AssociationId, IntakeId, state.LastDecision!.EnvelopeId, "note-123",
             AssociationDecisionSlot.ForRound(AssociationId, history.Count), history.Count, Schema);
         history.Add(GovernedOperationAggregate.Handle(annotation, state, Admitted(annotation, state))
@@ -1096,32 +1111,14 @@ public static class AssociationAggregateTests
             DecisionSlotId = AssociationDecisionSlot.ForRound(AssociationId, 4),
         }, state, envelope).IsRejection.ShouldBeTrue();
 
-        string id = correction.CorrectionId.ShouldNotBeNull();
-        string workflow = DaprCorrectionPropagationCoordinator.WorkflowInstanceIdFor(Tenant, AssociationId, id, correction.SourceVersion);
-        var start = new StartMailboxAssociationCorrectionPropagation(AssociationId, IntakeId, id, workflow,
-            correction.PriorProjectId, correction.CorrectedProjectId, CorrectionPropagationStoreKeys.RequiredM0,
-            correction.SourceVersion, _now, _now.AddMinutes(10), "operations", "monitor", Schema);
-        var worker = DecisionEnvelope(nameof(StartMailboxAssociationCorrectionPropagation));
+        var manifest = correction.ImpactManifest.ShouldNotBeNull();
+        var start = CorrectionPropagationAggregateTests.StartCommand(manifest);
+        var worker = CorrectionPropagationAggregateTests.Envelope(manifest, start);
         GovernedOperationAggregate.Handle(start with { SourceVersion = 2 }, state, worker).IsRejection.ShouldBeTrue();
         GovernedOperationAggregate.Handle(start with { SourceVersion = 4 }, state, worker).IsRejection.ShouldBeTrue();
         GovernedOperationAggregate.Handle(start with { CorrectedProjectId = "project-003" }, state, worker).IsRejection.ShouldBeTrue();
-        state.Apply(GovernedOperationAggregate.Handle(start, state, worker)
-            .Events.Single().ShouldBeOfType<MailboxAssociationCorrectionPropagationStarted>());
+        CorrectionPropagationAggregateTests.Propagate(state, "completion", []);
         state.CorrectionPropagationSourceVersion.ShouldBe(3);
-        state.AssociationLifecycleState.ShouldBe(LifecycleState.Correcting);
-
-        foreach (string key in start.RequiredStoreKeys)
-        {
-            var ack = new AcknowledgeMailboxAssociationCorrectionStoreInvalidated(AssociationId, id, workflow, key,
-                correction.SourceVersion, start.PriorProjectId, start.CorrectedProjectId, _now, _now.AddSeconds(1),
-                "success", null, "metadata_only", "collaboration_input", Schema);
-            state.Apply(GovernedOperationAggregate.Handle(ack, state, DecisionEnvelope(nameof(AcknowledgeMailboxAssociationCorrectionStoreInvalidated)))
-                .Events.Single().ShouldBeOfType<MailboxAssociationCorrectionStoreInvalidated>());
-        }
-        var complete = new CompleteMailboxAssociationCorrectionPropagation(AssociationId, id, workflow, correction.SourceVersion,
-            _now.AddSeconds(2), CorrectionPropagationStatuses.Complete, Schema);
-        state.Apply(GovernedOperationAggregate.Handle(complete, state, DecisionEnvelope(nameof(CompleteMailboxAssociationCorrectionPropagation)))
-            .Events.Single().ShouldBeOfType<MailboxAssociationCorrectionPropagationCompleted>());
         state.AssociationLifecycleState.ShouldBe(LifecycleState.Corrected);
 
         // Once Corrected, a stale revision is still rejected while the current revision succeeds with a fresh envelope.
@@ -1138,15 +1135,16 @@ public static class AssociationAggregateTests
         repeated.IsSuccess.ShouldBeTrue();
         state.Apply(repeated.Events.Single().ShouldBeOfType<MailboxEmailAssociationCorrected>());
         state.CorrectionPropagationStores.ShouldBeEmpty();
-        state.CorrectionPropagationRequiredStores.ShouldBeEmpty();
+        state.CorrectionPropagationRequiredStores.SetEquals(state.CorrectionImpactManifest!.StoreKeys).ShouldBeTrue();
+        state.CorrectionImpactManifest.InventoryDigest.ShouldNotBe(manifest.InventoryDigest);
+        state.CorrectionAttempts.ShouldBeEmpty();
         state.CorrectionPropagationWorkflowInstanceId.ShouldBeNull();
         state.CorrectionPropagationStartedAtUtc.ShouldBeNull();
         state.CorrectionPropagationCompletedAtUtc.ShouldBeNull();
-        GovernedOperationAggregate.Handle(complete with
-        {
-            CorrectionId = state.CorrectionPropagationCorrectionId!,
-            SourceVersion = state.CorrectionPropagationSourceVersion!.Value,
-        }, state, worker).IsRejection.ShouldBeTrue();
+        var complete = new CompleteMailboxAssociationCorrectionPropagation(AssociationId,
+            state.CorrectionPropagationCorrectionId!, manifest.WorkflowInstanceId, state.CorrectionPropagationSourceVersion!.Value,
+            _now, CorrectionPropagationStatuses.Complete, DaprCorrectionPropagationCoordinator.SchemaVersion);
+        GovernedOperationAggregate.Handle(complete, state, worker).IsRejection.ShouldBeTrue();
     }
 
     [Fact]

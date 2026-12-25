@@ -23,19 +23,36 @@ internal sealed class CorrectionPropagationCompleteActivity(
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        await writer.SubmitAsync(
-            request,
-            nameof(CompleteMailboxAssociationCorrectionPropagation),
-            new CompleteMailboxAssociationCorrectionPropagation(
-                request.AssociationId,
-                request.CorrectionId,
-                request.WorkflowInstanceId,
-                request.SourceVersion,
-                clock.UtcNow,
-                CorrectionPropagationStatuses.Complete,
-                DaprCorrectionPropagationCoordinator.SchemaVersion),
-            CancellationToken.None)
-            .ConfigureAwait(false);
+        if (request.ImpactManifest is { } manifest)
+        {
+            // The aggregate emits completion atomically with the last authenticated owner receipt.
+            // This activity may only publish a confirmed result, never issue a second completion.
+            var current = await request.ReadCurrentAsync(writer).ConfigureAwait(false);
+            if (current.AssociationLifecycleState != Contracts.Enums.LifecycleState.Corrected ||
+                current.CorrectionPropagationCompletedAtUtc is null ||
+                manifest.Items.Any(item => !current.CorrectionPropagationStores.TryGetValue(item.StoreKey, out var ack) ||
+                    !ack.IsSuccessful || ack.ImpactProof?.ItemId != item.ItemId))
+            {
+                throw new InvalidOperationException(CorrectionPropagationWorkflowFailureCodes.Unconfirmed);
+            }
+        }
+        else
+        {
+            await writer.SubmitAsync(
+                request,
+                nameof(CompleteMailboxAssociationCorrectionPropagation),
+                new CompleteMailboxAssociationCorrectionPropagation(
+                    request.AssociationId,
+                    request.CorrectionId,
+                    request.WorkflowInstanceId,
+                    request.SourceVersion,
+                    clock.UtcNow,
+                    CorrectionPropagationStatuses.Complete,
+                    DaprCorrectionPropagationCoordinator.SchemaVersion),
+                CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+
         _metrics.RecordWorkflowLifecycle(
             request.TenantId,
             CorrectionPropagationWorkflowStatuses.Completed,

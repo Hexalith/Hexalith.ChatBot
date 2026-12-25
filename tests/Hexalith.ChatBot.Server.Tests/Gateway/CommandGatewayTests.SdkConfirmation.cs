@@ -9,6 +9,7 @@ using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Gateway.Idempotency;
 using Hexalith.ChatBot.Server.Gateway.Stages;
 using Hexalith.ChatBot.Server.Operations;
+using Hexalith.ChatBot.Server.Tests.Association;
 using Hexalith.EventStore.Contracts.Commands;
 
 using Shouldly;
@@ -336,6 +337,7 @@ public sealed partial class CommandGatewayTests
                 associationPolicy: correctionFixture.AssociationPolicy,
                 associationSource: correctionFixture.AssociationSource,
                 directory: new ActiveProjectDirectory(),
+                correctionInventory: new TestCorrectionImpactInventory(),
                 admissionEvidence: correctionFixture.AdmissionEvidence),
             clock: clock,
             idempotencyStore: new DaprCoarseIdempotencyStore(state, clock, eventStore: platform))

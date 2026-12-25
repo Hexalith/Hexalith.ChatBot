@@ -1,5 +1,6 @@
 using System.Text.Json;
 
+using Hexalith.ChatBot.Contracts.Queries;
 using Hexalith.ChatBot.Server.Association;
 using Hexalith.EventStore.Client.Streams;
 using Hexalith.EventStore.Client.Subscriptions;
@@ -136,12 +137,16 @@ internal sealed class MailboxAssociationSourceReader(
 
     /// <summary>Replays the exact association stream before dispatch. Unsupported or incomplete history cannot authorize a decision.</summary>
     internal async Task<Operations.GovernedOperationState?> ReadDecisionStateAsync(
-        string tenant, string association, long expected, CancellationToken token)
+        string tenant, string association, long? expected, CancellationToken token,
+        (List<AssociationCorrectionHistoryEntry> Entries, HashSet<string> Projects)? history = null)
     {
         AuthoritativeEventStream? stream = await ReadExactAsync(tenant, association, token).ConfigureAwait(false);
-        if (stream is null || stream.Head != expected) { return null; }
+        if (stream is null || (expected.HasValue && stream.Head != expected.Value)) { return null; }
 
         Operations.GovernedOperationState state = new();
+        long incidentRevision = 0;
+        int manifestGenerations = 0;
+        MailboxEmailAssociationCorrected? previous = null;
         foreach (StreamReadEvent item in stream.Events)
         {
             if (item.SerializationFormat != "json" || item.Payload.Length is 0 or > 1_048_576) { return null; }
@@ -163,10 +168,39 @@ internal sealed class MailboxAssociationSourceReader(
             else if (type == typeof(MailboxEmailAssociationSkipped).FullName) { state.Apply(Read<MailboxEmailAssociationSkipped>()); }
             else if (type == typeof(MailboxAssociationAnnotated).FullName) { state.Apply(Read<MailboxAssociationAnnotated>()); }
             else if (type == typeof(MailboxEmailAssociatedToProject).FullName) { state.Apply(Read<MailboxEmailAssociatedToProject>()); }
-            else if (type == typeof(MailboxEmailAssociationCorrected).FullName) { state.Apply(Read<MailboxEmailAssociationCorrected>()); }
+            else if (type == typeof(MailboxEmailAssociationCorrected).FullName)
+            {
+                var correction = Read<MailboxEmailAssociationCorrected>();
+                // Legacy endpoints still require grants even though their receipts predate manifests.
+                if (history is { } prior && previous is not null)
+                {
+                    prior.Projects.Add(previous.PriorProjectId);
+                    prior.Projects.Add(previous.CorrectedProjectId);
+                    if (state.CorrectionImpactManifest is { } past && state.CorrectionPropagationCompletedAtUtc is { } completed)
+                    {
+                        prior.Entries.Add(PreviousCorrection(state, past, incidentRevision, completed));
+                    }
+                }
+                incidentRevision = 0;
+                state.Apply(correction);
+                previous = correction;
+                // Only a prefix can predate manifests. A missing, invalid or replayed inventory
+                // after the first bound correction invalidates the entire optional history.
+                if (history is not null && (manifestGenerations > 0 || correction.ImpactManifest is not null ||
+                    correction.DecisionAudit?.ImpactManifestDigest is not null))
+                {
+                    if (state.CorrectionImpactManifest?.SourceVersion != item.SequenceNumber) { return null; }
+                    manifestGenerations++;
+                }
+            }
             else if (type == typeof(MailboxAssociationCorrectionPropagationStarted).FullName) { state.Apply(Read<MailboxAssociationCorrectionPropagationStarted>()); }
             else if (type == typeof(MailboxAssociationCorrectionStoreInvalidated).FullName) { state.Apply(Read<MailboxAssociationCorrectionStoreInvalidated>()); }
-            else if (type == typeof(MailboxAssociationCorrectionPropagationDelayed).FullName) { state.Apply(Read<MailboxAssociationCorrectionPropagationDelayed>()); }
+            else if (type == typeof(MailboxAssociationCorrectionPropagationDelayed).FullName)
+            {
+                var delay = Read<MailboxAssociationCorrectionPropagationDelayed>();
+                state.Apply(delay);
+                if (ReferenceEquals(state.CorrectionIncident, delay)) { incidentRevision = item.SequenceNumber; }
+            }
             else if (type == typeof(MailboxAssociationCorrectionPropagationCompleted).FullName) { state.Apply(Read<MailboxAssociationCorrectionPropagationCompleted>()); }
             else { return null; }
             if (state.AssociationDecisionSource is not { } sourceSnapshot ||
@@ -176,7 +210,24 @@ internal sealed class MailboxAssociationSourceReader(
             }
         }
 
+        if (history is { } replay && replay.Entries.Count != manifestGenerations - 1) { return null; }
         return state;
+    }
+
+    private static AssociationCorrectionHistoryEntry PreviousCorrection(Operations.GovernedOperationState state,
+        CorrectionImpactManifest plan, long incidentRevision, DateTimeOffset completed)
+    {
+        var attempts = state.CorrectionAttempts.ToLookup(attempt => attempt.StoreKey, StringComparer.Ordinal);
+        var items = plan.Items.Select(member => new AssociationCorrectionItem(member.ItemId, member.Kind, member.Owner,
+            member.SourceVersion, member.RequiredOutcome, state.CorrectionPropagationStores[member.StoreKey].Outcome,
+            [.. attempts[member.StoreKey].Select(attempt => new AssociationCorrectionAttempt(
+                attempt.ImpactProof!.ExpectedRevision + 1, attempt.StartedAtUtc, attempt.CompletedAtUtc,
+                attempt.ImpactProof.OldSourceVersion, attempt.ImpactProof.NewSourceVersion, attempt.Outcome))])).ToArray();
+        AssociationCorrectionIncident[] incidents = state.CorrectionIncident is { } incident
+            ? [new(plan.IncidentId, "P2", incidentRevision, incident.DelayedAtUtc, incident.ResponsibleOwnerRole, incident.NextSafeAction)] : [];
+        return new(plan.AssociationId, plan.CorrectionId, plan.PriorProjectId, plan.CorrectedProjectId,
+            plan.OperationId, plan.CorrelationId, plan.EstimatedCompletionAtUtc,
+            new(plan.SourceVersion, plan.StartedAtUtc, items, incidents, completed));
     }
 
     /// <summary>Checks the native stream head before submitting a delayed result. The aggregate repeats the fence.</summary>
@@ -250,6 +301,7 @@ internal sealed class MailboxAssociationSourceReader(
 
         string? intakeId = null;
         string? currentProjectId = null;
+        int correctionCount = 0;
         HashSet<string> projects = new(StringComparer.Ordinal);
         // Only association lifecycle events establish these resource references; other events cannot widen the set.
         foreach (StreamReadEvent item in stream.Events)
@@ -297,6 +349,7 @@ internal sealed class MailboxAssociationSourceReader(
 
             if (type == AssociationProjectionTranslator.CorrectionAcceptedEventType)
             {
+                correctionCount++;
                 // A reassignment supersedes earlier endpoints and any flattened legacy alternatives.
                 projects.Clear();
                 if (!Add(Property(root, "PriorProjectId")?.GetString()) ||
@@ -326,7 +379,10 @@ internal sealed class MailboxAssociationSourceReader(
 
         return intakeId is null
             ? (AssociationRoutingScopeLookupStatus.UnavailableOrCorrupt, null)
-            : (AssociationRoutingScopeLookupStatus.Scope, new AssociationRoutingScope(intakeId, projects, stream.Head, currentProjectId));
+            : (AssociationRoutingScopeLookupStatus.Scope, new AssociationRoutingScope(intakeId, projects, stream.Head, currentProjectId)
+            {
+                CorrectionCount = correctionCount,
+            });
 
         bool Add(string? project)
         {
@@ -336,7 +392,7 @@ internal sealed class MailboxAssociationSourceReader(
             }
 
             _ = projects.Add(project);
-            return projects.Count <= 32;
+            return projects.Count <= AssociationRoutingScope.MaximumProjects;
         }
     }
 

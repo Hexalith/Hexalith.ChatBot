@@ -118,6 +118,19 @@ public static class AssociationReviewReducers
 
         if (action.OriginatingLoad is { } load && !ReferenceEquals(state.CurrentLoad, load))
         {
+            if (state.IsSubmitting && state.CurrentRound is { InterruptedRefresh: { } interrupted } active &&
+                ReferenceEquals(interrupted, load))
+            {
+                return state with
+                {
+                    CurrentRound = active with
+                    {
+                        InterruptedRefresh = null,
+                        InterruptedRefreshResult = action,
+                    },
+                };
+            }
+
             return state;
         }
 
@@ -197,6 +210,19 @@ public static class AssociationReviewReducers
         ArgumentNullException.ThrowIfNull(action);
         if (action.OriginatingLoad is { } load && !ReferenceEquals(state.CurrentLoad, load))
         {
+            if (state.IsSubmitting && state.CurrentRound is { InterruptedRefresh: { } interrupted } active &&
+                ReferenceEquals(interrupted, load))
+            {
+                return state with
+                {
+                    CurrentRound = active with
+                    {
+                        InterruptedRefresh = null,
+                        InterruptedRefreshFailure = action,
+                    },
+                };
+            }
+
             return state;
         }
 
@@ -334,10 +360,19 @@ public static class AssociationReviewReducers
             return state;
         }
 
+        // A preserved GET predates this submission. Give the submit response a distinct
+        // identity on this route so that the late GET cannot restore a superseded review.
+        var load = state.IsRefreshing && state.CurrentLoad is { } refresh
+            ? refresh with { PreserveContentWhileRefreshing = false } : state.CurrentLoad;
         return state with
         {
+            IsRefreshing = false,
+            CurrentLoad = load,
             CurrentRound = new(review.AssociationId, review.IntakeId, review.ExpectedRevision,
-                OriginatingLoad: state.CurrentLoad, CorrectionCommandId: action.CommandId),
+                OriginatingLoad: load, CorrectionCommandId: action.CommandId)
+            {
+                InterruptedRefresh = state.IsRefreshing ? state.CurrentLoad : null,
+            },
             PendingDecisionCode = null,
             IsSubmitting = true,
             ValidationErrorCode = null,
@@ -495,8 +530,44 @@ public static class AssociationReviewReducers
             or "stale-evidence"
             or "association-review-note-invalid"
             or "association-review-note-too-long";
+        // No POST took place. Its earlier background read still governs access to the draft.
+        AssociationReviewRound? activeRound = state.IsSubmitting && ReferenceEquals(state.CurrentRound?.OriginatingLoad, state.CurrentLoad)
+            ? state.CurrentRound
+            : null;
+        if (activeRound?.InterruptedRefreshFailure is { } failedRefresh)
+        {
+            return ReduceFailed(state with
+            {
+                CurrentLoad = failedRefresh.OriginatingLoad ?? state.CurrentLoad,
+                IsRefreshing = false,
+                CurrentRound = null,
+                IsSubmitting = false,
+            }, failedRefresh);
+        }
+
+        if (activeRound?.InterruptedRefreshResult is { } loadedRefresh)
+        {
+            AssociationReviewState refreshed = ReduceLoaded(state with
+            {
+                CurrentLoad = loadedRefresh.OriginatingLoad ?? state.CurrentLoad,
+                IsRefreshing = true,
+                CurrentRound = null,
+                IsSubmitting = false,
+            }, loadedRefresh);
+            return refreshed.Review is { CanCorrect: true }
+                ? refreshed with
+                {
+                    ValidationErrorCode = action.ValidationErrorCode,
+                    FailureActivation = focusableValidation ? refreshed.FailureActivation + 1 : refreshed.FailureActivation,
+                }
+                : refreshed;
+        }
+
+        var refresh = activeRound?.InterruptedRefresh;
         return state with
         {
+            CurrentLoad = refresh ?? state.CurrentLoad,
+            IsRefreshing = refresh is not null || state.IsRefreshing,
             CurrentRound = null,
             IsSubmitting = false,
             ValidationErrorCode = action.ValidationErrorCode,
@@ -525,7 +596,7 @@ public static class AssociationReviewReducers
         return state with
         {
             IsSubmitting = false,
-            CurrentRound = awaitingProjection ? consumed : null,
+            CurrentRound = awaitingProjection ? consumed with { InterruptedRefresh = null } : null,
             Review = awaitingProjection ? null : action.Result.Review,
             SelectedCandidateId = awaitingProjection ? null : ReconcileSelection(action.Result.Review, state.SelectedCandidateId),
             CorrectionRationale = string.Empty,

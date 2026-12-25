@@ -1,4 +1,5 @@
 @namespace Hexalith.ChatBot.UI.Components.Governed
+@using Hexalith.ChatBot.Contracts.Identities
 @inject ChatBotCultureFormatter Formatter
 @inject ChatBotUiTextLocalizer UiText
 
@@ -61,10 +62,19 @@
     {
         <FluentButton Type="ButtonType.Button"
                       Appearance="ButtonAppearance.Outline"
-                      data-chatbot-correction-link="@(Panel.SupersedingCorrectionLink ?? $"association:{Panel.SupersededByAssociationId}")"
+                      data-chatbot-correction-link="@($"association:{Panel.SupersededByAssociationId}")"
                       OnClick="OpenSupersedingCorrectionAsync">
             @UiText.Get(ChatBotUiTextKey.WhyProjectSupersedingCorrectionTemplate, Panel.SupersedingCorrectionId ?? Panel.SupersededByAssociationId)
         </FluentButton>
+    }
+    else if (Panel.CorrectionPanelAvailable && Panel.MailboxAssociationContext is not null &&
+             !string.IsNullOrWhiteSpace(Panel.SupersedingCorrectionId) &&
+             AssociationWorkflowId.TryParse(Panel.AssociationId, out var association) && association.Value == Panel.AssociationId)
+    {
+        <FluentAnchorButton Appearance="ButtonAppearance.Outline" Class="chatbot-touch-target-primary"
+                            Href="@($"/association-review/{association.Value}")">
+            @UiText[ChatBotUiTextKey.WhyProjectViewCorrectionProgress]
+        </FluentAnchorButton>
     }
 
     <section class="chatbot-why-project-panel__evidence"
@@ -115,7 +125,7 @@
                             data-chatbot-learned-signal-reason="@learned.ReasonCode">
                             <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
                                 @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalReasonLabel], learned.ReasonCode)
-                                @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.WhyProjectConfidenceContributionLabel], learned.AppliedContribution.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture))
+                                @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.WhyProjectConfidenceContributionLabel], learned.AppliedContribution.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture))
                                 @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalDatasetLabel], learned.DatasetVersion)
                                 @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.AssociationReviewCorrectionSuccessor], learned.SourceCorrectionId)
                                 @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalFeatureLabel], learned.FeatureKind)
@@ -181,7 +191,7 @@
         };
 
     private static string ContributionText(ProjectAssociationWhyEvidenceModel evidence)
-        => evidence.ConfidenceContribution?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+        => evidence.ConfidenceContribution?.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
 
     private string EvidenceLabel(ProjectAssociationWhyEvidenceModel evidence)
         => string.IsNullOrWhiteSpace(evidence.SignalClass)

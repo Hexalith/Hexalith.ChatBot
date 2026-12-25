@@ -1123,7 +1123,15 @@ internal sealed record ProjectConversationItemView(
     {
         ArgumentNullException.ThrowIfNull(attachment);
         ArgumentNullException.ThrowIfNull(association);
-        bool correctionBlocked = IsSupersededPriorProject(association, association.ProjectId, null) ||
+        bool ownerMatches = attachment.IsForOwner(association.ProjectId, association.AssociationId);
+        // The destination may resume its own email after a verified completion. A file belonging
+        // to the old Project remains excluded, independently of association-wide readiness.
+        bool completedDestination = association.LifecycleState == LifecycleState.Corrected &&
+            association.CorrectionId is not null && association.PriorProjectId is null &&
+            association.PropagationStatus == "complete" && association.DownstreamImpactStatus == "complete" &&
+            association.IsCorrectedContextStale == false;
+        bool correctionBlocked = !ownerMatches ||
+            IsSupersededPriorProject(association, association.ProjectId, null) ||
             association.IsCorrectedContextStale == true ||
             association.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed;
         bool canExposeStoredReference = !correctionBlocked &&
@@ -1159,27 +1167,28 @@ internal sealed record ProjectConversationItemView(
             attachment.RetentionClass,
             CurrentSchemaVersion,
             attachment.SourceVersion,
-            attachment.CorrelationId,
+            ownerMatches ? attachment.CorrelationId : association.CorrelationId,
             null,
-            correctionBlocked ? association.SafeNextAction ?? "wait-for-propagation" : attachment.SafeNextAction,
+            !ownerMatches && completedDestination ? "none" :
+                correctionBlocked ? association.SafeNextAction ?? "wait-for-propagation" : attachment.SafeNextAction,
             AttachmentDisplayName: attachment.SafeDisplayName,
             AttachmentContentType: attachment.ContentType,
             AttachmentSizeInBytes: attachment.SizeInBytes,
             AttachmentCaptureStatus: attachment.CaptureStatus,
-            AttachmentStorageStatus: attachment.StorageStatus,
-            AttachmentScanStatus: attachment.ScanStatus,
+            AttachmentStorageStatus: ownerMatches ? attachment.StorageStatus : null,
+            AttachmentScanStatus: ownerMatches ? attachment.ScanStatus : null,
             AttachmentFolderId: canExposeStoredReference ? attachment.FolderId : null,
             AttachmentFileId: canExposeStoredReference ? attachment.FileId : null,
-            AttachmentDuplicateState: attachment.DuplicateState,
-            AttachmentRetryState: attachment.RetryState,
+            AttachmentDuplicateState: ownerMatches ? attachment.DuplicateState : null,
+            AttachmentRetryState: ownerMatches ? attachment.RetryState : null,
             AttachmentAiContextEligibility: correctionBlocked ? "corrected-context-stale" : attachment.AiContextEligibility,
             AttachmentAllowedActions: correctionBlocked ? [] : attachment.AllowedActions,
             AttachmentRedactionState: attachment.RedactionState,
-            SourceProviderAttachmentId: attachment.ProviderAttachmentId,
+            SourceProviderAttachmentId: ownerMatches ? attachment.ProviderAttachmentId : null,
             DownstreamImpactStatus: association.DownstreamImpactStatus,
             PropagationStatus: association.PropagationStatus,
             PriorProjectId: association.PriorProjectId,
-            IsCorrectedContextStale: correctionBlocked);
+            IsCorrectedContextStale: correctionBlocked && !completedDestination);
     }
 
     public static ProjectConversationItemView FromApprovalEvent(ApprovalEventView approval)

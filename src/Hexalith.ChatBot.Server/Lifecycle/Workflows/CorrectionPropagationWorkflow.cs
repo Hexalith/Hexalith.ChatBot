@@ -8,7 +8,13 @@ internal sealed class CorrectionPropagationWorkflow
     public override Task<CorrectionPropagationWorkflowResult> RunAsync(
         WorkflowContext context,
         CorrectionPropagationRequest input)
-        => CorrectionPropagationWorkflowRunner.RunAsync(input, new DaprWorkflowSteps(context));
+    {
+        if (input.ImpactManifest is not null && context.InstanceId != input.WorkflowInstanceId)
+        {
+            throw new InvalidOperationException(CorrectionPropagationWorkflowFailureCodes.Unconfirmed);
+        }
+        return CorrectionPropagationWorkflowRunner.RunAsync(input, new DaprWorkflowSteps(context));
+    }
 
     private sealed class DaprWorkflowSteps(WorkflowContext context) : ICorrectionPropagationWorkflowSteps
     {
@@ -64,8 +70,8 @@ internal sealed class CorrectionPropagationWorkflow
                 request,
                 _retryOptions);
 
-        public Task<bool> CallDelayAsync(CorrectionPropagationDelayInput input)
-            => context.CallActivityAsync<bool>(
+        public Task<string> CallDelayAsync(CorrectionPropagationDelayInput input)
+            => context.CallActivityAsync<string>(
                 nameof(CorrectionPropagationDelayActivity),
                 input,
                 _retryOptions);

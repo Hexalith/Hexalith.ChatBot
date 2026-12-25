@@ -4,14 +4,9 @@ using Hexalith.ChatBot.Server.Projections.DerivedStores;
 namespace Hexalith.ChatBot.Server.Lifecycle.Workflows;
 
 /// <summary>
-/// The vector-reindex correction-propagation activity (Story 9.6, AC1) — wires the named
-/// <c>ReindexVectors(tenantId, correctionId, sourceVersion)</c> M2 operation into the existing Story 2.8
-/// correction-propagation coordinator seam as a real <see cref="ICorrectionPropagationStoreActivity"/> (it is NOT a
-/// parallel coordinator). Its <see cref="StoreKey"/> is <see cref="CorrectionPropagationStoreKeys.VectorReindex"/>, so a
-/// deployment that registers it runs the M2 scope (<see cref="CorrectionPropagationStoreKeys.RequiredM2"/>); the four
-/// metadata-only M0 activities are unchanged.
-/// The live canonical adapter receives the governed association/intake and Projects-resolved corrected case as distinct
-/// identities. The legacy affected-resource list remains only for the deterministic in-memory development adapter.
+/// Performs the named vector reindex operation. A mapped owner adapter may use this work result
+/// when preparing its own receipt. A remote operation or version skip alone cannot prove completion.
+/// The governed association, intake and Projects-resolved destination case are distinct identities.
 /// </summary>
 internal sealed class VectorReindexCorrectionPropagationStoreActivity(IVectorReindexer reindexer)
     : ICorrectionPropagationStoreActivity
@@ -38,7 +33,7 @@ internal sealed class VectorReindexCorrectionPropagationStoreActivity(IVectorRei
                     request.SourceVersion,
                     request.CorrectedCaseId,
                     request.RemoteOperationId,
-                    request.StartedAtUtc,
+                    request.CorrectionStartedAtUtc ?? request.StartedAtUtc,
                     cancellationToken)
                 .ConfigureAwait(false)
             : await reindexer
@@ -46,16 +41,18 @@ internal sealed class VectorReindexCorrectionPropagationStoreActivity(IVectorRei
                     request.TenantId,
                     request.CorrectionId,
                     request.SourceVersion,
-                    [request.AssociationId],
-                    request.StartedAtUtc,
+                    [request.ImpactItem?.ResourceId ?? request.AssociationId],
+                    request.CorrectionStartedAtUtc ?? request.StartedAtUtc,
                     cancellationToken)
                 .ConfigureAwait(false);
 
-        // A hard failure wins; otherwise a completed-but-late reindex surfaces the SLO-exceeded reason so the
-        // coordinator marks correction-delayed. A clean reindex (and an idempotent version-guard skip within SLO) is a
-        // success — the idempotent no-op is NOT an error.
+        // Preserve the breach on historical work and the first late result. After the committed P2
+        // the owner may verify a terminal rebuild. This result never acknowledges the obligation.
+        bool recovering = outcome.IsTerminal && request.ImpactItem?.Kind == StoreKey &&
+            request.OperationId is { } operation && request.CommittedIncidentId ==
+                CorrectionImpactManifest.IncidentIdFor(request.TenantId, request.CorrectionId, operation);
         string? reasonCode = outcome.FailureReasonCode
-            ?? (outcome.SloBreached ? SloExceededReasonCode : null);
+            ?? (outcome.SloBreached && !recovering ? SloExceededReasonCode : null);
 
         return new CorrectionPropagationActivityResult(
             StoreKey,

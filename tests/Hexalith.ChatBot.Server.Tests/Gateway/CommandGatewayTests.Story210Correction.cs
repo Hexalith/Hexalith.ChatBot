@@ -275,6 +275,33 @@ public sealed partial class CommandGatewayTests
         JsonSerializer.Serialize(attempts.Records).ShouldNotContain("someone@example.invalid");
     }
 
+    /// <summary>The operation identity and the decision slot agree on normalized correction input.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CorrectionRetryWithSameIdentityUsesNormalizedRationale(bool durable)
+    {
+        var token = TestContext.Current.CancellationToken;
+        FixedClock clock = new();
+        RecordingDispatcher dispatcher = new();
+        CommandGateway gateway = Gateway(dispatcher, clock: clock,
+            idempotencyStore: durable ? new DaprCoarseIdempotencyStore(new FakeCoarseIdempotencyStateClient(), clock)
+                : new InMemoryCoarseIdempotencyStore(clock),
+            commandAllowlist: new ChatBotSpineCommandAllowlist());
+        var first = Submission(UiReviewer(), AssociationCorrectionCommand("Wrong  project"), origin: ChatBotSurfaceOrigin.Ui);
+        first.Request.Command = JsonSerializer.SerializeToElement(AssociationCorrectionCommand("Wrong  project"));
+        var accepted = (await gateway.SubmitAsync(first, token)).Accepted.ShouldNotBeNull();
+        var retry = Submission(UiReviewer(), AssociationCorrectionCommand("Wrong project"),
+            origin: ChatBotSurfaceOrigin.Ui, commandId: accepted.CommandId);
+        retry.Request.Command = JsonSerializer.SerializeToElement(AssociationCorrectionCommand("Wrong project"), JsonSerializerOptions.Web);
+        AssertPreparedOutcome((await gateway.SubmitAsync(retry, token)).Accepted.ShouldNotBeNull(), accepted);
+
+        var changed = Submission(UiReviewer(), AssociationCorrectionCommand("Another project"),
+            origin: ChatBotSurfaceOrigin.Ui, commandId: accepted.CommandId);
+        (await gateway.SubmitAsync(changed, token)).Problem.ShouldNotBeNull().Status.ShouldBe(409);
+        dispatcher.DispatchCount.ShouldBe(1);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

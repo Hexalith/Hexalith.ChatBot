@@ -49,26 +49,30 @@ internal sealed class TaskIntentReviewQueryHandler(
             return QueryResult.Failure(ChatBotAuthorizationReasonCodes.SafeNotFound);
         }
 
-        bool correctionBlocked = record.ConversionReadinessBlocked;
-        if (!correctionBlocked && correctedContextReadiness is not null)
-        {
-            CorrectedContextReadiness readiness = await correctedContextReadiness
+        async ValueTask<bool> CorrectionBlockedAsync()
+            => correctedContextReadiness is not null && !(await correctedContextReadiness
                 .EvaluateProjectAsync(query.TenantId, request.ProjectId, cancellationToken)
-                .ConfigureAwait(false);
-            correctionBlocked = !readiness.IsUsable;
-        }
+                .ConfigureAwait(false)).IsUsable;
 
-        if (correctionBlocked)
+        QueryResult Stale() => Payload(ChatBotReadQueryResultMapper.TaskIntentReviewUnavailable(
+            request.ProjectId, request.TaskIntentId, TaskIntentReasonCodes.StaleCorrectedContext, query.CorrelationId),
+            "chatbot.task-intent-review.v1");
+
+        if (record.ConversionReadinessBlocked || await CorrectionBlockedAsync().ConfigureAwait(false))
         {
-            return Payload(
-                ChatBotReadQueryResultMapper.TaskIntentReviewUnavailable(request.ProjectId, request.TaskIntentId, TaskIntentReasonCodes.StaleCorrectedContext, query.CorrelationId),
-                "chatbot.task-intent-review.v1");
+            return Stale();
         }
 
         RequireCurrentAuthority(principal);
         MailboxMessageContentResult source = await messageContentSource
             .GetAsync(query.TenantId, request.ProjectId, record.SourceMessageId, cancellationToken)
             .ConfigureAwait(false);
+        RequireCurrentAuthority(principal);
+        if (await CorrectionBlockedAsync().ConfigureAwait(false))
+        {
+            return Stale();
+        }
+
         return !source.Available || string.IsNullOrWhiteSpace(source.Content)
             ? Payload(ChatBotReadQueryResultMapper.TaskIntentReviewUnavailable(request.ProjectId, request.TaskIntentId, source.ReasonCode, query.CorrelationId), "chatbot.task-intent-review.v1")
             : Payload(ChatBotReadQueryResultMapper.BuildTaskIntentReview(record, source, query.CorrelationId), "chatbot.task-intent-review.v1");

@@ -8,6 +8,9 @@ internal sealed class CorrectionEffectRecorder : ICorrectionLearnedSignalStore, 
 {
     private readonly InMemoryCorrectionLearnedSignalStore _store = new();
 
+    /// <summary>Simulates a synchronous gateway error before invalidation is accepted.</summary>
+    internal bool FailInvalidation { get; set; }
+
     /// <summary>Fails the next signal write, leaving the saved association in place.</summary>
     internal bool FailNextWrite { get; set; }
 
@@ -17,6 +20,7 @@ internal sealed class CorrectionEffectRecorder : ICorrectionLearnedSignalStore, 
     /// <inheritdoc />
     public Task InvalidateAsync(AssociationCandidateView correctedAssociation, CancellationToken cancellationToken = default)
     {
+        if (FailInvalidation) { throw new IOException("Invalidation unavailable"); }
         Invalidations.Add((correctedAssociation.CorrectionId, correctedAssociation.SourceVersion));
         return Task.CompletedTask;
     }

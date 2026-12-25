@@ -704,6 +704,8 @@ public sealed class MailboxAssociationProjectionBrowserTests
                 status.SourceVersion = version;
                 status.LifecycleState = Enum.Parse<Generated.LifecycleState>(lifecycle);
                 status.CanResume = canResume;
+                status.CurrentProjectId = priorProject;
+                status.CorrectionTargetProjectIds = lifecycle == "Associated" ? ["project-alpha", "project-beta"] : null;
                 status.PriorProjectId = priorProject;
                 status.CorrectedProjectId = correctedProject;
                 status.DecisionEvidenceFingerprint = $"capture-{version}";
@@ -817,10 +819,20 @@ public sealed class MailboxAssociationProjectionBrowserTests
         await Action("resume").ClickAsync().ConfigureAwait(true);
         await submit.ClickAsync().ConfigureAwait(true);
 
-        // Q58: On Associated with single current candidate matching PriorProjectId, correction submit is disabled with distinct-destination reason.
+        // Q58: The only scored candidate is the current project. Even when returned as a target,
+        // it must be excluded and an authorized, distinct destination must be explicitly selected.
         ILocator correctionSubmit = page.Locator("[data-chatbot-stable-id$='association-correction-submit'] fluent-button");
         await Assertions.Expect(correctionSubmit).ToBeVisibleAsync().ConfigureAwait(true);
         await Assertions.Expect(correctionSubmit).ToHaveAttributeAsync("aria-disabled", "true").ConfigureAwait(true);
+
+        ILocator destination = page.Locator("[id$='correction-targets'] [role='radio']");
+        await Assertions.Expect(destination).ToHaveCountAsync(1).ConfigureAwait(true);
+        await Assertions.Expect(destination).ToHaveTextAsync("project-beta").ConfigureAwait(true);
+        await Assertions.Expect(destination).ToHaveAttributeAsync("aria-checked", "false").ConfigureAwait(true);
+        await Assertions.Expect(page.Locator(".chatbot-association-correction")).ToContainTextAsync(
+            "Select an authorized target project before submitting a correction.").ConfigureAwait(true);
+        await destination.ClickAsync().ConfigureAwait(true);
+        await Assertions.Expect(destination).ToHaveAttributeAsync("aria-checked", "true").ConfigureAwait(true);
 
         // Route change clears state cleanly.
         _ = await page.GotoAsync($"{fixture.BaseUri}/association-review/{secondRoute}").ConfigureAwait(true);

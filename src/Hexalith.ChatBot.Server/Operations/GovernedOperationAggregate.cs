@@ -3315,7 +3315,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             return InvalidAssociationDecision(input.AssociationId, "invalid_decision_note");
         }
 
-        AssociationDecisionAudit? audit = AssociationDecisionAudit.Read(input, state, envelope, out var source);
+        AssociationDecisionAudit? audit = AssociationDecisionAudit.Read(input, state, envelope, out var source, out _);
         if (audit is not null && state is not null && (state.AssociationDecisionIds.Contains(audit.DecisionSlotId) ||
             state.DecisionHistory.ContainsKey(audit.EnvelopeId) || state.Annotations.Any(note => note.DecisionAudit.EnvelopeId == audit.EnvelopeId)))
         {
@@ -3594,8 +3594,10 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             decisionInput,
             state,
             envelope,
-            out AssociationDecisionSourceSnapshot? verifiedSource);
-        if (boundAudit is null || verifiedSource is null ||
+            out AssociationDecisionSourceSnapshot? verifiedSource, out CorrectionImpactManifest? impactManifest);
+        if (boundAudit is null || verifiedSource is null || impactManifest is null ||
+            impactManifest.StartedAtUtc < verifiedSource.DetectedAt || impactManifest.StartedAtUtc > boundAudit.CheckedAt ||
+            boundAudit.CheckedAt >= impactManifest.EstimatedCompletionAtUtc ||
             !MatchesDecision(decisionInput, state, verifiedSource, envelope.TenantId, envelope.UserId, boundAudit.CheckedAt))
         {
             return InvalidAssociationCorrection(command.AssociationId, "stale_evidence");
@@ -3664,6 +3666,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                 boundAudit.CorrectionPolicyVersion ?? source.ThresholdPolicyVersion,
                 CorrectionPropagationStatuses.Pending)
             {
+                ImpactManifest = impactManifest,
                 CorrectionEvidenceEnabled = boundAudit.CorrectionEvidenceEnabled,
                 CorrectionId = correctionId,
                 DecisionAudit = decisionAudit,
@@ -3672,230 +3675,157 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         });
     }
 
+    /// <summary>Binds the workflow to the correction without choosing or replacing any obligation.</summary>
     public static DomainResult Handle(StartMailboxAssociationCorrectionPropagation command, GovernedOperationState? state, CommandEnvelope envelope)
     {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(envelope);
 
-        AssociationDecisionSourceSnapshot? source = state?.AssociationDecisionSource;
-        if (!IsValidPropagationCommand(command.AssociationId, command.IntakeId, command.CorrectionId, command.WorkflowInstanceId, command.SourceVersion, command.SchemaVersion) ||
-            source is null ||
-            state is null ||
-            state.AssociationLifecycleState != LifecycleState.Correcting ||
-            source.TenantId != envelope.TenantId ||
-            state.CorrectionPropagationCorrectionId != command.CorrectionId ||
-            state.CorrectionPropagationSourceVersion != command.SourceVersion ||
-            command.WorkflowInstanceId != DaprCorrectionPropagationCoordinator.WorkflowInstanceIdFor(
-                envelope.TenantId, command.AssociationId, command.CorrectionId, command.SourceVersion) ||
-            !string.Equals(source.AssociationId, command.AssociationId, StringComparison.Ordinal) ||
-            !string.Equals(source.IntakeId, command.IntakeId, StringComparison.Ordinal) ||
-            state.LastAssociationDecisionSourceVersion != command.SourceVersion ||
-            string.IsNullOrWhiteSpace(command.PriorProjectId) || command.PriorProjectId != state.PriorAssociationProjectId ||
-            string.IsNullOrWhiteSpace(command.CorrectedProjectId) || command.CorrectedProjectId != state.CurrentAssociationProjectId ||
-            command.RequiredStoreKeys is not { Count: > 0 } ||
-            command.RequiredStoreKeys.Count != CorrectionPropagationStoreKeys.RequiredM0Set.Count ||
-            !CorrectionPropagationStoreKeys.RequiredM0Set.SetEquals(command.RequiredStoreKeys) ||
-            command.EstimatedCompletionAtUtc < command.StartedAtUtc ||
-            string.IsNullOrWhiteSpace(command.ResponsibleOwnerRole) ||
-            string.IsNullOrWhiteSpace(command.NextSafeAction))
+        if (state?.CorrectionImpactManifest is not { } frozen || state.AssociationDecisionSource is not { } source ||
+            !MatchesPropagation(frozen, envelope, nameof(StartMailboxAssociationCorrectionPropagation), command.AssociationId,
+                command.CorrectionId, command.WorkflowInstanceId, command.SourceVersion, command.SchemaVersion) ||
+            !IsCorrectionWorkflow(frozen, envelope) || command.IntakeId != frozen.IntakeId ||
+            state.AssociationLifecycleState is not (LifecycleState.Correcting or LifecycleState.CorrectionDelayed) ||
+            command.PriorProjectId != frozen.PriorProjectId || command.CorrectedProjectId != frozen.CorrectedProjectId ||
+            command.StartedAtUtc != frozen.StartedAtUtc || command.EstimatedCompletionAtUtc != frozen.EstimatedCompletionAtUtc ||
+            command.ResponsibleOwnerRole != DaprCorrectionPropagationCoordinator.ResponsibleOwnerRole ||
+            command.NextSafeAction != DaprCorrectionPropagationCoordinator.PendingNextSafeAction ||
+            command.RequiredStoreKeys is null || !frozen.StoreKeys.SequenceEqual(command.RequiredStoreKeys, StringComparer.Ordinal))
         {
             return InvalidAssociationCorrection(command.AssociationId, "invalid_correction_propagation_start");
         }
 
         if (state.CorrectionPropagationWorkflowInstanceId is not null)
         {
-            return state.CorrectionPropagationWorkflowInstanceId == command.WorkflowInstanceId &&
-                state.CorrectionPropagationRequiredStores.SetEquals(command.RequiredStoreKeys) &&
-                state.CorrectionPropagationStartedAtUtc == command.StartedAtUtc &&
-                state.CorrectionPropagationEstimatedCompletionAtUtc == command.EstimatedCompletionAtUtc &&
-                state.CorrectionPropagationResponsibleOwnerRole == command.ResponsibleOwnerRole &&
-                state.CorrectionPropagationNextSafeAction == command.NextSafeAction
-                    ? DomainResult.NoOp()
-                    : InvalidAssociationCorrection(command.AssociationId, "invalid_correction_propagation_start");
+            return DomainResult.NoOp();
         }
 
-        return DomainResult.Success(new IEventPayload[]
-        {
-            new MailboxAssociationCorrectionPropagationStarted(
-                command.AssociationId,
-                command.IntakeId,
-                envelope.TenantId,
-                source.SourceMailboxId,
-                source.SourceConversationId,
-                source.SourceThreadId,
-                command.CorrectionId,
-                command.WorkflowInstanceId,
-                command.PriorProjectId,
-                command.CorrectedProjectId,
-                command.RequiredStoreKeys.Distinct(StringComparer.Ordinal).ToArray(),
-                command.StartedAtUtc.ToUniversalTime(),
-                command.EstimatedCompletionAtUtc.ToUniversalTime(),
-                command.ResponsibleOwnerRole,
-                command.NextSafeAction,
-                source.RedactionState,
-                source.RetentionClass,
-                command.SourceVersion,
-                command.SchemaVersion,
-                envelope.CorrelationId),
-        });
+        return DomainResult.Success([new MailboxAssociationCorrectionPropagationStarted(
+            frozen.AssociationId, frozen.IntakeId, frozen.TenantId, source.SourceMailboxId, source.SourceConversationId,
+            source.SourceThreadId, frozen.CorrectionId, frozen.WorkflowInstanceId, frozen.PriorProjectId,
+            frozen.CorrectedProjectId, frozen.StoreKeys, frozen.StartedAtUtc, frozen.EstimatedCompletionAtUtc,
+            command.ResponsibleOwnerRole, command.NextSafeAction, source.RedactionState, source.RetentionClass,
+            frozen.SourceVersion, command.SchemaVersion, frozen.CorrelationId)]);
     }
 
+    /// <summary>Records one authenticated attempt and closes the correction in the same commit as the last receipt.</summary>
     public static DomainResult Handle(AcknowledgeMailboxAssociationCorrectionStoreInvalidated command, GovernedOperationState? state, CommandEnvelope envelope)
     {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(envelope);
 
-        AssociationDecisionSourceSnapshot? source = state?.AssociationDecisionSource;
-        if (!IsValidPropagationCommand(command.AssociationId, source?.IntakeId, command.CorrectionId, command.WorkflowInstanceId, command.SourceVersion, command.SchemaVersion) ||
-            source is null ||
-            state is null ||
-            source.TenantId != envelope.TenantId || source.AssociationId != command.AssociationId ||
-            state.AssociationLifecycleState is not (LifecycleState.Correcting or LifecycleState.CorrectionDelayed) ||
-            !string.Equals(state.CorrectionPropagationCorrectionId, command.CorrectionId, StringComparison.Ordinal) ||
-            !string.Equals(state.CorrectionPropagationWorkflowInstanceId, command.WorkflowInstanceId, StringComparison.Ordinal) ||
-            state.CorrectionPropagationSourceVersion != command.SourceVersion ||
-            !state.CorrectionPropagationRequiredStores.Contains(command.StoreKey) ||
-            !string.Equals(command.PriorProjectId, state.PriorAssociationProjectId, StringComparison.Ordinal) ||
-            !string.Equals(command.CorrectedProjectId, state.CurrentAssociationProjectId, StringComparison.Ordinal) ||
-            command.CompletedAtUtc < command.StartedAtUtc ||
-            command.Outcome is not ("success" or "failed") ||
-            (string.Equals(command.Outcome, "failed", StringComparison.Ordinal) && string.IsNullOrWhiteSpace(command.FailureReasonCode)) ||
-            !IsMetadataOnly(command.RedactionState, command.RetentionClass))
+        const string invalid = "invalid_correction_store_acknowledgement";
+        if (state?.CorrectionImpactManifest is not { } frozen || state.AssociationDecisionSource is not { } source ||
+            !MatchesPropagation(frozen, envelope, nameof(AcknowledgeMailboxAssociationCorrectionStoreInvalidated),
+                command.AssociationId, command.CorrectionId, command.WorkflowInstanceId, command.SourceVersion, command.SchemaVersion) ||
+            state.CorrectionPropagationWorkflowInstanceId != frozen.WorkflowInstanceId ||
+            command.ImpactProof is not { } proof || proof.ActorId != envelope.UserId ||
+            (proof.ActorId == CorrectionImpactManifest.Coordinator
+                ? !IsCorrectionWorkflow(frozen, envelope)
+                : ActorType(envelope) != "service" || SurfaceOrigin(envelope) != "worker"))
         {
-            return InvalidAssociationCorrection(command.AssociationId, "invalid_correction_store_acknowledgement");
+            return InvalidAssociationCorrection(command.AssociationId, invalid);
         }
 
-        if (state.CorrectionPropagationStores.TryGetValue(command.StoreKey, out CorrectionPropagationStoreAcknowledgement? existing) &&
-            existing.SourceVersion == command.SourceVersion &&
-            string.Equals(existing.Outcome, command.Outcome, StringComparison.Ordinal) &&
-            string.Equals(existing.FailureReasonCode, command.FailureReasonCode, StringComparison.Ordinal) &&
-            existing.StartedAtUtc == command.StartedAtUtc.ToUniversalTime() &&
-            existing.CompletedAtUtc == command.CompletedAtUtc.ToUniversalTime())
+        MailboxAssociationCorrectionStoreInvalidated attempt = new(
+            command.AssociationId, frozen.IntakeId, frozen.TenantId, source.SourceMailboxId, source.SourceConversationId,
+            source.SourceThreadId, command.CorrectionId, command.StoreKey, command.WorkflowInstanceId, command.SourceVersion,
+            command.PriorProjectId, command.CorrectedProjectId, command.StartedAtUtc.ToUniversalTime(),
+            command.CompletedAtUtc.ToUniversalTime(), command.Outcome, command.FailureReasonCode, command.RedactionState,
+            command.RetentionClass, command.SchemaVersion, envelope.CorrelationId) { ImpactProof = proof };
+
+        if (state.CorrectionAttempts.Contains(attempt))
         {
             return DomainResult.NoOp();
         }
 
-        return DomainResult.Success(new IEventPayload[]
+        if (!frozen.Accepts(attempt, state.LastAppliedSourceVersion) || !state.CanRecordAttempt(attempt))
         {
-            new MailboxAssociationCorrectionStoreInvalidated(
-                command.AssociationId,
-                source.IntakeId,
-                envelope.TenantId,
-                source.SourceMailboxId,
-                source.SourceConversationId,
-                source.SourceThreadId,
-                command.CorrectionId,
-                command.StoreKey,
-                command.WorkflowInstanceId,
-                command.SourceVersion,
-                command.PriorProjectId,
-                command.CorrectedProjectId,
-                command.StartedAtUtc.ToUniversalTime(),
-                command.CompletedAtUtc.ToUniversalTime(),
-                command.Outcome,
-                command.FailureReasonCode,
-                command.RedactionState,
-                command.RetentionClass,
-                command.SchemaVersion,
-                envelope.CorrelationId),
-        });
+            return InvalidAssociationCorrection(command.AssociationId, invalid);
+        }
+
+        if (command.Outcome == "failed" || frozen.Items.Any(item =>
+            item.StoreKey != command.StoreKey &&
+            (!state.CorrectionPropagationStores.TryGetValue(item.StoreKey, out var receipt) ||
+             !receipt.IsSuccessful || receipt.ImpactProof?.ItemId != item.ItemId)))
+        {
+            return DomainResult.Success([attempt]);
+        }
+
+        // Owner deliveries can arrive out of order. Completion cannot precede any acknowledged result.
+        DateTimeOffset completedAt = state.CorrectionAttempts.Select(static ack => ack.ImpactProof!.ObservedAtUtc)
+            .Append(proof.ObservedAtUtc).Max();
+        if (state.CorrectionIncident is { } incident && completedAt < incident.DelayedAtUtc)
+        {
+            completedAt = incident.DelayedAtUtc;
+        }
+        return DomainResult.Success([attempt, new MailboxAssociationCorrectionPropagationCompleted(
+            frozen.AssociationId, frozen.IntakeId, frozen.TenantId, source.SourceMailboxId, source.SourceConversationId,
+            source.SourceThreadId, frozen.CorrectionId, frozen.WorkflowInstanceId, frozen.SourceVersion, frozen.PriorProjectId,
+            frozen.CorrectedProjectId, frozen.StoreKeys.Order(StringComparer.Ordinal).ToArray(), completedAt,
+            CorrectionPropagationStatuses.Complete, source.RedactionState, source.RetentionClass, command.SchemaVersion,
+            frozen.CorrelationId)]);
     }
 
+    /// <summary>Legacy events still replay, but a coordinator may never assert completion.</summary>
     public static DomainResult Handle(CompleteMailboxAssociationCorrectionPropagation command, GovernedOperationState? state, CommandEnvelope envelope)
     {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(envelope);
-
-        AssociationDecisionSourceSnapshot? source = state?.AssociationDecisionSource;
-        if (!IsValidPropagationCommand(command.AssociationId, source?.IntakeId, command.CorrectionId, command.WorkflowInstanceId, command.SourceVersion, command.SchemaVersion) ||
-            source is null ||
-            state is null ||
-            source.TenantId != envelope.TenantId || source.AssociationId != command.AssociationId ||
-            state.AssociationLifecycleState is not (LifecycleState.Correcting or LifecycleState.CorrectionDelayed) ||
-            !string.Equals(state.CorrectionPropagationCorrectionId, command.CorrectionId, StringComparison.Ordinal) ||
-            !string.Equals(state.CorrectionPropagationWorkflowInstanceId, command.WorkflowInstanceId, StringComparison.Ordinal) ||
-            state.CorrectionPropagationSourceVersion != command.SourceVersion ||
-            string.IsNullOrWhiteSpace(state.PriorAssociationProjectId) ||
-            string.IsNullOrWhiteSpace(state.CurrentAssociationProjectId) ||
-            !string.Equals(command.DownstreamImpactStatus, CorrectionPropagationStatuses.Complete, StringComparison.Ordinal) ||
-            !CorrectionPropagationStoreKeys.RequiredM0Set.IsSubsetOf(state.CorrectionPropagationRequiredStores) ||
-            state.CorrectionPropagationRequiredStores.Any(storeKey =>
-                !state.CorrectionPropagationStores.TryGetValue(storeKey, out CorrectionPropagationStoreAcknowledgement? ack) ||
-                !ack.IsSuccessful || ack.SourceVersion != command.SourceVersion))
-        {
-            return InvalidAssociationCorrection(command.AssociationId, "incomplete_correction_propagation");
-        }
-
-        return DomainResult.Success(new IEventPayload[]
-        {
-            new MailboxAssociationCorrectionPropagationCompleted(
-                command.AssociationId,
-                source.IntakeId,
-                envelope.TenantId,
-                source.SourceMailboxId,
-                source.SourceConversationId,
-                source.SourceThreadId,
-                command.CorrectionId,
-                command.WorkflowInstanceId,
-                command.SourceVersion,
-                state.PriorAssociationProjectId ?? string.Empty,
-                state.CurrentAssociationProjectId ?? string.Empty,
-                state.CorrectionPropagationStores.Values.Where(static ack => ack.IsSuccessful).Select(static ack => ack.StoreKey).Order(StringComparer.Ordinal).ToArray(),
-                command.CompletedAtUtc.ToUniversalTime(),
-                command.DownstreamImpactStatus,
-                source.RedactionState,
-                source.RetentionClass,
-                command.SchemaVersion,
-                envelope.CorrelationId),
-        });
+        return InvalidAssociationCorrection(command.AssociationId, "incomplete_correction_propagation");
     }
 
+    /// <summary>Records a single audited P2 incident, even when workflow startup itself stalled.</summary>
     public static DomainResult Handle(DelayMailboxAssociationCorrectionPropagation command, GovernedOperationState? state, CommandEnvelope envelope)
     {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(envelope);
 
-        AssociationDecisionSourceSnapshot? source = state?.AssociationDecisionSource;
-        if (!IsValidPropagationCommand(command.AssociationId, source?.IntakeId, command.CorrectionId, command.WorkflowInstanceId, command.SourceVersion, command.SchemaVersion) ||
-            source is null ||
-            state is null ||
-            state.AssociationLifecycleState is not LifecycleState.Correcting ||
-            !string.Equals(state.CorrectionPropagationCorrectionId, command.CorrectionId, StringComparison.Ordinal) ||
-            !string.Equals(state.CorrectionPropagationWorkflowInstanceId, command.WorkflowInstanceId, StringComparison.Ordinal) ||
-            state.CorrectionPropagationSourceVersion != command.SourceVersion ||
-            string.IsNullOrWhiteSpace(state.PriorAssociationProjectId) ||
-            string.IsNullOrWhiteSpace(state.CurrentAssociationProjectId) ||
-            string.IsNullOrWhiteSpace(command.ResponsibleOwnerRole) ||
-            string.IsNullOrWhiteSpace(command.NextSafeAction) ||
-            string.IsNullOrWhiteSpace(command.ReasonCode))
+        if (state?.CorrectionImpactManifest is not { } frozen || state.AssociationDecisionSource is not { } source ||
+            !MatchesPropagation(frozen, envelope, nameof(DelayMailboxAssociationCorrectionPropagation), command.AssociationId,
+                command.CorrectionId, command.WorkflowInstanceId, command.SourceVersion, command.SchemaVersion) ||
+            !IsCorrectionWorkflow(frozen, envelope) || command.DelayedAtUtc.Offset != TimeSpan.Zero ||
+            !AssociationDecisionAudit.Digest(command.AuditDigest) ||
+            command.AuditDigest != CorrectionImpactProof.DelayAuditDigest(
+                frozen.TenantId, frozen.AssociationId, frozen.CorrectionId, frozen.IncidentId,
+                command.ReasonCode, frozen.CorrelationId, command.DelayedAtUtc) ||
+            !CorrectionPropagationSlo.IsBreached(frozen.EstimatedCompletionAtUtc, command.DelayedAtUtc) ||
+            command.ResponsibleOwnerRole != DaprCorrectionPropagationCoordinator.ResponsibleOwnerRole ||
+            command.NextSafeAction != DaprCorrectionPropagationCoordinator.DelayedNextSafeAction ||
+            !CorrectionImpactProof.ValidReason(command.ReasonCode) ||
+            state.AssociationLifecycleState is not (LifecycleState.Correcting or LifecycleState.CorrectionDelayed) ||
+            state.CorrectionPropagationRequiredStoreCount == state.CorrectionPropagationCompletedStoreCount)
         {
             return InvalidAssociationCorrection(command.AssociationId, "invalid_correction_propagation_delay");
         }
 
-        return DomainResult.Success(new IEventPayload[]
+        if (state.CorrectionIncident is not null)
         {
-            new MailboxAssociationCorrectionPropagationDelayed(
-                command.AssociationId,
-                source.IntakeId,
-                envelope.TenantId,
-                source.SourceMailboxId,
-                source.SourceConversationId,
-                source.SourceThreadId,
-                command.CorrectionId,
-                command.WorkflowInstanceId,
-                command.SourceVersion,
-                state.PriorAssociationProjectId ?? string.Empty,
-                state.CurrentAssociationProjectId ?? string.Empty,
-                command.DelayedAtUtc.ToUniversalTime(),
-                command.ResponsibleOwnerRole,
-                command.NextSafeAction,
-                command.ReasonCode,
-                source.RedactionState,
-                source.RetentionClass,
-                command.SchemaVersion,
-                envelope.CorrelationId),
-        });
+            return DomainResult.NoOp();
+        }
+        return DomainResult.Success([new MailboxAssociationCorrectionPropagationDelayed(
+            frozen.AssociationId, frozen.IntakeId, frozen.TenantId, source.SourceMailboxId, source.SourceConversationId,
+            source.SourceThreadId, frozen.CorrectionId, frozen.WorkflowInstanceId, frozen.SourceVersion, frozen.PriorProjectId,
+            frozen.CorrectedProjectId, command.DelayedAtUtc.ToUniversalTime(), command.ResponsibleOwnerRole,
+            command.NextSafeAction, command.ReasonCode, source.RedactionState, source.RetentionClass, command.SchemaVersion,
+            frozen.CorrelationId) { IncidentId = frozen.IncidentId, Severity = "P2", AuditDigest = command.AuditDigest }]);
     }
+
+    // The domain service authenticates the admission marker. Bind that identity to the frozen owner
+    // and scope again here, never to an actor or tenant selected by a workflow request.
+    private static bool MatchesPropagation(CorrectionImpactManifest frozen, CommandEnvelope envelope, string commandType,
+        string associationId, string correctionId, string workflowId, long sourceVersion, string schemaVersion)
+        => envelope.Domain == ChatBotEventStore.DomainName && envelope.CommandType == commandType &&
+            envelope.Extensions?.GetValueOrDefault("actorId") == envelope.UserId &&
+            envelope.TenantId == frozen.TenantId && envelope.AggregateId == frozen.AssociationId &&
+            envelope.CorrelationId == frozen.CorrelationId && associationId == frozen.AssociationId &&
+            correctionId == frozen.CorrectionId && workflowId == frozen.WorkflowInstanceId && sourceVersion == frozen.SourceVersion &&
+            schemaVersion == DaprCorrectionPropagationCoordinator.SchemaVersion;
+
+    private static bool IsCorrectionWorkflow(CorrectionImpactManifest frozen, CommandEnvelope envelope)
+        => envelope.UserId == CorrectionImpactManifest.Coordinator &&
+            ActorType(envelope) == "system" && SurfaceOrigin(envelope) == "workflow" &&
+            envelope.Extensions?.GetValueOrDefault("workflowInstanceId") == frozen.WorkflowInstanceId;
 
     private static DomainResult Invalid(string? intakeId, string reasonCode)
         => DomainResult.Rejection(new IRejectionEvent[]
@@ -4188,20 +4118,6 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
 
     private static bool IsValidScore(double score)
         => double.IsFinite(score) && score >= 0.0 && score <= 1.0;
-
-    private static bool IsValidPropagationCommand(
-        string? associationId,
-        string? intakeId,
-        string? correctionId,
-        string? workflowInstanceId,
-        long sourceVersion,
-        string? schemaVersion)
-        => AssociationWorkflowId.TryParse(associationId, out _) &&
-            MailboxMessageIntakeId.TryParse(intakeId, out _) &&
-            !string.IsNullOrWhiteSpace(correctionId) &&
-            !string.IsNullOrWhiteSpace(workflowInstanceId) &&
-            sourceVersion > 0 &&
-            !string.IsNullOrWhiteSpace(schemaVersion);
 
     private static bool IsMetadataOnly(string redactionState, string retentionClass)
         => string.Equals(redactionState, "metadata_only", StringComparison.Ordinal) &&

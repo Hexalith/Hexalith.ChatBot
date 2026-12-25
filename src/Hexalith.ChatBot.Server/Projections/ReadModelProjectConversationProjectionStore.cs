@@ -221,15 +221,12 @@ internal sealed class ReadModelProjectConversationProjectionStore(
     {
         ArgumentNullException.ThrowIfNull(attachments);
         string attachmentKey = ProjectConversationAttachmentSetView.KeyFor(attachments.TenantId, attachments.IntakeId);
-        ProjectConversationAttachmentSetView? existing = await GetAsync<ProjectConversationAttachmentSetView>(attachmentKey, cancellationToken)
-            .ConfigureAwait(false);
-        if (existing is not null && !ProjectConversationAttachmentSetView.ShouldReplace(existing, attachments))
-        {
-            return;
-        }
-
-        await SaveAsync(attachmentKey, attachments, cancellationToken)
-            .ConfigureAwait(false);
+        (_, ProjectConversationAttachmentSetView? persisted) = await TryUpdateIfChangedAsync<ProjectConversationAttachmentSetView>(
+            attachmentKey,
+            current => current is null || ProjectConversationAttachmentSetView.ShouldReplace(current, attachments)
+                ? attachments : current,
+            cancellationToken).ConfigureAwait(false);
+        attachments = persisted ?? attachments;
 
         ProjectConversationAttachmentIndex attachmentIndex = await GetAttachmentIndexAsync(attachments.TenantId, attachments.IntakeId, cancellationToken).ConfigureAwait(false);
         string[] attachmentKeys = attachmentIndex.AttachmentKeys
@@ -278,7 +275,8 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             }
 
             candidates.AddRange(attachmentSet.Attachments
-                .Where(static attachment => attachment.StorageStatus is ProjectConversationAttachmentStatus.Pending or ProjectConversationAttachmentStatus.Retryable)
+                .Where(attachment => attachment.IsForOwner(association.ProjectId, association.AssociationId) &&
+                    attachment.StorageStatus is ProjectConversationAttachmentStatus.Pending or ProjectConversationAttachmentStatus.Retryable)
                 .Select(attachment => new ProjectConversationAttachmentStorageCandidate(
                     tenantId,
                     association.ProjectId,
@@ -296,7 +294,7 @@ internal sealed class ReadModelProjectConversationProjectionStore(
                     attachment.FileId,
                     attachment.RedactionState,
                     Math.Max(association.SourceVersion, attachment.SourceVersion),
-                    string.IsNullOrWhiteSpace(association.CorrelationId) ? attachment.CorrelationId : association.CorrelationId, attachment.RetryState)));
+                    string.IsNullOrWhiteSpace(association.CorrelationId) ? attachment.CorrelationId : association.CorrelationId, attachment.RetryState, attachment)));
         }
 
         return candidates;
@@ -380,36 +378,20 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             association.CorrelationId);
     }
 
-    public async Task UpsertAttachmentStorageOutcomeAsync(
+    public async Task<bool> UpsertAttachmentStorageOutcomeAsync(
         ProjectConversationAttachmentStorageOutcomeView outcome,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(outcome);
 
         string attachmentKey = ProjectConversationAttachmentSetView.KeyFor(outcome.TenantId, outcome.IntakeId);
-        ProjectConversationAttachmentSetView? existing = await GetAsync<ProjectConversationAttachmentSetView>(attachmentKey, cancellationToken)
-            .ConfigureAwait(false);
-        if (existing is null)
-        {
-            return;
-        }
-
-        ProjectConversationAttachmentReferenceView[] updatedAttachments = existing.Attachments
-            .Select(attachment => attachment.WithStorageOutcome(outcome))
-            .ToArray();
-        if (updatedAttachments.SequenceEqual(existing.Attachments))
-        {
-            return;
-        }
-
-        ProjectConversationAttachmentSetView updated = existing with
-        {
-            Attachments = updatedAttachments,
-            SourceVersion = Math.Max(existing.SourceVersion, outcome.SourceVersion),
-            CorrelationId = outcome.CorrelationId,
-        };
-        await SaveAsync(attachmentKey, updated, cancellationToken)
-            .ConfigureAwait(false);
+        (bool changed, ProjectConversationAttachmentSetView? updated) = await TryUpdateIfChangedAsync<ProjectConversationAttachmentSetView>(
+            attachmentKey,
+            current => current is null
+                ? null
+                : current.Apply(attachment => attachment.WithStorageOutcome(outcome), outcome.SourceVersion, outcome.CorrelationId),
+            cancellationToken).ConfigureAwait(false);
+        if (!changed || updated is null) { return false; }
 
         ProjectConversationIntakeIndex intakeIndex = await GetIntakeIndexAsync(outcome.TenantId, outcome.IntakeId, cancellationToken).ConfigureAwait(false);
         foreach (ProjectConversationItemRef itemRef in intakeIndex.Items)
@@ -417,12 +399,12 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             ProjectConversationItemView? association = await GetAsync<ProjectConversationItemView>(ProjectConversationItemView.KeyFor(outcome.TenantId, itemRef.ProjectId, itemRef.ItemId), cancellationToken).ConfigureAwait(false);
             if (association is not null &&
                 ProjectConversationItemView.IsAssociationContextKind(association.Kind) &&
-                string.Equals(association.ProjectId, outcome.ProjectId, StringComparison.Ordinal) &&
                 string.Equals(association.AssociationId, outcome.AssociationId, StringComparison.Ordinal))
             {
                 await UpsertMaterializedAttachmentsAsync(updated, association, cancellationToken).ConfigureAwait(false);
             }
         }
+        return true;
     }
 
     public async Task UpsertAttachmentSafetyOutcomeAsync(
@@ -432,29 +414,13 @@ internal sealed class ReadModelProjectConversationProjectionStore(
         ArgumentNullException.ThrowIfNull(outcome);
 
         string attachmentKey = ProjectConversationAttachmentSetView.KeyFor(outcome.TenantId, outcome.IntakeId);
-        ProjectConversationAttachmentSetView? existing = await GetAsync<ProjectConversationAttachmentSetView>(attachmentKey, cancellationToken)
-            .ConfigureAwait(false);
-        if (existing is null)
-        {
-            return;
-        }
-
-        ProjectConversationAttachmentReferenceView[] updatedAttachments = existing.Attachments
-            .Select(attachment => attachment.WithSafetyOutcome(outcome))
-            .ToArray();
-        if (updatedAttachments.SequenceEqual(existing.Attachments))
-        {
-            return;
-        }
-
-        ProjectConversationAttachmentSetView updated = existing with
-        {
-            Attachments = updatedAttachments,
-            SourceVersion = Math.Max(existing.SourceVersion, outcome.SourceVersion),
-            CorrelationId = outcome.CorrelationId,
-        };
-        await SaveAsync(attachmentKey, updated, cancellationToken)
-            .ConfigureAwait(false);
+        (bool changed, ProjectConversationAttachmentSetView? updated) = await TryUpdateIfChangedAsync<ProjectConversationAttachmentSetView>(
+            attachmentKey,
+            current => current is null
+                ? null
+                : current.Apply(attachment => attachment.WithSafetyOutcome(outcome), outcome.SourceVersion, outcome.CorrelationId),
+            cancellationToken).ConfigureAwait(false);
+        if (!changed || updated is null) { return; }
 
         ProjectConversationIntakeIndex intakeIndex = await GetIntakeIndexAsync(outcome.TenantId, outcome.IntakeId, cancellationToken).ConfigureAwait(false);
         foreach (ProjectConversationItemRef itemRef in intakeIndex.Items)
@@ -462,12 +428,44 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             ProjectConversationItemView? association = await GetAsync<ProjectConversationItemView>(ProjectConversationItemView.KeyFor(outcome.TenantId, itemRef.ProjectId, itemRef.ItemId), cancellationToken).ConfigureAwait(false);
             if (association is not null &&
                 ProjectConversationItemView.IsAssociationContextKind(association.Kind) &&
-                string.Equals(association.ProjectId, outcome.ProjectId, StringComparison.Ordinal) &&
                 string.Equals(association.AssociationId, outcome.AssociationId, StringComparison.Ordinal))
             {
                 await UpsertMaterializedAttachmentsAsync(updated, association, cancellationToken).ConfigureAwait(false);
             }
         }
+    }
+
+    private async Task<(bool Changed, TValue? Value)> TryUpdateIfChangedAsync<TValue>(
+        string key,
+        Func<TValue?, TValue?> update,
+        CancellationToken cancellationToken)
+        where TValue : class
+    {
+        for (int attempt = 1; attempt <= ReadModelWritePolicy.DefaultMaxAttempts; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ReadModelEntry<TValue> current = await store
+                .GetAsync<TValue>(ChatBotReadModelStoreNames.StateStoreName, key, cancellationToken)
+                .ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            TValue? next = update(current.Value);
+            if (next is null || ReferenceEquals(current.Value, next))
+            {
+                return (false, current.Value);
+            }
+
+            bool saved = await store
+                .TrySaveAsync(ChatBotReadModelStoreNames.StateStoreName, key, next, current.ETag ?? string.Empty, cancellationToken)
+                .ConfigureAwait(false);
+            if (saved)
+            {
+                return (true, next);
+            }
+        }
+
+        throw new InvalidOperationException(
+            $"Read-model write for key '{key}' in store '{ChatBotReadModelStoreNames.StateStoreName}' exceeded the optimistic-concurrency retry limit after {ReadModelWritePolicy.DefaultMaxAttempts} attempts.");
     }
 
     public async Task UpsertApprovalEventAsync(ApprovalEventView approval, CancellationToken cancellationToken = default)

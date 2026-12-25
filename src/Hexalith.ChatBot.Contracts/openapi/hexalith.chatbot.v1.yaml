@@ -8550,6 +8550,149 @@ components:
           $ref: "#/components/schemas/CorrelationId"
         nextSafeAction:
           $ref: "#/components/schemas/MailboxAssociationContextNextAction"
+    AssociationCorrectionHistoryEntry:
+      type: object
+      description: An earlier completed correction with its original operation, correlation and owner outcomes.
+      additionalProperties: false
+      required: [associationId, correctionId, priorProjectId, correctedProjectId, operationId, correlationId, estimatedCompletionAtUtc, progress]
+      properties:
+        associationId:
+          $ref: "#/components/schemas/AssociationWorkflowId"
+        correctionId:
+          type: string
+          minLength: 1
+          maxLength: 256
+        priorProjectId:
+          type: string
+          minLength: 1
+          maxLength: 256
+        correctedProjectId:
+          type: string
+          minLength: 1
+          maxLength: 256
+        operationId:
+          type: string
+          minLength: 26
+          maxLength: 26
+          pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
+        correlationId:
+          $ref: "#/components/schemas/CorrelationId"
+        estimatedCompletionAtUtc:
+          type: string
+          format: date-time
+        progress:
+          $ref: "#/components/schemas/AssociationCorrectionProgress"
+    AssociationCorrectionProgress:
+      type: object
+      description: Frozen obligations for the authorized correction operation and correlation. Omitted on legacy or degraded reads.
+      additionalProperties: false
+      required: [sourceVersion, startedAtUtc, items, incidents]
+      properties:
+        sourceVersion:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Association revision at correction commit.
+        startedAtUtc:
+          type: string
+          format: date-time
+        items:
+          type: array
+          minItems: 1
+          description: All completed and outstanding items in their original order.
+          items:
+            $ref: "#/components/schemas/AssociationCorrectionItem"
+        incidents:
+          type: array
+          description: Recorded escalations retained after completion.
+          items:
+            $ref: "#/components/schemas/AssociationCorrectionIncident"
+        completedAtUtc:
+          type: string
+          format: date-time
+          nullable: true
+    AssociationCorrectionItem:
+      type: object
+      additionalProperties: false
+      required: [itemId, kind, owner, sourceVersion, requiredOutcome, state, attempts]
+      properties:
+        itemId:
+          type: string
+          description: Opaque reference scoped to the correction.
+          pattern: '^[a-f0-9]{64}$'
+        kind:
+          type: string
+          pattern: '^(association-routing|evidence-snapshot|operation-status|ai-context-readiness|candidate-ranking|ai-proposals|operational-queue|vector-reindex|embedding-store|prompt-context-cache|conversation-record|conversation-index|folder-record|folder-index|approved-action|executed-action|appended-message|converted-intent|sent-mail|external-effect|tool-effect|file-disclosure)$'
+        owner:
+          type: string
+          description: Responsible business or technical context.
+          pattern: '^(ChatBot|Conversations|Folders|Memories|Projects|Mailbox|Tools|External)$'
+        sourceVersion:
+          type: integer
+          format: int64
+          minimum: 1
+        requiredOutcome:
+          type: string
+          pattern: '^(rebuild|repair|disposition)$'
+        state:
+          type: string
+          description: The latest committed outcome. Failed items still require an owner response.
+          pattern: '^(outstanding|failed|success|contained|compensation-required|cannot-repair)$'
+        attempts:
+          type: array
+          description: Every committed attempt in revision order, including earlier failures.
+          items:
+            $ref: "#/components/schemas/AssociationCorrectionAttempt"
+    AssociationCorrectionAttempt:
+      type: object
+      additionalProperties: false
+      required: [revision, startedAtUtc, completedAtUtc, oldSourceVersion, newSourceVersion, outcome]
+      properties:
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+        startedAtUtc:
+          type: string
+          format: date-time
+        completedAtUtc:
+          type: string
+          format: date-time
+        oldSourceVersion:
+          type: integer
+          format: int64
+          minimum: 1
+        newSourceVersion:
+          type: integer
+          format: int64
+          minimum: 1
+        outcome:
+          type: string
+          pattern: '^(failed|success|contained|compensation-required|cannot-repair)$'
+    AssociationCorrectionIncident:
+      type: object
+      additionalProperties: false
+      required: [incidentId, severity, revision, delayedAtUtc, responsibleOwnerRole, safeNextAction]
+      properties:
+        incidentId:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+        severity:
+          type: string
+          pattern: '^P2$'
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+        delayedAtUtc:
+          type: string
+          format: date-time
+        responsibleOwnerRole:
+          type: string
+          pattern: '^operations$'
+        safeNextAction:
+          type: string
+          pattern: '^escalate-to-operations$'
     AssociationRoutingStatus:
       type: object
       additionalProperties: false
@@ -8580,9 +8723,17 @@ components:
       properties:
         operationId:
           type: string
-          description: Stable scoring operation ULID, when recorded.
+          description: Stable correction operation ULID or the earlier scoring operation ULID, when recorded.
           minLength: 26
           maxLength: 26
+        correctionProgress:
+          $ref: "#/components/schemas/AssociationCorrectionProgress"
+        correctionHistory:
+          type: array
+          description: Earlier completed corrections in revision order. Omitted if none exist or the reader lacks authority over any earlier correction.
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/AssociationCorrectionHistoryEntry"
         decisionEnvelopeId:
           type: string
           description: Canonical decision envelope available for annotation.

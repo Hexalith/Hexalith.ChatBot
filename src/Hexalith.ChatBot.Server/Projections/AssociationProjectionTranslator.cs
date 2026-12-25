@@ -71,7 +71,8 @@ internal static class AssociationProjectionTranslator
         bool confirmed = published.EventTypeName == DecisionConfirmedEventType;
         bool correctionAccepted = published.EventTypeName == CorrectionAcceptedEventType;
         AssociationDecisionKind? expectedKind = DecisionKindFor(published.EventTypeName);
-        if (decision is not null && expectedKind is null && !correctionAccepted ||
+        if (published.ImpactManifest is not null && !correctionAccepted ||
+            decision is not null && expectedKind is null && !correctionAccepted ||
             correctionAccepted && !ValidCorrection(published, decision) ||
             expectedKind is not null && (published.DecisionKind != expectedKind ||
                 published.LifecycleState is { } declared && declared != lifecycleState ||
@@ -213,19 +214,23 @@ internal static class AssociationProjectionTranslator
             propagation.EstimatedCompletionAtUtc,
             propagation.PropagationStatus,
             propagation.IsStale,
-            audit?.Pending == true ? "operations" : published.ResponsibleOwnerRole ?? (correction ? "project-owner" : null),
-            audit?.Pending == true ? "retry-status" : decision?.NextAction ?? published.SafeNextAction ?? (correction ? "wait-for-propagation" : null),
+            published.ImpactManifest is not null || audit?.Pending == true
+                ? DaprCorrectionPropagationCoordinator.ResponsibleOwnerRole
+                : published.ResponsibleOwnerRole ?? (correction ? "project-owner" : null),
+            published.ImpactManifest is not null ? DaprCorrectionPropagationCoordinator.PendingNextSafeAction
+                : audit?.Pending == true ? "retry-status"
+                : decision?.NextAction ?? published.SafeNextAction ?? (correction ? "wait-for-propagation" : null),
             published.ExternalSender,
             published.StrictnessPolicy,
             decision?.Reason ?? published.RoutingReason ?? audit?.Reason,
             published.ReasonCodes,
-            audit?.OperationId,
+            published.ImpactManifest?.OperationId ?? audit?.OperationId,
             audit?.Pending == true,
             decision?.EnvelopeId,
             decision?.CaptureDigest ?? audit?.CaptureDigest,
             decision?.OwnerId,
             decision?.RevisitAt,
-            IsPropagationEvent(published.EventTypeName) ? published.PayloadSourceVersion : null,
+            IsPropagationEvent(published.EventTypeName) ? published.PayloadSourceVersion : published.ImpactManifest?.SourceVersion,
             IsPropagationEvent(published.EventTypeName) ? AssociationRoutingAudit.Digest(new
             {
                 published.EventTypeName, published.PayloadAssociationId, published.StoreKey, published.StoreOutcome,
@@ -233,7 +238,8 @@ internal static class AssociationProjectionTranslator
                 published.DelayedAtUtc, published.DelayReasonCode,
             }) : null,
             published.LearnedSignalEvaluations,
-            published.CorrectionEvidenceEnabled);
+            published.CorrectionEvidenceEnabled,
+            published.ImpactManifest is { } manifest ? CorrectionProgressProjection.Freeze(manifest) : null);
     }
 
     private static bool ValidCorrection(PublishedAssociationEvent published, AssociationDecisionAudit? decision)
@@ -249,6 +255,24 @@ internal static class AssociationProjectionTranslator
         string id = DaprCorrectionPropagationCoordinator.CorrectionIdFor(published.AggregateId!, published.SequenceNumber);
         if (published.EvidenceRefs?.Any(item => !SafeEvidence(item)) == true ||
             published.Candidates?.Any(candidate => candidate.EvidenceRefs.Any(item => !SafeEvidence(item))) == true)
+        {
+            return false;
+        }
+
+        if (published.ImpactManifest is { } manifest)
+        {
+            if (!manifest.Matches(published.TenantId!, published.AggregateId!, published.IntakeId!, published.CorrectionId!,
+                    published.PriorProjectId!, published.CorrectedProjectId!, published.SequenceNumber, published.CorrelationId!, decision) ||
+                published.WorkflowInstanceId is not null && published.WorkflowInstanceId != manifest.WorkflowInstanceId ||
+                published.DownstreamImpactStatus != CorrectionPropagationStatuses.Pending ||
+                published.ResponsibleOwnerRole is not (null or "project-owner" or DaprCorrectionPropagationCoordinator.ResponsibleOwnerRole) ||
+                published.SupersededByAssociationId is not null ||
+                published.RoutingAudit is not null || published.ImpactProof is not null || published.IncidentId is not null)
+            {
+                return false;
+            }
+        }
+        else if (decision?.ImpactManifestDigest is not null)
         {
             return false;
         }
@@ -547,15 +571,17 @@ internal static class AssociationProjectionTranslator
 
         if (string.Equals(published.EventTypeName, CorrectionAcceptedEventType, StringComparison.Ordinal))
         {
+            var manifest = published.ImpactManifest;
+            var required = manifest?.StoreKeys ?? CorrectionPropagationStoreKeys.RequiredM0;
             return new PropagationSnapshot(
-                CorrectionPropagationStoreKeys.RequiredM0,
+                required,
                 [],
                 [],
                 0,
-                CorrectionPropagationStoreKeys.RequiredM0.Count,
+                required.Count,
+                manifest?.StartedAtUtc,
                 null,
-                null,
-                null,
+                manifest?.EstimatedCompletionAtUtc,
                 CorrectionPropagationStatuses.Pending,
                 true,
                 CorrectionPropagationStatuses.Pending);

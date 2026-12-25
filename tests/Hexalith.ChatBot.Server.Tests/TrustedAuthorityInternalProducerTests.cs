@@ -35,7 +35,7 @@ public sealed class TrustedAuthorityInternalProducerTests
         using IServiceScope scope = factory.Services.CreateScope();
         IChatBotAdmissionMarker marker = scope.ServiceProvider.GetRequiredService<IChatBotAdmissionMarker>();
         IDomainServiceAdmissionStage stage = scope.ServiceProvider.GetServices<IDomainServiceAdmissionStage>().Single(static stage => stage.Name == "chatbot-command-gateway");
-        TrustedAuthorityRecordingEventStoreClient sdk = new();
+        Gateway.DurableRecoveryEventStoreClient sdk = new();
         if (invalidation)
         {
             InMemoryProjectConversationProjectionStore projection = new();
@@ -47,16 +47,26 @@ public sealed class TrustedAuthorityInternalProducerTests
                 LifecycleState.Proposed, AssociationScoringOutcome.CandidatesGenerated, AssociationThresholdBand.Ambiguous, 0.8, [], [], "v1", "v1", "synthetic", "v1", "metadata_only", "collaboration_input", 2,
                 "correlation-alpha", clock.UtcNow, clock.UtcNow, CorrectionId: "correction-alpha", WorkflowInstanceId: "workflow-alpha");
             await new AiActionProposalInvalidationCoordinator(projection, sdk, marker).InvalidateAsync(corrected, TestContext.Current.CancellationToken);
+            var original = sdk.SubmittedRequests.ShouldHaveSingleItem();
+            TrustedAuthorityRecordingEventStoreClient retries = new();
+            var coordinator = new AiActionProposalInvalidationCoordinator(projection, retries, marker);
+            Hexalith.EventStore.Contracts.Identity.MessageIdGrammar.IsValid(original.MessageId, version: 1).ShouldBeTrue();
+            await coordinator.InvalidateAsync(corrected, TestContext.Current.CancellationToken);
+            retries.Submitted.ShouldHaveSingleItem().MessageId.ShouldBe(original.MessageId);
+            await coordinator.InvalidateAsync(corrected with { CorrectionId = "association-alpha:correction:3" }, TestContext.Current.CancellationToken);
+            retries.Submitted.Last().MessageId.ShouldNotBe(original.MessageId);
+            await projection.UpsertAiActionProposalAsync("tenant-alpha", proposal with { ProposalId = "proposal-beta" }, TestContext.Current.CancellationToken);
+            await coordinator.InvalidateAsync(corrected, TestContext.Current.CancellationToken);
+            retries.Submitted.Skip(2).Select(item => item.MessageId).Distinct().Count().ShouldBe(2);
         }
         else
         {
-            CorrectionPropagationRequest request = new("tenant-alpha", "actor-alpha", "association-alpha", "intake-alpha", "correction-alpha", "workflow-alpha", "project-before", "project-after", 2,
-                "correlation-alpha", clock.UtcNow, clock.UtcNow.AddMinutes(1));
+            CorrectionPropagationRequest request = new Lifecycle.Workflows.CorrectionPropagationHarness().Request;
             StartMailboxAssociationCorrectionPropagation command = new(request.AssociationId, request.IntakeId, request.CorrectionId, request.WorkflowInstanceId, request.PriorProjectId, request.CorrectedProjectId,
-                [], request.SourceVersion, clock.UtcNow, clock.UtcNow.AddMinutes(1), "owner", "none", "v1");
+                request.RequireManifest().StoreKeys, request.SourceVersion, request.StartedAtUtc, request.EstimatedCompletionAtUtc, "operations", "wait-for-propagation", DaprCorrectionPropagationCoordinator.SchemaVersion);
             await new EventStoreCorrectionPropagationCommandWriter(sdk, marker).SubmitAsync(request, nameof(StartMailboxAssociationCorrectionPropagation), command, TestContext.Current.CancellationToken);
         }
-        SubmitCommandRequest submitted = sdk.Submitted.ShouldHaveSingleItem();
+        SubmitCommandRequest submitted = sdk.SubmittedRequests.ShouldHaveSingleItem();
         Dictionary<string, string> extensions = submitted.Extensions.ShouldNotBeNull();
         extensions.ShouldContainKey(DataProtectionChatBotAdmissionMarker.ExtensionKey);
         extensions["actorType"].ShouldBe("system");

@@ -9,4 +9,9 @@ public sealed record DelayMailboxAssociationCorrectionPropagation(
     string ResponsibleOwnerRole,
     string NextSafeAction,
     string ReasonCode,
-    string SchemaVersion);
+    string SchemaVersion)
+{
+    /// <summary>Digest of the recorded P2 pre-commit audit evidence.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? AuditDigest { get; init; }
+}

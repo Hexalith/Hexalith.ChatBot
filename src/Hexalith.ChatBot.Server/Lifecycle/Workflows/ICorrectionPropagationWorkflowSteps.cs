@@ -28,7 +28,7 @@ internal interface ICorrectionPropagationWorkflowSteps
 
     Task CallCompleteAsync(CorrectionPropagationRequest request);
 
-    Task<bool> CallDelayAsync(CorrectionPropagationDelayInput input);
+    Task<string> CallDelayAsync(CorrectionPropagationDelayInput input);
 
     DateTimeOffset CurrentUtc { get; }
 }

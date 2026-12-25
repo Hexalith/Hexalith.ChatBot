@@ -66,6 +66,61 @@
   <data name="AssociationReview_Candidate_AccessibleLabel" xml:space="preserve"><value>Candidate {0}. Confidence {1}. {2}</value></data>
   <data name="AssociationReview_Candidates" xml:space="preserve"><value>Candidate projects</value></data>
   <data name="AssociationReview_Comparison" xml:space="preserve"><value>Evidence comparison</value></data>
+  <data name="Correction_OwnerProgress" xml:space="preserve"><value>Owner progress and recovery</value></data>
+  <data name="Correction_History" xml:space="preserve"><value>Correction history</value></data>
+  <data name="Correction_Item" xml:space="preserve"><value>Item reference</value></data>
+  <data name="Correction_Required" xml:space="preserve"><value>Required action</value></data>
+  <data name="Correction_Outcome" xml:space="preserve"><value>Owner response</value></data>
+  <data name="Correction_Rebuild" xml:space="preserve"><value>Rebuild</value></data>
+  <data name="Correction_Repair" xml:space="preserve"><value>Repair</value></data>
+  <data name="Correction_Disposition" xml:space="preserve"><value>Assess the irreversible effect</value></data>
+  <data name="Correction_Rebuilt" xml:space="preserve"><value>Rebuild confirmed</value></data>
+  <data name="Correction_Repaired" xml:space="preserve"><value>Repair confirmed</value></data>
+  <data name="Correction_Outstanding" xml:space="preserve"><value>Outstanding</value></data>
+  <data name="Correction_PastFailure" xml:space="preserve"><value>Attempt failed.</value></data>
+  <data name="Correction_Failed" xml:space="preserve"><value>Attempt failed. The owner can retry.</value></data>
+  <data name="Correction_Contained" xml:space="preserve"><value>Effect contained</value></data>
+  <data name="Correction_Compensation" xml:space="preserve"><value>Compensation required</value></data>
+  <data name="Correction_CannotRepair" xml:space="preserve"><value>Cannot repair</value></data>
+  <data name="Correction_Versions" xml:space="preserve"><value>Source version changed from {0} to {1}</value></data>
+  <data name="Correction_Unchanged" xml:space="preserve"><value>Source version unchanged at {0}</value></data>
+  <data name="Correction_Attempt" xml:space="preserve"><value>Revision {0} · {1} – {2}</value></data>
+  <data name="Correction_Incident" xml:space="preserve"><value>P2 incident</value></data>
+  <data name="Correction_Escalation" xml:space="preserve"><value>Revision {0} · Operations alerted on {1}</value></data>
+  <data name="Correction_Operations" xml:space="preserve"><value>Operations team</value></data>
+  <data name="Correction_ProjectOwner" xml:space="preserve"><value>Project owner</value></data>
+  <data name="Correction_OwnerMailbox" xml:space="preserve"><value>Mailbox service</value></data>
+  <data name="Correction_OwnerFolders" xml:space="preserve"><value>Folder service</value></data>
+  <data name="Correction_OwnerTools" xml:space="preserve"><value>Tool service</value></data>
+  <data name="Correction_OwnerExternal" xml:space="preserve"><value>External service</value></data>
+  <data name="Correction_OwnerProjects" xml:space="preserve"><value>Project service</value></data>
+  <data name="Correction_OwnerConversations" xml:space="preserve"><value>Conversation service</value></data>
+  <data name="Correction_OwnerMemories" xml:space="preserve"><value>Memory service</value></data>
+  <data name="Correction_Routing" xml:space="preserve"><value>Association routing</value></data>
+  <data name="Correction_Evidence" xml:space="preserve"><value>Evidence snapshot</value></data>
+  <data name="Correction_Operation" xml:space="preserve"><value>Operation status</value></data>
+  <data name="Correction_Readiness" xml:space="preserve"><value>AI context availability</value></data>
+  <data name="Correction_Ranking" xml:space="preserve"><value>Candidate ranking</value></data>
+  <data name="Correction_Proposals" xml:space="preserve"><value>AI proposals</value></data>
+  <data name="Correction_Queue" xml:space="preserve"><value>Operations queue</value></data>
+  <data name="Correction_Vector" xml:space="preserve"><value>Vector indexing</value></data>
+  <data name="Correction_Embedding" xml:space="preserve"><value>Embedding store</value></data>
+  <data name="Correction_Prompt" xml:space="preserve"><value>Prompt context cache</value></data>
+  <data name="Correction_ConversationRecord" xml:space="preserve"><value>Conversation record</value></data>
+  <data name="Correction_ConversationIndex" xml:space="preserve"><value>Conversation index</value></data>
+  <data name="Correction_FolderRecord" xml:space="preserve"><value>Folder record</value></data>
+  <data name="Correction_FolderIndex" xml:space="preserve"><value>Folder index</value></data>
+  <data name="Correction_Approved" xml:space="preserve"><value>Approved action</value></data>
+  <data name="Correction_Executed" xml:space="preserve"><value>Executed action</value></data>
+  <data name="Correction_Appended" xml:space="preserve"><value>Appended message</value></data>
+  <data name="Correction_Converted" xml:space="preserve"><value>Converted task intent</value></data>
+  <data name="Correction_Mail" xml:space="preserve"><value>Sent email</value></data>
+  <data name="Correction_External" xml:space="preserve"><value>External effect</value></data>
+  <data name="Correction_Tool" xml:space="preserve"><value>Tool effect</value></data>
+  <data name="Correction_Disclosure" xml:space="preserve"><value>File disclosure</value></data>
+  <data name="Correction_InProgress" xml:space="preserve"><value>Correction recorded. Waiting for owner responses.</value></data>
+  <data name="Correction_Completed" xml:space="preserve"><value>Correction complete. All owner responses are recorded.</value></data>
+  <data name="Correction_Count" xml:space="preserve"><value>Items resolved · {0} of {1}</value></data>
   <data name="AssociationReview_Correction_AffectedContext" xml:space="preserve"><value>Affected context</value></data>
   <data name="AssociationReview_Correction_AlreadyCorrected" xml:space="preserve"><value>This association has already been corrected.</value></data>
   <data name="AssociationReview_Correction_AuditUnavailable" xml:space="preserve"><value>Audit writing is unavailable, so correction is blocked.</value></data>
@@ -811,6 +866,7 @@
   <data name="WhyProject_SignalClass_Label" xml:space="preserve"><value>Signal class</value></data>
   <data name="WhyProject_SignalClass_MailboxRoutingRule" xml:space="preserve"><value>Mailbox routing rule</value></data>
   <data name="WhyProject_SignalClass_ThreadIdentifier" xml:space="preserve"><value>Thread identifier</value></data>
+  <data name="WhyProject_ViewCorrectionProgress" xml:space="preserve"><value>View correction progress</value></data>
   <data name="WhyProject_SupersedingCorrection_Template" xml:space="preserve"><value>Open superseding correction {0}</value></data>
   <data name="WhyProject_Unavailable" xml:space="preserve"><value>Why this project evidence is unavailable.</value></data>
   <data name="NotificationRouting_Title" xml:space="preserve"><value>Notification routing</value></data>

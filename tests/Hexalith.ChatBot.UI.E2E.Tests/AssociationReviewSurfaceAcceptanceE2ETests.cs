@@ -787,6 +787,76 @@ public sealed class AssociationReviewSurfaceAcceptanceE2ETests
         await AssertZeroAxeViolationsAsync(page, "conflict-reloaded-winner");
     }
 
+    /// <summary>Checks the authorized source and small M1 score contributions on an automatic association.</summary>
+    /// <param name="language">The language used for the interactive review.</param>
+    [Theory]
+    [InlineData("en")]
+    [InlineData("fr")]
+    public async Task AutomaticAssociationShowsSourceEvidenceAndSmallLearnedContributionsAsync(string language)
+    {
+        DateTimeOffset observedAt = new(2026, 12, 19, 10, 15, 0, TimeSpan.Zero);
+        await using RealRenderFixture fixture = new(() => new FakeChatBotClient
+        {
+            ConfigureAssociationRead = status =>
+            {
+                ConfigureTwoCandidates(status, 2, observedAt);
+                Generated.AssociationCandidate source = status.Candidates.First();
+                status.Candidates = [source];
+                status.EvidenceRefs = source.EvidenceRefs;
+                status.Exclusions = [];
+                status.CurrentProjectId = ProjectAlpha;
+                status.CorrectionTargetProjectIds = [ProjectBeta];
+                status.LifecycleState = LifecycleState.Associated;
+                status.Outcome = Generated.AssociationScoringOutcome.AutoAssociated;
+                status.ThresholdBand = Generated.AssociationThresholdBand.Auto;
+                status.ConfidenceScore = source.ConfidenceScore = 0.980401;
+                status.KernelVersion = "association-learned.kernel.m1.v1";
+                status.ReasonCodes = [Generated.AssociationReasonCode.ExplicitProjectIdentifierMatched, Generated.AssociationReasonCode.CorrectionLearnedSignalApplied];
+                status.NextActionReasonCodes = [];
+                Generated.AssociationLearnedSignalProvenance learned = new()
+                {
+                    DatasetVersion = "association-learned.dataset.m1.v1",
+                    SourceAssociationId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+                    SourceCorrectionId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ:correction:3",
+                    TargetProjectId = ProjectAlpha,
+                    PolicySnapshotVersion = "policy-m1-v1",
+                    AuthorizationEvidenceRef = "correction-decision:01ARZ3NDEKTSV4RRFFQ69G5FB1",
+                    FeatureKind = "conversation-thread-correction",
+                    FeatureKey = "thread-001",
+                    WeightClass = "bounded-m1-candidate",
+                    RawWeight = 0.20,
+                    AppliedContribution = 0.000401,
+                    CalibrationRunReference = "eval-run-m1-2026-12",
+                    RedactionState = Generated.AssociationLearnedSignalProvenanceRedactionState.Metadata_only,
+                    ReasonCode = Generated.AssociationReasonCode.CorrectionLearnedSignalApplied,
+                    RecordedAtUtc = observedAt.AddDays(-1),
+                    ExpiresAtUtc = observedAt.AddDays(1),
+                };
+                status.LearnedSignalEvaluations = [learned];
+                source.ConfidenceInputs =
+                [
+                    new Generated.AssociationConfidenceInput
+                    {
+                        SignalClass = Generated.AssociationSignalClass.Correction,
+                        ReasonCode = learned.ReasonCode,
+                        Weight = learned.AppliedContribution,
+                        EvidenceReference = $"correction-learned:{learned.SourceCorrectionId}",
+                        EvidenceFingerprint = "fp-learned",
+                        LearnedProvenance = learned,
+                    },
+                ];
+            },
+        });
+        await fixture.InitializeAsync();
+        fixture.BrowserAvailable.ShouldBeTrue(RealRenderFixture.NoBrowserSkipReason);
+        await using IBrowserContext context = await fixture.NewContextAsync();
+        IPage page = await OpenReviewAsync(context, fixture.BaseUri, AssociationId, language);
+        await Assertions.Expect(page.Locator("[data-chatbot-review-learned-signals]")).ToContainTextAsync("0.000401");
+        await AssertSourceEvidenceAsync(page, language);
+        await Assertions.Expect(page.Locator("[data-chatbot-candidate-learned-provenance]")).ToContainTextAsync("0.000401");
+        await AssertZeroAxeViolationsAsync(page, $"Automatic-Associated-{language}");
+    }
+
     /// <summary>
     /// Story 2.10 live Kestrel + Chromium + axe-core WCAG 2.2 AA acceptance test for S2 correction entry
     /// in both English and French: non-modal inline correction, invalid target &amp; unsafe rationale focus/aria-invalid,
@@ -884,6 +954,7 @@ public sealed class AssociationReviewSurfaceAcceptanceE2ETests
         ILocator rationale = page.Locator("fluent-textarea[id$='association-correction-rationale'] textarea");
         ILocator submitCorrection = page.Locator("[data-chatbot-stable-id$='association-correction-submit'] fluent-button");
 
+        await AssertSourceEvidenceAsync(page, language);
         await AssertZeroAxeViolationsAsync(page, $"Story210-Associated-{language}");
 
         // Invalid correction with no target selected: disabled attempt focuses summary and marks radiogroup invalid ONLY.
@@ -902,6 +973,7 @@ public sealed class AssociationReviewSurfaceAcceptanceE2ETests
         // Select alternate target via keyboard (ArrowDown to Project Beta) and test unsafe rationale validation.
         await page.Keyboard.PressAsync("ArrowDown");
         await Assertions.Expect(radio1).ToHaveAttributeAsync("aria-checked", "true");
+        await AssertSourceEvidenceAsync(page, language);
         (await group.GetAttributeAsync("aria-describedby")).ShouldBeNull();
         await rationale.FillAsync("Bearer\nsecret-token");
         await submitCorrection.ClickAsync();
@@ -973,6 +1045,7 @@ public sealed class AssociationReviewSurfaceAcceptanceE2ETests
         await Assertions.Expect(page.Locator("[id$='correction-targets']")).ToHaveCountAsync(0);
         submissions.Reader.TryRead(out _).ShouldBeTrue();
         (await page.ContentAsync()).ShouldNotContain("Will be cleared on 403");
+        (await page.ContentAsync()).ShouldNotContain("mailbox:project-alpha");
         await AssertZeroAxeViolationsAsync(page, $"Story210-Forbidden-{language}");
 
         phase = "ineligible";
@@ -981,6 +1054,217 @@ public sealed class AssociationReviewSurfaceAcceptanceE2ETests
         await Assertions.Expect(group).ToHaveCountAsync(0);
         await Assertions.Expect(submitCorrection).ToHaveCountAsync(0);
         await AssertZeroAxeViolationsAsync(page, $"Story210-Ineligible-{language}");
+    }
+
+    /// <summary>Exercises the authorized owner history across delay, retry and late completion on the live S2 route.</summary>
+    [Theory]
+    [InlineData("en")]
+    [InlineData("fr")]
+    public async Task CorrectionProgressRetainsFailuresAndIncidentsAfterCompletionAsync(string language)
+    {
+        const string operation = "01ARZ3NDEKTSV4RRFFQ69G5FCM";
+        const string correlation = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+        string incident = new('d', 64);
+        bool french = language == "fr";
+        DateTimeOffset start = new(2026, 12, 19, 10, 15, 0, TimeSpan.Zero);
+        long revision = 6;
+
+        await using RealRenderFixture fixture = new(() => new FakeChatBotClient
+        {
+            ConfigureAssociationRead = status =>
+            {
+                long head = Volatile.Read(ref revision);
+                bool complete = head == 10;
+                ConfigureTwoCandidates(status, head, start);
+                status.Candidates = [];
+                status.EvidenceRefs = [];
+                status.Exclusions = [];
+                status.CorrelationId = correlation;
+                status.OperationId = operation;
+                status.PriorProjectId = ProjectAlpha;
+                status.CurrentProjectId = status.CorrectedProjectId = ProjectBeta;
+                status.PredecessorAssociationId = AssociationId;
+                status.SupersedingCorrectionId = $"{AssociationId}:correction:3";
+                status.IsCorrectedContextStale = !complete;
+                status.LifecycleState = complete ? LifecycleState.Corrected : head == 7 ? LifecycleState.CorrectionDelayed : LifecycleState.Correcting;
+                status.DownstreamImpactStatus = status.PropagationStatus = complete ? "complete" : head == 7 ? "delayed" : "correcting";
+                status.PropagationProgressNumerator = complete ? 3 : 1;
+                status.PropagationProgressDenominator = 3;
+                status.PropagationEstimatedCompletionAtUtc = start.AddMinutes(10);
+                status.ResponsibleOwnerRole = complete ? null : "operations";
+                status.SafeNextAction = complete ? null : head == 7 ? "escalate-to-operations" : "wait-for-propagation";
+                status.RequiredStoreKeys = ["private-store-key"];
+                status.CorrectionActorId = "private-actor-id";
+                status.CorrectionProgress = new()
+                {
+                    SourceVersion = 3,
+                    StartedAtUtc = start,
+                    CompletedAtUtc = complete ? start.AddMinutes(14) : null,
+                    Items =
+                    [
+                        new() { ItemId = new('a', 64), Kind = "association-routing", Owner = "ChatBot", SourceVersion = 2,
+                            RequiredOutcome = "rebuild", State = "success", Attempts = [Attempt(5, "success", 2, 3)] },
+                        new() { ItemId = new('b', 64), Kind = "conversation-record", Owner = "Conversations", SourceVersion = 30,
+                            RequiredOutcome = "repair", State = complete ? "success" : "failed",
+                            Attempts = complete ? [Attempt(6, "failed", 30, 30), Attempt(8, "success", 30, 31)] : [Attempt(6, "failed", 30, 30)] },
+                        new() { ItemId = new('c', 64), Kind = "file-disclosure", Owner = "Folders", SourceVersion = 9,
+                            RequiredOutcome = "disposition", State = complete ? "cannot-repair" : "outstanding",
+                            Attempts = complete ? [Attempt(9, "cannot-repair", 9, 9)] : [] },
+                    ],
+                    Incidents = head < 7 ? [] :
+                    [
+                        new() { IncidentId = incident, Severity = "P2", Revision = 7, DelayedAtUtc = start.AddMinutes(11),
+                            ResponsibleOwnerRole = "operations", SafeNextAction = "escalate-to-operations" },
+                    ],
+                };
+            },
+        });
+        await fixture.InitializeAsync();
+        fixture.BrowserAvailable.ShouldBeTrue(RealRenderFixture.NoBrowserSkipReason);
+        await using IBrowserContext context = await fixture.NewContextAsync();
+        IPage page = await OpenReviewAsync(context, fixture.BaseUri, AssociationId, language);
+        ILocator summary = page.Locator(".chatbot-association-correction");
+        ILocator items = page.Locator("[data-chatbot-correction-item]");
+        ILocator history = page.Locator("[data-chatbot-correction-history]");
+        ILocator refresh = page.Locator("#association-refresh");
+        ILocator blocked = page.Locator("[data-chatbot-correction-ai-blocked]");
+        string failed = french ? "Échec de la tentative" : "Attempt failed";
+        await Assertions.Expect(summary).ToContainTextAsync(french ? "1 sur 3" : "1 of 3");
+        await Assertions.Expect(summary).ToContainTextAsync(french ? "Fin estimée" : "Estimated completion");
+        await Assertions.Expect(summary).ToContainTextAsync(french ? "Attendez la propagation" : "Wait for propagation");
+        await Assertions.Expect(summary).ToContainTextAsync($"{AssociationId}:correction:3");
+        foreach (string id in new[] { operation, correlation, ProjectAlpha, ProjectBeta })
+        {
+            await Assertions.Expect(summary).ToContainTextAsync(id);
+        }
+        await Assertions.Expect(blocked).ToBeVisibleAsync();
+        await Assertions.Expect(items).ToHaveCountAsync(3);
+        for (int i = 0; i < 3; i++)
+        {
+            await Assertions.Expect(items.Nth(i)).ToContainTextAsync(new string("abc"[i], 64));
+        }
+        await Assertions.Expect(items.First).ToContainTextAsync(french ? "Reconstruction confirmée" : "Rebuild confirmed");
+        await Assertions.Expect(items.Nth(1)).ToContainTextAsync(failed);
+        await Assertions.Expect(items.Nth(1)).ToContainTextAsync(french ? "Le responsable peut réessayer" : "The owner can retry");
+        await Assertions.Expect(items.Last).ToContainTextAsync(french ? "Service de dossiers" : "Folder service");
+        await Assertions.Expect(items.Last).ToContainTextAsync(french ? "En attente" : "Outstanding");
+        await Assertions.Expect(history).Not.ToContainTextAsync(incident);
+        await AssertZeroAxeViolationsAsync(page, $"Correction in progress {language}");
+
+        Volatile.Write(ref revision, 7);
+        await refresh.PressAsync("Enter");
+        await Assertions.Expect(history).ToContainTextAsync(incident);
+        await Assertions.Expect(history).ToContainTextAsync("P2");
+        await Assertions.Expect(page.Locator("[data-chatbot-correction-heading]")).ToBeFocusedAsync();
+        await Assertions.Expect(summary).ToContainTextAsync(french ? "Escaladez aux opérations" : "Escalate to operations");
+        await Assertions.Expect(blocked).ToBeVisibleAsync();
+        await AssertZeroAxeViolationsAsync(page, $"Correction delayed {language}");
+
+        Volatile.Write(ref revision, 10);
+        await refresh.PressAsync("Enter");
+        await Assertions.Expect(summary).ToContainTextAsync(french ? "3 sur 3" : "3 of 3");
+        await Assertions.Expect(page.Locator("[data-chatbot-correction-heading]")).ToBeFocusedAsync();
+        await Assertions.Expect(summary).ToContainTextAsync(french ? "Correction terminée" : "Correction complete");
+        await Assertions.Expect(summary).Not.ToContainTextAsync(french ? "Escaladez" : "Escalate");
+        await Assertions.Expect(blocked).ToHaveCountAsync(0);
+        await Assertions.Expect(items.Nth(1)).ToContainTextAsync(french ? "Réparation confirmée" : "Repair confirmed");
+        await Assertions.Expect(items.Nth(1)).ToContainTextAsync(failed);
+        await Assertions.Expect(items.Nth(1)).Not.ToContainTextAsync(french ? "Le responsable peut réessayer" : "The owner can retry");
+        await Assertions.Expect(items.Nth(1)).ToContainTextAsync(french ? "de 30 à 31" : "from 30 to 31");
+        await Assertions.Expect(items.Last).ToContainTextAsync(french ? "Réparation impossible" : "Cannot repair");
+        await Assertions.Expect(history).ToContainTextAsync(incident);
+        await Assertions.Expect(history).ToContainTextAsync("P2");
+        foreach (string token in new[] { "private-actor-id", "private-store-key", "cannot-repair", "escalate-to-operations", "conversation-record" })
+        {
+            (await page.ContentAsync()).ShouldNotContain(token);
+        }
+        await AssertZeroAxeViolationsAsync(page, $"Correction completed late {language}");
+
+        Generated.AssociationCorrectionAttempt Attempt(long atRevision, string outcome, long before, long after)
+            => new()
+            {
+                Revision = atRevision,
+                StartedAtUtc = start.AddMinutes(atRevision > 7 ? atRevision + 3 : atRevision - 5),
+                CompletedAtUtc = start.AddMinutes(atRevision > 7 ? atRevision + 4 : atRevision - 4),
+                OldSourceVersion = before,
+                NewSourceVersion = after,
+                Outcome = outcome,
+            };
+    }
+
+    /// <summary>A new destination selection cannot relabel a completed correction and its owner responses.</summary>
+    [Theory]
+    [InlineData("en")]
+    [InlineData("fr")]
+    public async Task CompletedCorrectionKeepsItsDestinationWhileDraftingTheNextCorrectionAsync(string language)
+    {
+        const string next = "project-gamma";
+        const string operation = "01ARZ3NDEKTSV4RRFFQ69G5FCM";
+        DateTimeOffset start = new(2026, 12, 19, 10, 15, 0, TimeSpan.Zero);
+        await using RealRenderFixture fixture = new(() => new FakeChatBotClient
+        {
+            ConfigureAssociationRead = status =>
+            {
+                ConfigureTwoCandidates(status, 6, start);
+                status.Candidates = [];
+                status.EvidenceRefs = [];
+                status.Exclusions = [];
+                status.LifecycleState = LifecycleState.Corrected;
+                status.OperationId = operation;
+                status.PriorProjectId = ProjectAlpha;
+                status.CurrentProjectId = status.CorrectedProjectId = ProjectBeta;
+                status.PredecessorAssociationId = AssociationId;
+                status.SupersedingCorrectionId = $"{AssociationId}:correction:3";
+                status.DownstreamImpactStatus = status.PropagationStatus = "complete";
+                status.PropagationProgressNumerator = status.PropagationProgressDenominator = 1;
+                status.CorrectionTargetProjectIds = [next];
+                status.CorrectionProgress = new()
+                {
+                    SourceVersion = 3,
+                    StartedAtUtc = start,
+                    CompletedAtUtc = start.AddMinutes(2),
+                    Items = [new()
+                    {
+                        ItemId = new string('a', 64), Kind = "association-routing", Owner = "ChatBot", SourceVersion = 2,
+                        RequiredOutcome = "rebuild", State = "success",
+                        Attempts = [new() { Revision = 5, StartedAtUtc = start, CompletedAtUtc = start.AddMinutes(1),
+                            OldSourceVersion = 2, NewSourceVersion = 3, Outcome = "success" }],
+                    }],
+                };
+            },
+            SubmissionObserved = (_, _, _) => throw new InvalidOperationException("Draft selection cannot submit a correction."),
+        });
+        await fixture.InitializeAsync();
+        fixture.BrowserAvailable.ShouldBeTrue(RealRenderFixture.NoBrowserSkipReason);
+        await using IBrowserContext context = await fixture.NewContextAsync();
+        IPage page = await OpenReviewAsync(context, fixture.BaseUri, AssociationId, language);
+        ILocator summary = page.Locator(".chatbot-association-correction");
+        ILocator target = summary.Locator("[id$='correction-target-0']");
+        string destination = language == "fr" ? $"Projet cible {ProjectBeta}" : $"Target project {ProjectBeta}";
+        await Assertions.Expect(summary).ToContainTextAsync(destination);
+        await target.PressAsync("Enter");
+        await Assertions.Expect(target).ToHaveAttributeAsync("aria-checked", "true");
+        await Assertions.Expect(page.Locator("[data-chatbot-selected-project-summary]")).ToContainTextAsync(next);
+        await Assertions.Expect(summary).ToContainTextAsync(language == "fr" ? "Correction terminée" : "Correction complete");
+        await Assertions.Expect(summary).ToContainTextAsync(ProjectAlpha);
+        await Assertions.Expect(summary).ToContainTextAsync(operation);
+        await Assertions.Expect(page.Locator("[data-chatbot-correction-item]")).ToContainTextAsync(
+            language == "fr" ? "Reconstruction confirmée" : "Rebuild confirmed");
+        await Assertions.Expect(summary).ToContainTextAsync(destination);
+        await AssertZeroAxeViolationsAsync(page, $"Completed correction and distinct draft {language}");
+    }
+
+    private static async Task AssertSourceEvidenceAsync(IPage page, string language)
+    {
+        ILocator source = page.Locator($"[data-chatbot-comparison-candidate='{ProjectAlpha}']");
+        await Assertions.Expect(source).ToBeVisibleAsync();
+        await Assertions.Expect(source.Locator("[data-chatbot-evidence-state='Available']")).ToContainTextAsync("mailbox:project-alpha");
+        await Assertions.Expect(page.Locator("[data-chatbot-evidence-freshness]")).ToHaveCountAsync(1);
+        ILocator freshness = page.Locator("[data-chatbot-evidence-freshness='fresh']");
+        await Assertions.Expect(freshness).ToBeVisibleAsync();
+        await Assertions.Expect(freshness).ToContainTextAsync(language == "fr" ? "Fraîche" : "Fresh");
+        await Assertions.Expect(freshness).ToContainTextAsync("2026");
+        (await page.ContentAsync()).ShouldNotContain("mailbox:project-beta");
     }
 
     private static async Task<IPage> OpenReviewAsync(IBrowserContext context, string baseUri, string associationId, string language)

@@ -72,4 +72,5 @@ internal sealed record AssociationNotification(
     long? PropagationGeneration = null,
     string? PropagationEventDigest = null,
     IReadOnlyList<AssociationLearnedSignalProvenance>? LearnedSignalEvaluations = null,
-    bool CorrectionEvidenceEnabled = false);
+    bool CorrectionEvidenceEnabled = false,
+    CorrectionProgressProjection? CorrectionProgress = null);

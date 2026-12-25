@@ -170,6 +170,8 @@ public static class AssociationContractTests
         string json = JsonSerializer.Serialize(status, new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
         json.ShouldContain("\"lifecycleState\":\"Correcting\"");
+        json.ShouldNotContain("\"correctionProgress\"");
+        json.ShouldNotContain("\"correctionHistory\"");
         json.ShouldContain("\"correctionKind\":\"project-reassignment\"");
         json.ShouldContain("\"downstreamImpactStatus\":\"correcting\"");
         json.ShouldContain("\"propagationStatus\":\"correcting\"");
@@ -187,6 +189,50 @@ public static class AssociationContractTests
         json.ShouldNotContain("raw provider payload", Case.Insensitive);
         json.ShouldNotContain("Secret Project", Case.Sensitive);
         json.ShouldNotContain("raw exception", Case.Insensitive);
+
+        DateTimeOffset start = status.DetectedAt;
+        AssociationCorrectionHistoryEntry prior = new(
+            status.AssociationId, $"{status.AssociationId}:correction:3", "project-000", "project-001",
+            "01ARZ3NDEKTSV4RRFFQ69G5FB1", "01ARZ3NDEKTSV4RRFFQ69G5FB2", start.AddMinutes(10),
+            new(3, start,
+                [new(new string('e', 64), "folder-record", "Folders", 12, "repair", "success",
+                    [new(5, start, start.AddMinutes(1), 12, 13, "success")])], [], start.AddMinutes(2)));
+        var later = status with { SourceVersion = 7, CorrectionHistory = [prior] };
+        JsonElement routing = JsonSerializer.SerializeToElement(later, JsonSerializerOptions.Web);
+        JsonElement history = routing.GetProperty("correctionHistory");
+        history.GetArrayLength().ShouldBe(1);
+        JsonElement.DeepEquals(history[0], JsonSerializer.SerializeToElement(prior, JsonSerializerOptions.Web)).ShouldBeTrue();
+    }
+
+    [Fact]
+    public static void CorrectionProgressShouldExposeOnlyAuthorizedMetadataInTheRoutingContract()
+    {
+        YamlMappingNode schemas = Mapping(Mapping(LoadContract(), "components"), "schemas");
+        YamlMappingNode routing = Mapping(schemas, nameof(AssociationRoutingStatus));
+        Sequence(routing, "required").Children.Select(node => node.ToString()).ShouldNotContain("correctionProgress");
+        Mapping(Mapping(routing, "properties"), "correctionProgress")["$ref"].ToString()
+            .ShouldBe("#/components/schemas/AssociationCorrectionProgress");
+        Sequence(routing, "required").Children.Select(node => node.ToString()).ShouldNotContain("correctionHistory");
+        YamlMappingNode history = Mapping(Mapping(routing, "properties"), "correctionHistory");
+        history["type"].ToString().ShouldBe("array");
+        Mapping(history, "items")["$ref"].ToString().ShouldBe("#/components/schemas/AssociationCorrectionHistoryEntry");
+
+        CheckSchema<AssociationCorrectionHistoryEntry>(["associationId", "correctionId", "priorProjectId", "correctedProjectId",
+            "operationId", "correlationId", "estimatedCompletionAtUtc", "progress"]);
+        CheckSchema<AssociationCorrectionProgress>(["sourceVersion", "startedAtUtc", "items", "incidents"], ["completedAtUtc"]);
+        CheckSchema<AssociationCorrectionItem>(["itemId", "kind", "owner", "sourceVersion", "requiredOutcome", "state", "attempts"]);
+        CheckSchema<AssociationCorrectionAttempt>(["revision", "startedAtUtc", "completedAtUtc", "oldSourceVersion", "newSourceVersion", "outcome"]);
+        CheckSchema<AssociationCorrectionIncident>(["incidentId", "severity", "revision", "delayedAtUtc", "responsibleOwnerRole", "safeNextAction"]);
+
+        void CheckSchema<T>(string[] required, string[]? optional = null)
+        {
+            YamlMappingNode schema = Mapping(schemas, typeof(T).Name);
+            schema["additionalProperties"].ToString().ShouldBe("false");
+            string[] fields = [.. required, .. optional ?? []];
+            Sequence(schema, "required").Children.Select(node => node.ToString()).ShouldBe(required, ignoreOrder: true);
+            Mapping(schema, "properties").Children.Keys.Select(node => node.ToString()).ShouldBe(fields, ignoreOrder: true);
+            typeof(T).GetProperties().Select(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name)).ShouldBe(fields, ignoreOrder: true);
+        }
     }
 
     [Fact]
