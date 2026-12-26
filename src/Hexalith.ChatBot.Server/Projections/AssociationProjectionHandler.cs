@@ -441,9 +441,9 @@ internal sealed class AssociationProjectionHandler
             notification.CorrectionKind,
             notification.PriorProjectId,
             notification.CorrectedProjectId,
-            notification.PredecessorAssociationId,
-            notification.SupersedesAssociationId,
-            notification.SupersededByAssociationId,
+            notification.PredecessorAssociationId ?? existing?.PredecessorAssociationId,
+            notification.SupersedesAssociationId ?? existing?.SupersedesAssociationId,
+            notification.SupersededByAssociationId ?? existing?.SupersededByAssociationId,
             notification.CorrectionRationale,
             notification.CorrectionRationaleRedactionState,
             notification.CorrectionActorId,
@@ -490,6 +490,11 @@ internal sealed class AssociationProjectionHandler
             LearnedSignalEvaluations = startsNewCorrection || notification.DecisionKind is not null &&
                 notification.Outcome != AssociationScoringOutcome.AutoAssociated
                 ? null : notification.LearnedSignalEvaluations ?? priorPropagation?.LearnedSignalEvaluations,
+            SuccessorAssociationId = notification.SuccessorAssociationId ?? existing?.SuccessorAssociationId,
+            FailureReasonCode = notification.FailureReasonCode ?? (notification.LifecycleState == LifecycleState.Failed ? existing?.FailureReasonCode : null),
+            AttemptCount = notification.AttemptCount ?? (notification.LifecycleState == LifecycleState.Failed ? existing?.AttemptCount : null),
+            RetryProfileVersion = notification.RetryProfileVersion ?? (notification.LifecycleState == LifecycleState.Failed ? existing?.RetryProfileVersion : null),
+            RescoredOnResume = notification.RescoredOnResume,
         };
         if (!view.CanProject)
         {
@@ -497,6 +502,27 @@ internal sealed class AssociationProjectionHandler
         }
 
         await _store.SaveAsync(view, cancellationToken).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(view.SupersedesAssociationId) &&
+            !string.Equals(view.SupersedesAssociationId, view.AssociationId, StringComparison.Ordinal))
+        {
+            AssociationCandidateView? predecessor = await _store
+                .GetAsync(view.TenantId, view.SupersedesAssociationId, cancellationToken)
+                .ConfigureAwait(false);
+            if (predecessor is not null &&
+                string.Equals(predecessor.IntakeId, view.IntakeId, StringComparison.Ordinal) &&
+                predecessor.LifecycleState is LifecycleState.Rejected or LifecycleState.Failed or LifecycleState.Skipped &&
+                string.IsNullOrWhiteSpace(predecessor.SupersededByAssociationId))
+            {
+                await _store.SaveAsync(
+                    predecessor with
+                    {
+                        SupersededByAssociationId = view.AssociationId,
+                        SuccessorAssociationId = view.AssociationId,
+                    },
+                    cancellationToken).ConfigureAwait(false);
+            }
+        }
+
         await ProjectConversationAsync(view, runSideEffects, cancellationToken).ConfigureAwait(false);
         await ReconcileCompletionAsync(view, cancellationToken).ConfigureAwait(false);
         return ProjectionOutcome.Applied;

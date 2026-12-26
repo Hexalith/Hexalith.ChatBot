@@ -72,7 +72,24 @@ internal sealed class InMemoryCoarseIdempotencyStore(ISystemClock clock) : IIdem
                     domain = null;
                 }
 
-                if (domain is not null)
+                if (domain is null && proposed.LegacyKeyHash is { } legacyKey &&
+                    _records.TryGetValue(legacyKey, out PendingRecord? legacyDomain))
+                {
+                    if (legacyDomain.Record.PriorOutcome is not null && legacyDomain.Record.ExpiresAt <= clock.UtcNow)
+                    {
+                        _records.Remove(legacyKey);
+                    }
+                    else
+                    {
+                        replay = legacyDomain;
+                    }
+                }
+
+                if (replay is not null)
+                {
+                    // Legacy key match found; resolve replay below.
+                }
+                else if (domain is not null)
                 {
                     if (!string.Equals(domain.Record.CanonicalEquivalenceHash, proposed.CanonicalEquivalenceHash, StringComparison.Ordinal))
                     {
@@ -129,6 +146,13 @@ internal sealed class InMemoryCoarseIdempotencyStore(ISystemClock clock) : IIdem
                 }
 
                 replay = domain;
+            }
+            else if (proposed.LegacyKeyHash is { } legacyKey &&
+                _records.TryGetValue(legacyKey, out PendingRecord? legacyDomain) &&
+                !IsExpiredReservation(legacyDomain) &&
+                (legacyDomain.Record.PriorOutcome is null || legacyDomain.Record.ExpiresAt > clock.UtcNow))
+            {
+                replay = legacyDomain;
             }
             else
             {

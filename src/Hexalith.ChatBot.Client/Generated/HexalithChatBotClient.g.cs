@@ -3594,6 +3594,77 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("hasPartialOutputs", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool? HasPartialOutputs { get; set; } = default!;
 
+        /// <summary>
+        /// Linked successor operation ULID created by authorized retry or reprocessing.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("successorOperationId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? SuccessorOperationId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("retryProfileVersion", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? RetryProfileVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("failureClassification", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public RecoveryFailureClassificationState? FailureClassification { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("operationalState", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public OperationalStatusIndicator? OperationalState { get; set; } = default!;
+
+        /// <summary>
+        /// Indicates whether this operation reached a terminal state that cannot reopen in place.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("isTerminal", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? IsTerminal { get; set; } = default!;
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum RecoveryFailureClassificationState
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"pending")]
+        Pending = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"review")]
+        Review = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"retryable")]
+        Retryable = 2,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"failed")]
+        Failed = 3,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"quarantined")]
+        Quarantined = 4,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"skipped")]
+        Skipped = 5,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"terminal")]
+        Terminal = 6,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum OperationalStatusIndicator
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"ready")]
+        Ready = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"waiting")]
+        Waiting = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"stale")]
+        Stale = 2,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"blocked")]
+        Blocked = 3,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"terminal")]
+        Terminal = 4,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -5791,6 +5862,51 @@ namespace Hexalith.ChatBot.Client.Generated
         [System.Runtime.Serialization.EnumMember(Value = @"a6_contract_unapproved")]
         A6_contract_unapproved = 99,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"graph_permission_revoked")]
+        Graph_permission_revoked = 100,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"graph_token_expired")]
+        Graph_token_expired = 101,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"graph_throttled")]
+        Graph_throttled = 102,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"graph_partial_access")]
+        Graph_partial_access = 103,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"graph_delayed_delivery")]
+        Graph_delayed_delivery = 104,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"graph_subscription_expired")]
+        Graph_subscription_expired = 105,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"graph_permission_drift")]
+        Graph_permission_drift = 106,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"mailbox_scope_mismatch")]
+        Mailbox_scope_mismatch = 107,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"mailbox_out_of_scope_skipped")]
+        Mailbox_out_of_scope_skipped = 108,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"workflow_lease_expired")]
+        Workflow_lease_expired = 109,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"workflow_poison_quarantined")]
+        Workflow_poison_quarantined = 110,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"association_failed")]
+        Association_failed = 111,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"association_skipped")]
+        Association_skipped = 112,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"association_rescored")]
+        Association_rescored = 113,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"mailbox_intake_retry_started")]
+        Mailbox_intake_retry_started = 114,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -5880,6 +5996,36 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [Newtonsoft.Json.JsonProperty("dataClassContract", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public MailboxSourceDataClassContract? DataClassContract { get; set; } = default!;
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class RetryMailboxIntake
+    {
+
+        [Newtonsoft.Json.JsonProperty("retryIntakeId", Required = Newtonsoft.Json.Required.Always)]
+        public string RetryIntakeId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceIntakeId", Required = Newtonsoft.Json.Required.Always)]
+        public string SourceIntakeId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("mailboxId", Required = Newtonsoft.Json.Required.Always)]
+        public string MailboxId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("providerMessageId", Required = Newtonsoft.Json.Required.Always)]
+        public string ProviderMessageId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("failureReasonCode", Required = Newtonsoft.Json.Required.Always)]
+        public string FailureReasonCode { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("expectedRevision", Required = Newtonsoft.Json.Required.Always)]
+        public long ExpectedRevision { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("retryProfileVersion", Required = Newtonsoft.Json.Required.Always)]
+        public string RetryProfileVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("schemaVersion", Required = Newtonsoft.Json.Required.Always)]
+        public string SchemaVersion { get; set; } = default!;
 
     }
 
@@ -7082,6 +7228,85 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [Newtonsoft.Json.JsonProperty("evidenceReference", Required = Newtonsoft.Json.Required.Always)]
         public string EvidenceReference { get; set; } = default!;
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ReprocessEmailAssociation
+    {
+
+        [Newtonsoft.Json.JsonProperty("predecessorAssociationId", Required = Newtonsoft.Json.Required.Always)]
+        public string PredecessorAssociationId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("successorAssociationId", Required = Newtonsoft.Json.Required.Always)]
+        public string SuccessorAssociationId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("intakeId", Required = Newtonsoft.Json.Required.Always)]
+        public string IntakeId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("candidateEvidenceFingerprint", Required = Newtonsoft.Json.Required.Always)]
+        public string CandidateEvidenceFingerprint { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceVersion", Required = Newtonsoft.Json.Required.Always)]
+        public long SourceVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("schemaVersion", Required = Newtonsoft.Json.Required.Always)]
+        public string SchemaVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Always)]
+        public string DecisionSlotId { get; set; } = default!;
+
+        /// <summary>
+        /// Expected predecessor association stream revision.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("expectedRevision", Required = Newtonsoft.Json.Required.Always)]
+        public long ExpectedRevision { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("reason", Required = Newtonsoft.Json.Required.Always)]
+        public string Reason { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("predecessorDecisionEnvelopeId", Required = Newtonsoft.Json.Required.Always)]
+        public string PredecessorDecisionEnvelopeId { get; set; } = default!;
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class MarkEmailAssociationFailed
+    {
+
+        [Newtonsoft.Json.JsonProperty("associationId", Required = Newtonsoft.Json.Required.Always)]
+        public string AssociationId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("intakeId", Required = Newtonsoft.Json.Required.Always)]
+        public string IntakeId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("candidateEvidenceFingerprint", Required = Newtonsoft.Json.Required.Always)]
+        public string CandidateEvidenceFingerprint { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceVersion", Required = Newtonsoft.Json.Required.Always)]
+        public long SourceVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("schemaVersion", Required = Newtonsoft.Json.Required.Always)]
+        public string SchemaVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Always)]
+        public string DecisionSlotId { get; set; } = default!;
+
+        /// <summary>
+        /// Expected association stream revision.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("expectedRevision", Required = Newtonsoft.Json.Required.Always)]
+        public long ExpectedRevision { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("failureReasonCode", Required = Newtonsoft.Json.Required.Always)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public ChatBotMessageCode FailureReasonCode { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("attemptCount", Required = Newtonsoft.Json.Required.Always)]
+        public int AttemptCount { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("retryProfileVersion", Required = Newtonsoft.Json.Required.Always)]
+        public string RetryProfileVersion { get; set; } = default!;
 
     }
 
@@ -9932,6 +10157,12 @@ namespace Hexalith.ChatBot.Client.Generated
         public string? DecisionEnvelopeId { get; set; } = default!;
 
         /// <summary>
+        /// Stable decision slot identifier of the latest recorded disposition.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? DecisionSlotId { get; set; } = default!;
+
+        /// <summary>
         /// The assigned reviewer may request a fresh review.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("canResume", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
@@ -10147,6 +10378,45 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [Newtonsoft.Json.JsonProperty("learnedSignalEvaluations", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public System.Collections.Generic.ICollection<AssociationLearnedSignalProvenance>? LearnedSignalEvaluations { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("successorAssociationId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? SuccessorAssociationId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("canReprocess", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? CanReprocess { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("isTerminal", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? IsTerminal { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("retryCount", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int? RetryCount { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("maxAttempts", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int? MaxAttempts { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("retryProfileVersion", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? RetryProfileVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("failureReasonCode", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public ChatBotMessageCode? FailureReasonCode { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("failureClassification", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public RecoveryFailureClassificationState? FailureClassification { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("operationalState", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public OperationalStatusIndicator? OperationalState { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("retryEligible", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? RetryEligible { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("priorOutcome", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public PriorCommandOutcome? PriorOutcome { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("rescoredOnResume", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? RescoredOnResume { get; set; } = default!;
 
     }
 

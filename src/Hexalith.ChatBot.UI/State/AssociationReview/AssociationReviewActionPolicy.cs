@@ -86,11 +86,11 @@ public static class AssociationReviewActionPolicy
             return "awaiting-other-actor";
         }
 
-        // Terminal decisions remain immutable. Only a separate linked annotation may be submitted.
-        bool annotation = code == "annotate";
+        // Terminal decisions remain immutable. Only a separate linked annotation or authorized successor reprocess may be submitted.
+        bool allowedOnTerminal = code is "annotate" or "reprocess";
         return ResolveDecisionDisabledReasonCode(
-            review.IsTerminal && !annotation, isSubmitting, code == "choose-candidate", selected is not null,
-            annotation
+            review.IsTerminal && !allowedOnTerminal, isSubmitting, code == "choose-candidate", selected is not null,
+            allowedOnTerminal
                 ? review.DisabledActionReasonCodes.Where(static reason => reason is not ("terminal-state" or "already-decided")).ToArray()
                 : review.DisabledActionReasonCodes);
     }

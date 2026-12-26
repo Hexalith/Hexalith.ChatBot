@@ -189,7 +189,8 @@ internal sealed class CommandGateway(
             await AbortUndispatchedIndependentlyAsync(idempotency, response).ConfigureAwait(false);
             return ChatBotGatewayResult.Denied(refusal.Reason switch
             {
-                Contracts.Messages.ChatBotMessageCodes.AssociationStaleEvidence when Association.AssociationDecisionInput.Supports(submission.Request.CommandType) =>
+                Contracts.Messages.ChatBotMessageCodes.AssociationStaleEvidence when Association.AssociationDecisionInput.Supports(submission.Request.CommandType) ||
+                    string.Equals(submission.Request.CommandType, nameof(Contracts.Commands.ReprocessEmailAssociation), StringComparison.Ordinal) =>
                     problemDetailsFactory.CreateIdempotencyConflict(submission.CorrelationId, submission.TaskId, refusal.Reason),
                 ChatBotAuthorizationReasonCodes.AuthorizationDenied or Contracts.Messages.ChatBotRefusalReasonCodes.CorrectedContextInvalidated
                     or Governance.AiMediation.TaskIntentReasonCodes.StaleCorrectedContext =>

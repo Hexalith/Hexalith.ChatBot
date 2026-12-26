@@ -19,6 +19,8 @@ internal static class AssociationProjectionTranslator
     public static readonly string DecisionDeferredEventType = typeof(MailboxEmailAssociationDeferred).FullName!;
     public static readonly string DecisionResumedEventType = typeof(MailboxEmailAssociationResumed).FullName!;
     public static readonly string DecisionSkippedEventType = typeof(MailboxEmailAssociationSkipped).FullName!;
+    public static readonly string DecisionFailedEventType = typeof(MailboxEmailAssociationFailed).FullName!;
+    public static readonly string AssociationReprocessedEventType = typeof(MailboxEmailAssociationReprocessed).FullName!;
     public static readonly string AnnotationEventType = typeof(MailboxAssociationAnnotated).FullName!;
     public static readonly string DecisionNeedsReviewEventType = typeof(MailboxEmailAssociationMarkedNeedsReview).FullName!;
     public static readonly string CorrectionAcceptedEventType = typeof(MailboxEmailAssociationCorrected).FullName!;
@@ -70,10 +72,35 @@ internal static class AssociationProjectionTranslator
         AssociationDecisionAudit? decision = published.DecisionAudit;
         bool confirmed = published.EventTypeName == DecisionConfirmedEventType;
         bool correctionAccepted = published.EventTypeName == CorrectionAcceptedEventType;
+        bool decisionFailed = published.EventTypeName == DecisionFailedEventType;
+        bool reprocessed = published.EventTypeName == AssociationReprocessedEventType;
         AssociationDecisionKind? expectedKind = DecisionKindFor(published.EventTypeName);
         if (published.ImpactManifest is not null && !correctionAccepted ||
-            decision is not null && expectedKind is null && !correctionAccepted ||
+            decision is not null && expectedKind is null && !correctionAccepted && !decisionFailed ||
             correctionAccepted && !ValidCorrection(published, decision) ||
+            decisionFailed && (decision is null ||
+                !AssociationDecisionInput.Permitted(nameof(MarkEmailAssociationFailed), decision.ActorType, decision.Origin) ||
+                decision.ExpectedRevision != published.SequenceNumber - 1 ||
+                decision.DecisionSlotId != AssociationDecisionSlot.ForRound(published.AggregateId, decision.ExpectedRevision) ||
+                !ChatBotOperationId.TryParse(decision.EnvelopeId, out _) ||
+                !AssociationDecisionAudit.Digest(decision.CaptureDigest) ||
+                published.PayloadAssociationId is not null && published.PayloadAssociationId != published.AggregateId ||
+                published.PayloadSourceVersion is not null && published.PayloadSourceVersion != published.SequenceNumber ||
+                published.RetentionClass != "collaboration_input" || published.RedactionState != "metadata_only" ||
+                published.ActorId != decision.ActorId || published.ActorType != decision.ActorType ||
+                published.CorrelationId != decision.CorrelationId || published.SurfaceOrigin != decision.Origin ||
+                decision.ExpiresAt <= decision.CheckedAt ||
+                !Contracts.Messages.ChatBotMessageCatalog.IsKnown(published.FailureReasonCode) ||
+                published.AttemptCount is null or < 1 ||
+                !string.Equals(published.RetryProfileVersion, Contracts.Recovery.RetryProfileCatalog.VersionV1, StringComparison.Ordinal)) ||
+            reprocessed && (string.IsNullOrWhiteSpace(published.PredecessorAssociationId) ||
+                !AssociationWorkflowId.TryParse(published.PredecessorAssociationId, out _) ||
+                string.Equals(published.PredecessorAssociationId, published.AggregateId, StringComparison.Ordinal) ||
+                !string.Equals(published.SupersedesAssociationId, published.PredecessorAssociationId, StringComparison.Ordinal) ||
+                !AssociationDecisionAudit.Digest(published.CaptureDigest) ||
+                published.PayloadAssociationId is not null && published.PayloadAssociationId != published.AggregateId ||
+                published.PayloadSourceVersion is not null && published.PayloadSourceVersion != published.SequenceNumber ||
+                published.RetentionClass != "collaboration_input" || published.RedactionState != "metadata_only") ||
             expectedKind is not null && (published.DecisionKind != expectedKind ||
                 published.LifecycleState is { } declared && declared != lifecycleState ||
                 decision is null && published.DecisionKind is AssociationDecisionKind.Skip or AssociationDecisionKind.Resume ||
@@ -174,7 +201,7 @@ internal static class AssociationProjectionTranslator
             published.ThresholdBand,
             published.ConfidenceScore,
             candidates,
-            IsDecisionEvent(published.EventTypeName) ? [] : published.Exclusions ?? [],
+            IsDecisionEvent(published.EventTypeName) && !published.RescoredOnResume ? [] : published.Exclusions ?? [],
             published.ThresholdPolicyVersion,
             published.DerivationKernelVersion,
             published.RedactionState,
@@ -185,7 +212,7 @@ internal static class AssociationProjectionTranslator
             published.DecisionKind,
             published.ActorId,
             published.ActorType,
-            published.DecidedAt,
+            published.DecidedAt ?? published.FailedAt,
             null,
             published.DecisionNoteRedactionState,
             published.SurfaceOrigin,
@@ -216,18 +243,18 @@ internal static class AssociationProjectionTranslator
             propagation.IsStale,
             published.ImpactManifest is not null || audit?.Pending == true
                 ? DaprCorrectionPropagationCoordinator.ResponsibleOwnerRole
-                : published.ResponsibleOwnerRole ?? (correction ? "project-owner" : null),
+                : published.ResponsibleOwnerRole ?? published.OwnerRole ?? (correction ? "project-owner" : null),
             published.ImpactManifest is not null ? DaprCorrectionPropagationCoordinator.PendingNextSafeAction
                 : audit?.Pending == true ? "retry-status"
                 : decision?.NextAction ?? published.SafeNextAction ?? (correction ? "wait-for-propagation" : null),
             published.ExternalSender,
             published.StrictnessPolicy,
-            decision?.Reason ?? published.RoutingReason ?? audit?.Reason,
+            decision?.Reason ?? published.ReprocessReason ?? published.RoutingReason ?? audit?.Reason,
             published.ReasonCodes,
             published.ImpactManifest?.OperationId ?? audit?.OperationId,
             audit?.Pending == true,
             decision?.EnvelopeId,
-            decision?.CaptureDigest ?? audit?.CaptureDigest,
+            decision?.CaptureDigest ?? published.CaptureDigest ?? audit?.CaptureDigest,
             decision?.OwnerId,
             decision?.RevisitAt,
             IsPropagationEvent(published.EventTypeName) ? published.PayloadSourceVersion : published.ImpactManifest?.SourceVersion,
@@ -239,7 +266,12 @@ internal static class AssociationProjectionTranslator
             }) : null,
             published.LearnedSignalEvaluations,
             published.CorrectionEvidenceEnabled,
-            published.ImpactManifest is { } manifest ? CorrectionProgressProjection.Freeze(manifest) : null);
+            published.ImpactManifest is { } manifest ? CorrectionProgressProjection.Freeze(manifest) : null,
+            SuccessorAssociationId: published.SuccessorAssociationId ?? decision?.SuccessorAssociationId,
+            FailureReasonCode: decisionFailed ? published.FailureReasonCode : null,
+            AttemptCount: decisionFailed ? published.AttemptCount : null,
+            RetryProfileVersion: decisionFailed ? published.RetryProfileVersion : null,
+            RescoredOnResume: published.RescoredOnResume);
     }
 
     private static bool ValidCorrection(PublishedAssociationEvent published, AssociationDecisionAudit? decision)
@@ -367,6 +399,16 @@ internal static class AssociationProjectionTranslator
             return AssociationScoringOutcome.FailedClosed;
         }
 
+        if (string.Equals(published.EventTypeName, DecisionFailedEventType, StringComparison.Ordinal))
+        {
+            return AssociationScoringOutcome.FailedClosed;
+        }
+
+        if (string.Equals(published.EventTypeName, AssociationReprocessedEventType, StringComparison.Ordinal))
+        {
+            return AssociationScoringOutcome.CandidatesGenerated;
+        }
+
         if (IsDecisionEvent(published.EventTypeName))
         {
             return published.Outcome ?? AssociationScoringOutcome.CandidatesGenerated;
@@ -383,6 +425,8 @@ internal static class AssociationProjectionTranslator
     private static LifecycleState LifecycleFor(PublishedAssociationEvent published, AssociationScoringOutcome outcome)
     {
         if (published.EventTypeName == DecisionSkippedEventType) { return LifecycleState.Skipped; }
+        if (published.EventTypeName == DecisionFailedEventType) { return LifecycleState.Failed; }
+        if (published.EventTypeName == AssociationReprocessedEventType) { return LifecycleState.Received; }
         if (published.EventTypeName == DecisionResumedEventType) { return LifecycleState.NeedsReview; }
         if (!IsDecisionEvent(published.EventTypeName) && !IsCorrectionEvent(published.EventTypeName) &&
             published.LifecycleState is { } lifecycleState)
@@ -438,6 +482,7 @@ internal static class AssociationProjectionTranslator
 
     internal static bool IsAssociationEvent(string eventType)
         => eventType == AnnotationEventType || eventType == CandidatesGeneratedEventType || eventType == AutoAssociatedEventType || eventType == FailedClosedEventType ||
+            eventType == DecisionFailedEventType || eventType == AssociationReprocessedEventType ||
             IsDecisionEvent(eventType) || IsCorrectionEvent(eventType);
 
     private static bool IsDecisionEvent(string? eventTypeName) => DecisionKindFor(eventTypeName) is not null;

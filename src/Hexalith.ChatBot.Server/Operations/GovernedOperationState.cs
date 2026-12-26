@@ -134,6 +134,29 @@ public sealed class GovernedOperationState
 
     public string? MailboxIntakeId { get; private set; }
 
+    /// <summary>Current source intake stream revision incremented by capture and linked retry attempts.</summary>
+    public long MailboxIntakeRevision { get; private set; }
+
+    /// <summary>Number of linked immutable mailbox intake retry attempts recorded on this source stream.</summary>
+    public int MailboxIntakeRetryCount { get; private set; }
+
+    /// <summary>Set of recorded mailbox intake retry attempt ULIDs.</summary>
+    public IReadOnlySet<string> MailboxIntakeRetryIds => _mailboxIntakeRetryIds;
+
+    /// <summary>Latest linked mailbox intake retry attempt ULID.</summary>
+    public string? LastMailboxIntakeRetryId { get; private set; }
+
+    /// <summary>Latest retryable mailbox intake failure reason code.</summary>
+    public string? LastMailboxIntakeFailureReasonCode { get; private set; }
+
+    /// <summary>Retry Profile version recorded on the latest mailbox intake retry attempt.</summary>
+    public string? MailboxIntakeRetryProfileVersion { get; private set; }
+
+    /// <summary>Scheduled UTC next retry instant from the latest mailbox intake retry attempt.</summary>
+    public DateTimeOffset? LastMailboxIntakeNextRetryAtUtc { get; private set; }
+
+    private readonly HashSet<string> _mailboxIntakeRetryIds = new(StringComparer.Ordinal);
+
     /// <summary>Gets the write-once immutable mailbox source record captured on this stream, if any.</summary>
     public MailboxSourceRecord? MailboxSourceRecord { get; private set; }
 
@@ -289,6 +312,21 @@ public sealed class GovernedOperationState
 
     public string? SupersedesAssociationId { get; private set; }
 
+    /// <summary>Reserved or linked successor association workflow ULID for a terminal skip or reprocess.</summary>
+    public string? AssociationSuccessorId { get; private set; }
+
+    /// <summary>Latest typed failure reason code on a terminal <c>Failed</c> association.</summary>
+    public string? LastAssociationFailureReasonCode { get; private set; }
+
+    /// <summary>Total attempts recorded on a terminal <c>Failed</c> association.</summary>
+    public int? LastAssociationAttemptCount { get; private set; }
+
+    /// <summary>Retry Profile version recorded on a failed association.</summary>
+    public string? AssociationRetryProfileVersion { get; private set; }
+
+    /// <summary>True when the latest resume rescored the immutable capture after candidate snapshot drift.</summary>
+    public bool AssociationRescoredOnResume { get; private set; }
+
     private readonly List<MailboxAssociationCorrectionStoreInvalidated> _correctionAttempts = [];
     private bool _requiresCorrectionManifest;
 
@@ -403,8 +441,36 @@ public sealed class GovernedOperationState
 
         IsMailboxIntakeCaptured = true;
         MailboxIntakeId = e.IntakeId;
+        MailboxIntakeRevision++;
         MailboxSourceRecord = Association.Intake.MailboxSourceRecord.FromCaptured(e);
     }
+
+    /// <summary>Folds a linked immutable mailbox intake retry attempt converging on the source identity.</summary>
+    public void Apply(MailboxIntakeRetryStarted e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        NoteApplied();
+        if (!_mailboxIntakeRetryIds.Add(e.RetryIntakeId))
+        {
+            return;
+        }
+
+        MailboxIntakeId ??= e.SourceIntakeId;
+        MailboxIntakeRetryMailboxId ??= e.MailboxId;
+        MailboxIntakeRetryProviderMessageId ??= e.ProviderMessageId;
+        MailboxIntakeRevision++;
+        MailboxIntakeRetryCount++;
+        LastMailboxIntakeRetryId = e.RetryIntakeId;
+        LastMailboxIntakeFailureReasonCode = e.FailureReasonCode;
+        MailboxIntakeRetryProfileVersion = e.RetryProfileVersion;
+        LastMailboxIntakeNextRetryAtUtc = e.NextRetryAtUtc;
+    }
+
+    public string? MailboxIntakeRetryMailboxId { get; private set; }
+
+    public string? MailboxIntakeRetryProviderMessageId { get; private set; }
+
+    public bool IsReprocessedReceived { get; private set; }
 
     public void Apply(WorkflowRetryRequested e)
     {
@@ -912,6 +978,7 @@ public sealed class GovernedOperationState
         ArgumentNullException.ThrowIfNull(e);
         NoteApplied();
         PendingAssociation = null;
+        IsReprocessedReceived = false;
         _ = _associationIds.Add(e.AssociationId);
         AssociationDecisionSource = new AssociationDecisionSourceSnapshot(
             e.AssociationId,
@@ -943,6 +1010,7 @@ public sealed class GovernedOperationState
         ArgumentNullException.ThrowIfNull(e);
         NoteApplied();
         PendingAssociation = null;
+        IsReprocessedReceived = false;
         _ = _associationIds.Add(e.AssociationId);
         AssociationDecisionSource = new AssociationDecisionSourceSnapshot(
             e.AssociationId,
@@ -979,6 +1047,7 @@ public sealed class GovernedOperationState
     {
         ArgumentNullException.ThrowIfNull(e);
         NoteApplied();
+        IsReprocessedReceived = false;
         PendingAssociation = e.RoutingAudit is { Pending: true } && e.LifecycleState == LifecycleState.NeedsReview
             ? e.RoutingAudit : null;
         _ = _associationIds.Add(e.AssociationId);
@@ -1033,6 +1102,7 @@ public sealed class GovernedOperationState
     {
         NoteApplied();
         PendingAssociation = null;
+        IsReprocessedReceived = false;
         _ = _associationIds.Add(associationId);
         _ = _associationDecisionIds.Add(audit?.DecisionSlotId ?? associationId);
         LastAssociationDecisionSourceVersion = version;
@@ -1079,11 +1149,65 @@ public sealed class GovernedOperationState
         }
     }
 
-    /// <summary>Folds the committed Resumed disposition.</summary>
+    /// <summary>Folds the committed Resumed disposition, refreshing candidate snapshot when Story 2.8 F5 rescored.</summary>
     public void Apply(MailboxEmailAssociationResumed e)
     {
         ArgumentNullException.ThrowIfNull(e);
         ApplyDisposition(e.AssociationId, e.SourceVersion, LifecycleState.NeedsReview, e.DecisionAudit);
+        AssociationRescoredOnResume = e.RescoredOnResume;
+        if (e.RescoredOnResume && AssociationDecisionSource is { } current)
+        {
+            AssociationDecisionSource = current with
+            {
+                Candidates = e.Candidates ?? [],
+                Exclusions = e.Exclusions ?? [],
+                ConfidenceScore = e.ConfidenceScore,
+                ThresholdBand = e.ThresholdBand,
+                ReasonCodes = e.ReasonCodes,
+                ThresholdPolicyVersion = e.ThresholdPolicyVersion,
+                DerivationKernelVersion = e.DerivationKernelVersion,
+                PolicyDigest = e.RescoredPolicyDigest ?? e.DecisionAudit?.PolicyDigest ?? current.PolicyDigest,
+                Thresholds = e.RescoredThresholds ?? current.Thresholds,
+                RequiredEvidence = e.RescoredRequiredEvidence ?? current.RequiredEvidence,
+            };
+        }
+    }
+
+    /// <summary>Folds a terminal Failed association disposition while preserving capture/policy for authorized reprocessing.</summary>
+    public void Apply(MailboxEmailAssociationFailed e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        ApplyDisposition(e.AssociationId, e.SourceVersion, LifecycleState.Failed, e.DecisionAudit);
+        LastAssociationFailureReasonCode = e.FailureReasonCode;
+        LastAssociationAttemptCount = e.AttemptCount;
+        AssociationRetryProfileVersion = e.RetryProfileVersion;
+        if (e.DecisionAudit is { } proof)
+        {
+            AssociationDecisionSource = new(e.AssociationId, e.IntakeId, e.TenantId, e.SourceMailboxId,
+                e.SourceConversationId, e.SourceThreadId, [], [], LifecycleState.Received, 0,
+                AssociationThresholdBand.FailClosed, e.ReasonCodes, e.ThresholdPolicyVersion, e.DerivationKernelVersion, e.DetectedAt,
+                e.RedactionState, e.RetentionClass, proof.CaptureVersion, e.SchemaVersion, e.CorrelationId,
+                proof.CaptureDigest, proof.CaptureVersion, proof.PolicyDigest);
+        }
+    }
+
+    /// <summary>Folds a new audit-linked Received association workflow created by ReprocessEmailAssociation.</summary>
+    public void Apply(MailboxEmailAssociationReprocessed e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        NoteApplied();
+        IsReprocessedReceived = true;
+        AssociationLifecycleState = LifecycleState.Received;
+        LastAssociationDecisionSourceVersion = e.SourceVersion;
+        PredecessorAssociationId = e.PredecessorAssociationId;
+        SupersedesAssociationId = e.SupersedesAssociationId;
+        AssociationRescoredOnResume = false;
+        AssociationDecisionSource = new(e.AssociationId, e.IntakeId, e.TenantId, e.SourceMailboxId,
+            e.SourceConversationId, e.SourceThreadId, [], [], LifecycleState.Received, 0,
+            AssociationThresholdBand.FailClosed, [AssociationReasonCode.NoAuthorizedCandidate],
+            e.ThresholdPolicyVersion, e.DerivationKernelVersion, e.DetectedAt,
+            e.RedactionState, e.RetentionClass, e.CaptureVersion, e.SchemaVersion, e.CorrelationId,
+            e.CaptureDigest, e.CaptureVersion, e.PolicyDigest);
     }
 
     /// <summary>Folds the committed Skipped disposition.</summary>
@@ -1091,6 +1215,7 @@ public sealed class GovernedOperationState
     {
         ArgumentNullException.ThrowIfNull(e);
         ApplyDisposition(e.AssociationId, e.SourceVersion, LifecycleState.Skipped, e.DecisionAudit);
+        AssociationSuccessorId = e.SuccessorAssociationId ?? e.DecisionAudit?.SuccessorAssociationId;
         if (e.DecisionAudit is { } proof)
         {
             AssociationDecisionSource = new(e.AssociationId, e.IntakeId, e.TenantId, e.SourceMailboxId,

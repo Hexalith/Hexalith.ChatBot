@@ -1972,6 +1972,105 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         });
     }
 
+    /// <summary>Records a linked immutable mailbox intake retry attempt converging on the existing source identity.</summary>
+    public static DomainResult Handle(RetryMailboxIntake command, GovernedOperationState? state, CommandEnvelope envelope)
+        => HandleRetryMailboxIntakeAt(command, state, envelope, new SystemClock());
+
+    /// <summary>
+    /// Validates <see cref="RetryMailboxIntake"/> against Retry Profile v1, expected revision, ceiling,
+    /// and source-identity convergence without creating a second source record or reporting uncommitted capture complete.
+    /// </summary>
+    internal static DomainResult HandleRetryMailboxIntakeAt(
+        RetryMailboxIntake command,
+        GovernedOperationState? state,
+        CommandEnvelope envelope,
+        ISystemClock clock)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        ArgumentNullException.ThrowIfNull(envelope);
+        ArgumentNullException.ThrowIfNull(clock);
+
+        if (!MailboxMessageIntakeId.TryParse(command.RetryIntakeId, out MailboxMessageIntakeId parsedRetryId) ||
+            !string.Equals(parsedRetryId.Value, command.RetryIntakeId, StringComparison.Ordinal) ||
+            !MailboxMessageIntakeId.TryParse(command.SourceIntakeId, out MailboxMessageIntakeId parsedSourceId) ||
+            !string.Equals(parsedSourceId.Value, command.SourceIntakeId, StringComparison.Ordinal) ||
+            string.Equals(command.RetryIntakeId, command.SourceIntakeId, StringComparison.Ordinal) ||
+            !string.Equals(parsedSourceId.Value, envelope.AggregateId, StringComparison.Ordinal) ||
+            string.IsNullOrWhiteSpace(command.MailboxId) ||
+            string.IsNullOrWhiteSpace(command.ProviderMessageId) ||
+            command.ExpectedRevision < 0)
+        {
+            return DomainResult.Rejection([new MailboxIntakeRetryInvalidRejection(command.RetryIntakeId, command.SourceIntakeId, "invalid_intake_retry_payload")]);
+        }
+
+        if (!string.Equals(command.RetryProfileVersion, Contracts.Recovery.RetryProfileCatalog.VersionV1, StringComparison.Ordinal))
+        {
+            return DomainResult.Rejection([new MailboxIntakeRetryInvalidRejection(command.RetryIntakeId, command.SourceIntakeId, "unapproved_retry_profile")]);
+        }
+
+        Contracts.Recovery.RetryProfileSpecification profile =
+            Contracts.Recovery.RetryProfileCatalog.GetBaseline(Contracts.Enums.RecoveryOperationFamily.MailboxIntake);
+        if (!profile.RetryableReasonCodes.Contains(command.FailureReasonCode))
+        {
+            return DomainResult.Rejection([new MailboxIntakeRetryInvalidRejection(command.RetryIntakeId, command.SourceIntakeId, "non_retryable_intake_failure")]);
+        }
+
+        if (state?.MailboxIntakeRetryIds.Contains(command.RetryIntakeId) == true)
+        {
+            return DomainResult.Rejection([new MailboxIntakeRetryInvalidRejection(command.RetryIntakeId, command.SourceIntakeId, "duplicate_intake_retry_attempt")]);
+        }
+
+        long currentRevision = state?.MailboxIntakeRevision ?? 0;
+        if (command.ExpectedRevision != currentRevision)
+        {
+            return DomainResult.Rejection([new MailboxIntakeRetryInvalidRejection(command.RetryIntakeId, command.SourceIntakeId, "stale_intake_revision")]);
+        }
+
+        if (state is { IsMailboxIntakeCaptured: true })
+        {
+            return DomainResult.Rejection([new MailboxIntakeRetryInvalidRejection(command.RetryIntakeId, command.SourceIntakeId, "intake_already_captured")]);
+        }
+
+        if (state is { MailboxIntakeRetryCount: > 0 } &&
+            (!string.Equals(state.MailboxIntakeRetryMailboxId, command.MailboxId, StringComparison.Ordinal) ||
+             !string.Equals(state.MailboxIntakeRetryProviderMessageId, command.ProviderMessageId, StringComparison.Ordinal)))
+        {
+            return DomainResult.Rejection([new MailboxIntakeRetryInvalidRejection(command.RetryIntakeId, command.SourceIntakeId, "intake_source_identity_mismatch")]);
+        }
+
+        int priorRetries = state?.MailboxIntakeRetryCount ?? 0;
+        if (priorRetries >= profile.MaxAutomaticRetries)
+        {
+            return DomainResult.Rejection([new MailboxIntakeRetryInvalidRejection(command.RetryIntakeId, command.SourceIntakeId, ChatBotMessageCodes.RetryExhausted)]);
+        }
+
+        DateTimeOffset nowUtc = clock.UtcNow.ToUniversalTime();
+        int attemptNumber = priorRetries + 1;
+        TimeSpan delay = Contracts.Recovery.RetryProfileCatalog.ComputeFullJitterBackoff(
+            profile,
+            envelope.TenantId,
+            command.SourceIntakeId,
+            attemptNumber);
+
+        return DomainResult.Success(new IEventPayload[]
+        {
+            new MailboxIntakeRetryStarted(
+                command.RetryIntakeId,
+                command.SourceIntakeId,
+                command.MailboxId,
+                command.ProviderMessageId,
+                command.FailureReasonCode,
+                command.ExpectedRevision,
+                attemptNumber,
+                profile.MaxAutomaticRetries,
+                profile.Version,
+                nowUtc.Add(delay),
+                profile.OwnerRole,
+                nowUtc,
+                envelope.CorrelationId),
+        });
+    }
+
     public static DomainResult Handle(RequestFailedWorkflowRetry command, GovernedOperationState? state)
     {
         ArgumentNullException.ThrowIfNull(command);
@@ -3148,7 +3247,8 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         }
 
         if (command.PendingOperationId is null
-            ? current != 0 || state?.AssociationLifecycleState is not (null or LifecycleState.Received)
+            ? !((current == 0 && state?.AssociationLifecycleState is null or LifecycleState.Received) ||
+                (current == 1 && state is { IsReprocessedReceived: true, AssociationLifecycleState: LifecycleState.Received }))
             : state?.PendingAssociation is not { } pending || !audit.Completes(pending) ||
                 state.AssociationLifecycleState != LifecycleState.NeedsReview || state.AssociationDecisionIds.Count != 0 ||
                 state.AssociationDecisionSource is not { } prior || prior.SourceVersion != current ||
@@ -3295,6 +3395,65 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
     public static DomainResult Handle(MarkEmailAssociationNeedsReview command, GovernedOperationState? state, CommandEnvelope envelope)
         => Decide(AssociationDecisionInput.From(command), state, envelope);
 
+    /// <summary>Validates MarkEmailAssociationFailed against the canonical association fold.</summary>
+    public static DomainResult Handle(MarkEmailAssociationFailed command, GovernedOperationState? state, CommandEnvelope envelope)
+        => Decide(AssociationDecisionInput.From(command), state, envelope);
+
+    /// <summary>Validates ReprocessEmailAssociation on the declared new successor stream without reopening the closed predecessor.</summary>
+    public static DomainResult Handle(ReprocessEmailAssociation command, GovernedOperationState? state, CommandEnvelope envelope)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        ArgumentNullException.ThrowIfNull(envelope);
+
+        if (state?.AssociationLifecycleState is not null)
+        {
+            return InvalidAssociationDecision(command.SuccessorAssociationId, "association_already_reprocessed");
+        }
+
+        AssociationReprocessProof? proof = AssociationReprocessProof.Read(command, envelope);
+        if (proof is null)
+        {
+            return InvalidAssociationDecision(command.SuccessorAssociationId, "stale_evidence");
+        }
+
+        return DomainResult.Success(new IEventPayload[]
+        {
+            new MailboxEmailAssociationReprocessed(
+                command.SuccessorAssociationId,
+                command.PredecessorAssociationId,
+                command.PredecessorAssociationId,
+                proof.PredecessorLifecycleState,
+                proof.PredecessorRevision,
+                proof.PredecessorDecisionEnvelopeId,
+                proof.PredecessorDecisionSlotId,
+                command.IntakeId,
+                envelope.TenantId,
+                envelope.UserId,
+                proof.ActorType,
+                proof.SourceMailboxId,
+                proof.SourceConversationId,
+                proof.SourceThreadId,
+                proof.Reason,
+                proof.ThresholdPolicyVersion,
+                proof.DerivationKernelVersion,
+                proof.DetectedAt,
+                proof.CheckedAt,
+                AssociationCandidateView.MailboxSourceProvenance,
+                DeterministicAssociationScorer.MetadataOnlyRedactionState,
+                DeterministicAssociationScorer.CollaborationRetentionClass,
+                SourceVersion: 1,
+                command.SchemaVersion,
+                envelope.CorrelationId,
+                proof.Origin,
+                proof.SupersedesWorkflowLink,
+                proof.SupersededByWorkflowLink,
+                proof.CaptureDigest,
+                proof.CaptureVersion,
+                proof.PolicyDigest,
+                proof),
+        });
+    }
+
     /// <summary>Validates ResumeEmailAssociationReview against the canonical association fold.</summary>
     public static DomainResult Handle(ResumeEmailAssociationReview command, GovernedOperationState? state, CommandEnvelope envelope)
         => Decide(AssociationDecisionInput.From(command), state, envelope);
@@ -3315,14 +3474,15 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             return InvalidAssociationDecision(input.AssociationId, "invalid_decision_note");
         }
 
-        AssociationDecisionAudit? audit = AssociationDecisionAudit.Read(input, state, envelope, out var source, out _);
+        AssociationDecisionAudit? audit = AssociationDecisionAudit.Read(input, state, envelope, out var source, out _, out var rescoredSnapshot);
         if (audit is not null && state is not null && (state.AssociationDecisionIds.Contains(audit.DecisionSlotId) ||
             state.DecisionHistory.ContainsKey(audit.EnvelopeId) || state.Annotations.Any(note => note.DecisionAudit.EnvelopeId == audit.EnvelopeId)))
         {
             return InvalidAssociationDecision(input.AssociationId, "association_already_decided");
         }
 
-        if (audit is null || source is null || !MatchesDecision(input, state, source, envelope.TenantId, envelope.UserId, audit.CheckedAt))
+        if (audit is null || source is null || !MatchesDecision(input, state, source, envelope.TenantId, envelope.UserId, audit.CheckedAt) ||
+            rescoredSnapshot is not null && rescoredSnapshot.Candidates.Any(c => !ValidCandidate(c, envelope.TenantId)))
         {
             return InvalidAssociationDecision(input.AssociationId, "stale_evidence");
         }
@@ -3393,14 +3553,26 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                 AssociationCandidateView.MailboxSourceProvenance, source.RedactionState, source.RetentionClass,
                 revision, input.Schema, envelope.CorrelationId, origin, null, source.RedactionState,
                 source.ThresholdPolicyVersion, audit, candidates),
-            ResumeEmailAssociationReview => new MailboxEmailAssociationResumed(
+            ResumeEmailAssociationReview => rescoredSnapshot is not null
+                ? BuildRescoredResumeEvent(input, source, rescoredSnapshot, envelope, actorType, origin, revision, audit)
+                : new MailboxEmailAssociationResumed(
+                    input.AssociationId, input.IntakeId, envelope.TenantId, envelope.UserId, actorType,
+                    source.SourceMailboxId, source.SourceConversationId, source.SourceThreadId, input.Kind!.Value,
+                    [], evidence, source.ConfidenceScore, source.ThresholdBand, source.ReasonCodes,
+                    source.ThresholdPolicyVersion, source.DerivationKernelVersion, source.DetectedAt, audit.CheckedAt,
+                    AssociationCandidateView.MailboxSourceProvenance, source.RedactionState, source.RetentionClass,
+                    revision, input.Schema, envelope.CorrelationId, origin, null, source.RedactionState,
+                    source.ThresholdPolicyVersion, audit, candidates),
+            MarkEmailAssociationFailed failed => new MailboxEmailAssociationFailed(
                 input.AssociationId, input.IntakeId, envelope.TenantId, envelope.UserId, actorType,
-                source.SourceMailboxId, source.SourceConversationId, source.SourceThreadId, input.Kind!.Value,
-                [], evidence, source.ConfidenceScore, source.ThresholdBand, source.ReasonCodes,
-                source.ThresholdPolicyVersion, source.DerivationKernelVersion, source.DetectedAt, audit.CheckedAt,
-                AssociationCandidateView.MailboxSourceProvenance, source.RedactionState, source.RetentionClass,
-                revision, input.Schema, envelope.CorrelationId, origin, null, source.RedactionState,
-                source.ThresholdPolicyVersion, audit, candidates),
+                source.SourceMailboxId, source.SourceConversationId, source.SourceThreadId,
+                failed.FailureReasonCode, failed.AttemptCount, failed.RetryProfileVersion,
+                Contracts.Recovery.RetryProfileCatalog.GetBaseline(Contracts.Enums.RecoveryOperationFamily.AssociationEvaluation).OwnerRole,
+                nameof(ReprocessEmailAssociation),
+                source.ReasonCodes, source.ThresholdPolicyVersion, source.DerivationKernelVersion,
+                source.DetectedAt, audit.CheckedAt, AssociationCandidateView.MailboxSourceProvenance,
+                source.RedactionState, source.RetentionClass, revision, input.Schema,
+                envelope.CorrelationId, origin, source.ThresholdPolicyVersion, audit),
             SkipEmailAssociation => new MailboxEmailAssociationSkipped(
                 input.AssociationId, input.IntakeId, envelope.TenantId, envelope.UserId, actorType,
                 source.SourceMailboxId, source.SourceConversationId, source.SourceThreadId, input.Kind!.Value,
@@ -3412,6 +3584,77 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             _ => throw new InvalidOperationException(),
         };
         return DomainResult.Success(rationale is null ? [disposition] : [disposition, Annotation(audit.EnvelopeId, revision + 1)]);
+    }
+
+    private static MailboxEmailAssociationResumed BuildRescoredResumeEvent(
+        AssociationDecisionInput input,
+        AssociationDecisionSourceSnapshot source,
+        AssociationRescoredSnapshot rescored,
+        CommandEnvelope envelope,
+        string actorType,
+        string origin,
+        long revision,
+        AssociationDecisionAudit audit)
+    {
+        AssociationCandidate[] normalizedCandidates = [.. rescored.Candidates.Select(candidate => candidate with
+        {
+            EvidenceRefs = [.. candidate.ConfidenceInputs.Select(item =>
+            {
+                string signal = DeterministicAssociationScorer.SignalClassWireToken(item.SignalClass);
+                AssociationEvidenceReference? existing = candidate.EvidenceRefs
+                    .FirstOrDefault(reference => string.Equals(reference.EvidenceReference, item.EvidenceReference, StringComparison.Ordinal));
+                return new AssociationEvidenceReference(
+                    item.EvidenceReference,
+                    item.EvidenceFingerprint,
+                    signal,
+                    signal,
+                    existing?.MatchedValueDisplayToken ?? item.EvidenceFingerprint,
+                    "available",
+                    source.RedactionState,
+                    "fresh",
+                    item.Weight)
+                {
+                    RetentionClass = source.RetentionClass,
+                };
+            })],
+        })];
+        IReadOnlyList<AssociationEvidenceReference> evidence = [.. normalizedCandidates.SelectMany(static c => c.EvidenceRefs)];
+        return new MailboxEmailAssociationResumed(
+            input.AssociationId,
+            input.IntakeId,
+            envelope.TenantId,
+            envelope.UserId,
+            actorType,
+            source.SourceMailboxId,
+            source.SourceConversationId,
+            source.SourceThreadId,
+            input.Kind!.Value,
+            [],
+            evidence,
+            rescored.ConfidenceScore,
+            rescored.ThresholdBand,
+            rescored.ReasonCodes,
+            rescored.ThresholdPolicyVersion,
+            rescored.DerivationKernelVersion,
+            source.DetectedAt,
+            audit.CheckedAt,
+            AssociationCandidateView.MailboxSourceProvenance,
+            source.RedactionState,
+            source.RetentionClass,
+            revision,
+            input.Schema,
+            envelope.CorrelationId,
+            origin,
+            null,
+            source.RedactionState,
+            rescored.ThresholdPolicyVersion,
+            audit,
+            normalizedCandidates,
+            RescoredOnResume: true,
+            Exclusions: rescored.Exclusions,
+            RescoredPolicyDigest: rescored.PolicyDigest,
+            RescoredThresholds: rescored.Thresholds,
+            RescoredRequiredEvidence: rescored.RequiredEvidence);
     }
 
     /// <summary>Pure revision, state, capture, and evidence checks shared by dispatch and owner reduction.</summary>
@@ -3437,9 +3680,10 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
 
         if (input.Initial)
         {
-            return source.LifecycleState == LifecycleState.Received && source.Candidates.Count == 0 &&
-                source.Exclusions.Count == 0 && input.Version == source.CaptureVersion && input.Fingerprint == source.CaptureDigest &&
-                state?.AssociationLifecycleState is null or LifecycleState.Received;
+            bool validInitialState = input.Revision == 0 && state?.AssociationLifecycleState is null
+                || input.Revision == 1 && state is { IsReprocessedReceived: true, AssociationLifecycleState: LifecycleState.Received };
+            return validInitialState && source.LifecycleState == LifecycleState.Received && source.Candidates.Count == 0 &&
+                source.Exclusions.Count == 0 && input.Version == source.CaptureVersion && input.Fingerprint == source.CaptureDigest;
         }
 
         if (input.Command is AddWorkflowResolutionAnnotation annotation)

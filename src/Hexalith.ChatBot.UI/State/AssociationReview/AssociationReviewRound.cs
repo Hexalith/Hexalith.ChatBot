@@ -10,10 +10,11 @@ namespace Hexalith.ChatBot.UI.State.AssociationReview;
 /// <param name="RejectOnly">Whether a pending rejection was already restricted by stale evidence.</param>
 /// <param name="CanResumeAfterRefresh">Whether a stale-evidence refusal on resume can recover on a fresh eligible deferred reload.</param>
 /// <param name="CorrectionCommandId">Stable correction operation guarded until an authorized successor or definitive refusal.</param>
+/// <param name="IsReprocess">Whether the submitted or refused decision is a terminal reprocess action that supersedes the current stream without advancing its revision.</param>
 internal sealed record AssociationReviewRound(
     string AssociationId, string IntakeId, long Revision, string? Code = null, bool CanDismissAfterRefresh = false,
     LoadAssociationReviewAction? OriginatingLoad = null, bool RejectOnly = false, bool CanResumeAfterRefresh = false,
-    string? CorrectionCommandId = null)
+    string? CorrectionCommandId = null, bool IsReprocess = false)
 {
     /// <summary>A pending read to resume only when local validation prevented a submission.</summary>
     internal LoadAssociationReviewAction? InterruptedRefresh { get; init; }

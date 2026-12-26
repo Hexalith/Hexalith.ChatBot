@@ -99,6 +99,9 @@ public sealed record AssociationReviewModel(
     /// <summary>Server-provided canonical envelope available for a separate annotation.</summary>
     public string? DecisionEnvelopeId { get; init; }
 
+    /// <summary>Server-provided decision slot of the latest recorded disposition (independent of later annotations).</summary>
+    public string? LastDecisionSlotId { get; init; }
+
     /// <summary>Immutable source binding for decisions that select no Project.</summary>
     public string? DecisionEvidenceFingerprint { get; init; }
 
@@ -117,6 +120,53 @@ public sealed record AssociationReviewModel(
     /// <summary>Superseded-by association identifier when recorded.</summary>
     public string? SupersededByAssociationId { get; init; }
 
+    /// <summary>Reserved or linked successor association identifier for terminal skip/reprocess workflows.</summary>
+    public string? SuccessorAssociationId { get; init; }
+
+    /// <summary>Whether authorized reprocessing is allowed from this terminal state.</summary>
+    public bool CanReprocess { get; init; }
+
+    /// <summary>Automatic retry attempts performed under the active Retry Profile.</summary>
+    public int? RetryCount { get; init; }
+
+    /// <summary>Maximum total attempts permitted by the active Retry Profile.</summary>
+    public int? MaxAttempts { get; init; }
+
+    /// <summary>Versioned Retry Profile governing this recovery record.</summary>
+    public string? RetryProfileVersion { get; init; }
+
+    /// <summary>Typed catalog failure reason code when failed.</summary>
+    public string? FailureReasonCode { get; init; }
+
+    /// <summary>Seven-state recovery failure classification wire token.</summary>
+    public string? FailureClassification { get; init; }
+
+    /// <summary>User-safe stale/waiting/blocked/ready/terminal operational state token.</summary>
+    public string? OperationalState { get; init; }
+
+    /// <summary>Whether bounded in-place retry is currently eligible.</summary>
+    public bool? RetryEligible { get; init; }
+
+    /// <summary>True when the immutable capture was rescored against current candidates on resume (Story 2.8 F5).</summary>
+    public bool RescoredOnResume { get; init; }
+
+    /// <summary>Server-declared terminality when supplied by the authorized routing response.</summary>
+    public bool? ServerIsTerminal { get; init; }
+
+    /// <summary>Prior authoritative outcome metadata when linked.</summary>
+    public PriorCommandOutcome? PriorOutcome { get; init; }
+
+    /// <summary>Whether any Story 2.13 recovery/lineage status details are present to display safely.</summary>
+    public bool HasRecoveryStatus => IsTerminalFailure || RescoredOnResume ||
+        OperationalState is "stale" or "waiting" or "blocked" ||
+        FailureClassification is "retryable" or "quarantined" ||
+        !string.IsNullOrWhiteSpace(SuccessorAssociationId) ||
+        !string.IsNullOrWhiteSpace(PredecessorAssociationId) ||
+        !string.IsNullOrWhiteSpace(SupersedesAssociationId) ||
+        !string.IsNullOrWhiteSpace(FailureReasonCode) ||
+        !string.IsNullOrWhiteSpace(RetryProfileVersion) ||
+        PriorOutcome is not null;
+
     /// <summary>Metadata-only M1 correction-derived learned-signal evaluations.</summary>
     public IReadOnlyList<AssociationLearnedSignalModel> LearnedSignalEvaluations { get; init; } = [];
 
@@ -133,6 +183,8 @@ public sealed record AssociationReviewModel(
         "choose-candidate" or "reject-all" or "defer" => LifecycleState == "NeedsReview",
         "resume" => IsDeferred && CanResume,
         "skip" => LifecycleState == "Received",
+        "reprocess" => IsTerminalFailure && CanReprocess && ChatBotIdentity.IsValidUlid(DecisionEnvelopeId) &&
+            !string.IsNullOrWhiteSpace(DecisionEvidenceFingerprint),
         "annotate" => ChatBotIdentity.IsValidUlid(DecisionEnvelopeId),
         _ => false,
     };

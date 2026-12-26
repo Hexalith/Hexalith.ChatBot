@@ -94,6 +94,21 @@ internal sealed class ReadModelAssociationProjectionStore(IReadModelStore store)
             latest = latest with { OperationId = earlier.OperationId };
         }
 
+        // Preserve immutable predecessor/successor lineage across concurrent annotation or back-link writes.
+        if ((latest.SupersededByAssociationId is null && earlier.SupersededByAssociationId is not null) ||
+            (latest.SuccessorAssociationId is null && earlier.SuccessorAssociationId is not null) ||
+            (latest.PredecessorAssociationId is null && earlier.PredecessorAssociationId is not null) ||
+            (latest.SupersedesAssociationId is null && earlier.SupersedesAssociationId is not null))
+        {
+            latest = latest with
+            {
+                PredecessorAssociationId = latest.PredecessorAssociationId ?? earlier.PredecessorAssociationId,
+                SupersedesAssociationId = latest.SupersedesAssociationId ?? earlier.SupersedesAssociationId,
+                SupersededByAssociationId = latest.SupersededByAssociationId ?? earlier.SupersededByAssociationId,
+                SuccessorAssociationId = latest.SuccessorAssociationId ?? earlier.SuccessorAssociationId,
+            };
+        }
+
         if (!AssociationDecisionAudit.Digest(earlier.DecisionEvidenceFingerprint) ||
             latest.DecisionEvidenceFingerprint is null && (latest.DecisionEnvelopeId is not null || latest.DecisionEnvelopeIds is { Count: > 0 }) ||
             earlier.DecisionEnvelopeIds is not { Count: > 0 } links)

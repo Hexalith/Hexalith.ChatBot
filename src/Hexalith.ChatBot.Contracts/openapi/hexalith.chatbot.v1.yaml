@@ -1987,6 +1987,39 @@ components:
         hasPartialOutputs:
           type: boolean
           description: Indicates partial metadata without exposing output contents.
+        successorOperationId:
+          $ref: "#/components/schemas/CommandId"
+          description: Linked successor operation ULID created by authorized retry or reprocessing.
+        retryProfileVersion:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: "^[a-z][a-z0-9._-]*$"
+        failureClassification:
+          $ref: "#/components/schemas/RecoveryFailureClassificationState"
+        operationalState:
+          $ref: "#/components/schemas/OperationalStatusIndicator"
+        isTerminal:
+          type: boolean
+          description: Indicates whether this operation reached a terminal state that cannot reopen in place.
+    RecoveryFailureClassificationState:
+      type: string
+      enum:
+        - pending
+        - review
+        - retryable
+        - failed
+        - quarantined
+        - skipped
+        - terminal
+    OperationalStatusIndicator:
+      type: string
+      enum:
+        - ready
+        - waiting
+        - stale
+        - blocked
+        - terminal
     OperationStatusPartialOutputs:
       type: object
       additionalProperties: false
@@ -3906,6 +3939,21 @@ components:
         - authenticity_strictness_invalid
         - consent_basis_missing
         - a6_contract_unapproved
+        - graph_permission_revoked
+        - graph_token_expired
+        - graph_throttled
+        - graph_partial_access
+        - graph_delayed_delivery
+        - graph_subscription_expired
+        - graph_permission_drift
+        - mailbox_scope_mismatch
+        - mailbox_out_of_scope_skipped
+        - workflow_lease_expired
+        - workflow_poison_quarantined
+        - association_failed
+        - association_skipped
+        - association_rescored
+        - mailbox_intake_retry_started
     ProblemDetails:
       type: object
       additionalProperties: false
@@ -4048,6 +4096,49 @@ components:
           $ref: "#/components/schemas/MailboxIntakeConsentBasisSnapshot"
         dataClassContract:
           $ref: "#/components/schemas/MailboxSourceDataClassContract"
+    RetryMailboxIntake:
+      type: object
+      additionalProperties: false
+      required:
+        - retryIntakeId
+        - sourceIntakeId
+        - mailboxId
+        - providerMessageId
+        - failureReasonCode
+        - expectedRevision
+        - retryProfileVersion
+        - schemaVersion
+      properties:
+        retryIntakeId:
+          $ref: "#/components/schemas/MailboxMessageIntakeId"
+        sourceIntakeId:
+          $ref: "#/components/schemas/MailboxMessageIntakeId"
+        mailboxId:
+          type: string
+          minLength: 1
+          maxLength: 512
+        providerMessageId:
+          type: string
+          minLength: 1
+          maxLength: 512
+        failureReasonCode:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: "^[a-z][a-z0-9_-]*$"
+        expectedRevision:
+          type: integer
+          format: int64
+          minimum: 0
+        retryProfileVersion:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: "^[a-z][a-z0-9._-]*$"
+        schemaVersion:
+          type: string
+          minLength: 1
+          maxLength: 120
     MailboxMessageSourceIdentity:
       type: object
       additionalProperties: false
@@ -5282,6 +5373,101 @@ components:
           minLength: 1
           maxLength: 200
           pattern: "^[A-Za-z0-9._:|-]+$"
+    ReprocessEmailAssociation:
+      type: object
+      additionalProperties: false
+      required:
+        - predecessorAssociationId
+        - successorAssociationId
+        - intakeId
+        - candidateEvidenceFingerprint
+        - sourceVersion
+        - schemaVersion
+        - decisionSlotId
+        - expectedRevision
+        - reason
+        - predecessorDecisionEnvelopeId
+      properties:
+        predecessorAssociationId:
+          $ref: "#/components/schemas/AssociationWorkflowId"
+        successorAssociationId:
+          $ref: "#/components/schemas/AssociationWorkflowId"
+        intakeId:
+          $ref: "#/components/schemas/MailboxMessageIntakeId"
+        candidateEvidenceFingerprint:
+          type: string
+          minLength: 1
+          maxLength: 128
+        sourceVersion:
+          type: integer
+          format: int64
+          minimum: 1
+        schemaVersion:
+          type: string
+          minLength: 1
+          maxLength: 120
+        decisionSlotId:
+          $ref: "#/components/schemas/AssociationDecisionSlotId"
+        expectedRevision:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Expected predecessor association stream revision.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 280
+        predecessorDecisionEnvelopeId:
+          $ref: "#/components/schemas/CommandId"
+    MarkEmailAssociationFailed:
+      type: object
+      additionalProperties: false
+      required:
+        - associationId
+        - intakeId
+        - candidateEvidenceFingerprint
+        - sourceVersion
+        - schemaVersion
+        - decisionSlotId
+        - expectedRevision
+        - failureReasonCode
+        - attemptCount
+        - retryProfileVersion
+      properties:
+        associationId:
+          $ref: "#/components/schemas/AssociationWorkflowId"
+        intakeId:
+          $ref: "#/components/schemas/MailboxMessageIntakeId"
+        candidateEvidenceFingerprint:
+          type: string
+          minLength: 1
+          maxLength: 128
+        sourceVersion:
+          type: integer
+          format: int64
+          minimum: 1
+        schemaVersion:
+          type: string
+          minLength: 1
+          maxLength: 120
+        decisionSlotId:
+          $ref: "#/components/schemas/AssociationDecisionSlotId"
+        expectedRevision:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Expected association stream revision.
+        failureReasonCode:
+          $ref: "#/components/schemas/ChatBotMessageCode"
+        attemptCount:
+          type: integer
+          format: int32
+          minimum: 1
+        retryProfileVersion:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: "^[a-z][a-z0-9._-]*$"
     AddWorkflowResolutionAnnotation:
       type: object
       additionalProperties: false
@@ -8737,6 +8923,9 @@ components:
         decisionEnvelopeId:
           type: string
           description: Canonical decision envelope available for annotation.
+        decisionSlotId:
+          type: string
+          description: Stable decision slot identifier of the latest recorded disposition.
         canResume:
           type: boolean
           description: The assigned reviewer may request a fresh review.
@@ -8969,6 +9158,37 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AssociationLearnedSignalProvenance"
+        successorAssociationId:
+          $ref: "#/components/schemas/AssociationWorkflowId"
+        canReprocess:
+          type: boolean
+        isTerminal:
+          type: boolean
+        retryCount:
+          type: integer
+          format: int32
+          minimum: 0
+        maxAttempts:
+          type: integer
+          format: int32
+          minimum: 1
+        retryProfileVersion:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: "^[a-z][a-z0-9._-]*$"
+        failureReasonCode:
+          $ref: "#/components/schemas/ChatBotMessageCode"
+        failureClassification:
+          $ref: "#/components/schemas/RecoveryFailureClassificationState"
+        operationalState:
+          $ref: "#/components/schemas/OperationalStatusIndicator"
+        retryEligible:
+          type: boolean
+        priorOutcome:
+          $ref: "#/components/schemas/PriorCommandOutcome"
+        rescoredOnResume:
+          type: boolean
     AssociationDecisionKind:
       type: string
       enum:

@@ -116,6 +116,12 @@ internal sealed class AcceptedCommandDispatcher(
                 plan = plan with { Payload = await BindScoreAsync(context, score, cancellationToken).ConfigureAwait(false) };
             }
 
+            if (plan.Reprocess is { } reprocess)
+            {
+                (JsonElement reprocessPayload, DateTimeOffset reprocessCheckedAt) = await BindReprocessAsync(context, reprocess, cancellationToken).ConfigureAwait(false);
+                plan = plan with { Payload = reprocessPayload, DecisionTime = reprocessCheckedAt };
+            }
+
             if (plan.Decision is { } decision)
             {
                 var binding = await BindDecisionAsync(context, decision, cancellationToken).ConfigureAwait(false);
@@ -251,9 +257,20 @@ internal sealed class AcceptedCommandDispatcher(
                 prepared.ScoreDigest != AssociationRoutingAudit.Digest(score) || score.AssociationId != context.PreparedAggregateId ||
                 context.Actor.Principal is not ChatBotAuthorityPrincipal principal || context.AdmissionEnvelope is not { } envelope ||
                 authorizer is null || admissionEvidence is null ||
-                (delayed ? expected <= 0 || !ChatBotOperationId.TryParse(score.PendingOperationId, out _) : expected != 0))
+                (delayed ? expected <= 0 || !ChatBotOperationId.TryParse(score.PendingOperationId, out _) : expected is not (0 or 1)))
             {
                 throw new AssociationCommitRefusedException(reason);
+            }
+
+            if (!delayed && expected == 1)
+            {
+                GovernedOperationState? reprocessedState = associationSource is null
+                    ? null
+                    : await associationSource.ReadDecisionStateAsync(tenant, score.AssociationId, expected, cancellationToken).ConfigureAwait(false);
+                if (reprocessedState is not { IsReprocessedReceived: true, AssociationLifecycleState: LifecycleState.Received })
+                {
+                    throw new AssociationCommitRefusedException(reason);
+                }
             }
 
             AssociationRoutingAudit binding = new(score.PendingOperationId ?? delivery, delivery, tenant, context.Actor.ActorId,
@@ -451,6 +468,51 @@ internal sealed class AcceptedCommandDispatcher(
 
             JsonElement payload = JsonSerializer.SerializeToElement(intake);
             return new EventStoreDispatchPlan(intake.IntakeId, commandType, payload);
+        }
+
+        if (string.Equals(commandType, nameof(RetryMailboxIntake), StringComparison.Ordinal))
+        {
+            RetryMailboxIntake retry = ReadPayload<RetryMailboxIntake>(command);
+            Contracts.Recovery.RetryProfileSpecification intakeProfile =
+                Contracts.Recovery.RetryProfileCatalog.GetBaseline(Contracts.Enums.RecoveryOperationFamily.MailboxIntake);
+            if (!MailboxMessageIntakeId.TryParse(retry.RetryIntakeId, out MailboxMessageIntakeId retryId) || retryId.Value != retry.RetryIntakeId ||
+                !MailboxMessageIntakeId.TryParse(retry.SourceIntakeId, out MailboxMessageIntakeId sourceId) || sourceId.Value != retry.SourceIntakeId ||
+                retry.RetryIntakeId == retry.SourceIntakeId ||
+                string.IsNullOrWhiteSpace(retry.MailboxId) ||
+                string.IsNullOrWhiteSpace(retry.ProviderMessageId) ||
+                retry.ExpectedRevision < 0 ||
+                !string.Equals(retry.RetryProfileVersion, Contracts.Recovery.RetryProfileCatalog.VersionV1, StringComparison.Ordinal) ||
+                !intakeProfile.RetryableReasonCodes.Contains(retry.FailureReasonCode))
+            {
+                throw new CommandDispatchValidationException("The mailbox-intake retry command is invalid or targets a non-retryable failure.");
+            }
+
+            RequireAggregateIdentity(context, retry.SourceIntakeId, "The mailbox-intake retry command must converge on the existing source intake identity.");
+            JsonElement payload = JsonSerializer.SerializeToElement(retry);
+            return new EventStoreDispatchPlan(retry.SourceIntakeId, commandType, payload);
+        }
+
+        if (string.Equals(commandType, nameof(ReprocessEmailAssociation), StringComparison.Ordinal))
+        {
+            ReprocessEmailAssociation reprocess = ReadPayload<ReprocessEmailAssociation>(command);
+            if (!AssociationWorkflowId.TryParse(reprocess.PredecessorAssociationId, out AssociationWorkflowId predId) || predId.Value != reprocess.PredecessorAssociationId ||
+                !AssociationWorkflowId.TryParse(reprocess.SuccessorAssociationId, out AssociationWorkflowId succId) || succId.Value != reprocess.SuccessorAssociationId ||
+                !MailboxMessageIntakeId.TryParse(reprocess.IntakeId, out MailboxMessageIntakeId intakeId) || intakeId.Value != reprocess.IntakeId ||
+                reprocess.PredecessorAssociationId == reprocess.SuccessorAssociationId ||
+                reprocess.PredecessorAssociationId == reprocess.IntakeId ||
+                reprocess.SuccessorAssociationId == reprocess.IntakeId ||
+                !ChatBotOperationId.TryParse(reprocess.PredecessorDecisionEnvelopeId, out ChatBotOperationId predEnv) || predEnv.Value != reprocess.PredecessorDecisionEnvelopeId ||
+                !ChatBotOperationId.TryParse(reprocess.DecisionSlotId, out ChatBotOperationId slotId) || slotId.Value != reprocess.DecisionSlotId ||
+                reprocess.ExpectedRevision < 0 ||
+                reprocess.SourceVersion < 1 ||
+                string.IsNullOrWhiteSpace(reprocess.Reason) ||
+                !GovernedOperationAggregate.TrySanitizeDecisionNote(reprocess.Reason, out _))
+            {
+                throw new CommandDispatchValidationException("Invalid association reprocess command.");
+            }
+
+            RequireAggregateIdentity(context, reprocess.SuccessorAssociationId, "The association reprocess command must target its declared successor workflow.");
+            return new EventStoreDispatchPlan(reprocess.SuccessorAssociationId, commandType, default, Reprocess: reprocess);
         }
 
         if (string.Equals(commandType, nameof(ResolveMailboxMessageParticipants), StringComparison.Ordinal))
@@ -1371,8 +1433,13 @@ internal sealed class AcceptedCommandDispatcher(
             }
 
             string policyDigest = AssociationRoutingAudit.PolicyFingerprint(policy);
-            GovernedOperationState? state = input.Initial ? null :
+            GovernedOperationState? state = input.Initial && input.Revision == 0 ? null :
                 await associationSource.ReadDecisionStateAsync(tenant, input.AssociationId, input.Revision!.Value, token).ConfigureAwait(false);
+            if (input.Initial && input.Revision == 1 &&
+                state is not { IsReprocessedReceived: true, AssociationLifecycleState: LifecycleState.Received })
+            {
+                throw new AssociationCommitRefusedException(reason);
+            }
             AssociationDecisionSourceSnapshot? source = input.Initial
                 ? new(input.AssociationId, input.IntakeId, tenant, original.MailboxId, original.ConversationId, original.ThreadId,
                     [], [], LifecycleState.Received, 0, AssociationThresholdBand.FailClosed, [AssociationReasonCode.NoAuthorizedCandidate],
@@ -1385,7 +1452,9 @@ internal sealed class AcceptedCommandDispatcher(
                 source.PolicyDigest == policyDigest && source.ThresholdPolicyVersion == policy.Thresholds.PolicyVersion;
             if (restoreThresholds) { source = source! with { Thresholds = policy.Thresholds }; }
 
-            bool requiresCurrentPolicy = input.Command is not (AddWorkflowResolutionAnnotation or CorrectEmailProjectAssociation);
+            bool requiresCurrentPolicy = input.Command is not (AddWorkflowResolutionAnnotation or CorrectEmailProjectAssociation or ResumeEmailAssociationReview);
+            bool policyChangedOnResume = input.Command is ResumeEmailAssociationReview && source is not null &&
+                (source.PolicyDigest != policyDigest || source.ThresholdPolicyVersion != policy.Thresholds.PolicyVersion);
             if (source is null || source.CaptureDigest != original.CaptureDigest || source.CaptureVersion != original.SourceVersion ||
                 source.SourceMailboxId != original.MailboxId || source.SourceConversationId != original.ConversationId ||
                 source.SourceThreadId != original.ThreadId ||
@@ -1419,6 +1488,7 @@ internal sealed class AcceptedCommandDispatcher(
             }
 
             reason = ChatBotMessageCodes.AssociationStaleEvidence;
+            AssociationRescoredSnapshot? rescoredSnapshot = null;
             if (input.Command is ResumeEmailAssociationReview || input.Command is not (AddWorkflowResolutionAnnotation or RejectEmailProjectAssociation or CorrectEmailProjectAssociation) && candidates.Length > 0)
             {
                 AssociationDeterministicSignal[] signals = [.. candidates.SelectMany(candidate => candidate.ConfidenceInputs
@@ -1426,16 +1496,34 @@ internal sealed class AcceptedCommandDispatcher(
                     .Select(item =>
                     new AssociationDeterministicSignal(item.SignalClass, candidate.ProjectId, item.EvidenceReference,
                         item.EvidenceFingerprint, item.Weight, policy.RequiredEvidence.Contains(item.SignalClass))))];
-                if (candidates.Length > 0 && source.Thresholds != policy.Thresholds ||
-                    input.Command is AssociateEmailToProject && !policy.RequiredEvidence.All(required =>
-                        signals.Any(item => item.SignalClass == required)) ||
-                    !AssociationScoringOrchestrator.MatchesCurrentSignals(capture, policy, signals))
+                bool signalsMatchCurrentPolicy = (candidates.Length == 0 || source.Thresholds == policy.Thresholds) &&
+                    AssociationScoringOrchestrator.MatchesCurrentSignals(capture, policy, signals);
+                if (input.Command is AssociateEmailToProject && !policy.RequiredEvidence.All(required =>
+                        signals.Any(item => item.SignalClass == required)))
                 {
                     throw new AssociationCommitRefusedException(reason);
                 }
 
+                if (!signalsMatchCurrentPolicy && input.Command is not ResumeEmailAssociationReview)
+                {
+                    throw new AssociationCommitRefusedException(reason);
+                }
+
+                AssociationDeterministicSignal[] querySignals = signalsMatchCurrentPolicy
+                    ? signals
+                    : [
+                        .. AssociationScoringOrchestrator.DeriveCurrentRuleSignals(policy, capture),
+                        .. signals
+                            .Where(static item => item.SignalClass != AssociationSignalClass.MailboxRoutingRule)
+                            .Select(item => AssociationScoringOrchestrator.VerifiedSignal(
+                                original,
+                                policy,
+                                item.ProjectId,
+                                item.SignalClass)),
+                    ];
+
                 var result = directory is null ? null : await directory.FindAuthorizedCandidatesAsync(new(tenant,
-                    original.ConversationId, original.ThreadId, signals, context.Submission.CorrelationId, true), token).ConfigureAwait(false);
+                    original.ConversationId, original.ThreadId, querySignals, context.Submission.CorrelationId, true), token).ConfigureAwait(false);
                 if (result is not { IsAvailable: true })
                 {
                     throw new AssociationCommitRefusedException(ChatBotMessageCodes.DependencyDegraded);
@@ -1453,23 +1541,77 @@ internal sealed class AcceptedCommandDispatcher(
                     result.ConversationAmbiguous != source.ReasonCodes.Contains(AssociationReasonCode.ConflictingDeterministicEvidence);
                 AssociationCandidate[] deterministicCandidates = [.. candidates.Where(static candidate =>
                     candidate.ConfidenceInputs.Any(static item => item.SignalClass != AssociationSignalClass.Correction))];
-                if (result.Exclusions.Count != 0 || ownerAmbiguityChanged || deterministicCandidates.Length > 0 && legacyAmbiguityChanged ||
+                bool snapshotDrifted = policyChangedOnResume || !signalsMatchCurrentPolicy ||
+                    result.Exclusions.Count != 0 || ownerAmbiguityChanged || deterministicCandidates.Length > 0 && legacyAmbiguityChanged ||
                     result.Candidates.Count != deterministicCandidates.Length || deterministicCandidates.Any(candidate =>
                         result.Candidates.SingleOrDefault(current => current.ProjectId == candidate.ProjectId) is not { } verified ||
                         verified.DisplayName != candidate.DisplayName ||
                         !AssociationScoringInput.OrderSignals(verified.Signals).SequenceEqual(
-                            AssociationScoringInput.OrderSignals(signals.Where(item => item.ProjectId == candidate.ProjectId)))))
+                            AssociationScoringInput.OrderSignals(querySignals.Where(item => item.ProjectId == candidate.ProjectId))));
+
+                if (snapshotDrifted)
                 {
-                    throw new AssociationCommitRefusedException(reason);
+                    // Story 2.8 F5 / Story 2.13 AC3: on ResumeEmailAssociationReview with candidate-bearing snapshot drift
+                    // (rename, archival, exclusion, or policy update), rescore the immutable source against current authorized
+                    // candidates before offering a fresh review round, preserving the prior defer decision and audit.
+                    // Zero-candidate owner-ambiguity drift remains fail-closed.
+                    if (input.Command is ResumeEmailAssociationReview && !(deterministicCandidates.Length == 0 && ownerAmbiguityChanged))
+                    {
+                        MailboxAuthenticityStrictnessPolicySnapshot? strictness = capture.Authenticity?.StrictnessPolicy is
+                            { Strictness: MailboxAuthenticityStrictness.Strict or MailboxAuthenticityStrictness.Paranoid } verifiedStrictness
+                            ? verifiedStrictness
+                            : null;
+                        AssociationScoringComputation recomputed = DeterministicAssociationScorer.Score(new AssociationScoringInput(
+                            input.AssociationId,
+                            input.IntakeId,
+                            original.MailboxId,
+                            original.ConversationId,
+                            original.ThreadId,
+                            querySignals,
+                            result.Candidates,
+                            result.Exclusions,
+                            policy.Thresholds,
+                            clock.UtcNow,
+                            context.Submission.CorrelationId,
+                            ExternalSender: capture.ExternalSender,
+                            StrictnessPolicy: strictness,
+                            Authenticity: capture.Authenticity,
+                            DirectoryAvailable: true,
+                            RequiredEvidence: policy.RequiredEvidence,
+                            OwnerConversationAmbiguous: result.ConversationAmbiguous));
+
+                        rescoredSnapshot = new AssociationRescoredSnapshot(
+                            recomputed.Candidates,
+                            recomputed.Exclusions,
+                            recomputed.Result.ConfidenceScore,
+                            recomputed.Result.ThresholdBand,
+                            recomputed.Result.ReasonCodes,
+                            policy.Thresholds.PolicyVersion,
+                            policyDigest,
+                            recomputed.Result.KernelVersion,
+                            policy.Thresholds,
+                            clock.UtcNow,
+                            policy.RequiredEvidence);
+                        projects = [.. rescoredSnapshot.Candidates.Select(static c => c.ProjectId)];
+                    }
+                    else
+                    {
+                        throw new AssociationCommitRefusedException(reason);
+                    }
                 }
             }
 
             // The immutable score need not include the new destination. A learned-only
             // candidate likewise has no deterministic signal that would refresh the owner.
+            // On ResumeEmailAssociationReview, when a learned-only candidate was archived/excluded
+            // while deferred, drop it via rescoring instead of deadlocking (Story 2.8 F5).
             string[] unverified = input.Command switch
             {
                 CorrectEmailProjectAssociation correction => [correction.TargetProjectId],
-                DeferEmailProjectAssociation or ResumeEmailAssociationReview =>
+                DeferEmailProjectAssociation =>
+                    [.. candidates.Where(c => c.ConfidenceInputs.All(i => i.SignalClass == AssociationSignalClass.Correction))
+                        .Select(c => c.ProjectId)],
+                ResumeEmailAssociationReview when rescoredSnapshot is null =>
                     [.. candidates.Where(c => c.ConfidenceInputs.All(i => i.SignalClass == AssociationSignalClass.Correction))
                         .Select(c => c.ProjectId)],
                 _ => [],
@@ -1485,11 +1627,37 @@ internal sealed class AcceptedCommandDispatcher(
                     throw new AssociationCommitRefusedException(ChatBotMessageCodes.DependencyDegraded);
                 }
 
-                if (destinations.Exclusions.Count != 0 || destinations.Candidates.Count != probes.Length ||
+                bool unverifiedDrifted = destinations.Exclusions.Count != 0 || destinations.Candidates.Count != probes.Length ||
                     probes.Any(probe => destinations.Candidates.Count(candidate => candidate.ProjectId == probe.ProjectId &&
-                        candidate.Signals is [var signal] && signal == probe) != 1))
+                        candidate.Signals is [var signal] && signal == probe) != 1);
+                if (unverifiedDrifted)
                 {
-                    throw new AssociationCommitRefusedException(reason);
+                    if (input.Command is ResumeEmailAssociationReview)
+                    {
+                        HashSet<string> survivingLearned = destinations.Candidates
+                            .Select(static candidate => candidate.ProjectId)
+                            .ToHashSet(StringComparer.Ordinal);
+                        AssociationCandidate[] surviving = [.. candidates.Where(c =>
+                            c.ConfidenceInputs.Any(static i => i.SignalClass != AssociationSignalClass.Correction) ||
+                            survivingLearned.Contains(c.ProjectId))];
+                        rescoredSnapshot = new AssociationRescoredSnapshot(
+                            surviving,
+                            [.. source.Exclusions, .. destinations.Exclusions],
+                            surviving.Length == 0 ? 0 : surviving.Max(static c => c.ConfidenceScore),
+                            surviving.Length == 0 ? AssociationThresholdBand.FailClosed : source.ThresholdBand,
+                            surviving.Length == 0 ? [AssociationReasonCode.NoAuthorizedCandidate] : source.ReasonCodes,
+                            policy.Thresholds.PolicyVersion,
+                            policyDigest,
+                            source.DerivationKernelVersion,
+                            policy.Thresholds,
+                            clock.UtcNow,
+                            policy.RequiredEvidence);
+                        projects = [.. rescoredSnapshot.Candidates.Select(static c => c.ProjectId)];
+                    }
+                    else
+                    {
+                        throw new AssociationCommitRefusedException(reason);
+                    }
                 }
             }
 
@@ -1589,6 +1757,7 @@ internal sealed class AcceptedCommandDispatcher(
                     $"capture:{source.CaptureDigest}", $"policy:{(correctionPolicy is null ? source.PolicyDigest : policyDigest)}", $"kernel:{source.DerivationKernelVersion}",
                     $"decision:{AssociationRoutingAudit.Digest((object)input.Command)}",
                     .. manifest is null ? Array.Empty<string>() : [$"correction-inventory:{manifest.InventoryDigest}"],
+                    .. rescoredSnapshot is null ? Array.Empty<string>() : ["rescored-on-resume:true", $"rescored-policy:{rescoredSnapshot.PolicyDigest}", $"rescored-kernel:{rescoredSnapshot.DerivationKernelVersion}"],
                 ],
             };
             context.SetAdmissionEnvelope(participating);
@@ -1609,7 +1778,7 @@ internal sealed class AcceptedCommandDispatcher(
                         ChatBotSurfaceOrigins.ToWireValue(context.Submission.Origin), context.Submission.CorrelationId,
                         AssociationRoutingAudit.Digest(participating),
                         AssociationRoutingAudit.Digest(scope), now, proof.ExpiresAt, correctionPolicy)
-                        .Bind(input, source, restoreThresholds ? policy : null, correctionPolicy, manifest), now, manifest);
+                        .Bind(input, source, restoreThresholds ? policy : null, correctionPolicy, manifest, rescoredSnapshot), now, manifest);
                 }
             }
         }
@@ -1707,6 +1876,243 @@ internal sealed class AcceptedCommandDispatcher(
         return extensions;
     }
 
+    private async ValueTask<(JsonElement Payload, DateTimeOffset CheckedAt)> BindReprocessAsync(
+        ChatBotGatewayContext context,
+        ReprocessEmailAssociation command,
+        CancellationToken token)
+    {
+        string tenant = context.TenantBinding.TenantId;
+        string delivery = context.Submission.Request.CommandId;
+        string reason = ChatBotMessageCodes.AssociationStaleEvidence;
+        try
+        {
+            if (context.AdmissionEnvelope is not { } envelope)
+            {
+                throw new AssociationCommitRefusedException(ChatBotMessageCodes.AuditUnavailable);
+            }
+
+            if (authorizer is null || associationPolicy is null || associationSource is null || admissionEvidence is null)
+            {
+                throw new AssociationCommitRefusedException(ChatBotMessageCodes.DependencyDegraded);
+            }
+
+            if (context.Actor.Principal is not ChatBotAuthorityPrincipal principal ||
+                !principal.IsCurrent(clock.UtcNow) ||
+                context.PreparedAggregateId != command.SuccessorAssociationId ||
+                principal.Context.ActorClass != "human" ||
+                ChatBotSurfaceOrigins.ToWireValue(context.Submission.Origin) != "ui" ||
+                !principal.ReceiptScope.Any(scope => scope is { Owner: "ChatBot", Authority: "operation" } &&
+                    scope.Operation == nameof(ReprocessEmailAssociation) && scope.ResourceId == command.IntakeId) ||
+                !principal.ReceiptScope.Any(scope => scope is { Owner: "ChatBot", Authority: "operation" } &&
+                    scope.Operation == nameof(ReprocessEmailAssociation) && scope.ResourceId == command.PredecessorAssociationId))
+            {
+                throw new AssociationCommitRefusedException(ChatBotAuthorizationReasonCodes.AuthorizationDenied);
+            }
+
+            var capture = await associationSource.ReadScoringCaptureAsync(tenant, command.IntakeId, token).ConfigureAwait(false);
+            EffectiveAssociationPolicy? policy = await associationPolicy.ResolveAsync(tenant, token).ConfigureAwait(false);
+            if (policy is null)
+            {
+                throw new AssociationCommitRefusedException(ChatBotMessageCodes.DependencyDegraded);
+            }
+
+            if (capture?.Context is not { Status: "current" } original)
+            {
+                throw new AssociationCommitRefusedException(ChatBotMessageCodes.AssociationStaleEvidence);
+            }
+
+            GovernedOperationState? predecessorState = await associationSource
+                .ReadDecisionStateAsync(tenant, command.PredecessorAssociationId, command.ExpectedRevision, token)
+                .ConfigureAwait(false);
+            if (predecessorState is null ||
+                predecessorState.AssociationLifecycleState is not (LifecycleState.Rejected or LifecycleState.Failed or LifecycleState.Skipped) ||
+                predecessorState.LastDecision is not { } predecessorDecision ||
+                !string.Equals(predecessorDecision.EnvelopeId, command.PredecessorDecisionEnvelopeId, StringComparison.Ordinal) ||
+                !string.Equals(predecessorDecision.DecisionSlotId, command.DecisionSlotId, StringComparison.Ordinal) ||
+                predecessorState.AssociationDecisionSource is not { } predecessorSource ||
+                !string.Equals(predecessorSource.CaptureDigest, original.CaptureDigest, StringComparison.Ordinal) ||
+                !string.Equals(command.CandidateEvidenceFingerprint, original.CaptureDigest, StringComparison.Ordinal))
+            {
+                throw new AssociationCommitRefusedException(ChatBotMessageCodes.AssociationStaleEvidence);
+            }
+
+            // Story 2.13 Note 1: terminal Skipped workflows bind strictly to their reserved SuccessorAssociationId.
+            LifecycleState predecessorLifecycle = predecessorState.AssociationLifecycleState.Value;
+            string? reservedSkipSuccessor = predecessorDecision.SuccessorAssociationId ?? predecessorState.AssociationSuccessorId;
+            if (predecessorLifecycle == LifecycleState.Skipped &&
+                (string.IsNullOrWhiteSpace(reservedSkipSuccessor) ||
+                 !string.Equals(reservedSkipSuccessor, command.SuccessorAssociationId, StringComparison.Ordinal)))
+            {
+                throw new AssociationCommitRefusedException(ChatBotMessageCodes.AssociationStaleEvidence);
+            }
+
+            reason = ChatBotAuthorizationReasonCodes.AuthorizationDenied;
+            if (!await authorizer.RefreshAssociationAsync(principal, command.PredecessorAssociationId, command.IntakeId, [], token, nameof(ReprocessEmailAssociation)).ConfigureAwait(false))
+            {
+                throw new AssociationCommitRefusedException(reason);
+            }
+
+            reason = ChatBotMessageCodes.AssociationStaleEvidence;
+            string? opRefusal = await admissionEvidence.ValidateOperationAsync(context, token).ConfigureAwait(false);
+            string? profileRefusal = opRefusal ?? await admissionEvidence.ValidateProfileAsync(context, token).ConfigureAwait(false);
+            if (profileRefusal is not null || context.AdmissionEvidence is not { } proof)
+            {
+                throw new AssociationCommitRefusedException(profileRefusal switch
+                {
+                    ChatBotMessageCodes.CommandContractInvalid or ChatBotAuthorizationReasonCodes.InvalidCommandPayload
+                        => ChatBotMessageCodes.CommandContractInvalid,
+                    ChatBotAuthorizationReasonCodes.AuthorizationDenied or ChatBotAuthorizationReasonCodes.CommandNotAllowlisted
+                        or ChatBotAuthorizationReasonCodes.TenantMismatch or ChatBotAuthorizationReasonCodes.AuthenticationDenied
+                        => ChatBotAuthorizationReasonCodes.AuthorizationDenied,
+                    ChatBotMessageCodes.AssociationStaleEvidence => ChatBotMessageCodes.AssociationStaleEvidence,
+                    ChatBotMessageCodes.AuditUnavailable => ChatBotMessageCodes.AuditUnavailable,
+                    _ => ChatBotMessageCodes.DependencyDegraded,
+                });
+            }
+
+            if (proof.TenantId != tenant || proof.ActorId != context.Actor.ActorId ||
+                proof.OperationId != delivery || proof.CommandType != nameof(ReprocessEmailAssociation) ||
+                proof.Profile != context.AdmissionProfile || proof.ObservedAt > clock.UtcNow ||
+                proof.ExpiresAt <= clock.UtcNow)
+            {
+                throw new AssociationCommitRefusedException(ChatBotMessageCodes.AssociationStaleEvidence);
+            }
+
+            string policyDigest = AssociationRoutingAudit.PolicyFingerprint(policy);
+            AssociationDecisionSourceSnapshot captureSnapshot = new(
+                command.SuccessorAssociationId,
+                command.IntakeId,
+                tenant,
+                original.MailboxId,
+                original.ConversationId,
+                original.ThreadId,
+                [],
+                [],
+                LifecycleState.Received,
+                0,
+                AssociationThresholdBand.FailClosed,
+                [AssociationReasonCode.NoAuthorizedCandidate],
+                policy.Thresholds.PolicyVersion,
+                DeterministicAssociationScorer.CurrentKernelVersion,
+                clock.UtcNow,
+                DeterministicAssociationScorer.MetadataOnlyRedactionState,
+                DeterministicAssociationScorer.CollaborationRetentionClass,
+                original.SourceVersion,
+                command.SchemaVersion,
+                context.Submission.CorrelationId,
+                original.CaptureDigest,
+                original.SourceVersion,
+                policyDigest);
+
+            reason = ChatBotAuthorizationReasonCodes.AuthorizationDenied;
+            if (!await authorizer.RefreshAssociationAsync(principal, command.SuccessorAssociationId, command.IntakeId, [], token, nameof(ReprocessEmailAssociation)).ConfigureAwait(false) ||
+                principal.ScoringReceiptScope is not { Count: > 0 } scope)
+            {
+                throw new AssociationCommitRefusedException(reason);
+            }
+
+            var participating = envelope with
+            {
+                ResourceId = command.SuccessorAssociationId,
+                PolicySnapshotId = policy.Thresholds.PolicyVersion,
+                StateTransition = $"{predecessorLifecycle}->Received",
+                ReasonCode = ChatBotMessageCodes.ReprocessCreated,
+                Outcome = LifecycleState.Received.ToString(),
+                SourceEvidenceRefs =
+                [
+                    .. envelope.SourceEvidenceRefs,
+                    .. principal.ScoringAuthorityReferences,
+                    $"decision-envelope:{delivery}",
+                    $"predecessor-association:{command.PredecessorAssociationId}",
+                    $"successor-association:{command.SuccessorAssociationId}",
+                    $"supersedes:{command.PredecessorAssociationId}",
+                    $"superseded_by:{command.SuccessorAssociationId}",
+                    $"predecessor-decision-envelope:{command.PredecessorDecisionEnvelopeId}",
+                    $"predecessor-slot:{command.DecisionSlotId}",
+                    $"predecessor-state:{predecessorLifecycle}",
+                    $"predecessor-revision:{command.ExpectedRevision}",
+                    $"capture:{original.CaptureDigest}",
+                    $"policy:{policyDigest}",
+                    $"kernel:{DeterministicAssociationScorer.CurrentKernelVersion}",
+                ],
+            };
+            context.SetAdmissionEnvelope(participating);
+            reason = ChatBotMessageCodes.AuditUnavailable;
+            if (await admissionEvidence.ValidateAtomicParticipationAsync(context, token).ConfigureAwait(false) is null)
+            {
+                token.ThrowIfCancellationRequested();
+                DateTimeOffset now = clock.UtcNow;
+                if (!principal.IsCurrent(now))
+                {
+                    throw new AssociationCommitRefusedException(ChatBotAuthorizationReasonCodes.AuthorizationDenied);
+                }
+
+                if (proof.ObservedAt <= now && now < proof.ExpiresAt)
+                {
+                    AssociationReprocessProof reprocessProof = AssociationReprocessProof.Create(
+                        command,
+                        predecessorLifecycle,
+                        command.ExpectedRevision,
+                        reservedSkipSuccessor,
+                        captureSnapshot,
+                        delivery,
+                        context.Actor.ActorId,
+                        principal.Context.ActorClass,
+                        ChatBotSurfaceOrigins.ToWireValue(context.Submission.Origin),
+                        context.Submission.CorrelationId,
+                        AssociationRoutingAudit.Digest(participating),
+                        AssociationRoutingAudit.Digest(scope),
+                        now,
+                        proof.ExpiresAt);
+                    return (reprocessProof.Bind(command), now);
+                }
+
+                reason = ChatBotMessageCodes.AssociationStaleEvidence;
+            }
+        }
+        catch (AssociationCommitRefusedException refusal)
+        {
+            reason = refusal.Reason;
+        }
+        catch (Exception) when (!token.IsCancellationRequested)
+        {
+            reason = ChatBotMessageCodes.DependencyDegraded;
+        }
+
+        token.ThrowIfCancellationRequested();
+        if (reason == ChatBotMessageCodes.CommandContractInvalid)
+        {
+            throw new CommandDispatchValidationException("Invalid association reprocess command.");
+        }
+
+        if (reason is ChatBotMessageCodes.AuditUnavailable or ChatBotMessageCodes.DependencyDegraded)
+        {
+            throw new AssociationCommitRefusedException(reason);
+        }
+
+        if (attempts is null || !await attempts.RecordAsync(
+            reason == ChatBotMessageCodes.AssociationStaleEvidence
+                ? ChatBotAttemptKind.InvalidTransition
+                : ChatBotAttemptKind.AuthorizationDenial,
+            context.Actor.RequestContext,
+            nameof(ReprocessEmailAssociation),
+            reason,
+            context.Submission.CorrelationId,
+            token,
+            command.SuccessorAssociationId,
+            null,
+            [
+                $"predecessor-association:{command.PredecessorAssociationId}",
+                $"successor-association:{command.SuccessorAssociationId}",
+                $"predecessor-revision:{command.ExpectedRevision}",
+            ]).ConfigureAwait(false))
+        {
+            reason = ChatBotMessageCodes.AuditUnavailable;
+        }
+
+        throw new AssociationCommitRefusedException(reason);
+    }
+
     private sealed record EventStoreDispatchPlan(
         string AggregateId,
         string CommandType,
@@ -1716,5 +2122,6 @@ internal sealed class AcceptedCommandDispatcher(
         ScoreMailboxMessageAssociation? Score = null,
         AssociationDecisionInput? Decision = null,
         DateTimeOffset? DecisionTime = null,
-        string? ReadinessProject = null);
+        string? ReadinessProject = null,
+        ReprocessEmailAssociation? Reprocess = null);
 }

@@ -125,7 +125,9 @@ internal sealed class MailboxAssociationSourceReader(
                 MailboxAssociationContextFold.ExactType(item.EventTypeName, AssociationProjectionTranslator.AutoAssociatedEventType) ||
                 MailboxAssociationContextFold.ExactType(item.EventTypeName, AssociationProjectionTranslator.FailedClosedEventType) ||
                 MailboxAssociationContextFold.ExactType(item.EventTypeName, AssociationProjectionTranslator.DecisionNeedsReviewEventType) ||
-                MailboxAssociationContextFold.ExactType(item.EventTypeName, AssociationProjectionTranslator.DecisionSkippedEventType))
+                MailboxAssociationContextFold.ExactType(item.EventTypeName, AssociationProjectionTranslator.DecisionSkippedEventType) ||
+                MailboxAssociationContextFold.ExactType(item.EventTypeName, AssociationProjectionTranslator.DecisionFailedEventType) ||
+                MailboxAssociationContextFold.ExactType(item.EventTypeName, AssociationProjectionTranslator.AssociationReprocessedEventType))
             {
                 using JsonDocument document = JsonDocument.Parse(item.Payload);
                 return MatchesLink(document.RootElement, tenantId, associationId, intakeId);
@@ -166,6 +168,8 @@ internal sealed class MailboxAssociationSourceReader(
             else if (type == typeof(MailboxEmailAssociationMarkedNeedsReview).FullName) { state.Apply(Read<MailboxEmailAssociationMarkedNeedsReview>()); }
             else if (type == typeof(MailboxEmailAssociationResumed).FullName) { state.Apply(Read<MailboxEmailAssociationResumed>()); }
             else if (type == typeof(MailboxEmailAssociationSkipped).FullName) { state.Apply(Read<MailboxEmailAssociationSkipped>()); }
+            else if (type == typeof(MailboxEmailAssociationFailed).FullName) { state.Apply(Read<MailboxEmailAssociationFailed>()); }
+            else if (type == typeof(MailboxEmailAssociationReprocessed).FullName) { state.Apply(Read<MailboxEmailAssociationReprocessed>()); }
             else if (type == typeof(MailboxAssociationAnnotated).FullName) { state.Apply(Read<MailboxAssociationAnnotated>()); }
             else if (type == typeof(MailboxEmailAssociatedToProject).FullName) { state.Apply(Read<MailboxEmailAssociatedToProject>()); }
             else if (type == typeof(MailboxEmailAssociationCorrected).FullName)
@@ -316,6 +320,8 @@ internal sealed class MailboxAssociationSourceReader(
                 type != AssociationProjectionTranslator.DecisionNeedsReviewEventType &&
                 type != AssociationProjectionTranslator.DecisionResumedEventType &&
                 type != AssociationProjectionTranslator.DecisionSkippedEventType &&
+                type != AssociationProjectionTranslator.DecisionFailedEventType &&
+                type != AssociationProjectionTranslator.AssociationReprocessedEventType &&
                 type != AssociationProjectionTranslator.CorrectionAcceptedEventType)
             {
                 continue;

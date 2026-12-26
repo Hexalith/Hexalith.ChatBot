@@ -41,4 +41,5 @@ public sealed record ControlledMailboxPattern(
     string AuthenticityPolicyVersion = "policy-unavailable",
     string AuthenticityPolicyReasonCode = "policy-unavailable",
     MailboxIntakeConsentBasisSnapshot? ConsentBasis = null,
-    MailboxSourceDataClassContract? DataClassContract = null);
+    MailboxSourceDataClassContract? DataClassContract = null,
+    IReadOnlyList<MailboxExclusionRule>? ExclusionRules = null);

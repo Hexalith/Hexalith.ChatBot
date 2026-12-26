@@ -63,7 +63,7 @@ internal static class CoarseIdempotencyComposer
 
         if (IsParticipantResolution(context))
         {
-            return ComposeParticipantResolutionRecord(context, now);
+            return ComposeParticipantResolutionRecordForAny(context, now);
         }
 
         if (IsAssociationScoring(context))
@@ -273,35 +273,42 @@ internal static class CoarseIdempotencyComposer
     }
 
     private static bool IsParticipantResolution(ChatBotGatewayContext context)
-        => string.Equals(context.Submission.Request.CommandType, nameof(ResolveMailboxMessageParticipants), StringComparison.Ordinal);
+        => context.Submission.Request.CommandType is nameof(ResolveMailboxMessageParticipants)
+            or nameof(MarkParticipantResolutionDisposition)
+            or nameof(ResumeParticipantResolutionReview);
 
-    private static CoarseIdempotencyRecord ComposeAssociationScoringRecord(ChatBotGatewayContext context, DateTimeOffset now)
+    private static CoarseIdempotencyRecord ComposeParticipantResolutionRecordForAny(ChatBotGatewayContext context, DateTimeOffset now)
     {
-        ScoreMailboxMessageAssociation command = ReadAssociationScoring(context);
-        CoarseIdempotencyOperationClass operation = CoarseIdempotencyOperationClass.AssociationScoring;
+        if (string.Equals(context.Submission.Request.CommandType, nameof(ResolveMailboxMessageParticipants), StringComparison.Ordinal))
+        {
+            return ComposeParticipantResolutionRecord(context, now);
+        }
+
+        CoarseIdempotencyOperationClass operation = CoarseIdempotencyOperationClass.ParticipantResolution;
         string commandName = AuditMetadata.SafeCommandName(context.Submission.Request.CommandType);
-        string signalFingerprint = string.Join(
-            ',',
-            (command.DeterministicSignals ?? Array.Empty<AssociationDeterministicSignal>())
-                .Select(static signal => (signal?.EvidenceFingerprint ?? string.Empty).Normalize(NormalizationForm.FormC))
-                .Order(StringComparer.Ordinal));
+        JsonElement element = context.Submission.Request.Command is JsonElement json
+            ? json
+            : JsonSerializer.SerializeToElement(context.Submission.Request.Command, JsonOptions);
+        string resolutionId = TryReadProperty(element, "resolutionId");
+        string workflowId = TryReadProperty(element, "participantWorkflowId");
+        string sourceParticipantId = TryReadProperty(element, "sourceParticipantId");
+        string expectedRevision = TryReadProperty(element, "expectedRevision");
         string coarseKeyHash = HashParts(
             context.TenantBinding.TenantId,
-            command.IntakeId ?? string.Empty,
-            AssociationKernelVersionOrDefault(command.ScoringKernelVersion),
-            signalFingerprint);
-        if (command.PendingOperationId is not null)
-        {
-            // Preserve historical keys. Completion has its own delivery identity under the original operation.
-            coarseKeyHash = HashParts(coarseKeyHash, command.AssociationId, command.PendingOperationId,
-                command.ExpectedRevision?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty);
-        }
+            commandName,
+            resolutionId,
+            workflowId,
+            sourceParticipantId,
+            expectedRevision);
+        string equivalenceHash = HashParts(
+            coarseKeyHash,
+            CoarseIdempotencyCanonicalizer.HashCanonicalJson(element));
 
         return new CoarseIdempotencyRecord(
             context.TenantBinding.TenantId,
             operation.Code,
             coarseKeyHash,
-            coarseKeyHash,
+            equivalenceHash,
             context.Submission.CorrelationId,
             context.Submission.TaskId,
             context.Submission.Request.CommandId,
@@ -310,6 +317,74 @@ internal static class CoarseIdempotencyComposer
             now,
             DateTimeOffset.MaxValue,
             PriorOutcome: null);
+    }
+
+    private static CoarseIdempotencyRecord ComposeAssociationScoringRecord(ChatBotGatewayContext context, DateTimeOffset now)
+    {
+        ScoreMailboxMessageAssociation command = ReadAssociationScoring(context);
+        CoarseIdempotencyOperationClass operation = CoarseIdempotencyOperationClass.AssociationScoring;
+        string commandName = AuditMetadata.SafeCommandName(context.Submission.Request.CommandType);
+        string legacySignalFingerprint = string.Join(
+            ',',
+            (command.DeterministicSignals ?? Array.Empty<AssociationDeterministicSignal>())
+                .Select(static signal => (signal?.EvidenceFingerprint ?? string.Empty).Normalize(NormalizationForm.FormC))
+                .Order(StringComparer.Ordinal));
+        string legacyKeyHash = HashParts(
+            context.TenantBinding.TenantId,
+            command.IntakeId ?? string.Empty,
+            AssociationKernelVersionOrDefault(command.ScoringKernelVersion),
+            legacySignalFingerprint);
+
+        string canonicalSignalFingerprint = string.Join(
+            ',',
+            (command.DeterministicSignals ?? Array.Empty<AssociationDeterministicSignal>())
+                .Where(static signal => signal is not null)
+                .Select(static signal => signal.SignalClass == Contracts.Enums.AssociationSignalClass.ConversationThreadIdentifier
+                    ? $"thread|{(signal.ProjectId ?? string.Empty).Normalize(NormalizationForm.FormC)}"
+                    : $"{signal.SignalClass}|{(signal.ProjectId ?? string.Empty).Normalize(NormalizationForm.FormC)}|{(signal.EvidenceReference ?? string.Empty).Normalize(NormalizationForm.FormC)}")
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal));
+        string canonicalKernel = CanonicalAssociationKernelVersion(command.ScoringKernelVersion);
+        string coarseKeyHash = HashParts(
+            context.TenantBinding.TenantId,
+            command.IntakeId ?? string.Empty,
+            canonicalKernel,
+            canonicalSignalFingerprint);
+        if (command.PendingOperationId is not null)
+        {
+            // Preserve historical keys. Completion has its own delivery identity under the original operation.
+            string revisionText = command.ExpectedRevision?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+            legacyKeyHash = HashParts(legacyKeyHash, command.AssociationId, command.PendingOperationId, revisionText);
+            coarseKeyHash = HashParts(coarseKeyHash, command.AssociationId, command.PendingOperationId, revisionText);
+        }
+        else if (command.ExpectedRevision is > 0)
+        {
+            // Initial scoring of a reprocessed successor stream (revision 1) must not collide with its closed predecessor's key.
+            string revisionText = command.ExpectedRevision.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            coarseKeyHash = HashParts(coarseKeyHash, command.AssociationId, "reprocessed", revisionText);
+            legacyKeyHash = coarseKeyHash;
+        }
+
+        string equivalenceHash = HashParts(
+            coarseKeyHash,
+            command.SourceMailboxId ?? string.Empty,
+            command.SourceConversationId ?? string.Empty,
+            command.SourceThreadId ?? string.Empty);
+
+        return new CoarseIdempotencyRecord(
+            context.TenantBinding.TenantId,
+            operation.Code,
+            coarseKeyHash,
+            equivalenceHash,
+            context.Submission.CorrelationId,
+            context.Submission.TaskId,
+            context.Submission.Request.CommandId,
+            commandName,
+            context.Actor.ActorId,
+            now,
+            DateTimeOffset.MaxValue,
+            PriorOutcome: null,
+            LegacyKeyHash: string.Equals(legacyKeyHash, coarseKeyHash, StringComparison.Ordinal) ? null : legacyKeyHash);
     }
 
     private static bool IsAssociationScoring(ChatBotGatewayContext context)
@@ -421,9 +496,76 @@ internal static class CoarseIdempotencyComposer
 
     private static CoarseIdempotencyRecord ComposeRetryRecord(ChatBotGatewayContext context, DateTimeOffset now)
     {
-        RequestFailedWorkflowRetry command = ReadRetry(context);
         CoarseIdempotencyOperationClass operation = CoarseIdempotencyOperationClass.Retry;
         string commandName = AuditMetadata.SafeCommandName(context.Submission.Request.CommandType);
+
+        if (string.Equals(context.Submission.Request.CommandType, nameof(RetryMailboxIntake), StringComparison.Ordinal))
+        {
+            RetryMailboxIntake intakeRetry = ReadTyped<RetryMailboxIntake>(context, "The mailbox intake retry command payload could not be read.");
+            string intakeCoarse = HashParts(
+                context.TenantBinding.TenantId,
+                nameof(RetryMailboxIntake),
+                intakeRetry.SourceIntakeId ?? string.Empty,
+                intakeRetry.ExpectedRevision.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            string intakeEquivalence = HashParts(
+                intakeCoarse,
+                intakeRetry.MailboxId ?? string.Empty,
+                intakeRetry.ProviderMessageId ?? string.Empty,
+                intakeRetry.FailureReasonCode ?? string.Empty,
+                intakeRetry.RetryProfileVersion ?? string.Empty,
+                intakeRetry.SchemaVersion ?? string.Empty);
+            return new CoarseIdempotencyRecord(
+                context.TenantBinding.TenantId,
+                operation.Code,
+                intakeCoarse,
+                intakeEquivalence,
+                context.Submission.CorrelationId,
+                context.Submission.TaskId,
+                context.Submission.Request.CommandId,
+                commandName,
+                context.Actor.ActorId,
+                now,
+                DateTimeOffset.MaxValue,
+                PriorOutcome: null,
+                IntakeId: intakeRetry.SourceIntakeId);
+        }
+
+        if (string.Equals(context.Submission.Request.CommandType, nameof(ReprocessEmailAssociation), StringComparison.Ordinal))
+        {
+            ReprocessEmailAssociation reprocess = ReadTyped<ReprocessEmailAssociation>(context, "The association reprocess command payload could not be read.");
+            string reprocessCoarse = HashParts(
+                context.TenantBinding.TenantId,
+                nameof(ReprocessEmailAssociation),
+                reprocess.PredecessorAssociationId ?? string.Empty,
+                reprocess.ExpectedRevision.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                reprocess.PredecessorDecisionEnvelopeId ?? string.Empty);
+            string reprocessEquivalence = HashParts(
+                reprocessCoarse,
+                reprocess.SuccessorAssociationId ?? string.Empty,
+                reprocess.IntakeId ?? string.Empty,
+                reprocess.CandidateEvidenceFingerprint ?? string.Empty,
+                reprocess.SourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                reprocess.DecisionSlotId ?? string.Empty,
+                reprocess.Reason ?? string.Empty,
+                reprocess.SchemaVersion ?? string.Empty);
+            return new CoarseIdempotencyRecord(
+                context.TenantBinding.TenantId,
+                operation.Code,
+                reprocessCoarse,
+                reprocessEquivalence,
+                context.Submission.CorrelationId,
+                context.Submission.TaskId,
+                context.Submission.Request.CommandId,
+                commandName,
+                context.Actor.ActorId,
+                now,
+                DateTimeOffset.MaxValue,
+                PriorOutcome: null,
+                IntakeId: reprocess.IntakeId,
+                AssociationId: reprocess.SuccessorAssociationId);
+        }
+
+        RequestFailedWorkflowRetry command = ReadRetry(context);
         string coarseKeyHash = HashParts(
             context.TenantBinding.TenantId,
             command.FailedEventId,
@@ -452,7 +594,9 @@ internal static class CoarseIdempotencyComposer
     }
 
     private static bool IsRetry(ChatBotGatewayContext context)
-        => string.Equals(context.Submission.Request.CommandType, nameof(RequestFailedWorkflowRetry), StringComparison.Ordinal);
+        => context.Submission.Request.CommandType is nameof(RequestFailedWorkflowRetry)
+            or nameof(RetryMailboxIntake)
+            or nameof(ReprocessEmailAssociation);
 
     private static CoarseIdempotencyRecord ComposeLowRiskAiAssistanceRecord(ChatBotGatewayContext context, DateTimeOffset now)
     {
@@ -877,6 +1021,49 @@ internal static class CoarseIdempotencyComposer
         => string.IsNullOrWhiteSpace(kernelVersion)
             ? DeterministicAssociationScorer.LegacyKernelVersion
             : kernelVersion;
+
+    private static string CanonicalAssociationKernelVersion(string? kernelVersion)
+        => string.IsNullOrWhiteSpace(kernelVersion)
+            || string.Equals(kernelVersion, DeterministicAssociationScorer.LegacyKernelVersion, StringComparison.Ordinal)
+            || string.Equals(kernelVersion, DeterministicAssociationScorer.PreviousKernelVersion, StringComparison.Ordinal)
+            || string.Equals(kernelVersion, DeterministicAssociationScorer.CurrentKernelVersion, StringComparison.Ordinal)
+            ? "association-deterministic.kernel.m0.canonical"
+            : kernelVersion;
+
+    private static T ReadTyped<T>(ChatBotGatewayContext context, string errorMessage)
+    {
+        if (context.Submission.Request.Command is T typed)
+        {
+            return typed;
+        }
+
+        JsonElement element = context.Submission.Request.Command is JsonElement jsonElement
+            ? jsonElement
+            : JsonSerializer.SerializeToElement(context.Submission.Request.Command, JsonOptions);
+
+        return element.Deserialize<T>(JsonOptions)
+            ?? throw new InvalidOperationException(errorMessage);
+    }
+
+    private static string TryReadProperty(JsonElement element, string propertyName)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            return string.Empty;
+        }
+
+        foreach (JsonProperty property in element.EnumerateObject())
+        {
+            if (property.Name.Equals(propertyName, StringComparison.OrdinalIgnoreCase))
+            {
+                return property.Value.ValueKind == JsonValueKind.String
+                    ? property.Value.GetString() ?? string.Empty
+                    : property.Value.ToString();
+            }
+        }
+
+        return string.Empty;
+    }
 
     private static string HashParts(params string[] parts)
     {

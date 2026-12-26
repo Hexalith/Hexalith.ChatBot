@@ -103,6 +103,26 @@ public sealed record AssociationCandidateView(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<AssociationLearnedSignalProvenance>? LearnedSignalEvaluations { get; init; }
 
+    /// <summary>Reserved or materialized successor association workflow ULID for skip/reprocess lineage.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SuccessorAssociationId { get; init; }
+
+    /// <summary>Typed failure reason code for terminal Failed associations.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FailureReasonCode { get; init; }
+
+    /// <summary>Total attempt count recorded on a failed association.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? AttemptCount { get; init; }
+
+    /// <summary>Retry Profile version recorded on a failed association.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RetryProfileVersion { get; init; }
+
+    /// <summary>True when the latest resume rescored the immutable capture after candidate snapshot drift.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RescoredOnResume { get; init; }
+
     /// <summary>Checks immutable source metadata before carrying evidence between revisions.</summary>
     internal bool IsCompatibleSource(string tenantId, string associationId, string intakeId,
         string mailboxId, string conversationId, string? threadId, string retention, string redaction, string? capture)

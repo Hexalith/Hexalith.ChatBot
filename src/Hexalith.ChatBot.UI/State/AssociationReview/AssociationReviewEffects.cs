@@ -165,7 +165,7 @@ public sealed class AssociationReviewEffects(AssociationReviewService service, I
                 }
                 DispatchDecisionFailure(current, code);
                 if (problem is { StatusCode: 409, Result.Category: ProblemDetailsCategory.Conflict } &&
-                    code == ChatBotMessageCodes.IdempotencyConflictAssociationDecision &&
+                    code is ChatBotMessageCodes.IdempotencyConflictAssociationDecision or ChatBotMessageCodes.IdempotencyConflictRetry &&
                     ReferenceEquals(current.CurrentLoad, _state.Value.CurrentLoad))
                 {
                     dispatcher.Dispatch(new LoadAssociationReviewAction(current.Review.AssociationId, current.CurrentLoad?.IntakeId));

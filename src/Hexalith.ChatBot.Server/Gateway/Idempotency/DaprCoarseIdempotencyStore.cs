@@ -90,7 +90,16 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
         // during the upgrade window; expiry never proves that an unresolved historical dispatch did not commit.
         if (proposed.LegacyKeyHash is { } legacyKey)
         {
-            (CoarseIdempotencyRecord? legacy, _) = await ReadDomainAsync(legacyKey, cancellationToken).ConfigureAwait(false);
+            string? legacyReceiptKey = DomainReceiptKey(proposed.OperationClass, legacyKey);
+            CoarseIdempotencyRecord? legacy = null;
+            if (legacyReceiptKey is not null)
+            {
+                (legacy, _) = await ReadDomainAsync(legacyReceiptKey, cancellationToken).ConfigureAwait(false);
+            }
+            if (legacy is null)
+            {
+                (legacy, _) = await ReadDomainAsync(legacyKey, cancellationToken).ConfigureAwait(false);
+            }
             if (legacy is not null && (legacy.ExpiresAt > now ||
                 legacy.PriorOutcome is null && legacy.DispatchState == CoarseDispatchState.Unknown))
             {
@@ -283,6 +292,27 @@ internal sealed class DaprCoarseIdempotencyStore : IIdempotencyStore
             (existing.PriorOutcome is null || existing.ExpiresAt > now))
         {
             return await DomainDecisionAsync(existing, proposed, metadata, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (proposed.LegacyKeyHash is { } legacyLookupKey)
+        {
+            string? legacyReceiptKey = DomainReceiptKey(proposed.OperationClass, legacyLookupKey);
+            CoarseIdempotencyRecord? legacy = null;
+            if (legacyReceiptKey is not null)
+            {
+                (legacy, _) = await ReadDomainAsync(legacyReceiptKey, cancellationToken).ConfigureAwait(false);
+            }
+            if (legacy is null)
+            {
+                (legacy, _) = await ReadDomainAsync(legacyLookupKey, cancellationToken).ConfigureAwait(false);
+            }
+            if (legacy is not null && !await IsReleasableDomainAsync(legacy, cancellationToken).ConfigureAwait(false) &&
+                (legacy.PriorOutcome is null || legacy.ExpiresAt > now))
+            {
+                return legacy.PriorOutcome is null
+                    ? CoarseIdempotencyDecision.RecoveryPending(metadata)
+                    : await ClaimReplayIdentityAsync(legacy, proposed, metadata, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         return null;

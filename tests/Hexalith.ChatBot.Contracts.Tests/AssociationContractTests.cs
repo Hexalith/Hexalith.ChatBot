@@ -661,6 +661,62 @@ public static class AssociationContractTests
         calibratedJson.ShouldContain("\"reasonCode\":\"correction-learned-signal-applied\"");
     }
 
+    [Fact]
+    public static void Story213RecoveryCommandsAndStatusContractShouldSerializeCamelCaseAndMatchOpenApi()
+    {
+        RetryMailboxIntake retry = new(
+            "01ARZ3NDEKTSV4RRFFQ69G5F01",
+            "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+            "controlled-mailbox-001",
+            "graph-msg-001",
+            ChatBotMessageCodes.GraphThrottled,
+            1,
+            "retry-profile.v1");
+        string retryJson = JsonSerializer.Serialize(retry, JsonSerializerOptions.Web);
+        retryJson.ShouldContain("\"retryIntakeId\":\"01ARZ3NDEKTSV4RRFFQ69G5F01\"");
+        retryJson.ShouldContain("\"sourceIntakeId\":\"01ARZ3NDEKTSV4RRFFQ69G5FAY\"");
+        retryJson.ShouldContain("\"retryProfileVersion\":\"retry-profile.v1\"");
+
+        ReprocessEmailAssociation reprocess = new(
+            "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "01ARZ3NDEKTSV4RRFFQ69G5F99",
+            "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+            new string('a', 64),
+            1,
+            "chatbot.association-decision-command.v1",
+            AssociationDecisionSlot.ForRound("01ARZ3NDEKTSV4RRFFQ69G5FAV", 0),
+            1,
+            "policy-updated",
+            "01ARZ3NDEKTSV4RRFFQ69G5F88");
+        string reprocessJson = JsonSerializer.Serialize(reprocess, JsonSerializerOptions.Web);
+        reprocessJson.ShouldContain("\"predecessorAssociationId\":\"01ARZ3NDEKTSV4RRFFQ69G5FAV\"");
+        reprocessJson.ShouldContain("\"successorAssociationId\":\"01ARZ3NDEKTSV4RRFFQ69G5F99\"");
+        reprocessJson.ShouldContain("\"predecessorDecisionEnvelopeId\":\"01ARZ3NDEKTSV4RRFFQ69G5F88\"");
+
+        MarkEmailAssociationFailed failed = new(
+            "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+            new string('a', 64),
+            1,
+            "chatbot.association-decision-command.v1",
+            AssociationDecisionSlot.ForRound("01ARZ3NDEKTSV4RRFFQ69G5FAV", 0),
+            0,
+            ChatBotMessageCodes.AssociationScorerUnavailable,
+            4,
+            "retry-profile.v1");
+        string failedJson = JsonSerializer.Serialize(failed, JsonSerializerOptions.Web);
+        failedJson.ShouldContain("\"failureReasonCode\":\"association_scorer_unavailable\"");
+        failedJson.ShouldContain("\"attemptCount\":4");
+
+        YamlMappingNode contract = LoadContract();
+        YamlMappingNode schemas = Mapping(Mapping(contract, "components"), "schemas");
+        Mapping(schemas, "RetryMailboxIntake").ShouldNotBeNull();
+        Mapping(schemas, "ReprocessEmailAssociation").ShouldNotBeNull();
+        Mapping(schemas, "MarkEmailAssociationFailed").ShouldNotBeNull();
+        Mapping(schemas, "RecoveryFailureClassificationState").ShouldNotBeNull();
+        Mapping(schemas, "OperationalStatusIndicator").ShouldNotBeNull();
+    }
+
     private static string WireValue<T>(T enumValue)
         where T : struct, Enum
     {

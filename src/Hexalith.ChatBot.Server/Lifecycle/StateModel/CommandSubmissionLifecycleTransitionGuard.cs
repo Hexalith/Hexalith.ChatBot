@@ -37,6 +37,34 @@ internal sealed class CommandSubmissionLifecycleTransitionGuard : ILifecycleTran
             };
         }
 
+        if (commandType == nameof(MarkEmailAssociationFailed))
+        {
+            LifecycleTransitionDefinition fail = new(LifecycleStates.Received, LifecycleStates.Failed);
+            return AssociationDecisionInput.Permitted(commandType, context.Actor.RequestContext?.ActorClass ?? context.Actor.ActorType, ChatBotSurfaceOrigins.ToWireValue(context.Submission.Origin))
+                ? LifecycleTransitionValidator.Validate(fail)
+                : LifecycleTransitionValidation.Invalid(fail);
+        }
+
+        if (commandType == nameof(ReprocessEmailAssociation))
+        {
+            string actorClass = context.Actor.RequestContext?.ActorClass ?? context.Actor.ActorType;
+            string origin = ChatBotSurfaceOrigins.ToWireValue(context.Submission.Origin);
+            string priorState = context.AdmissionEvidence?.StageReferences.GetValueOrDefault("association-state")
+                ?? LifecycleStates.Rejected;
+            LifecycleTransitionDefinition reprocessEdge = new(priorState, LifecycleStates.Received);
+            if (actorClass != "human" || origin != "ui" || !LifecycleTerminalStates.IsTerminal(priorState))
+            {
+                return LifecycleTransitionValidation.Invalid(reprocessEdge);
+            }
+
+            return LifecycleTransitionValidation.Valid(reprocessEdge);
+        }
+
+        if (commandType == nameof(RetryMailboxIntake))
+        {
+            return LifecycleTransitionValidation.Valid(new(LifecycleStates.Failed, LifecycleStates.Received));
+        }
+
         if (commandType == nameof(AddWorkflowResolutionAnnotation))
         {
             // Appending rationale has no association lifecycle effect, including on terminal or corrected decisions.
@@ -44,7 +72,7 @@ internal sealed class CommandSubmissionLifecycleTransitionGuard : ILifecycleTran
             string state = prior switch
             {
                 LifecycleStates.Associated or LifecycleStates.Rejected or LifecycleStates.Deferred or
-                LifecycleStates.NeedsReview or LifecycleStates.Skipped or
+                LifecycleStates.NeedsReview or LifecycleStates.Skipped or LifecycleStates.Failed or
                 LifecycleStates.Corrected or LifecycleStates.Correcting or LifecycleStates.CorrectionDelayed => prior,
                 nameof(LifecycleState.CorrectionDelayed) => nameof(LifecycleState.CorrectionDelayed),
                 _ => "unchanged",

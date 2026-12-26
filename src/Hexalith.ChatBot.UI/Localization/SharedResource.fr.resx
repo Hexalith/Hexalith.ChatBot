@@ -1222,6 +1222,36 @@
   <data name="Failure_CatalogReason_approval-required" xml:space="preserve"><value>Soumettez une proposition d’action gouvernée distincte pour examen humain.</value></data>
   <data name="Failure_Catalog_classifier-indeterminate" xml:space="preserve"><value>Classification de l’action indisponible.</value></data>
   <data name="Failure_CatalogReason_classifier-indeterminate" xml:space="preserve"><value>Après résolution, soumettez une nouvelle demande liée, car cette demande n’a pas pu être classifiée de manière sûre.</value></data>
+  <data name="Failure_Catalog_graph_permission_revoked" xml:space="preserve"><value>Autorisation de boîte aux lettres révoquée.</value></data>
+  <data name="Failure_CatalogReason_graph_permission_revoked" xml:space="preserve"><value>L’autorisation d’accès à la boîte aux lettres a été révoquée. Rétablissez les autorisations avant de relancer.</value></data>
+  <data name="Failure_Catalog_graph_token_expired" xml:space="preserve"><value>Jeton de boîte aux lettres expiré.</value></data>
+  <data name="Failure_CatalogReason_graph_token_expired" xml:space="preserve"><value>Le jeton du fournisseur de messagerie a expiré. Renouvelez les identifiants et relancez la réception.</value></data>
+  <data name="Failure_Catalog_graph_throttled" xml:space="preserve"><value>Fournisseur de messagerie limité.</value></data>
+  <data name="Failure_CatalogReason_graph_throttled" xml:space="preserve"><value>Le fournisseur de messagerie a limité la réception. Une reprise automatique bornée est planifiée.</value></data>
+  <data name="Failure_Catalog_graph_partial_access" xml:space="preserve"><value>Accès partiel à la boîte aux lettres.</value></data>
+  <data name="Failure_CatalogReason_graph_partial_access" xml:space="preserve"><value>Le fournisseur a renvoyé un accès partiel. La réception sera réessayée dans les limites configurées.</value></data>
+  <data name="Failure_Catalog_graph_delayed_delivery" xml:space="preserve"><value>Remise de messagerie retardée.</value></data>
+  <data name="Failure_CatalogReason_graph_delayed_delivery" xml:space="preserve"><value>La remise ou la relecture de la messagerie est retardée. La réception sera réessayée dans les limites prévues.</value></data>
+  <data name="Failure_Catalog_graph_subscription_expired" xml:space="preserve"><value>Abonnement de boîte aux lettres expiré.</value></data>
+  <data name="Failure_CatalogReason_graph_subscription_expired" xml:space="preserve"><value>L’abonnement de notification de la boîte aux lettres a expiré. Renouvelez-le avant de relancer.</value></data>
+  <data name="Failure_Catalog_graph_permission_drift" xml:space="preserve"><value>Dérive d’autorisation de boîte aux lettres.</value></data>
+  <data name="Failure_CatalogReason_graph_permission_drift" xml:space="preserve"><value>Les autorisations de la boîte aux lettres ont dérivé par rapport à la politique. Corrigez-les avant de relancer.</value></data>
+  <data name="Failure_Catalog_mailbox_scope_mismatch" xml:space="preserve"><value>Boîte aux lettres hors périmètre gouverné.</value></data>
+  <data name="Failure_CatalogReason_mailbox_scope_mismatch" xml:space="preserve"><value>Cette notification ne correspond à aucune configuration autorisée de boîte aux lettres gouvernée.</value></data>
+  <data name="Failure_Catalog_mailbox_out_of_scope_skipped" xml:space="preserve"><value>Élément hors périmètre ignoré.</value></data>
+  <data name="Failure_CatalogReason_mailbox_out_of_scope_skipped" xml:space="preserve"><value>Cet élément correspond à une règle d’exclusion explicite et a été ignoré sans effet en aval.</value></data>
+  <data name="Failure_Catalog_workflow_lease_expired" xml:space="preserve"><value>Bail de traitement du flux expiré.</value></data>
+  <data name="Failure_CatalogReason_workflow_lease_expired" xml:space="preserve"><value>Le bail de traitement a expiré avant validation. L’étape sera réessayée de manière sûre dans les limites prévues.</value></data>
+  <data name="Failure_Catalog_workflow_poison_quarantined" xml:space="preserve"><value>Élément défectueux mis en quarantaine.</value></data>
+  <data name="Failure_CatalogReason_workflow_poison_quarantined" xml:space="preserve"><value>Cet élément a été isolé en quarantaine afin de protéger les autres locataires et boîtes aux lettres.</value></data>
+  <data name="Failure_Catalog_association_failed" xml:space="preserve"><value>Échec de l’association d’e-mail.</value></data>
+  <data name="Failure_CatalogReason_association_failed" xml:space="preserve"><value>Cette association a atteint un état terminal d’échec. Créez un flux de retraitement lié pour continuer.</value></data>
+  <data name="Failure_Catalog_association_skipped" xml:space="preserve"><value>Association d’e-mail ignorée.</value></data>
+  <data name="Failure_CatalogReason_association_skipped" xml:space="preserve"><value>Cette association a été ignorée de manière terminale. Créez un flux successeur lié si un retraitement est requis.</value></data>
+  <data name="Failure_Catalog_association_rescored" xml:space="preserve"><value>Candidats d’association réévalués.</value></data>
+  <data name="Failure_CatalogReason_association_rescored" xml:space="preserve"><value>Les candidats ont été réévalués à partir de la source immuable avec la politique autorisée actuelle lors de la reprise.</value></data>
+  <data name="Failure_Catalog_mailbox_intake_retry_started" xml:space="preserve"><value>Reprise de réception enregistrée.</value></data>
+  <data name="Failure_CatalogReason_mailbox_intake_retry_started" xml:space="preserve"><value>Une tentative liée de reprise de réception a été enregistrée sur l’identité source existante.</value></data>
   <data name="AuditHistory_AwaitingRecord" xml:space="preserve"><value>En attente de l’enregistrement d’audit après validation.</value></data>
   <data name="AuditHistory_Phase_Label" xml:space="preserve"><value>Phase d’audit</value></data>
   <data name="AuditHistory_Outcome_Label" xml:space="preserve"><value>Résultat d’audit</value></data>
@@ -1319,4 +1349,21 @@
   <data name="WhyProject_LearnedSignal_Feature_Label" xml:space="preserve"><value>Caractéristique apprise</value></data>
   <data name="WhyProject_LearnedSignal_Calibration_Label" xml:space="preserve"><value>Exécution de calibration</value></data>
   <data name="WhyProject_LearnedSignal_Reason_Label" xml:space="preserve"><value>Résultat du signal appris</value></data>
+  <data name="AssociationReview_Action_Reprocess" xml:space="preserve"><value>Créer un flux de retraitement lié</value></data>
+  <data name="AssociationReview_Action_ReprocessConsequence" xml:space="preserve"><value>Crée un nouveau flux Received lié par audit avec la politique et les preuves actuelles sans rouvrir cet enregistrement terminal.</value></data>
+  <data name="AssociationReview_Recovery_Title" xml:space="preserve"><value>Statut de reprise et d’échec</value></data>
+  <data name="AssociationReview_Recovery_TerminalityLabel" xml:space="preserve"><value>État terminal</value></data>
+  <data name="AssociationReview_Recovery_OperationalStateLabel" xml:space="preserve"><value>État opérationnel</value></data>
+  <data name="AssociationReview_Recovery_ClassificationLabel" xml:space="preserve"><value>Classification d’échec</value></data>
+  <data name="AssociationReview_Recovery_RetryProfileLabel" xml:space="preserve"><value>Profil de reprise</value></data>
+  <data name="AssociationReview_Recovery_RetryEligibilityLabel" xml:space="preserve"><value>Éligible à la reprise</value></data>
+  <data name="AssociationReview_Recovery_SuccessorLabel" xml:space="preserve"><value>Flux successeur lié</value></data>
+  <data name="AssociationReview_Recovery_PriorOutcomeLabel" xml:space="preserve"><value>Résultat précédent</value></data>
+  <data name="AssociationReview_Recovery_RescoredNotice" xml:space="preserve"><value>Les candidats ont été réévalués à partir de la source immuable avec les preuves autorisées actuelles lors de la reprise.</value></data>
+  <data name="OperationDetail_SuccessorLabel" xml:space="preserve"><value>Opération successeure</value></data>
+  <data name="OperationDetail_PredecessorLabel" xml:space="preserve"><value>Opération prédécesseure</value></data>
+  <data name="OperationDetail_RetryProfileLabel" xml:space="preserve"><value>Profil de reprise</value></data>
+  <data name="OperationDetail_OperationalStateLabel" xml:space="preserve"><value>État opérationnel</value></data>
+  <data name="OperationDetail_FailureClassificationLabel" xml:space="preserve"><value>Classification d’échec</value></data>
+  <data name="OperationDetail_TerminalityLabel" xml:space="preserve"><value>État terminal</value></data>
 </root>

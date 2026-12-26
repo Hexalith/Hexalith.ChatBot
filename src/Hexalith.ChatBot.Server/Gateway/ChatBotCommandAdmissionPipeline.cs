@@ -17,6 +17,7 @@ using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Server.Governance.Mailbox;
 using Hexalith.ChatBot.Server.Governance.Policy;
 using Hexalith.ChatBot.Server.Operations;
+using Hexalith.ChatBot.Server.Projections;
 using Hexalith.EventStore.Contracts.Commands;
 
 using ContractCaptureMailboxMessageIntake = Hexalith.ChatBot.Contracts.Commands.CaptureMailboxMessageIntake;
@@ -48,7 +49,8 @@ internal sealed class ChatBotCommandAdmissionPipeline(
     PolicyRefusalQualificationObservation? qualificationObservation = null,
     MailboxAuthenticityEvaluator? mailboxAuthenticityEvaluator = null,
     MailboxSourceDataClassContractEvaluator? mailboxDataClassEvaluator = null,
-    MailboxIntakeConsentEvaluator? mailboxConsentEvaluator = null)
+    MailboxIntakeConsentEvaluator? mailboxConsentEvaluator = null,
+    MailboxAssociationSourceReader? associationSource = null)
 {
     /// <summary>Revalidates retained owner bounds immediately before SDK admission effects.</summary>
     public bool IsCurrent(ChatBotAuthorityPrincipal principal) => requestAuthorizer.IsCurrent(principal);
@@ -383,6 +385,20 @@ internal sealed class ChatBotCommandAdmissionPipeline(
             }
 
             return await RefuseFreshAsync(context, operationFailure, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (string.Equals(submission.Request.CommandType, nameof(Contracts.Commands.ScoreMailboxMessageAssociation), StringComparison.Ordinal) &&
+            context.AdmissionEvidence is { CurrentRevision: 1 } initialScoreProof &&
+            TryReadInitialScoringTarget(submission.Request.Command, out string? scoreAssociationId, out long scoreExpectedRevision))
+        {
+            GovernedOperationState? reprocessedState = associationSource is null || string.IsNullOrWhiteSpace(scoreAssociationId)
+                ? null
+                : await associationSource.ReadDecisionStateAsync(binding.TenantId, scoreAssociationId, initialScoreProof.CurrentRevision, cancellationToken).ConfigureAwait(false);
+            if (reprocessedState is not { IsReprocessedReceived: true, AssociationLifecycleState: Contracts.Enums.LifecycleState.Received })
+            {
+                context.ExpectedAssociationRevision = submission.Request.Concurrency?.ExpectedRevision ?? scoreExpectedRevision;
+                return await RefuseFreshAsync(context, ChatBotMessageCodes.AssociationStaleEvidence, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         if (ChatBotCommandAdmissionCatalog.RequiresClassification(submission.Request.CommandType))
@@ -773,6 +789,7 @@ internal sealed class ChatBotCommandAdmissionPipeline(
                 Association.Scoring.AssociationScoringInput.IsTenantProject(target, principal.Context.TenantId!)
                 ? stored.VerifiedDecisionProjects : null,
             nameof(Contracts.Commands.MarkEmailAssociationNeedsReview) => sameActor ? [] : null,
+            nameof(Contracts.Commands.MarkEmailAssociationFailed) => sameActor ? [] : null,
             nameof(Contracts.Commands.SkipEmailAssociation) => [],
             _ => stored.VerifiedDecisionProjects ?? (stored.Pending && sameActor ? [] : null),
         };
@@ -934,6 +951,7 @@ internal sealed class ChatBotCommandAdmissionPipeline(
             nameof(Contracts.Commands.DeferEmailProjectAssociation) => outcome.LifecycleState == WireLifecycleState.Deferred,
             nameof(Contracts.Commands.MarkEmailAssociationNeedsReview) or nameof(Contracts.Commands.ResumeEmailAssociationReview)
                 => outcome.LifecycleState == WireLifecycleState.NeedsReview,
+            nameof(Contracts.Commands.MarkEmailAssociationFailed) => outcome.LifecycleState == WireLifecycleState.Failed,
             nameof(Contracts.Commands.SkipEmailAssociation) => outcome.LifecycleState == WireLifecycleState.Skipped,
             nameof(Contracts.Commands.CorrectEmailProjectAssociation) => outcome.LifecycleState is WireLifecycleState.Correcting or WireLifecycleState.Corrected &&
                 (equivalent
@@ -947,7 +965,7 @@ internal sealed class ChatBotCommandAdmissionPipeline(
                         .Count() >= 2),
             nameof(Contracts.Commands.AddWorkflowResolutionAnnotation) => outcome.LifecycleState is WireLifecycleState.Associated
                 or WireLifecycleState.Rejected or WireLifecycleState.Deferred or WireLifecycleState.NeedsReview or WireLifecycleState.Skipped
-                or WireLifecycleState.Corrected or WireLifecycleState.Correcting or WireLifecycleState.CorrectionDelayed,
+                or WireLifecycleState.Failed or WireLifecycleState.Corrected or WireLifecycleState.Correcting or WireLifecycleState.CorrectionDelayed,
             _ => false,
         };
         if (!validDisposition || count > (canAnnotate ? 2 : 1) ||
@@ -1387,5 +1405,54 @@ internal sealed class ChatBotCommandAdmissionPipeline(
         }
 
         return pending;
+    }
+
+    private static bool TryReadInitialScoringTarget(object? command, out string? associationId, out long expectedRevision)
+    {
+        associationId = null;
+        expectedRevision = 0;
+        if (command is null)
+        {
+            return false;
+        }
+
+        if (command is Contracts.Commands.ScoreMailboxMessageAssociation typed)
+        {
+            if (typed.PendingOperationId is not null)
+            {
+                return false;
+            }
+
+            associationId = typed.AssociationId;
+            expectedRevision = typed.ExpectedRevision ?? 0;
+            return true;
+        }
+
+        JsonElement payload = command is JsonElement element
+            ? element
+            : JsonSerializer.SerializeToElement(command, CommandJson);
+        if (payload.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        if (payload.TryGetProperty("pendingOperationId", out JsonElement pending) &&
+            pending.ValueKind == JsonValueKind.String &&
+            !string.IsNullOrWhiteSpace(pending.GetString()))
+        {
+            return false;
+        }
+
+        if (payload.TryGetProperty("associationId", out JsonElement assoc) && assoc.ValueKind == JsonValueKind.String)
+        {
+            associationId = assoc.GetString();
+        }
+
+        if (payload.TryGetProperty("expectedRevision", out JsonElement rev) && rev.TryGetInt64(out long parsedRev))
+        {
+            expectedRevision = parsedRev;
+        }
+
+        return true;
     }
 }

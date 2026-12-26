@@ -16,4 +16,8 @@ internal sealed record ReconstructedOperationState(
     string StateTransition,
     string Outcome,
     string ProjectionRedactionState,
-    string ResultingStateToken);
+    string ResultingStateToken,
+    string? PredecessorId = null,
+    string? SuccessorId = null,
+    string? RetryProfileVersion = null,
+    bool IsTerminal = false);

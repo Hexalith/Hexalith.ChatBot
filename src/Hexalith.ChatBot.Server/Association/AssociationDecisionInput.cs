@@ -23,7 +23,7 @@ internal sealed record AssociationDecisionInput(
     long Version, string Schema, string? Fingerprint, AssociationDecisionKind? Kind, string? Note = null)
 {
     /// <summary>Distinguishes initial dispositions from review decisions.</summary>
-    internal bool Initial => Command is MarkEmailAssociationNeedsReview or SkipEmailAssociation;
+    internal bool Initial => Command is MarkEmailAssociationNeedsReview or MarkEmailAssociationFailed or SkipEmailAssociation;
 
     /// <summary>Gets the exact decision transition target.</summary>
     internal LifecycleState? Target => Command switch
@@ -32,6 +32,7 @@ internal sealed record AssociationDecisionInput(
         RejectEmailProjectAssociation => LifecycleState.Rejected,
         DeferEmailProjectAssociation => LifecycleState.Deferred,
         ResumeEmailAssociationReview or MarkEmailAssociationNeedsReview => LifecycleState.NeedsReview,
+        MarkEmailAssociationFailed => LifecycleState.Failed,
         SkipEmailAssociation => LifecycleState.Skipped,
         CorrectEmailProjectAssociation => LifecycleState.Correcting,
         _ => null,
@@ -43,6 +44,7 @@ internal sealed record AssociationDecisionInput(
         RejectEmailProjectAssociation c => c.Reason ?? "",
         DeferEmailProjectAssociation c => c.Reason ?? "",
         SkipEmailAssociation c => c.Reason,
+        MarkEmailAssociationFailed c => c.FailureReasonCode,
         CorrectEmailProjectAssociation => "project-reassignment",
         _ => Command.GetType().Name,
     };
@@ -50,14 +52,14 @@ internal sealed record AssociationDecisionInput(
     /// <summary>Identifies commands competing for a decision slot, including annotations and corrections on their own slots.</summary>
     internal static bool Supports(string? operation)
         => operation is nameof(AssociateEmailToProject) or nameof(RejectEmailProjectAssociation) or nameof(DeferEmailProjectAssociation)
-            or nameof(MarkEmailAssociationNeedsReview) or nameof(ResumeEmailAssociationReview) or nameof(SkipEmailAssociation)
+            or nameof(MarkEmailAssociationNeedsReview) or nameof(MarkEmailAssociationFailed) or nameof(ResumeEmailAssociationReview) or nameof(SkipEmailAssociation)
             or nameof(AddWorkflowResolutionAnnotation) or nameof(CorrectEmailProjectAssociation);
 
     /// <summary>Confines human decisions to the confidential UI and worker dispositions to workers.</summary>
     internal static bool Permitted(string operation, string actor, string origin)
-        => Supports(operation) && actor == "human" && origin == "ui" && operation != nameof(MarkEmailAssociationNeedsReview) ||
+        => Supports(operation) && actor == "human" && origin == "ui" && operation is not (nameof(MarkEmailAssociationNeedsReview) or nameof(MarkEmailAssociationFailed)) ||
             actor is "service" or "system" && origin == "worker" &&
-                operation is nameof(MarkEmailAssociationNeedsReview) or nameof(SkipEmailAssociation);
+                operation is nameof(MarkEmailAssociationNeedsReview) or nameof(MarkEmailAssociationFailed) or nameof(SkipEmailAssociation);
 
     /// <summary>Deserializes only a closed contract, dropping any caller-supplied server proof.</summary>
     internal static AssociationDecisionInput Parse(string operation, object payload)
@@ -115,6 +117,8 @@ internal sealed record AssociationDecisionInput(
             c.SourceVersion, c.SchemaVersion, c.CandidateEvidenceFingerprint, c.DecisionKind, c.DecisionNote),
         MarkEmailAssociationNeedsReview c => new(c, c.AssociationId, c.IntakeId, c.DecisionSlotId, c.ExpectedRevision,
             c.SourceVersion, c.SchemaVersion, c.CandidateEvidenceFingerprint, c.DecisionKind, c.DecisionNote),
+        MarkEmailAssociationFailed c => new(c, c.AssociationId, c.IntakeId, c.DecisionSlotId, c.ExpectedRevision,
+            c.SourceVersion, c.SchemaVersion, c.CandidateEvidenceFingerprint, null),
         ResumeEmailAssociationReview c => new(c, c.AssociationId, c.IntakeId, c.DecisionSlotId, c.ExpectedRevision,
             c.SourceVersion, c.SchemaVersion, c.CandidateEvidenceFingerprint, AssociationDecisionKind.Resume),
         SkipEmailAssociation c => new(c, c.AssociationId, c.IntakeId, c.DecisionSlotId, c.ExpectedRevision,
@@ -133,7 +137,7 @@ internal sealed record AssociationDecisionInput(
             ChatBotOperationId.TryParse(Slot, out var slot) && slot.Value == Slot && Revision is >= 0 and < long.MaxValue &&
             Slot == AssociationDecisionSlot.ForRound(AssociationId, Revision.Value) &&
             (Revision < long.MaxValue - 1 || string.IsNullOrWhiteSpace(Note)) &&
-            Version > 0 && (Initial ? Revision == 0 : Revision == Version) &&
+            Version > 0 && (Initial ? Revision is 0 or 1 : Revision == Version) &&
             (Command is CorrectEmailProjectAssociation
                 ? Schema == "chatbot.association-correction-command.v1"
                 : Schema == "chatbot.association-decision-command.v1") &&
@@ -146,6 +150,10 @@ internal sealed record AssociationDecisionInput(
                 DeferEmailProjectAssociation c => Kind == AssociationDecisionKind.Defer && Safe(c.OwnerId) &&
                     c.RevisitAt is { } revisit && revisit.Offset == TimeSpan.Zero,
                 MarkEmailAssociationNeedsReview => Kind == AssociationDecisionKind.NeedsReview && Note is null,
+                MarkEmailAssociationFailed c => c.AttemptCount >= 1 &&
+                    Contracts.Messages.ChatBotMessageCatalog.IsKnown(c.FailureReasonCode) &&
+                    c.FailureReasonCode != Contracts.Messages.ChatBotMessageCodes.GenericDenial &&
+                    c.RetryProfileVersion == Contracts.Recovery.RetryProfileCatalog.VersionV1,
                 ResumeEmailAssociationReview => true,
                 SkipEmailAssociation c => c.Reason is "duplicate" or "declared-exclusion" && Safe(c.EvidenceReference),
                 AddWorkflowResolutionAnnotation c => ChatBotOperationId.TryParse(c.EnvelopeId, out var envelope) && envelope.Value == c.EnvelopeId && Safe(c.NoteReference),

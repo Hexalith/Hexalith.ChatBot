@@ -203,7 +203,8 @@ internal static class ChatBotReadQueryResultMapper
             LifecycleState.NeedsReview => ("association-reviewer", "review-evidence"),
             LifecycleState.Rejected => ("association-reviewer", "inspect-rejection"),
             LifecycleState.Deferred => ("association-reviewer", "review-deferred"),
-            LifecycleState.Failed or LifecycleState.Skipped => ("operations", "contact-operator"),
+            LifecycleState.Failed => (view.ResponsibleOwnerRole ?? "project-admin", view.SafeNextAction ?? "linked-successor"),
+            LifecycleState.Skipped => (view.ResponsibleOwnerRole ?? "project-admin", view.SafeNextAction ?? "linked-successor"),
             _ => (view.ResponsibleOwnerRole, view.SafeNextAction),
         };
         if (view.DecisionEnvelopeId is not null && view.SafeNextAction is { } committedAction)
@@ -277,9 +278,104 @@ internal static class ChatBotReadQueryResultMapper
             CorrectionProgress = view.CorrectionProgress?.Progress,
             ScoringPending = view.ScoringPending,
             DecisionEnvelopeId = view.DecisionEnvelopeId,
+            DecisionSlotId = view.DecisionEnvelopeRevision is > 0
+                ? Contracts.Identities.AssociationDecisionSlot.ForRound(view.AssociationId, view.DecisionEnvelopeRevision.Value - 1)
+                : null,
             DecisionEvidenceFingerprint = view.DecisionEvidenceFingerprint,
             LearnedSignalEvaluations = view.LearnedSignalEvaluations,
+            SuccessorAssociationId = view.SuccessorAssociationId ?? view.SupersededByAssociationId,
+            IsTerminal = view.LifecycleState is LifecycleState.Rejected or LifecycleState.Failed or LifecycleState.Skipped or LifecycleState.Corrected,
+            CanReprocess = view.LifecycleState is LifecycleState.Rejected or LifecycleState.Failed or LifecycleState.Skipped &&
+                string.IsNullOrWhiteSpace(view.SupersededByAssociationId),
+            RetryCount = view.AttemptCount is > 0 ? view.AttemptCount.Value - 1 : null,
+            MaxAttempts = view.AttemptCount is not null
+                ? Contracts.Recovery.RetryProfileCatalog.GetBaseline(RecoveryOperationFamily.AssociationEvaluation).MaxTotalAttempts
+                : null,
+            RetryProfileVersion = view.RetryProfileVersion,
+            FailureReasonCode = string.IsNullOrWhiteSpace(view.FailureReasonCode)
+                ? null
+                : ChatBotMessageCatalog.IsKnown(view.FailureReasonCode) && view.FailureReasonCode != ChatBotMessageCodes.GenericDenial
+                    ? view.FailureReasonCode
+                    : ChatBotMessageCodes.AssociationFailed,
+            FailureClassification = DeriveAssociationFailureClassification(view),
+            OperationalState = DeriveAssociationOperationalState(view),
+            RetryEligible = view.LifecycleState is LifecycleState.Rejected or LifecycleState.Failed or LifecycleState.Skipped
+                ? false
+                : null,
+            PriorOutcome = BuildAssociationPriorOutcome(view, requestCorrelationId),
+            RescoredOnResume = view.RescoredOnResume ? true : null,
         };
+    }
+
+    private static OperationPriorOutcome? BuildAssociationPriorOutcome(AssociationCandidateView view, string requestCorrelationId)
+    {
+        bool hasPriorContext = view.LifecycleState is LifecycleState.Rejected or LifecycleState.Failed or LifecycleState.Skipped
+            || !string.IsNullOrWhiteSpace(view.PredecessorAssociationId)
+            || !string.IsNullOrWhiteSpace(view.SupersededByAssociationId);
+        if (!hasPriorContext)
+        {
+            return null;
+        }
+
+        string? operationId = view.DecisionEnvelopeId ?? view.OperationId ?? view.PredecessorAssociationId;
+        if (string.IsNullOrWhiteSpace(operationId))
+        {
+            return null;
+        }
+
+        string reasonCode = view.LifecycleState switch
+        {
+            LifecycleState.Failed => !string.IsNullOrWhiteSpace(view.FailureReasonCode) &&
+                ChatBotMessageCatalog.IsKnown(view.FailureReasonCode) &&
+                view.FailureReasonCode != ChatBotMessageCodes.GenericDenial
+                    ? view.FailureReasonCode
+                    : ChatBotMessageCodes.AssociationFailed,
+            LifecycleState.Skipped => ChatBotMessageCodes.AssociationSkipped,
+            LifecycleState.Rejected => ChatBotMessageCodes.AssociationDecisionRejected,
+            _ when !string.IsNullOrWhiteSpace(view.PredecessorAssociationId) => ChatBotMessageCodes.ReprocessCreated,
+            _ => ChatBotMessageCodes.CommandAccepted,
+        };
+
+        return new OperationPriorOutcome(
+            CommandId: operationId,
+            CorrelationId: string.IsNullOrWhiteSpace(view.CorrelationId) ? requestCorrelationId : view.CorrelationId,
+            OperationId: operationId,
+            LifecycleState: view.LifecycleState,
+            AcceptedAt: view.DecidedAt ?? view.DetectedAt,
+            ReasonCode: reasonCode,
+            RetryEligible: false);
+    }
+
+    private static RecoveryFailureClassificationState? DeriveAssociationFailureClassification(AssociationCandidateView view)
+        => view.LifecycleState switch
+        {
+            LifecycleState.Skipped => RecoveryFailureClassificationState.Skipped,
+            LifecycleState.Failed => RecoveryFailureClassificationState.Failed,
+            LifecycleState.Rejected => RecoveryFailureClassificationState.Terminal,
+            LifecycleState.NeedsReview or LifecycleState.Deferred => RecoveryFailureClassificationState.Review,
+            LifecycleState.Received => RecoveryFailureClassificationState.Pending,
+            LifecycleState.Correcting or LifecycleState.CorrectionDelayed => RecoveryFailureClassificationState.Pending,
+            _ => null,
+        };
+
+    private static OperationalStatusIndicator DeriveAssociationOperationalState(AssociationCandidateView view)
+    {
+        if (view.IsCorrectedContextStale || view.LifecycleState == LifecycleState.CorrectionDelayed)
+        {
+            return OperationalStatusIndicator.Stale;
+        }
+
+        if (view.ScoringPending || view.LifecycleState is LifecycleState.Deferred or LifecycleState.Correcting or LifecycleState.Received)
+        {
+            return OperationalStatusIndicator.Waiting;
+        }
+
+        if (view.LifecycleState is LifecycleState.Rejected or LifecycleState.Failed or LifecycleState.Skipped or LifecycleState.Corrected)
+        {
+            return OperationalStatusIndicator.Terminal;
+        }
+
+        return OperationalStatusIndicator.Ready;
     }
 
     private static bool RequestMatchesEtag(HttpContext httpContext, string etag)

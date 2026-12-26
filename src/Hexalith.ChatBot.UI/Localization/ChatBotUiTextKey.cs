@@ -1149,6 +1149,40 @@ public static class ChatBotUiTextKey
     public const string WhyProjectLearnedSignalCalibrationLabel = "WhyProject_LearnedSignal_Calibration_Label";
     /// <summary>Localized label for the M1 learned-signal outcome reason code.</summary>
     public const string WhyProjectLearnedSignalReasonLabel = "WhyProject_LearnedSignal_Reason_Label";
+    /// <summary>Localized action label for authorized association reprocessing from a terminal state.</summary>
+    public const string AssociationReviewActionReprocess = "AssociationReview_Action_Reprocess";
+    /// <summary>Localized consequence text explaining that reprocessing creates a new linked workflow without reopening the terminal record.</summary>
+    public const string AssociationReviewActionReprocessConsequence = "AssociationReview_Action_ReprocessConsequence";
+    /// <summary>Localized heading for the Story 2.13 recovery and lineage metadata panel.</summary>
+    public const string AssociationReviewRecoveryTitle = "AssociationReview_Recovery_Title";
+    /// <summary>Localized label for terminality status.</summary>
+    public const string AssociationReviewRecoveryTerminalityLabel = "AssociationReview_Recovery_TerminalityLabel";
+    /// <summary>Localized label for operational stale/waiting/blocked/terminal status.</summary>
+    public const string AssociationReviewRecoveryOperationalStateLabel = "AssociationReview_Recovery_OperationalStateLabel";
+    /// <summary>Localized label for the seven-state recovery failure classification.</summary>
+    public const string AssociationReviewRecoveryClassificationLabel = "AssociationReview_Recovery_ClassificationLabel";
+    /// <summary>Localized label for the active Retry Profile version.</summary>
+    public const string AssociationReviewRecoveryRetryProfileLabel = "AssociationReview_Recovery_RetryProfileLabel";
+    /// <summary>Localized label for retry eligibility.</summary>
+    public const string AssociationReviewRecoveryRetryEligibilityLabel = "AssociationReview_Recovery_RetryEligibilityLabel";
+    /// <summary>Localized label for the reserved or linked successor workflow identifier.</summary>
+    public const string AssociationReviewRecoverySuccessorLabel = "AssociationReview_Recovery_SuccessorLabel";
+    /// <summary>Localized label for the prior authoritative outcome.</summary>
+    public const string AssociationReviewRecoveryPriorOutcomeLabel = "AssociationReview_Recovery_PriorOutcomeLabel";
+    /// <summary>Localized banner text indicating candidates were rescored against current evidence on resume.</summary>
+    public const string AssociationReviewRecoveryRescoredNotice = "AssociationReview_Recovery_RescoredNotice";
+    /// <summary>Localized label for linked successor operation ID on operation detail.</summary>
+    public const string OperationDetailSuccessorLabel = "OperationDetail_SuccessorLabel";
+    /// <summary>Localized label for linked predecessor operation ID on operation detail.</summary>
+    public const string OperationDetailPredecessorLabel = "OperationDetail_PredecessorLabel";
+    /// <summary>Localized label for Retry Profile version on operation detail.</summary>
+    public const string OperationDetailRetryProfileLabel = "OperationDetail_RetryProfileLabel";
+    /// <summary>Localized label for operational status on operation detail.</summary>
+    public const string OperationDetailOperationalStateLabel = "OperationDetail_OperationalStateLabel";
+    /// <summary>Localized label for recovery failure classification on operation detail.</summary>
+    public const string OperationDetailFailureClassificationLabel = "OperationDetail_FailureClassificationLabel";
+    /// <summary>Localized label for terminality flag on operation detail.</summary>
+    public const string OperationDetailTerminalityLabel = "OperationDetail_TerminalityLabel";
 
     public static IReadOnlyList<string> All { get; } =
     [
@@ -2242,5 +2276,22 @@ public static class ChatBotUiTextKey
         WhyProjectLearnedSignalFeatureLabel,
         WhyProjectLearnedSignalCalibrationLabel,
         WhyProjectLearnedSignalReasonLabel,
+        AssociationReviewActionReprocess,
+        AssociationReviewActionReprocessConsequence,
+        AssociationReviewRecoveryTitle,
+        AssociationReviewRecoveryTerminalityLabel,
+        AssociationReviewRecoveryOperationalStateLabel,
+        AssociationReviewRecoveryClassificationLabel,
+        AssociationReviewRecoveryRetryProfileLabel,
+        AssociationReviewRecoveryRetryEligibilityLabel,
+        AssociationReviewRecoverySuccessorLabel,
+        AssociationReviewRecoveryPriorOutcomeLabel,
+        AssociationReviewRecoveryRescoredNotice,
+        OperationDetailSuccessorLabel,
+        OperationDetailPredecessorLabel,
+        OperationDetailRetryProfileLabel,
+        OperationDetailOperationalStateLabel,
+        OperationDetailFailureClassificationLabel,
+        OperationDetailTerminalityLabel,
     ];
 }

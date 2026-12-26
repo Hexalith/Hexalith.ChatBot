@@ -57,7 +57,7 @@
             {
                 @* The failure summary owns the page-level focus target. Validation feedback belongs to the form. *@
                 <div @ref="_errorSummary" tabindex="-1" class="chatbot-association-review__summary">
-                @if (error is ChatBotMessageCodes.IdempotencyConflictAssociationDecision or ChatBotMessageCodes.IdempotencyConflictCorrection)
+                @if (error is ChatBotMessageCodes.IdempotencyConflictAssociationDecision or ChatBotMessageCodes.IdempotencyConflictCorrection or ChatBotMessageCodes.IdempotencyConflictRetry)
                 {
                     <ChatBotStatusBanner Kind="@ChatBotFeedbackKind.Warning"
                                          Message="@UiText[ChatBotUiTextKey.AssociationReviewConflictPending]"
@@ -786,6 +786,7 @@
             "defer" => ChatBotUiTextKey.AssociationReviewActionDefer,
             "skip" => ChatBotUiTextKey.AssociationReviewActionSkip,
             "resume" => ChatBotUiTextKey.AssociationReviewActionResume,
+            "reprocess" => ChatBotUiTextKey.AssociationReviewActionReprocess,
             "annotate" => ChatBotUiTextKey.AssociationReviewActionAnnotate,
             _ => ChatBotUiTextKey.AssociationReviewValidationDecisionUnavailable,
         }];
@@ -1008,7 +1009,7 @@
 
     private IEnumerable<(string Name, string Label, string? Value, Action<string?> Change)> DecisionFields(string pending)
     {
-        if (pending is "defer" or "reject-all" or "skip")
+        if (pending is "defer" or "reject-all" or "skip" or "reprocess")
         {
             yield return ("reason", pending == "skip" ? ChatBotUiTextKey.AssociationReviewSkipReason : ChatBotUiTextKey.AssociationReviewDecisionReason,
                 _inputs.Reason, value => _inputs = _inputs with { Reason = value });

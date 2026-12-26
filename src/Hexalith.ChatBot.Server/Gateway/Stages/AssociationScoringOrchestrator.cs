@@ -576,11 +576,16 @@ internal sealed class AssociationScoringOrchestrator(
             .Select(static group => group.OrderBy(static rule => rule.Priority).ThenBy(static rule => rule.RoutingRuleId, StringComparer.Ordinal).First())
             .Select(rule => VerifiedSignal(capture.Context, policy, rule.TargetRef, AssociationSignalClass.MailboxRoutingRule, rule.RoutingRuleId))];
 
+    /// <summary>Derives current admissible mailbox routing-rule signals from the active tenant policy and capture.</summary>
+    internal static AssociationDeterministicSignal[] DeriveCurrentRuleSignals(
+        EffectiveAssociationPolicy policy, MailboxAssociationScoringCapture capture)
+        => RuleSignals(policy, capture, [.. policy.Rules.Where(rule => MatchesSource(rule, policy.RuleBindings, capture))]);
+
     /// <summary>Regenerates admissible signal identities from the captured owner data and bound policy.</summary>
     internal static bool MatchesCurrentSignals(MailboxAssociationScoringCapture capture, EffectiveAssociationPolicy policy,
         IReadOnlyList<AssociationDeterministicSignal> signals)
     {
-        var rules = RuleSignals(policy, capture, [.. policy.Rules.Where(rule => MatchesSource(rule, policy.RuleBindings, capture))]);
+        var rules = DeriveCurrentRuleSignals(policy, capture);
         return signals.All(signal => signal.SignalClass switch
         {
             AssociationSignalClass.MailboxRoutingRule => rules.Contains(signal),

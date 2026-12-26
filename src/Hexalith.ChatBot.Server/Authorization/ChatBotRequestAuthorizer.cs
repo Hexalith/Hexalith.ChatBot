@@ -65,7 +65,8 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
         }
         submitted.RetainValidatedEvidence(validated);
         if (!IsCurrent(submitted)) { return false; }
-        if (operation == nameof(ScoreMailboxMessageAssociation) || Association.AssociationDecisionInput.Supports(operation))
+        if (operation is nameof(ScoreMailboxMessageAssociation) or nameof(ReprocessEmailAssociation) ||
+            Association.AssociationDecisionInput.Supports(operation))
         {
             submitted.ScoringAuthorityReferences = [.. validated.Select(static item =>
                 $"{item.Evidence.Request.Owner}:{item.Evidence.EvidenceId}:{item.Evidence.Version}").Distinct(StringComparer.Ordinal)];
@@ -443,13 +444,46 @@ internal sealed class ChatBotRequestAuthorizer(ChatBotAuthorityCatalog catalog, 
             if (json.EnumerateObject().Any(static property =>
                     property.Name.Equals("DecisionAudit", StringComparison.OrdinalIgnoreCase) ||
                     property.Name.Equals("ReceivedSource", StringComparison.OrdinalIgnoreCase) ||
-                    property.Name.Equals("RestoredPolicy", StringComparison.OrdinalIgnoreCase)) ||
+                    property.Name.Equals("RestoredPolicy", StringComparison.OrdinalIgnoreCase) ||
+                    property.Name.Equals("RescoredSnapshot", StringComparison.OrdinalIgnoreCase)) ||
                 !MailboxMessageIntakeId.TryParse(sourceId, out var intake) || intake.Value != sourceId)
             {
                 return Denied(operation);
             }
 
             requests.Add(Request(context, "ChatBot", sourceId!, operation, "operation", true));
+        }
+
+        if (operation == nameof(ReprocessEmailAssociation))
+        {
+            string? sourceId = ReadString(json, "IntakeId");
+            string? predecessorId = ReadString(json, "PredecessorAssociationId");
+            bool hasUiSurfaceClaim = context.Principal.Identities.Where(static identity => identity.IsAuthenticated)
+                .SelectMany(static identity => identity.FindAll("eventstore:surface")).ToArray()
+                is [{ Type: "eventstore:surface", Value: "ui" }];
+            if (context.ActorClass != "human" || context.Origin != ChatBotSurfaceOrigin.Ui || !hasUiSurfaceClaim ||
+                json.EnumerateObject().Any(static property =>
+                    property.Name.Equals("ReprocessProof", StringComparison.OrdinalIgnoreCase) ||
+                    property.Name.Equals("DecisionAudit", StringComparison.OrdinalIgnoreCase)) ||
+                !MailboxMessageIntakeId.TryParse(sourceId, out var intake) || intake.Value != sourceId ||
+                !AssociationWorkflowId.TryParse(predecessorId, out var predecessor) || predecessor.Value != predecessorId)
+            {
+                return Denied(operation);
+            }
+
+            requests.Add(Request(context, "ChatBot", sourceId!, operation, "operation", true));
+            requests.Add(Request(context, "ChatBot", predecessorId!, operation, "operation", true));
+        }
+
+        if (operation == nameof(RetryMailboxIntake))
+        {
+            string? sourceIntakeId = ReadString(json, "SourceIntakeId");
+            if (!MailboxMessageIntakeId.TryParse(sourceIntakeId, out var sourceIntake) || sourceIntake.Value != sourceIntakeId)
+            {
+                return Denied(operation);
+            }
+
+            requests.Add(Request(context, "ChatBot", sourceIntakeId!, operation, "operation", true));
         }
 
         // Resolution workers use their separate machine grant and exact intake scope, not a fictional machine Party.

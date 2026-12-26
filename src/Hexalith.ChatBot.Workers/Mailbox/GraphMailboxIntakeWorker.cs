@@ -2,6 +2,8 @@ using Hexalith.ChatBot.Client;
 using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Identities;
+using Hexalith.ChatBot.Contracts.Messages;
+using Hexalith.ChatBot.Contracts.Recovery;
 using System.Text.RegularExpressions;
 
 using GeneratedApiException = Hexalith.ChatBot.Client.Generated.HexalithChatBotApiException;
@@ -24,6 +26,9 @@ public sealed class GraphMailboxIntakeWorker
     private readonly IChatBotClient _client;
     private readonly IMailboxIntakeClock _clock;
     private readonly IMailboxSourceIntakeHistory _intakeHistory;
+    private readonly IMailboxIntakeDeadLetterStore _deadLetterStore;
+    private readonly IMailboxIntakeAttemptTracker _attemptTracker;
+    private readonly RetryProfileSpecification _retryProfile;
 
     public GraphMailboxIntakeWorker(
         ControlledMailboxPattern pattern,
@@ -39,12 +44,26 @@ public sealed class GraphMailboxIntakeWorker
         IGraphMailboxMessageSource source,
         IChatBotClient client,
         IMailboxIntakeClock? clock = null,
-        IMailboxSourceIntakeHistory? intakeHistory = null)
+        IMailboxSourceIntakeHistory? intakeHistory = null,
+        IMailboxIntakeDeadLetterStore? deadLetterStore = null,
+        IMailboxIntakeAttemptTracker? attemptTracker = null,
+        RetryProfileSpecification? retryProfile = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
         ArgumentNullException.ThrowIfNull(configurationProvider);
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(client);
+
+        RetryProfileSpecification resolvedProfile = retryProfile ?? RetryProfileCatalog.GetBaseline(RecoveryOperationFamily.MailboxIntake);
+        if (resolvedProfile.Family != RecoveryOperationFamily.MailboxIntake)
+        {
+            throw new InvalidOperationException("Mailbox intake worker requires a MailboxIntake Retry Profile.");
+        }
+
+        if (retryProfile is not null)
+        {
+            RetryProfileCatalog.ValidateOverride(resolvedProfile);
+        }
 
         _tenantId = tenantId;
         _configurationProvider = configurationProvider;
@@ -52,6 +71,541 @@ public sealed class GraphMailboxIntakeWorker
         _client = client;
         _clock = clock ?? new SystemMailboxIntakeClock();
         _intakeHistory = intakeHistory ?? new InMemoryMailboxSourceIntakeHistory();
+        _deadLetterStore = deadLetterStore ?? new InMemoryMailboxIntakeDeadLetterStore();
+        _attemptTracker = attemptTracker ?? new InMemoryMailboxIntakeAttemptTracker();
+        _retryProfile = resolvedProfile;
+    }
+
+    /// <summary>Exposes the tenant-partitioned dead-letter store bound to this worker.</summary>
+    public IMailboxIntakeDeadLetterStore DeadLetterStore => _deadLetterStore;
+
+    /// <summary>Exposes the per-partition attempt and lease tracker bound to this worker.</summary>
+    public IMailboxIntakeAttemptTracker AttemptTracker => _attemptTracker;
+
+    /// <summary>
+    /// Processes a mailbox notification under the declared MailboxIntake Retry Profile v1 with bounded
+    /// lease enforcement, explicit out-of-scope skipping, equivalent duplicate convergence, deterministic
+    /// full-jitter backoff, ceiling dead-lettering, and poison-work quarantine isolated to this partition.
+    /// </summary>
+    public async ValueTask<MailboxIntakeWorkerResult> ProcessWithRecoveryAsync(
+        GraphMailboxNotification notification,
+        string? correlationId = null,
+        string? existingSourceIntakeId = null,
+        string? leaseOwner = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(notification);
+        string effectiveCorrelationId = ChatBotCorrelationId.TryParse(correlationId, out ChatBotCorrelationId parsedCorrelation)
+            ? parsedCorrelation.Value
+            : ChatBotCorrelationId.New().Value;
+        string operationId = ChatBotOperationId.TryParse(existingSourceIntakeId, out ChatBotOperationId parsedOp)
+            ? parsedOp.Value
+            : MailboxMessageIntakeId.New().Value;
+        string effectiveLeaseOwner = string.IsNullOrWhiteSpace(leaseOwner)
+            ? $"worker:{operationId}"
+            : leaseOwner;
+
+        ControlledMailboxPattern? pattern = await _configurationProvider
+            .ResolvePatternAsync(_tenantId, notification.MailboxId, cancellationToken)
+            .ConfigureAwait(false);
+        if (pattern is null)
+        {
+            return ClassifyAndRecordRecovery(
+                mailboxId: null,
+                providerMessageId: null,
+                providerEventId: null,
+                existingSourceIntakeId,
+                ChatBotMessageCodes.MailboxScopeMismatch,
+                effectiveCorrelationId,
+                operationId,
+                retryAfter: null,
+                isPoison: false);
+        }
+
+        // Enforce AD-8 authenticity strictness, A6/A13 activation, and FR74 control gates BEFORE
+        // exclusion matching, duplicate convergence, or lease acquisition (matching ProcessAsync).
+        if (pattern.AuthenticityStrictness is not (MailboxAuthenticityStrictness.Strict or MailboxAuthenticityStrictness.Paranoid))
+        {
+            return ClassifyAndRecordRecovery(
+                pattern.MailboxId, notification.ProviderMessageId, notification.ProviderEventId,
+                existingSourceIntakeId, ChatBotMessageCodes.AuthenticityStrictnessInvalid,
+                effectiveCorrelationId, operationId, retryAfter: null, isPoison: false);
+        }
+
+        if (pattern.ActivationState != MailboxSourceActivationState.Active)
+        {
+            return ClassifyAndRecordRecovery(
+                pattern.MailboxId, notification.ProviderMessageId, notification.ProviderEventId,
+                existingSourceIntakeId, SafeActivationReason(pattern.ActivationState, pattern.DegradationReasonCode),
+                effectiveCorrelationId, operationId, retryAfter: null, isPoison: false);
+        }
+
+        if (pattern.ControlState == MailboxSourceControlState.Disabled)
+        {
+            return ClassifyAndRecordRecovery(
+                pattern.MailboxId, notification.ProviderMessageId, notification.ProviderEventId,
+                existingSourceIntakeId, ChatBotMessageCodes.MailboxSourceDisabled,
+                effectiveCorrelationId, operationId, retryAfter: null, isPoison: false);
+        }
+
+        if (pattern.ControlState == MailboxSourceControlState.Quarantined)
+        {
+            return ClassifyAndRecordRecovery(
+                pattern.MailboxId, notification.ProviderMessageId, notification.ProviderEventId,
+                existingSourceIntakeId, ChatBotMessageCodes.MailboxSourceQuarantined,
+                effectiveCorrelationId, operationId, retryAfter: null, isPoison: false);
+        }
+
+        // Explicit out-of-scope pre-fetch exclusion rules (folder / event-kind) produce Skipped with zero Graph fetch.
+        if (TryMatchNotificationExclusion(pattern, notification, out MailboxExclusionRule? preFetchExclusion))
+        {
+            return BuildSkippedResult(
+                pattern.MailboxId,
+                notification.ProviderMessageId,
+                notification.ProviderEventId,
+                preFetchExclusion!.ReasonCode,
+                priorIntakeId: null,
+                operationId,
+                effectiveCorrelationId);
+        }
+
+        // Equivalent duplicate already captured for this (tenant, mailbox, providerMessageId) converges without new artifacts.
+        if (_attemptTracker.TryGetCapturedIntake(_tenantId, pattern.MailboxId, notification.ProviderMessageId) is { } priorIntakeId)
+        {
+            return BuildSkippedResult(
+                pattern.MailboxId,
+                notification.ProviderMessageId,
+                notification.ProviderEventId,
+                ChatBotMessageCodes.DuplicateSuppressed,
+                priorIntakeId,
+                operationId,
+                effectiveCorrelationId);
+        }
+
+        // Active lease contention is not a failed attempt and must not burn retry budget or dead-letter healthy in-flight work.
+        if (!_attemptTracker.TryAcquireLease(
+                _tenantId,
+                pattern.MailboxId,
+                notification.ProviderMessageId,
+                effectiveLeaseOwner,
+                _clock.UtcNow,
+                _retryProfile.ActivityLeaseDuration))
+        {
+            return ClassifyAndRecordRecovery(
+                pattern.MailboxId,
+                notification.ProviderMessageId,
+                notification.ProviderEventId,
+                existingSourceIntakeId,
+                ChatBotMessageCodes.WorkflowLeaseExpired,
+                effectiveCorrelationId,
+                operationId,
+                retryAfter: null,
+                isPoison: false,
+                consumeAttempt: false);
+        }
+
+        try
+        {
+
+            MailboxRateLimitObservation? rateLimitObservation = null;
+            if (pattern.RateLimit is { } rateLimit)
+            {
+                int observed = MailboxRateLimitState.CountInTrailingWindow(
+                    _intakeHistory.GetIntakeTimestamps(_tenantId, pattern.MailboxId),
+                    _clock.UtcNow,
+                    rateLimit.WindowDuration);
+                int effectiveBudget = rateLimit.EffectiveBudget;
+                if (observed >= effectiveBudget)
+                {
+                    return ClassifyAndRecordRecovery(
+                        pattern.MailboxId, notification.ProviderMessageId, notification.ProviderEventId,
+                        existingSourceIntakeId, ChatBotMessageCodes.MailboxSourceRateLimited,
+                        effectiveCorrelationId, operationId, retryAfter: null, isPoison: false)
+                        with { RateLimit = new MailboxRateLimitObservation(effectiveBudget, observed, Deferred: true) };
+                }
+
+                rateLimitObservation = new MailboxRateLimitObservation(effectiveBudget, observed, Deferred: false);
+            }
+
+            GraphMailboxFetchResult fetch;
+            try
+            {
+                fetch = await _source.FetchMessageAsync(notification, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                return ClassifyAndRecordRecovery(
+                    pattern.MailboxId, notification.ProviderMessageId, notification.ProviderEventId,
+                    existingSourceIntakeId, ChatBotMessageCodes.WorkflowPoisonQuarantined,
+                    effectiveCorrelationId, operationId, retryAfter: null, isPoison: true);
+            }
+
+            // Detect lease expiry observed after the Graph fetch returns before mutating any state.
+            if (!_attemptTracker.IsLeaseValid(_tenantId, pattern.MailboxId, notification.ProviderMessageId, effectiveLeaseOwner, _clock.UtcNow))
+            {
+                return ClassifyAndRecordRecovery(
+                    pattern.MailboxId, notification.ProviderMessageId, notification.ProviderEventId,
+                    existingSourceIntakeId, ChatBotMessageCodes.WorkflowLeaseExpired,
+                    effectiveCorrelationId, operationId, retryAfter: null, isPoison: false);
+            }
+
+            if (fetch.Kind != GraphMailboxFetchResultKind.Found)
+            {
+                bool poison = string.Equals(fetch.ReasonCode, ChatBotMessageCodes.WorkflowPoisonQuarantined, StringComparison.Ordinal);
+                return ClassifyAndRecordRecovery(
+                    pattern.MailboxId, notification.ProviderMessageId, notification.ProviderEventId,
+                    existingSourceIntakeId, fetch.ReasonCode,
+                    effectiveCorrelationId, operationId, fetch.RetryAfter, poison);
+            }
+
+            GraphMailboxMessage message = fetch.Message!;
+            if (!MatchesNotificationScope(pattern, notification, message))
+            {
+                return ClassifyAndRecordRecovery(
+                    pattern.MailboxId, notification.ProviderMessageId, notification.ProviderEventId,
+                    existingSourceIntakeId, "mailbox_message_scope_mismatch",
+                    effectiveCorrelationId, operationId, retryAfter: null, isPoison: false);
+            }
+
+            // Post-fetch explicit out-of-scope sender exclusion rule produces Skipped with zero submission.
+            if (TryMatchMessageExclusion(pattern, message, out MailboxExclusionRule? messageExclusion))
+            {
+                return BuildSkippedResult(
+                    pattern.MailboxId,
+                    notification.ProviderMessageId,
+                    ResolveProviderEventId(notification, message),
+                    messageExclusion!.ReasonCode,
+                    priorIntakeId: null,
+                    operationId,
+                    effectiveCorrelationId);
+            }
+
+            string? effectiveProviderEventId = ResolveProviderEventId(notification, message);
+            CaptureMailboxMessageIntake command = ToCommand(pattern, message, effectiveProviderEventId);
+            if (!string.IsNullOrWhiteSpace(existingSourceIntakeId) &&
+                MailboxMessageIntakeId.TryParse(existingSourceIntakeId, out MailboxMessageIntakeId existingId))
+            {
+                command = command with { IntakeId = existingId.Value };
+            }
+
+            try
+            {
+                Hexalith.ChatBot.Client.Generated.CommandSubmissionResponse response = await _client
+                    .SubmitAsync(command, effectiveCorrelationId, taskId: null, ChatBotSurfaceOrigin.Mailbox, cancellationToken)
+                    .ConfigureAwait(false);
+                if (response.LifecycleState == Hexalith.ChatBot.Client.Generated.LifecycleState.Skipped ||
+                    response.PriorOutcome is not null ||
+                    response.ReasonCode == Hexalith.ChatBot.Client.Generated.ChatBotMessageCode.Duplicate_suppressed)
+                {
+                    string priorId = !string.IsNullOrWhiteSpace(response.PriorOutcome?.OperationId)
+                        ? response.PriorOutcome.OperationId
+                        : !string.IsNullOrWhiteSpace(response.OperationId)
+                            ? response.OperationId
+                            : command.IntakeId;
+                    _attemptTracker.RecordCapturedIntake(_tenantId, pattern.MailboxId, notification.ProviderMessageId, priorId);
+                    return BuildSkippedResult(
+                        pattern.MailboxId,
+                        notification.ProviderMessageId,
+                        effectiveProviderEventId,
+                        ChatBotMessageCodes.DuplicateSuppressed,
+                        priorId,
+                        operationId,
+                        effectiveCorrelationId);
+                }
+            }
+            catch (GeneratedProblemDetailsApiException ex)
+            {
+                (string reasonCode, MailboxIntakeOutcomeState state) = ClassifySubmissionFailure(ex.StatusCode, ex.Result?.Code);
+                return ClassifyAndRecordRecovery(
+                    pattern.MailboxId, notification.ProviderMessageId, effectiveProviderEventId,
+                    existingSourceIntakeId, reasonCode, effectiveCorrelationId, operationId, retryAfter: null, isPoison: false,
+                    forceTerminal: state == MailboxIntakeOutcomeState.Terminal);
+            }
+            catch (GeneratedApiException ex)
+            {
+                (string reasonCode, MailboxIntakeOutcomeState state) = ClassifySubmissionFailure(ex.StatusCode, problemCode: null);
+                return ClassifyAndRecordRecovery(
+                    pattern.MailboxId, notification.ProviderMessageId, effectiveProviderEventId,
+                    existingSourceIntakeId, reasonCode, effectiveCorrelationId, operationId, retryAfter: null, isPoison: false,
+                    forceTerminal: state == MailboxIntakeOutcomeState.Terminal);
+            }
+
+            if (pattern.RateLimit is not null)
+            {
+                _intakeHistory.RecordIntake(_tenantId, pattern.MailboxId, _clock.UtcNow);
+            }
+
+            _attemptTracker.RecordCapturedIntake(_tenantId, pattern.MailboxId, notification.ProviderMessageId, command.IntakeId);
+            MailboxIntakeRecoveryMetadata submittedMetadata = MailboxIntakeRecoveryMetadata.CreateSafe(
+                pattern.MailboxId,
+                notification.ProviderMessageId,
+                effectiveProviderEventId,
+                "captured",
+                MailboxIntakeOutcomeState.Captured);
+
+            return MailboxIntakeWorkerResult.Submitted(command.IntakeId, submittedMetadata) with { RateLimit = rateLimitObservation };
+        }
+        finally
+        {
+            _attemptTracker.ReleaseLease(_tenantId, pattern.MailboxId, notification.ProviderMessageId, effectiveLeaseOwner);
+        }
+    }
+
+    /// <summary>
+    /// Submits a governed <see cref="RetryMailboxIntake"/> command through <see cref="IChatBotClient"/> for a
+    /// retryable pre-decision intake failure, converging on <paramref name="sourceIntakeId"/> at <paramref name="expectedRevision"/>.
+    /// </summary>
+    public async ValueTask<Hexalith.ChatBot.Client.Generated.CommandSubmissionResponse> SubmitRetryAsync(
+        string sourceIntakeId,
+        string mailboxId,
+        string providerMessageId,
+        string failureReasonCode,
+        long expectedRevision,
+        string? correlationId = null,
+        string? retryIntakeId = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourceIntakeId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(mailboxId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerMessageId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(failureReasonCode);
+
+        string effectiveRetryId = string.IsNullOrWhiteSpace(retryIntakeId)
+            ? MailboxMessageIntakeId.New().Value
+            : retryIntakeId;
+        RetryMailboxIntake command = new(
+            effectiveRetryId,
+            sourceIntakeId,
+            mailboxId,
+            providerMessageId,
+            failureReasonCode,
+            expectedRevision,
+            _retryProfile.Version);
+
+        return await _client
+            .SubmitAsync(command, correlationId, taskId: null, ChatBotSurfaceOrigin.Worker, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private MailboxIntakeWorkerResult BuildSkippedResult(
+        string mailboxId,
+        string providerMessageId,
+        string? providerEventId,
+        string reasonCode,
+        string? priorIntakeId,
+        string operationId,
+        string correlationId)
+    {
+        string normalizedReason = !string.IsNullOrWhiteSpace(reasonCode) &&
+            _retryProfile.SkippedReasonCodes.Contains(reasonCode)
+            ? reasonCode
+            : ChatBotMessageCodes.MailboxOutOfScopeSkipped;
+        RecoveryFailureClassification classification = RetryProfileCatalog.Classify(
+            RecoveryOperationFamily.MailboxIntake,
+            normalizedReason,
+            retryCount: 0,
+            _tenantId,
+            operationId,
+            correlationId,
+            _clock.UtcNow,
+            _retryProfile);
+        MailboxIntakeRecoveryMetadata metadata = MailboxIntakeRecoveryMetadata.CreateSafe(
+            mailboxId,
+            providerMessageId,
+            providerEventId,
+            classification.ReasonCode,
+            MailboxIntakeOutcomeState.Terminal);
+        return MailboxIntakeWorkerResult.Skipped(classification.ReasonCode, priorIntakeId, metadata, classification);
+    }
+
+    private MailboxIntakeWorkerResult ClassifyAndRecordRecovery(
+        string? mailboxId,
+        string? providerMessageId,
+        string? providerEventId,
+        string? sourceIntakeId,
+        string reasonCode,
+        string correlationId,
+        string operationId,
+        TimeSpan? retryAfter,
+        bool isPoison,
+        bool consumeAttempt = true,
+        bool forceTerminal = false)
+    {
+        int priorRetryCount = consumeAttempt && !string.IsNullOrWhiteSpace(mailboxId) && !string.IsNullOrWhiteSpace(providerMessageId)
+            ? _attemptTracker.GetRetryCount(_tenantId, mailboxId, providerMessageId)
+            : 0;
+        RecoveryFailureClassification classification = RetryProfileCatalog.Classify(
+            RecoveryOperationFamily.MailboxIntake,
+            reasonCode,
+            priorRetryCount,
+            _tenantId,
+            operationId,
+            correlationId,
+            _clock.UtcNow,
+            _retryProfile);
+
+        if (forceTerminal && classification.State == RecoveryFailureClassificationState.Retryable)
+        {
+            classification = classification with
+            {
+                State = RecoveryFailureClassificationState.Terminal,
+                IsTerminal = true,
+                RetryEligible = false,
+                NextRetryAtUtc = null,
+                NextAction = ChatBotMessageNextActions.Escalate,
+                OperationalState = OperationalStatusIndicator.Terminal,
+            };
+        }
+
+        if (classification.State == RecoveryFailureClassificationState.Retryable &&
+            !string.IsNullOrWhiteSpace(mailboxId) &&
+            !string.IsNullOrWhiteSpace(providerMessageId))
+        {
+            int updatedCount = consumeAttempt
+                ? _attemptTracker.RecordRetryAttempt(_tenantId, mailboxId, providerMessageId)
+                : _attemptTracker.GetRetryCount(_tenantId, mailboxId, providerMessageId);
+            DateTimeOffset? nextRetryAt = classification.NextRetryAtUtc;
+            if (retryAfter is { } hinted && hinted > TimeSpan.Zero)
+            {
+                TimeSpan boundedHint = hinted > _retryProfile.MaxBackoff ? _retryProfile.MaxBackoff : hinted;
+                if (boundedHint < RetryProfileCatalog.MinJitterFloor)
+                {
+                    boundedHint = RetryProfileCatalog.MinJitterFloor;
+                }
+
+                nextRetryAt = _clock.UtcNow.ToUniversalTime().Add(boundedHint);
+            }
+
+            classification = classification with
+            {
+                RetryCount = updatedCount,
+                NextRetryAtUtc = nextRetryAt,
+            };
+        }
+
+        bool deadLetter = consumeAttempt && (classification.State is RecoveryFailureClassificationState.Failed
+            or RecoveryFailureClassificationState.Quarantined
+            || isPoison);
+        if (deadLetter && !string.IsNullOrWhiteSpace(mailboxId) && !string.IsNullOrWhiteSpace(providerMessageId))
+        {
+            _deadLetterStore.Record(new MailboxIntakeDeadLetterEntry(
+                _tenantId,
+                mailboxId,
+                providerMessageId,
+                sourceIntakeId,
+                classification.ReasonCode,
+                classification.State,
+                classification.RetryCount,
+                classification.MaxAutomaticRetries,
+                classification.RetryProfileVersion,
+                classification.OwnerRole,
+                classification.ManualRecoveryCommand,
+                correlationId,
+                _clock.UtcNow.ToUniversalTime(),
+                isPoison || classification.State == RecoveryFailureClassificationState.Quarantined));
+        }
+
+        MailboxIntakeOutcomeState outcomeState = classification.State switch
+        {
+            RecoveryFailureClassificationState.Retryable => MailboxIntakeOutcomeState.Retryable,
+            RecoveryFailureClassificationState.Review => MailboxIntakeOutcomeState.Review,
+            RecoveryFailureClassificationState.Quarantined => MailboxIntakeOutcomeState.Quarantined,
+            _ => MailboxIntakeOutcomeState.Terminal,
+        };
+        MailboxIntakeRecoveryMetadata metadata = MailboxIntakeRecoveryMetadata.CreateSafe(
+            mailboxId,
+            providerMessageId,
+            providerEventId,
+            classification.ReasonCode,
+            outcomeState);
+
+        return MailboxIntakeWorkerResult.FromClassification(classification, metadata, outcomeState, deadLetter, sourceIntakeId);
+    }
+
+    private static bool TryMatchNotificationExclusion(
+        ControlledMailboxPattern pattern,
+        GraphMailboxNotification notification,
+        out MailboxExclusionRule? matched)
+    {
+        matched = null;
+        if (pattern.ExclusionRules is not { Count: > 0 })
+        {
+            return false;
+        }
+
+        foreach (MailboxExclusionRule rule in pattern.ExclusionRules)
+        {
+            if (rule is null || string.IsNullOrWhiteSpace(rule.MatchValue))
+            {
+                continue;
+            }
+
+            if (string.Equals(rule.RuleKind, "folder", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(notification.FolderName) &&
+                string.Equals(notification.FolderName.Trim(), rule.MatchValue.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                matched = rule;
+                return true;
+            }
+
+            if (string.Equals(rule.RuleKind, "event-kind", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(notification.EventKind) &&
+                string.Equals(notification.EventKind.Trim(), rule.MatchValue.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                matched = rule;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryMatchMessageExclusion(
+        ControlledMailboxPattern pattern,
+        GraphMailboxMessage message,
+        out MailboxExclusionRule? matched)
+    {
+        matched = null;
+        if (pattern.ExclusionRules is not { Count: > 0 })
+        {
+            return false;
+        }
+
+        string senderAddress = message.From.Address?.Trim() ?? string.Empty;
+        int atIndex = senderAddress.LastIndexOf('@');
+        string senderDomain = atIndex >= 0 && atIndex < senderAddress.Length - 1
+            ? senderAddress[(atIndex + 1)..]
+            : string.Empty;
+
+        foreach (MailboxExclusionRule rule in pattern.ExclusionRules)
+        {
+            if (rule is null || string.IsNullOrWhiteSpace(rule.MatchValue))
+            {
+                continue;
+            }
+
+            if (string.Equals(rule.RuleKind, "sender-address", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(senderAddress) &&
+                string.Equals(senderAddress, rule.MatchValue.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                matched = rule;
+                return true;
+            }
+
+            if (string.Equals(rule.RuleKind, "sender-domain", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(senderDomain) &&
+                string.Equals(senderDomain, rule.MatchValue.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                matched = rule;
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public async ValueTask<MailboxIntakeWorkerResult> ProcessAsync(

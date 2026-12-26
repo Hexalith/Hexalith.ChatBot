@@ -2439,7 +2439,7 @@ public sealed partial class AcceptedCommandDispatcherTests
         const string association = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
         const string intake = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
         const string schema = "chatbot.association-decision-command.v1";
-        long revision = operation is "MarkEmailAssociationNeedsReview" or "SkipEmailAssociation" ? 0 : 1;
+        long revision = operation is "MarkEmailAssociationNeedsReview" or "SkipEmailAssociation" or "MarkEmailAssociationFailed" ? 0 : 1;
         string slot = Contracts.Identities.AssociationDecisionSlot.ForRound(association, revision);
         IChatBotCommand command = operation switch
         {
@@ -2458,6 +2458,9 @@ public sealed partial class AcceptedCommandDispatcherTests
             nameof(Contracts.Commands.MarkEmailAssociationNeedsReview) => new Contracts.Commands.MarkEmailAssociationNeedsReview(
                 association, intake, Contracts.Enums.AssociationDecisionKind.NeedsReview, null, "hash-project", 1, schema)
                 { DecisionSlotId = slot, ExpectedRevision = revision },
+            nameof(Contracts.Commands.MarkEmailAssociationFailed) => new Contracts.Commands.MarkEmailAssociationFailed(
+                association, intake, "hash-project", 1, schema, slot, revision,
+                Contracts.Messages.ChatBotMessageCodes.AssociationScorerUnavailable, 4, Contracts.Recovery.RetryProfileCatalog.VersionV1),
             nameof(Contracts.Commands.ResumeEmailAssociationReview) => new Contracts.Commands.ResumeEmailAssociationReview(
                 association, intake, "hash-project", 1, schema, slot, revision),
             nameof(Contracts.Commands.SkipEmailAssociation) => new Contracts.Commands.SkipEmailAssociation(

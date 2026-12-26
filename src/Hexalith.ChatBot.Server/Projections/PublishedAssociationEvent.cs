@@ -85,4 +85,16 @@ internal sealed record PublishedAssociationEvent(
     [property: JsonPropertyName("incidentId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IncidentId = null,
     [property: JsonPropertyName("severity"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Severity = null,
     [property: JsonPropertyName("auditDigest"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DelayAuditDigest = null,
-    [property: JsonPropertyName("schemaVersion"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SchemaVersion = null);
+    [property: JsonPropertyName("schemaVersion"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SchemaVersion = null,
+    [property: JsonPropertyName("successorAssociationId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SuccessorAssociationId = null,
+    [property: JsonPropertyName("rescoredOnResume"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RescoredOnResume = false,
+    [property: JsonPropertyName("failedAt"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? FailedAt = null,
+    [property: JsonPropertyName("attemptCount"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? AttemptCount = null,
+    [property: JsonPropertyName("retryProfileVersion"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RetryProfileVersion = null,
+    [property: JsonPropertyName("ownerRole"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OwnerRole = null,
+    [property: JsonPropertyName("manualRecoveryCommand"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ManualRecoveryCommand = null,
+    [property: JsonPropertyName("predecessorLifecycleState"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LifecycleState? PredecessorLifecycleState = null,
+    [property: JsonPropertyName("predecessorDecisionEnvelopeId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PredecessorDecisionEnvelopeId = null,
+    [property: JsonPropertyName("predecessorDecisionSlotId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PredecessorDecisionSlotId = null,
+    [property: JsonPropertyName("reason"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReprocessReason = null,
+    [property: JsonPropertyName("captureDigest"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CaptureDigest = null);

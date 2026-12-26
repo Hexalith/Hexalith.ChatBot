@@ -17,13 +17,13 @@ public sealed record AssociationDecisionInputs(
 
     /// <summary>Checks the active fields again at submission, including the time-sensitive revisit condition.</summary>
     public bool IsComplete(string decisionCode) => decisionCode is
-        "reject-all" or "defer" or "skip" or "annotate" or "choose-candidate" or "resume"
+        "reject-all" or "defer" or "skip" or "annotate" or "choose-candidate" or "resume" or "reprocess"
         && !InvalidFields(decisionCode).Any();
 
     /// <summary>Returns the invalid control names in form order for the selected action.</summary>
     internal IEnumerable<string> InvalidFields(string decisionCode)
     {
-        if (decisionCode is "reject-all" or "defer" && !IsIdentifier(Reason)
+        if (decisionCode is "reject-all" or "defer" or "reprocess" && !IsIdentifier(Reason)
             || decisionCode == "skip" && Reason is not ("duplicate" or "declared-exclusion"))
         {
             yield return "reason";

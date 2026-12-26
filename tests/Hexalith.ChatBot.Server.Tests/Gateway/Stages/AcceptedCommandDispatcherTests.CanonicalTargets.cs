@@ -81,7 +81,8 @@ public sealed partial class AcceptedCommandDispatcherTests
         RecordingEventStoreGatewayClient sdk = new();
         AcceptedCommandDispatcher dispatcher = new(sdk, new NoOpParticipantResolutionOrchestrator(), new NoOpAssociationScoringOrchestrator(), new FixedClock(),
             conversationWriter: new RecordingConversationWriter(), outboundMailboxSender: new SpyOutboundMailboxSender());
-        if (operation == nameof(ScoreMailboxMessageAssociation) || Hexalith.ChatBot.Server.Association.AssociationDecisionInput.Supports(operation))
+        if (operation is nameof(ScoreMailboxMessageAssociation) or nameof(ReprocessEmailAssociation) ||
+            Hexalith.ChatBot.Server.Association.AssociationDecisionInput.Supports(operation))
         {
             // The no-op scorer has no verified source. It must bind the canonical target but never submit.
             await Should.ThrowAsync<AssociationCommitRefusedException>(() => dispatcher.DispatchAsync(context, TestContext.Current.CancellationToken).AsTask());
@@ -166,6 +167,14 @@ public sealed partial class AcceptedCommandDispatcherTests
             ChatBotAuthorityGrantKey.For("tenant-alpha", "actor-alpha", NoteId, nameof(RecordGovernedNote),
                 "operation", "human", ChatBotSurfaceOrigin.Ui), "grant-001")),
         nameof(CaptureMailboxMessageIntake) => JsonSerializer.SerializeToElement(MailboxIntake()),
+        nameof(RetryMailboxIntake) => JsonSerializer.SerializeToElement(new RetryMailboxIntake(
+            "01ARZ3NDEKTSV4RRFFQ69G5F01", "01ARZ3NDEKTSV4RRFFQ69G5FAY", "mailbox-001", "provider-msg-001",
+            Contracts.Messages.ChatBotMessageCodes.GraphThrottled, 0, Contracts.Recovery.RetryProfileCatalog.VersionV1), JsonSerializerOptions.Web),
+        nameof(ReprocessEmailAssociation) => JsonSerializer.SerializeToElement(new ReprocessEmailAssociation(
+            "01ARZ3NDEKTSV4RRFFQ69G5FAV", "01ARZ3NDEKTSV4RRFFQ69G5F99", "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+            new string('a', 64), 1, "chatbot.association-decision-command.v1",
+            AssociationDecisionSlot.ForRound("01ARZ3NDEKTSV4RRFFQ69G5FAV", 0), 1, "policy-updated",
+            "01ARZ3NDEKTSV4RRFFQ69G5F88"), JsonSerializerOptions.Web),
         nameof(ResolveMailboxMessageParticipants) => WireParticipantResolutionCommand(),
         nameof(MarkParticipantResolutionDisposition) => JsonSerializer.SerializeToElement(new MarkParticipantResolutionDisposition(
             "01ARZ3NDEKTSV4RRFFQ69G5FAV", "01ARZ3NDEKTSV4RRFFQ69G5FAY", "01ARZ3NDEKTSV4RRFFQ69G5FAV",
@@ -176,7 +185,7 @@ public sealed partial class AcceptedCommandDispatcherTests
             "participant-slot", "01ARZ3NDEKTSV4RRFFQ69G5FAZ", 2)),
         nameof(ScoreMailboxMessageAssociation) => WireAssociationScoringCommand(),
         nameof(AssociateEmailToProject) or nameof(RejectEmailProjectAssociation) or nameof(DeferEmailProjectAssociation) or nameof(MarkEmailAssociationNeedsReview)
-            or nameof(ResumeEmailAssociationReview) or nameof(SkipEmailAssociation) or nameof(AddWorkflowResolutionAnnotation) => WireAssociationDecisionCommand(operation),
+            or nameof(MarkEmailAssociationFailed) or nameof(ResumeEmailAssociationReview) or nameof(SkipEmailAssociation) or nameof(AddWorkflowResolutionAnnotation) => WireAssociationDecisionCommand(operation),
         nameof(CorrectEmailProjectAssociation) => WireAssociationCorrectionCommand(),
         nameof(RequestFailedWorkflowRetry) => WireWorkflowRetryCommand(),
         nameof(ExecuteLowRiskAIAssistance) => WireLowRiskExecutionCommand(),

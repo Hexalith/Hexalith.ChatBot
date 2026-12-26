@@ -1222,6 +1222,36 @@
   <data name="Failure_CatalogReason_approval-required" xml:space="preserve"><value>Submit a separate governed action proposal for human review.</value></data>
   <data name="Failure_Catalog_classifier-indeterminate" xml:space="preserve"><value>Action classification unavailable.</value></data>
   <data name="Failure_CatalogReason_classifier-indeterminate" xml:space="preserve"><value>After remediation, submit a new linked request because this request could not be safely classified.</value></data>
+  <data name="Failure_Catalog_graph_permission_revoked" xml:space="preserve"><value>Mailbox permission revoked.</value></data>
+  <data name="Failure_CatalogReason_graph_permission_revoked" xml:space="preserve"><value>Mailbox access permission was revoked. Reconnect permissions before retrying intake.</value></data>
+  <data name="Failure_Catalog_graph_token_expired" xml:space="preserve"><value>Mailbox credential expired.</value></data>
+  <data name="Failure_CatalogReason_graph_token_expired" xml:space="preserve"><value>The mailbox provider token expired. Refresh credentials and retry intake safely.</value></data>
+  <data name="Failure_Catalog_graph_throttled" xml:space="preserve"><value>Mailbox provider rate limited.</value></data>
+  <data name="Failure_CatalogReason_graph_throttled" xml:space="preserve"><value>The mailbox provider throttled intake. Bounded automatic retry is scheduled with jitter.</value></data>
+  <data name="Failure_Catalog_graph_partial_access" xml:space="preserve"><value>Partial mailbox access detected.</value></data>
+  <data name="Failure_CatalogReason_graph_partial_access" xml:space="preserve"><value>The mailbox provider returned partial access. Intake will retry within bounded limits.</value></data>
+  <data name="Failure_Catalog_graph_delayed_delivery" xml:space="preserve"><value>Mailbox delivery delayed.</value></data>
+  <data name="Failure_CatalogReason_graph_delayed_delivery" xml:space="preserve"><value>Mailbox delivery or replay is delayed. Intake will retry within bounded limits.</value></data>
+  <data name="Failure_Catalog_graph_subscription_expired" xml:space="preserve"><value>Mailbox subscription expired.</value></data>
+  <data name="Failure_CatalogReason_graph_subscription_expired" xml:space="preserve"><value>The mailbox notification subscription expired. Renew the subscription and retry intake.</value></data>
+  <data name="Failure_Catalog_graph_permission_drift" xml:space="preserve"><value>Mailbox permission drift detected.</value></data>
+  <data name="Failure_CatalogReason_graph_permission_drift" xml:space="preserve"><value>Mailbox provider permissions drifted from policy. Reconcile permissions before retrying.</value></data>
+  <data name="Failure_Catalog_mailbox_scope_mismatch" xml:space="preserve"><value>Mailbox outside governed scope.</value></data>
+  <data name="Failure_CatalogReason_mailbox_scope_mismatch" xml:space="preserve"><value>This mailbox notification does not match an authorized governed mailbox configuration.</value></data>
+  <data name="Failure_Catalog_mailbox_out_of_scope_skipped" xml:space="preserve"><value>Out-of-scope mailbox item skipped.</value></data>
+  <data name="Failure_CatalogReason_mailbox_out_of_scope_skipped" xml:space="preserve"><value>This mailbox item matched an explicit exclusion rule and was skipped without downstream effects.</value></data>
+  <data name="Failure_Catalog_workflow_lease_expired" xml:space="preserve"><value>Workflow processing lease expired.</value></data>
+  <data name="Failure_CatalogReason_workflow_lease_expired" xml:space="preserve"><value>The active processing lease expired before commit. The step will retry safely within bounds.</value></data>
+  <data name="Failure_Catalog_workflow_poison_quarantined" xml:space="preserve"><value>Poison work quarantined.</value></data>
+  <data name="Failure_CatalogReason_workflow_poison_quarantined" xml:space="preserve"><value>This item failed safely into quarantine to isolate unrelated tenants and mailboxes.</value></data>
+  <data name="Failure_Catalog_association_failed" xml:space="preserve"><value>Email association failed.</value></data>
+  <data name="Failure_CatalogReason_association_failed" xml:space="preserve"><value>This association reached a terminal failed state. Create a linked reprocess workflow to continue.</value></data>
+  <data name="Failure_Catalog_association_skipped" xml:space="preserve"><value>Email association skipped.</value></data>
+  <data name="Failure_CatalogReason_association_skipped" xml:space="preserve"><value>This association was terminally skipped. Create a linked successor workflow if reprocessing is required.</value></data>
+  <data name="Failure_Catalog_association_rescored" xml:space="preserve"><value>Association candidates rescored.</value></data>
+  <data name="Failure_CatalogReason_association_rescored" xml:space="preserve"><value>Candidates were rescored from the immutable source against current authorized policy on resume.</value></data>
+  <data name="Failure_Catalog_mailbox_intake_retry_started" xml:space="preserve"><value>Mailbox intake retry recorded.</value></data>
+  <data name="Failure_CatalogReason_mailbox_intake_retry_started" xml:space="preserve"><value>A linked mailbox intake retry attempt was recorded against the existing source identity.</value></data>
   <data name="AuditHistory_AwaitingRecord" xml:space="preserve"><value>Awaiting the post-commit audit record.</value></data>
   <data name="AuditHistory_Phase_Label" xml:space="preserve"><value>Audit phase</value></data>
   <data name="AuditHistory_Outcome_Label" xml:space="preserve"><value>Audit outcome</value></data>
@@ -1319,4 +1349,21 @@
   <data name="WhyProject_LearnedSignal_Feature_Label" xml:space="preserve"><value>Learned feature</value></data>
   <data name="WhyProject_LearnedSignal_Calibration_Label" xml:space="preserve"><value>Calibration run</value></data>
   <data name="WhyProject_LearnedSignal_Reason_Label" xml:space="preserve"><value>Learned signal outcome</value></data>
+  <data name="AssociationReview_Action_Reprocess" xml:space="preserve"><value>Create linked reprocess workflow</value></data>
+  <data name="AssociationReview_Action_ReprocessConsequence" xml:space="preserve"><value>Creates a new audit-linked Received workflow using current policy and evidence while keeping this terminal record closed.</value></data>
+  <data name="AssociationReview_Recovery_Title" xml:space="preserve"><value>Recovery &amp; failure status</value></data>
+  <data name="AssociationReview_Recovery_TerminalityLabel" xml:space="preserve"><value>Terminal state</value></data>
+  <data name="AssociationReview_Recovery_OperationalStateLabel" xml:space="preserve"><value>Operational state</value></data>
+  <data name="AssociationReview_Recovery_ClassificationLabel" xml:space="preserve"><value>Failure classification</value></data>
+  <data name="AssociationReview_Recovery_RetryProfileLabel" xml:space="preserve"><value>Retry profile</value></data>
+  <data name="AssociationReview_Recovery_RetryEligibilityLabel" xml:space="preserve"><value>Retry eligible</value></data>
+  <data name="AssociationReview_Recovery_SuccessorLabel" xml:space="preserve"><value>Linked successor workflow</value></data>
+  <data name="AssociationReview_Recovery_PriorOutcomeLabel" xml:space="preserve"><value>Prior outcome</value></data>
+  <data name="AssociationReview_Recovery_RescoredNotice" xml:space="preserve"><value>Candidates were rescored from the immutable source against current authorized evidence on resume.</value></data>
+  <data name="OperationDetail_SuccessorLabel" xml:space="preserve"><value>Successor operation</value></data>
+  <data name="OperationDetail_PredecessorLabel" xml:space="preserve"><value>Predecessor operation</value></data>
+  <data name="OperationDetail_RetryProfileLabel" xml:space="preserve"><value>Retry profile</value></data>
+  <data name="OperationDetail_OperationalStateLabel" xml:space="preserve"><value>Operational state</value></data>
+  <data name="OperationDetail_FailureClassificationLabel" xml:space="preserve"><value>Failure classification</value></data>
+  <data name="OperationDetail_TerminalityLabel" xml:space="preserve"><value>Terminal state</value></data>
 </root>

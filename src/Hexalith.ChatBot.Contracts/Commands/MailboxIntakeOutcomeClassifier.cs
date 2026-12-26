@@ -27,8 +27,8 @@ public static class MailboxIntakeOutcomeClassifier
                 OwnerRole: "mailbox-operator",
                 SafeNextAction: "none"),
 
-            "graph_throttled" or "graph_partial_access" or "graph_transient_error" or
-            "chatbot_submission_recoverable" or "audit_unavailable" or "dependency_degraded" or
+            "graph_throttled" or "graph_partial_access" or "graph_delayed_delivery" or "graph_transient_error" or
+            "workflow_lease_expired" or "chatbot_submission_recoverable" or "audit_unavailable" or "dependency_degraded" or
             "idempotency_outcome_unavailable" or "policy_snapshot_unavailable" or
             "mailbox_source_rate_limited" or "service_client_rate_limited" or
             "command_capability_rate_limited" => new MailboxIntakeOutcomeClassification(
@@ -46,7 +46,8 @@ public static class MailboxIntakeOutcomeClassifier
                 SafeNextAction: "retry-later"),
 
             "mailbox_source_quarantined" or "attachment_quarantined" or "unsafe_content_quarantined" or
-            "service_client_quarantined" or "command_capability_quarantined" => new MailboxIntakeOutcomeClassification(
+            "service_client_quarantined" or "command_capability_quarantined" or
+            "workflow_poison_quarantined" => new MailboxIntakeOutcomeClassification(
                 MailboxIntakeOutcomeState.Quarantined,
                 normalized,
                 IsRetryable: false,
@@ -74,12 +75,19 @@ public static class MailboxIntakeOutcomeClassifier
                 OwnerRole: "compliance-admin",
                 SafeNextAction: "escalate"),
 
-            "graph_permission_revoked" or "graph_scope_mismatch" or "tenant_missing" or "tenant_mismatch" => new MailboxIntakeOutcomeClassification(
+            "graph_permission_revoked" or "graph_permission_drift" or "graph_scope_mismatch" or "tenant_missing" or "tenant_mismatch" => new MailboxIntakeOutcomeClassification(
                 MailboxIntakeOutcomeState.Terminal,
                 normalized,
                 IsRetryable: false,
                 OwnerRole: "tenant-admin",
                 SafeNextAction: "escalate"),
+
+            "mailbox_out_of_scope_skipped" or "duplicate_suppressed" or "duplicate_provider_message" => new MailboxIntakeOutcomeClassification(
+                MailboxIntakeOutcomeState.Terminal,
+                normalized,
+                IsRetryable: false,
+                OwnerRole: "mailbox-admin",
+                SafeNextAction: "none"),
 
             "mailbox_scope_mismatch" or "mailbox_message_scope_mismatch" or "mailbox_source_disabled" or
             "mailbox_source_inactive" or "mailbox_source_degraded" or "mailbox_source_activation_blocked" or

@@ -79,6 +79,10 @@ public sealed record AssociationRoutingStatus(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DecisionEnvelopeId { get; init; }
 
+    /// <summary>Stable decision slot identifier of the latest recorded disposition, used for linked reprocess handoff.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionSlotId { get; init; }
+
     /// <summary>Immutable source binding for a decision with no selected candidate.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DecisionEvidenceFingerprint { get; init; }
@@ -108,4 +112,52 @@ public sealed record AssociationRoutingStatus(
     /// <summary>Gets inspectable M1 correction-derived learned-signal evaluations when present.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<AssociationLearnedSignalProvenance>? LearnedSignalEvaluations { get; init; }
+
+    /// <summary>Reserved or materialized successor association workflow ULID for terminal skip/reprocess lineage.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SuccessorAssociationId { get; init; }
+
+    /// <summary>Whether authorized reprocessing is permitted from the current terminal association state.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CanReprocess { get; init; }
+
+    /// <summary>Whether the association reached a terminal state that cannot reopen in place.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? IsTerminal { get; init; }
+
+    /// <summary>Automatic retry attempts performed under the active Retry Profile.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? RetryCount { get; init; }
+
+    /// <summary>Maximum total attempts permitted by the active Retry Profile.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? MaxAttempts { get; init; }
+
+    /// <summary>Retry Profile version governing this association recovery state.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RetryProfileVersion { get; init; }
+
+    /// <summary>Typed catalog failure reason code when failed or degraded.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FailureReasonCode { get; init; }
+
+    /// <summary>Seven-state recovery classification for failure or non-happy outcomes.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RecoveryFailureClassificationState? FailureClassification { get; init; }
+
+    /// <summary>User-safe operational indicator (ready, waiting, stale, blocked, terminal).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OperationalStatusIndicator? OperationalState { get; init; }
+
+    /// <summary>Whether bounded retry or authorized recovery is currently eligible.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? RetryEligible { get; init; }
+
+    /// <summary>Metadata-only prior outcome retained from predecessor or duplicate handling.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OperationPriorOutcome? PriorOutcome { get; init; }
+
+    /// <summary>Indicates that the immutable source was rescored against current candidates on resume after snapshot drift.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? RescoredOnResume { get; init; }
 }

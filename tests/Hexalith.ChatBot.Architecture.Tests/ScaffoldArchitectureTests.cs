@@ -830,6 +830,9 @@ public static class ScaffoldArchitectureTests
             // includes pending/cancelled but is distinct from the legacy command lifecycle enum.
             .Where(static file => !file.EndsWith(Path.Combine("Enums", "AiResponseProgressState.cs"), StringComparison.Ordinal))
             .Where(static file => !file.EndsWith(Path.Combine("Enums", "AiResponseTerminalReason.cs"), StringComparison.Ordinal))
+            // Story 2.13: RecoveryFailureClassificationState defines the closed seven-state recovery taxonomy
+            // (pending / review / retryable / failed / quarantined / skipped / terminal), distinct from the legacy command lifecycle enum.
+            .Where(static file => !file.EndsWith(Path.Combine("Enums", "RecoveryFailureClassificationState.cs"), StringComparison.Ordinal))
             .Where(static file => !file.EndsWith(Path.Combine("ProjectConversation", "ProjectConversationAiResponseProgressStates.cs"), StringComparison.Ordinal))
             // Story 9.8: TenantExportClassStatuses is a bounded, AC3-mandated export-status token set (succeeded /
             // failed-retryable / failed-terminal) — a distinct compliance domain, not the legacy lifecycle enum. It

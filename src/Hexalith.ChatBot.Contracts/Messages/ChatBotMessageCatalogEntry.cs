@@ -21,8 +21,12 @@ public sealed record ChatBotMessageCatalogEntry(
         ChatBotMessageCodes.AssociationDecisionNeedsReview or
         ChatBotMessageCodes.AssociationCorrectionPropagationPending or
         ChatBotMessageCodes.RetryQueued or
-        ChatBotMessageCodes.RetryAccepted => "waiting",
+        ChatBotMessageCodes.RetryAccepted or
+        ChatBotMessageCodes.MailboxIntakeRetryStarted or
+        ChatBotMessageCodes.AssociationRescored => "waiting",
         ChatBotMessageCodes.DuplicateSuppressed or
+        ChatBotMessageCodes.MailboxOutOfScopeSkipped or
+        ChatBotMessageCodes.AssociationSkipped or
         ChatBotMessageCodes.IdempotencyConflictMessageIntake or
         ChatBotMessageCodes.IdempotencyConflictCorrection or
         ChatBotMessageCodes.IdempotencyConflictAssociationDecision or
@@ -42,10 +46,15 @@ public sealed record ChatBotMessageCatalogEntry(
         ChatBotMessageCodes.ApprovalRequired or
         ChatBotMessageCodes.RefusalBlockedAction or
         ChatBotMessageCodes.AssociationCorrectionPolicyBlocked or
-        ChatBotMessageCodes.AssociationAiContextBlocked => "blocked",
+        ChatBotMessageCodes.AssociationAiContextBlocked or
+        ChatBotMessageCodes.WorkflowPoisonQuarantined or
+        ChatBotMessageCodes.GraphPermissionDrift or
+        ChatBotMessageCodes.MailboxScopeMismatch => "blocked",
         ChatBotMessageCodes.ClassifierIndeterminate or
         ChatBotMessageCodes.TerminalFailure or
         ChatBotMessageCodes.FailedCommand or
+        ChatBotMessageCodes.AssociationFailed or
+        ChatBotMessageCodes.GraphPermissionRevoked or
         ChatBotMessageCodes.MemoriesCorrectionFailed or
         ChatBotMessageCodes.VectorReindexFailed or
         ChatBotMessageCodes.FailedAttachment or

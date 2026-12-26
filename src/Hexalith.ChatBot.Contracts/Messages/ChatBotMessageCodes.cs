@@ -127,4 +127,34 @@ public static class ChatBotMessageCodes
     public const string AuthenticityStrictnessInvalid = "authenticity_strictness_invalid";
     public const string ConsentBasisMissing = "consent_basis_missing";
     public const string A6ContractUnapproved = "a6_contract_unapproved";
+    /// <summary>Microsoft Graph permissions for the governed mailbox were revoked.</summary>
+    public const string GraphPermissionRevoked = "graph_permission_revoked";
+    /// <summary>Microsoft Graph access token for the governed mailbox expired.</summary>
+    public const string GraphTokenExpired = "graph_token_expired";
+    /// <summary>Microsoft Graph throttled mailbox intake requests; bounded retry applies.</summary>
+    public const string GraphThrottled = "graph_throttled";
+    /// <summary>Microsoft Graph returned partial mailbox access; bounded retry applies.</summary>
+    public const string GraphPartialAccess = "graph_partial_access";
+    /// <summary>Microsoft Graph delayed or replayed mailbox delivery; bounded retry or deduplication applies.</summary>
+    public const string GraphDelayedDelivery = "graph_delayed_delivery";
+    /// <summary>Microsoft Graph mailbox subscription expired and requires renewal.</summary>
+    public const string GraphSubscriptionExpired = "graph_subscription_expired";
+    /// <summary>Microsoft Graph mailbox permissions drifted from governed configuration.</summary>
+    public const string GraphPermissionDrift = "graph_permission_drift";
+    /// <summary>Mailbox event does not match a governed mailbox scope.</summary>
+    public const string MailboxScopeMismatch = "mailbox_scope_mismatch";
+    /// <summary>Mailbox item was intentionally skipped by an explicit out-of-scope mailbox rule.</summary>
+    public const string MailboxOutOfScopeSkipped = "mailbox_out_of_scope_skipped";
+    /// <summary>A bounded worker lease expired before completion; safe idempotent retry applies.</summary>
+    public const string WorkflowLeaseExpired = "workflow_lease_expired";
+    /// <summary>Poison work was isolated into quarantine/dead-letter without affecting sibling partitions.</summary>
+    public const string WorkflowPoisonQuarantined = "workflow_poison_quarantined";
+    /// <summary>Association evaluation failed terminally; authorized reprocessing creates a linked successor.</summary>
+    public const string AssociationFailed = "association_failed";
+    /// <summary>Association workflow was intentionally skipped as duplicate or out-of-scope.</summary>
+    public const string AssociationSkipped = "association_skipped";
+    /// <summary>Immutable source was rescored against current candidates after snapshot drift.</summary>
+    public const string AssociationRescored = "association_rescored";
+    /// <summary>A linked immutable mailbox intake retry attempt was started.</summary>
+    public const string MailboxIntakeRetryStarted = "mailbox_intake_retry_started";
 }

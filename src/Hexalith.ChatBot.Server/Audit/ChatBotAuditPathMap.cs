@@ -25,6 +25,7 @@ internal static class ChatBotAuditPathMap
     {
         // m365-mailbox-intake
         [nameof(CaptureMailboxMessageIntake)] = "m365-mailbox-intake",
+        [nameof(RetryMailboxIntake)] = "m365-mailbox-intake",
         [nameof(RecordMailboxProviderConnection)] = "m365-mailbox-intake",
 
         // deterministic-association
@@ -33,8 +34,10 @@ internal static class ChatBotAuditPathMap
         // ambiguous-user-association
         [nameof(AssociateEmailToProject)] = "ambiguous-user-association",
         [nameof(MarkEmailAssociationNeedsReview)] = "ambiguous-user-association",
+        [nameof(MarkEmailAssociationFailed)] = "ambiguous-user-association",
         [nameof(SkipEmailAssociation)] = "ambiguous-user-association",
         [nameof(ResumeEmailAssociationReview)] = "ambiguous-user-association",
+        [nameof(ReprocessEmailAssociation)] = "ambiguous-user-association",
         [nameof(AddWorkflowResolutionAnnotation)] = "ambiguous-user-association",
         [nameof(DeferEmailProjectAssociation)] = "ambiguous-user-association",
         [nameof(RejectEmailProjectAssociation)] = "ambiguous-user-association",

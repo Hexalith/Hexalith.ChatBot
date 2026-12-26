@@ -18,7 +18,7 @@ public static class AssociationReviewReducers
             rounds = rounds.SetItem(submitted.AssociationId, new(submitted.AssociationId, submitted.IntakeId,
                 submitted.ExpectedRevision, CanDismissAfterRefresh: pending is "choose-candidate" or "defer",
                 OriginatingLoad: state.CurrentLoad, RejectOnly: submitted.RejectOnly,
-                CanResumeAfterRefresh: pending == "resume"));
+                CanResumeAfterRefresh: pending == "resume", IsReprocess: pending == "reprocess"));
         }
         else if (state.CurrentRound is { } leaving)
         {
@@ -81,7 +81,7 @@ public static class AssociationReviewReducers
             rounds = rounds.SetItem(submitted.AssociationId, new(submitted.AssociationId, submitted.IntakeId,
                 submitted.ExpectedRevision, CanDismissAfterRefresh: pending is "choose-candidate" or "defer",
                 OriginatingLoad: state.CurrentLoad, RejectOnly: submitted.RejectOnly,
-                CanResumeAfterRefresh: pending == "resume"));
+                CanResumeAfterRefresh: pending == "resume", IsReprocess: pending == "reprocess"));
             sameAssociation = false;
         }
         else if (!sameAssociation && state.CurrentRound is { } leaving)
@@ -191,7 +191,7 @@ public static class AssociationReviewReducers
             IsRefreshing = false,
             Review = action.Review,
             CurrentRound = null,
-            RefreshedAfterConflict = state.RefusedDecision?.Code is ChatBotMessageCodes.IdempotencyConflictAssociationDecision or ChatBotMessageCodes.IdempotencyConflictCorrection ||
+            RefreshedAfterConflict = state.RefusedDecision?.Code is ChatBotMessageCodes.IdempotencyConflictAssociationDecision or ChatBotMessageCodes.IdempotencyConflictCorrection or ChatBotMessageCodes.IdempotencyConflictRetry ||
                 state.RefusedDecision is { CorrectionCommandId: not null, Code: ChatBotMessageCodes.AssociationStaleEvidence or ChatBotMessageCodes.AssociationCorrectionStaleEvidence },
             DecisionNote = keepDraft ? state.DecisionNote : string.Empty,
             CorrectionRationale = keepDraft ? state.CorrectionRationale : string.Empty,
@@ -396,7 +396,8 @@ public static class AssociationReviewReducers
             return state;
         }
 
-        var consumed = new AssociationReviewRound(submitted.AssociationId, submitted.IntakeId, submitted.ExpectedRevision);
+        var consumed = new AssociationReviewRound(submitted.AssociationId, submitted.IntakeId, submitted.ExpectedRevision,
+            IsReprocess: state.PendingDecisionCode == "reprocess");
         bool awaitingProjection = !HasAdvanced(action.Result.Review, consumed);
         return state with
         {
@@ -427,7 +428,9 @@ public static class AssociationReviewReducers
         ArgumentNullException.ThrowIfNull(action);
         bool refused = action.RequiresCurrentRead
             || action.IsUncertainActiveOutcome
-            || action.ErrorCode is ChatBotMessageCodes.AssociationStaleEvidence or ChatBotMessageCodes.IdempotencyConflictAssociationDecision;
+            || action.ErrorCode is ChatBotMessageCodes.AssociationStaleEvidence
+                or ChatBotMessageCodes.IdempotencyConflictAssociationDecision
+                or ChatBotMessageCodes.IdempotencyConflictRetry;
         if (action.OriginatingLoad is { } load && !ReferenceEquals(state.CurrentLoad, load))
         {
             // A late refusal can refine only its own pending guard. Never move a receipt,
@@ -435,7 +438,7 @@ public static class AssociationReviewReducers
             if (!refused && !action.IsDefinitiveRefusal) { return state; }
             AssociationReviewRound? AfterRefusal(AssociationReviewRound pending)
             {
-                if (pending.RejectOnly && action.ErrorCode != ChatBotMessageCodes.IdempotencyConflictAssociationDecision)
+                if (pending.RejectOnly && action.ErrorCode is not (ChatBotMessageCodes.IdempotencyConflictAssociationDecision or ChatBotMessageCodes.IdempotencyConflictRetry))
                 {
                     return pending with
                     {
@@ -490,11 +493,12 @@ public static class AssociationReviewReducers
         {
             state = state with
             {
-                CurrentRound = review.RejectOnly && action.ErrorCode != ChatBotMessageCodes.IdempotencyConflictAssociationDecision
+                CurrentRound = review.RejectOnly && action.ErrorCode is not (ChatBotMessageCodes.IdempotencyConflictAssociationDecision or ChatBotMessageCodes.IdempotencyConflictRetry)
                     ? state.CurrentRound
                     : new(review.AssociationId, review.IntakeId, review.ExpectedRevision, action.ErrorCode,
                         state.PendingDecisionCode is "choose-candidate" or "defer",
-                        CanResumeAfterRefresh: state.PendingDecisionCode == "resume"),
+                        CanResumeAfterRefresh: state.PendingDecisionCode == "resume",
+                        IsReprocess: state.PendingDecisionCode == "reprocess"),
                 Review = null,
                 SelectedCandidateId = null,
                 LastAcceptedOperation = null,
@@ -705,7 +709,10 @@ public static class AssociationReviewReducers
 
     private static bool HasAdvanced(AssociationReviewModel review, AssociationReviewRound consumed)
         => review.AssociationId == consumed.AssociationId && review.IntakeId == consumed.IntakeId &&
-            review.ExpectedRevision > consumed.Revision && !review.IsMailboxContextBlocked && !review.ScoringPending &&
+            (consumed.IsReprocess
+                ? !string.IsNullOrWhiteSpace(review.SupersededByAssociationId) || !review.CanReprocess || review.ExpectedRevision > consumed.Revision
+                : review.ExpectedRevision > consumed.Revision) &&
+            !review.IsMailboxContextBlocked && !review.ScoringPending &&
             !review.DisabledActionReasonCodes.Contains("not-authorized");
 
     /// <summary>

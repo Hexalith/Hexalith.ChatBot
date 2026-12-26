@@ -35,6 +35,8 @@ namespace Hexalith.ChatBot.Server.Association;
 /// <param name="PolicySnapshotVersion">Policy version at commit.</param>
 /// <param name="DecisionAudit">Bound source, authority, slot and audit evidence.</param>
 /// <param name="Candidates">Authorized candidates available for continued review.</param>
+/// <param name="RescoredOnResume">True when the immutable source was rescored after candidate snapshot drift (Story 2.8 F5).</param>
+/// <param name="Exclusions">Authorized exclusions observed when rescoring on resume.</param>
 public sealed record MailboxEmailAssociationResumed(
     string AssociationId,
     string IntakeId,
@@ -65,4 +67,9 @@ public sealed record MailboxEmailAssociationResumed(
     string DecisionNoteRedactionState,
     string PolicySnapshotVersion,
     AssociationDecisionAudit? DecisionAudit = null,
-    IReadOnlyList<AssociationCandidate>? Candidates = null) : IEventPayload;
+    IReadOnlyList<AssociationCandidate>? Candidates = null,
+    bool RescoredOnResume = false,
+    IReadOnlyList<AssociationExclusion>? Exclusions = null,
+    string? RescoredPolicyDigest = null,
+    AssociationThresholdPolicySnapshot? RescoredThresholds = null,
+    IReadOnlyList<AssociationSignalClass>? RescoredRequiredEvidence = null) : IEventPayload;

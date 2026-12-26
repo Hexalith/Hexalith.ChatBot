@@ -83,6 +83,78 @@
         }
     </FluentStack>
 
+    @if (Review?.HasRecoveryStatus == true)
+    {
+        <FluentCard Class="chatbot-association-recovery" data-chatbot-association-recovery="true">
+            <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
+                <h3 class="chatbot-section-title">@UiText[ChatBotUiTextKey.AssociationReviewRecoveryTitle]</h3>
+                @if (Review.RescoredOnResume)
+                {
+                    <ChatBotStatusBanner Kind="@ChatBotFeedbackKind.Info"
+                                         Message="@UiText[ChatBotUiTextKey.AssociationReviewRecoveryRescoredNotice]"
+                                         StableId="@Id("association-rescored-banner")"
+                                         LiveRegionPoliteness="@ChatBotLiveRegionPoliteness.Polite" />
+                }
+                @AssociationReviewRendering.TextRow(
+                    UiText[ChatBotUiTextKey.AssociationReviewRecoveryTerminalityLabel],
+                    UiText[(Review.ServerIsTerminal ?? Review.IsTerminal) ? ChatBotUiTextKey.OperationDetailYes : ChatBotUiTextKey.OperationDetailNo])
+                @if (!string.IsNullOrWhiteSpace(Review.OperationalState))
+                {
+                    @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewRecoveryOperationalStateLabel], Review.OperationalState)
+                }
+                @if (!string.IsNullOrWhiteSpace(Review.FailureClassification))
+                {
+                    @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewRecoveryClassificationLabel], Review.FailureClassification)
+                }
+                @if (!string.IsNullOrWhiteSpace(Review.FailureReasonCode))
+                {
+                    @ChatBotMetadataRendering.LabelTextCodeRow(
+                        UiText[ChatBotUiTextKey.FailureReasonLabel],
+                        UiText.FailureCatalogReason(Review.FailureReasonCode),
+                        UiText.FailureCatalogEntry(Review.FailureReasonCode).Code)
+                }
+                @if (Review.RetryCount is { } retryCount)
+                {
+                    @AssociationReviewRendering.TextRow(
+                        UiText[ChatBotUiTextKey.RetryCountLabel],
+                        retryCount.ToString(System.Globalization.CultureInfo.CurrentCulture))
+                }
+                @if (Review.MaxAttempts is { } maxAttempts)
+                {
+                    @AssociationReviewRendering.TextRow(
+                        UiText[ChatBotUiTextKey.OperationDetailMaxAttempts],
+                        maxAttempts.ToString(System.Globalization.CultureInfo.CurrentCulture))
+                }
+                @if (Review.RetryEligible is { } eligible)
+                {
+                    @AssociationReviewRendering.TextRow(
+                        UiText[ChatBotUiTextKey.AssociationReviewRecoveryRetryEligibilityLabel],
+                        UiText[eligible ? ChatBotUiTextKey.OperationDetailYes : ChatBotUiTextKey.OperationDetailNo])
+                }
+                @if (!string.IsNullOrWhiteSpace(Review.RetryProfileVersion))
+                {
+                    @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewRecoveryRetryProfileLabel], Review.RetryProfileVersion)
+                }
+                @if (!string.IsNullOrWhiteSpace(SafeNextAction))
+                {
+                    @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.NextActionLabel], SafeNextAction)
+                }
+                @if ((Review.PredecessorAssociationId ?? Review.SupersedesAssociationId) is { Length: > 0 } recoveryPredecessorId)
+                {
+                    @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewCorrectionPredecessor], recoveryPredecessorId)
+                }
+                @if (!string.IsNullOrWhiteSpace(Review.SuccessorAssociationId))
+                {
+                    @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewRecoverySuccessorLabel], Review.SuccessorAssociationId)
+                }
+                @if (Review.PriorOutcome is { } prior)
+                {
+                    @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewRecoveryPriorOutcomeLabel], prior.OperationId)
+                }
+            </FluentStack>
+        </FluentCard>
+    }
+
     @if (Review?.IsDeferred == true)
     {
         <FluentCard Class="chatbot-association-escalation" data-chatbot-deferred-escalation="true">
@@ -468,6 +540,11 @@
             if (Review.AllowsDecision("skip"))
             {
                 yield return Build("skip", ChatBotUiTextKey.AssociationReviewActionSkip, ChatBotUiTextKey.AssociationReviewActionSkipConsequence);
+            }
+
+            if (Review.AllowsDecision("reprocess"))
+            {
+                yield return Build("reprocess", ChatBotUiTextKey.AssociationReviewActionReprocess, ChatBotUiTextKey.AssociationReviewActionReprocessConsequence);
             }
 
             if (Review.AllowsDecision("annotate"))

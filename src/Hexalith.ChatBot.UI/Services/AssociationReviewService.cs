@@ -106,12 +106,25 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
                 .Where(id => !string.IsNullOrWhiteSpace(id) && id != status.CurrentProjectId)
                 .Distinct(StringComparer.Ordinal).ToArray() ?? [],
             DecisionEnvelopeId = status.DecisionEnvelopeId,
+            LastDecisionSlotId = status.DecisionSlotId,
             CanResume = status.CanResume == true,
             ScoringPending = status.ScoringPending == true,
             DecisionEvidenceFingerprint = status.DecisionEvidenceFingerprint,
             SupersedingCorrectionId = status.SupersedingCorrectionId,
             SupersedingCorrectionLink = status.SupersedingCorrectionLink,
             SupersededByAssociationId = status.SupersededByAssociationId,
+            SuccessorAssociationId = status.SuccessorAssociationId,
+            CanReprocess = status.CanReprocess == true,
+            RetryCount = status.RetryCount,
+            MaxAttempts = status.MaxAttempts,
+            RetryProfileVersion = status.RetryProfileVersion,
+            FailureReasonCode = status.FailureReasonCode is { } failureCode ? WireValue(failureCode) : null,
+            FailureClassification = status.FailureClassification is { } cls ? WireValue(cls) : null,
+            OperationalState = status.OperationalState is { } opState ? WireValue(opState) : null,
+            RetryEligible = status.RetryEligible,
+            ServerIsTerminal = status.IsTerminal,
+            RescoredOnResume = status.RescoredOnResume == true,
+            PriorOutcome = status.PriorOutcome,
             LearnedSignalEvaluations = MapLearnedSignals(status.LearnedSignalEvaluations),
         };
     }
@@ -327,6 +340,19 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
                 review.AssociationId, review.IntakeId, fingerprint, revision, schema, slot, revision),
             "skip" => new Commands.SkipEmailAssociation(
                 review.AssociationId, review.IntakeId, fingerprint, review.SourceVersion, schema, slot, revision, inputs.Reason!, inputs.Reference!),
+            "reprocess" => new Commands.ReprocessEmailAssociation(
+                review.AssociationId,
+                review.LifecycleState == "Skipped" && !string.IsNullOrWhiteSpace(review.SuccessorAssociationId)
+                    ? review.SuccessorAssociationId
+                    : Contracts.Identities.AssociationWorkflowId.New().Value,
+                review.IntakeId,
+                fingerprint,
+                review.SourceVersion,
+                schema,
+                review.LastDecisionSlotId ?? AssociationDecisionSlot.ForRound(review.AssociationId, Math.Max(0, review.ExpectedRevision - 1)),
+                review.ExpectedRevision,
+                inputs.Reason!,
+                review.DecisionEnvelopeId!),
             _ => throw new InvalidOperationException("terminal-state"),
         };
     }

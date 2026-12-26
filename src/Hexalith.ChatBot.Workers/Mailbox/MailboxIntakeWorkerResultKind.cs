@@ -4,4 +4,5 @@ public enum MailboxIntakeWorkerResultKind
 {
     Submitted,
     Recoverable,
+    Skipped,
 }

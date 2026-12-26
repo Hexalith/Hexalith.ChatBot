@@ -73,7 +73,14 @@ public sealed class GovernedOperationService(IChatBotClient client)
                 ReasonCode(prior.ReasonCode)) : null,
             WireValue(status.TerminalReason),
             // RetryLater may be returned by a legacy workflow. It is not a permitted recovery action here.
-            [.. status.SafeNextActions.Where(static action => action != ChatBotMessageNextAction.RetryLater && Enum.IsDefined(action)).Distinct()]);
+            [.. status.SafeNextActions.Where(static action => action != ChatBotMessageNextAction.RetryLater && Enum.IsDefined(action)).Distinct()],
+            PredecessorOperationId: status.PredecessorOperationId,
+            SuccessorOperationId: status.SuccessorOperationId,
+            RetryProfileVersion: status.RetryProfileVersion,
+            FailureClassification: WireValue(status.FailureClassification),
+            OperationalState: WireValue(status.OperationalState),
+            IsTerminal: status.IsTerminal,
+            OwnerRole: status.OwnerRole);
     }
 
     private static string ReasonCode(ChatBotMessageCode code) => WireValue<ChatBotMessageCode>(code) ?? ChatBotMessageCodes.GenericDenial;

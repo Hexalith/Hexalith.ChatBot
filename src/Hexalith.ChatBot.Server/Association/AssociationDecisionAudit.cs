@@ -51,6 +51,10 @@ public sealed record AssociationDecisionAudit(
     /// <summary>Current correction policy, independent of the immutable source's scoring policy.</summary>
     public string? CorrectionPolicyVersion { get; init; }
 
+    /// <summary>Digest of a server-verified rescored snapshot attached during Story 2.8 F5 resume after candidate drift.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RescoredSnapshotDigest { get; init; }
+
     /// <summary>Creates a binding over the normalized request, current source and participating audit envelope.</summary>
     internal static AssociationDecisionAudit Create(AssociationDecisionInput input, AssociationDecisionSourceSnapshot source,
         string delivery, string actor, string actorType, string origin, string correlation,
@@ -62,6 +66,7 @@ public sealed record AssociationDecisionAudit(
             {
                 DeferEmailProjectAssociation => "resume-review",
                 ResumeEmailAssociationReview or MarkEmailAssociationNeedsReview => "review",
+                MarkEmailAssociationFailed => "linked-successor",
                 SkipEmailAssociation => "linked-successor",
                 RejectEmailProjectAssociation => "retain-source",
                 AssociateEmailToProject => "view-project",
@@ -90,13 +95,22 @@ public sealed record AssociationDecisionAudit(
 
     /// <summary>Adds server-only fields to the protected payload. Initial dispositions establish the source.</summary>
     internal JsonElement Bind(AssociationDecisionInput input, AssociationDecisionSourceSnapshot source, EffectiveAssociationPolicy? restoredPolicy = null,
-        EffectiveAssociationPolicy? correctionPolicy = null, CorrectionImpactManifest? impactManifest = null)
+        EffectiveAssociationPolicy? correctionPolicy = null, CorrectionImpactManifest? impactManifest = null,
+        AssociationRescoredSnapshot? rescoredSnapshot = null)
     {
         JsonObject payload = JsonSerializer.SerializeToNode((object)input.Command)!.AsObject();
-        payload["DecisionAudit"] = JsonSerializer.SerializeToNode(this with { ImpactManifestDigest = impactManifest?.InventoryDigest });
+        payload["DecisionAudit"] = JsonSerializer.SerializeToNode(this with
+        {
+            ImpactManifestDigest = impactManifest?.InventoryDigest,
+            RescoredSnapshotDigest = rescoredSnapshot is null ? null : AssociationRoutingAudit.Digest(rescoredSnapshot),
+        });
         if (impactManifest is not null)
         {
             payload["ImpactManifest"] = JsonSerializer.SerializeToNode(impactManifest);
+        }
+        if (rescoredSnapshot is not null)
+        {
+            payload["RescoredSnapshot"] = JsonSerializer.SerializeToNode(rescoredSnapshot);
         }
         if (restoredPolicy is not null)
         {
@@ -113,8 +127,15 @@ public sealed record AssociationDecisionAudit(
     /// <summary>Verifies envelope identity, expiry and immutable source at the owner boundary.</summary>
     internal static AssociationDecisionAudit? Read(AssociationDecisionInput input, GovernedOperationState? state,
         CommandEnvelope envelope, out AssociationDecisionSourceSnapshot? source, out CorrectionImpactManifest? impactManifest)
+        => Read(input, state, envelope, out source, out impactManifest, out _);
+
+    /// <summary>Verifies envelope identity, expiry, immutable source, and optional F5 rescored snapshot at the owner boundary.</summary>
+    internal static AssociationDecisionAudit? Read(AssociationDecisionInput input, GovernedOperationState? state,
+        CommandEnvelope envelope, out AssociationDecisionSourceSnapshot? source, out CorrectionImpactManifest? impactManifest,
+        out AssociationRescoredSnapshot? rescoredSnapshot)
     {
         impactManifest = null;
+        rescoredSnapshot = null;
         source = state?.AssociationDecisionSource;
         try
         {
@@ -129,6 +150,23 @@ public sealed record AssociationDecisionAudit(
                 AssociationRoutingAudit.Digest(policy) == source.PolicyDigest && policy.TryGetProperty("Thresholds", out var thresholds))
             {
                 source = source with { Thresholds = thresholds.Deserialize<AssociationThresholdPolicySnapshot>() };
+            }
+
+            string? rescoredDigest = null;
+            if (input.Command is ResumeEmailAssociationReview && root.TryGetProperty("RescoredSnapshot", out var rescoredElement))
+            {
+                if (rescoredElement.Deserialize<AssociationRescoredSnapshot>() is not { } parsedRescore ||
+                    parsedRescore.Candidates is null || parsedRescore.Exclusions is null ||
+                    parsedRescore.ReasonCodes is not { Count: > 0 } ||
+                    string.IsNullOrWhiteSpace(parsedRescore.ThresholdPolicyVersion) ||
+                    !Digest(parsedRescore.PolicyDigest) ||
+                    parsedRescore.Thresholds is null)
+                {
+                    return null;
+                }
+
+                rescoredSnapshot = parsedRescore;
+                rescoredDigest = AssociationRoutingAudit.Digest(parsedRescore);
             }
 
             string? correctionPolicyVersion = null;
@@ -185,6 +223,7 @@ public sealed record AssociationDecisionAudit(
                     audit.CheckedAt, audit.ExpiresAt) with
                     {
                         ImpactManifestDigest = impactManifest?.InventoryDigest,
+                        RescoredSnapshotDigest = rescoredDigest,
                         PolicyDigest = correctionPolicyDigest ?? source.PolicyDigest!,
                         CorrectionPolicyVersion = correctionPolicyVersion,
                         CorrectionEvidenceEnabled = correctionEvidenceEnabled,

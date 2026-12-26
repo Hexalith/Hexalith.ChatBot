@@ -39,4 +39,11 @@ internal sealed record GovernedOperationDetailModel(
     bool? HasPartialOutputs,
     GovernedOperationPriorOutcomeModel? PriorOutcome,
     string? TerminalReason,
-    IReadOnlyList<ChatBotMessageNextAction> SafeNextActions);
+    IReadOnlyList<ChatBotMessageNextAction> SafeNextActions,
+    string? PredecessorOperationId = null,
+    string? SuccessorOperationId = null,
+    string? RetryProfileVersion = null,
+    string? FailureClassification = null,
+    string? OperationalState = null,
+    bool? IsTerminal = null,
+    string? OwnerRole = null);

@@ -73,4 +73,9 @@ internal sealed record AssociationNotification(
     string? PropagationEventDigest = null,
     IReadOnlyList<AssociationLearnedSignalProvenance>? LearnedSignalEvaluations = null,
     bool CorrectionEvidenceEnabled = false,
-    CorrectionProgressProjection? CorrectionProgress = null);
+    CorrectionProgressProjection? CorrectionProgress = null,
+    string? SuccessorAssociationId = null,
+    string? FailureReasonCode = null,
+    int? AttemptCount = null,
+    string? RetryProfileVersion = null,
+    bool RescoredOnResume = false);

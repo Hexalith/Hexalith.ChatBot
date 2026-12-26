@@ -76,7 +76,7 @@ using ContractSubmitMailboxSourceQuarantine = Hexalith.ChatBot.Contracts.Command
 
 namespace Hexalith.ChatBot.Server.Tests.Gateway;
 
-public sealed class CommandGatewayAdmissionApiE2ETests
+public sealed partial class CommandGatewayAdmissionApiE2ETests
 {
     [Theory]
     [InlineData("/api/v1/projects/protected-project-sentinel/conversation", "project-conversation")]
@@ -1538,11 +1538,15 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             using var resumed = await client.SendAsync(DecisionRequest(resume, "01ARZ3NDEKTSV4RRFFQ69G5FAE"), token);
             if (scenario == "resume-changed")
             {
-                resumed.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-                (await resumed.Content.ReadAsStringAsync(token)).ShouldContain(ChatBotMessageCodes.AssociationStaleEvidence);
-                reservations.RecordCount.ShouldBe(reserved);
-                store.AssociationEvents.ShouldBe(prior);
-                store.Submitted.Count.ShouldBe(2);
+                // Story 2.13 Note 2 (Story 2.8 F5): resuming after candidate snapshot drift rescores the
+                // immutable source against current candidates instead of deadlocking while preserving the prior deferral.
+                resumed.StatusCode.ShouldBe(HttpStatusCode.Accepted, await resumed.Content.ReadAsStringAsync(token));
+                MailboxEmailAssociationResumed rescoredResume = store.AssociationEvents.Last().ShouldBeOfType<MailboxEmailAssociationResumed>();
+                rescoredResume.RescoredOnResume.ShouldBeTrue();
+                rescoredResume.Candidates.ShouldNotBeNull().ShouldBeEmpty();
+                store.AssociationEvents[1].ShouldBeOfType<MailboxEmailAssociationDeferred>();
+                audit.Envelopes.Last().SourceEvidenceRefs.ShouldContain("decision-kind:Resume");
+                audit.Envelopes.Last().SourceEvidenceRefs.ShouldContain("rescored-on-resume:true");
                 return;
             }
             resumed.StatusCode.ShouldBe(HttpStatusCode.Accepted, await resumed.Content.ReadAsStringAsync(token));
@@ -7178,20 +7182,32 @@ public sealed class CommandGatewayAdmissionApiE2ETests
 
         public IReadOnlyList<SubmitCommandRequest> Submitted => _submitted;
 
-        private GovernedOperationState _state = new();
+        private readonly Dictionary<string, GovernedOperationState> _states = new(StringComparer.Ordinal);
+        private GovernedOperationState StateFor(string aggregateId)
+        {
+            if (!_states.TryGetValue(aggregateId, out GovernedOperationState? aggregateState))
+            {
+                aggregateState = new GovernedOperationState();
+                _states[aggregateId] = aggregateState;
+            }
+
+            return aggregateState;
+        }
 
         internal void ReplayHistoricalScore(ProjectionEventDto record)
         {
             var scored = JsonSerializer.Deserialize<MailboxAssociationCandidatesGenerated>(record.Payload).ShouldNotBeNull();
             scored.Thresholds.ShouldBeNull();
-            _state = new();
-            _state.Apply(scored);
+            GovernedOperationState reset = new();
+            reset.Apply(scored);
+            _states[scored.AssociationId] = reset;
             Stream[0] = record;
             AssociationEvents[0] = scored;
         }
 
         public List<object> AssociationEvents { get; } = [];
         internal List<ProjectionEventDto> Stream { get; } = [];
+        internal Dictionary<string, List<ProjectionEventDto>> StreamsByAggregate { get; } = new(StringComparer.Ordinal);
         internal Action<SubmitCommandRequest>? OnAccepted { get; init; }
 
         public Task<SubmitCommandResponse> SubmitCommandAsync(
@@ -7201,43 +7217,59 @@ public sealed class CommandGatewayAdmissionApiE2ETests
             ArgumentNullException.ThrowIfNull(request);
             _submitted.Add(request);
             if (persistAssociation && (request.CommandType == nameof(ScoreMailboxMessageAssociation) ||
+                request.CommandType == nameof(ReprocessEmailAssociation) ||
+                request.CommandType == nameof(RetryMailboxIntake) ||
                 AssociationDecisionInput.Supports(request.CommandType)))
             {
+                GovernedOperationState aggregateState = StateFor(request.AggregateId);
                 var envelope = new CommandEnvelope(request.MessageId, request.Tenant, request.Domain, request.AggregateId, request.CommandType,
                     JsonSerializer.SerializeToUtf8Bytes(request.Payload), request.CorrelationId!, null, request.Extensions!["actorId"], request.Extensions);
                 var result = request.CommandType switch
                 {
-                    nameof(ScoreMailboxMessageAssociation) => GovernedOperationAggregate.Handle(request.Payload.Deserialize<ScoreMailboxMessageAssociation>()!, _state, envelope),
-                    nameof(AssociateEmailToProject) => GovernedOperationAggregate.Handle(request.Payload.Deserialize<AssociateEmailToProject>()!, _state, envelope),
-                    nameof(RejectEmailProjectAssociation) => GovernedOperationAggregate.Handle(request.Payload.Deserialize<RejectEmailProjectAssociation>()!, _state, envelope),
-                    nameof(DeferEmailProjectAssociation) => GovernedOperationAggregate.Handle(request.Payload.Deserialize<DeferEmailProjectAssociation>()!, _state, envelope),
-                    nameof(ResumeEmailAssociationReview) => GovernedOperationAggregate.Handle(request.Payload.Deserialize<ResumeEmailAssociationReview>()!, _state, envelope),
-                    nameof(SkipEmailAssociation) => GovernedOperationAggregate.Handle(request.Payload.Deserialize<SkipEmailAssociation>()!, _state, envelope),
-                    nameof(MarkEmailAssociationNeedsReview) => GovernedOperationAggregate.Handle(request.Payload.Deserialize<MarkEmailAssociationNeedsReview>()!, _state, envelope),
-                    nameof(AddWorkflowResolutionAnnotation) => GovernedOperationAggregate.Handle(request.Payload.Deserialize<AddWorkflowResolutionAnnotation>()!, _state, envelope),
+                    nameof(ScoreMailboxMessageAssociation) => GovernedOperationAggregate.Handle(request.Payload.Deserialize<ScoreMailboxMessageAssociation>()!, aggregateState, envelope),
+                    nameof(AssociateEmailToProject) => GovernedOperationAggregate.Handle(request.Payload.Deserialize<AssociateEmailToProject>()!, aggregateState, envelope),
+                    nameof(RejectEmailProjectAssociation) => GovernedOperationAggregate.Handle(request.Payload.Deserialize<RejectEmailProjectAssociation>()!, aggregateState, envelope),
+                    nameof(DeferEmailProjectAssociation) => GovernedOperationAggregate.Handle(request.Payload.Deserialize<DeferEmailProjectAssociation>()!, aggregateState, envelope),
+                    nameof(ResumeEmailAssociationReview) => GovernedOperationAggregate.Handle(request.Payload.Deserialize<ResumeEmailAssociationReview>()!, aggregateState, envelope),
+                    nameof(SkipEmailAssociation) => GovernedOperationAggregate.Handle(request.Payload.Deserialize<SkipEmailAssociation>()!, aggregateState, envelope),
+                    nameof(MarkEmailAssociationNeedsReview) => GovernedOperationAggregate.Handle(request.Payload.Deserialize<MarkEmailAssociationNeedsReview>()!, aggregateState, envelope),
+                    nameof(MarkEmailAssociationFailed) => GovernedOperationAggregate.Handle(request.Payload.Deserialize<MarkEmailAssociationFailed>()!, aggregateState, envelope),
+                    nameof(ReprocessEmailAssociation) => GovernedOperationAggregate.Handle(request.Payload.Deserialize<ReprocessEmailAssociation>()!, aggregateState, envelope),
+                    nameof(RetryMailboxIntake) => GovernedOperationAggregate.Handle(request.Payload.Deserialize<RetryMailboxIntake>()!, aggregateState, envelope),
+                    nameof(AddWorkflowResolutionAnnotation) => GovernedOperationAggregate.Handle(request.Payload.Deserialize<AddWorkflowResolutionAnnotation>()!, aggregateState, envelope),
                     _ => throw new InvalidOperationException(),
                 };
+                if (!StreamsByAggregate.TryGetValue(request.AggregateId, out List<ProjectionEventDto>? aggregateStream))
+                {
+                    aggregateStream = [];
+                    StreamsByAggregate[request.AggregateId] = aggregateStream;
+                }
                 foreach (var item in result.Events)
                 {
                     byte[] bytes = JsonSerializer.SerializeToUtf8Bytes((object)item);
                     object committed = JsonSerializer.Deserialize(bytes, item.GetType()).ShouldNotBeNull();
                     switch (committed)
                     {
-                        case MailboxAssociationScoringFailedClosed failed: _state.Apply(failed); break;
-                        case MailboxEmailAssociatedToProject associated: _state.Apply(associated); break;
-                        case MailboxAssociationCandidatesGenerated candidates: _state.Apply(candidates); break;
-                        case MailboxEmailAssociationConfirmed confirmed: _state.Apply(confirmed); break;
-                        case MailboxEmailAssociationRejected rejected: _state.Apply(rejected); break;
-                        case MailboxEmailAssociationDeferred deferred: _state.Apply(deferred); break;
-                        case MailboxEmailAssociationResumed resumed: _state.Apply(resumed); break;
-                        case MailboxEmailAssociationMarkedNeedsReview marked: _state.Apply(marked); break;
-                        case MailboxEmailAssociationSkipped skipped: _state.Apply(skipped); break;
-                        case MailboxAssociationAnnotated note: _state.Apply(note); break;
+                        case MailboxAssociationScoringFailedClosed failed: aggregateState.Apply(failed); break;
+                        case MailboxEmailAssociatedToProject associated: aggregateState.Apply(associated); break;
+                        case MailboxAssociationCandidatesGenerated candidates: aggregateState.Apply(candidates); break;
+                        case MailboxEmailAssociationConfirmed confirmed: aggregateState.Apply(confirmed); break;
+                        case MailboxEmailAssociationRejected rejected: aggregateState.Apply(rejected); break;
+                        case MailboxEmailAssociationDeferred deferred: aggregateState.Apply(deferred); break;
+                        case MailboxEmailAssociationResumed resumed: aggregateState.Apply(resumed); break;
+                        case MailboxEmailAssociationMarkedNeedsReview marked: aggregateState.Apply(marked); break;
+                        case MailboxEmailAssociationSkipped skipped: aggregateState.Apply(skipped); break;
+                        case MailboxEmailAssociationFailed assocFailed: aggregateState.Apply(assocFailed); break;
+                        case MailboxEmailAssociationReprocessed reprocessed: aggregateState.Apply(reprocessed); break;
+                        case MailboxIntakeRetryStarted retryStarted: aggregateState.Apply(retryStarted); break;
+                        case MailboxAssociationAnnotated note: aggregateState.Apply(note); break;
                         default: throw new InvalidOperationException($"Unexpected association event {committed}.");
                     }
                     AssociationEvents.Add(committed);
-                    Stream.Add(new(item.GetType().FullName!, bytes, "json", Stream.Count + 1,
-                        DateTimeOffset.UtcNow, request.CorrelationId!, request.MessageId));
+                    ProjectionEventDto dto = new(item.GetType().FullName!, bytes, "json", aggregateStream.Count + 1,
+                        DateTimeOffset.UtcNow, request.CorrelationId!, request.MessageId);
+                    aggregateStream.Add(dto);
+                    Stream.Add(dto);
                 }
                 OnAccepted?.Invoke(request);
             }

@@ -50,12 +50,17 @@ internal static class AuditEnvelopeFactory
             stateTransition: transition.ToString(),
             outcome: "proposed",
             resourceId: dispatchResult.ResourceId);
+        bool isReprocess = string.Equals(context.Submission.Request.CommandType, nameof(Contracts.Commands.ReprocessEmailAssociation), StringComparison.Ordinal);
         if (context.AdmissionEnvelope is { } scoring && (context.ScoringPreparation is not null ||
+            isReprocess ||
             Association.AssociationDecisionInput.Supports(context.Submission.Request.CommandType)))
         {
             envelope = envelope with
             {
                 PolicySnapshotId = scoring.PolicySnapshotId,
+                StateTransition = isReprocess && !string.IsNullOrWhiteSpace(scoring.StateTransition)
+                    ? scoring.StateTransition
+                    : envelope.StateTransition,
                 // Keep the dispatch reason and the unique command/operation references used by receipt recovery.
                 SourceEvidenceRefs = [.. envelope.SourceEvidenceRefs,
                     .. scoring.SourceEvidenceRefs.Except(envelope.SourceEvidenceRefs, StringComparer.Ordinal)
@@ -1186,6 +1191,7 @@ internal static class AuditEnvelopeFactory
         ];
 
         refs.AddRange(AssociationDecisionEvidenceRefs(context));
+        refs.AddRange(RecoveryAndLineageEvidenceRefs(context));
         refs.AddRange(AssociationCorrectionEvidenceRefs(context));
         refs.AddRange(AiActionClassificationEvidenceRefs(context));
         refs.AddRange(LowRiskAiAssistanceEvidenceRefs(context));
@@ -1233,9 +1239,14 @@ internal static class AuditEnvelopeFactory
             ? json
             : JsonSerializer.SerializeToElement(context.Submission.Request.Command, new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
-        if (commandType is nameof(ResumeEmailAssociationReview) or nameof(SkipEmailAssociation))
+        if (commandType is nameof(ResumeEmailAssociationReview) or nameof(SkipEmailAssociation) or nameof(MarkEmailAssociationFailed))
         {
-            yield return commandType == nameof(SkipEmailAssociation) ? "decision-kind:Skip" : "decision-kind:Resume";
+            yield return commandType switch
+            {
+                nameof(SkipEmailAssociation) => "decision-kind:Skip",
+                nameof(MarkEmailAssociationFailed) => "decision-kind:Fail",
+                _ => "decision-kind:Resume",
+            };
         }
         else if (commandType == nameof(AddWorkflowResolutionAnnotation))
         {
@@ -1262,6 +1273,116 @@ internal static class AuditEnvelopeFactory
         if (TryReadSafeStringIgnoreCase(element, "associationId", out string associationId))
         {
             yield return $"association:{associationId}";
+        }
+    }
+
+    private static IEnumerable<string> RecoveryAndLineageEvidenceRefs(ChatBotGatewayContext context)
+    {
+        string commandType = context.Submission.Request.CommandType ?? string.Empty;
+        if (commandType is not (nameof(RetryMailboxIntake) or nameof(ReprocessEmailAssociation) or nameof(MarkEmailAssociationFailed)
+            or nameof(RequestFailedWorkflowRetry) or nameof(ResumeParticipantResolutionReview)))
+        {
+            yield break;
+        }
+
+        JsonElement element = context.Submission.Request.Command is JsonElement json
+            ? json
+            : JsonSerializer.SerializeToElement(context.Submission.Request.Command, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        if (commandType == nameof(RetryMailboxIntake))
+        {
+            if (TryReadSafeStringIgnoreCase(element, "sourceIntakeId", out string sourceIntakeId))
+            {
+                yield return $"source-intake:{sourceIntakeId}";
+                yield return $"predecessor-operation:{sourceIntakeId}";
+            }
+
+            if (TryReadSafeStringIgnoreCase(element, "retryIntakeId", out string retryIntakeId))
+            {
+                yield return $"retry-intake:{retryIntakeId}";
+                yield return $"successor-operation:{retryIntakeId}";
+            }
+
+            if (TryReadSafeStringIgnoreCase(element, "retryProfileVersion", out string retryProfile))
+            {
+                yield return $"retry-profile:{retryProfile}";
+            }
+
+            if (TryReadSafeStringIgnoreCase(element, "failureReasonCode", out string failureReason))
+            {
+                yield return $"failure-reason:{failureReason}";
+            }
+        }
+        else if (commandType == nameof(ReprocessEmailAssociation))
+        {
+            if (TryReadSafeStringIgnoreCase(element, "predecessorAssociationId", out string predId))
+            {
+                yield return $"predecessor-association:{predId}";
+                yield return $"supersedes:{predId}";
+            }
+
+            if (TryReadSafeStringIgnoreCase(element, "successorAssociationId", out string succId))
+            {
+                yield return $"successor-association:{succId}";
+                yield return $"superseded_by:{succId}";
+            }
+
+            if (TryReadSafeStringIgnoreCase(element, "predecessorDecisionEnvelopeId", out string predEnv))
+            {
+                yield return $"predecessor-decision-envelope:{predEnv}";
+            }
+
+            if (TryReadSafeStringIgnoreCase(element, "decisionSlotId", out string slotId))
+            {
+                yield return $"predecessor-slot:{slotId}";
+            }
+
+            if (TryReadSafeStringIgnoreCase(element, "intakeId", out string intakeId))
+            {
+                yield return $"source-intake:{intakeId}";
+            }
+        }
+        else if (commandType == nameof(MarkEmailAssociationFailed))
+        {
+            if (TryReadSafeStringIgnoreCase(element, "retryProfileVersion", out string retryProfile))
+            {
+                yield return $"retry-profile:{retryProfile}";
+            }
+
+            if (TryReadSafeStringIgnoreCase(element, "failureReasonCode", out string failureReason))
+            {
+                yield return $"failure-reason:{failureReason}";
+            }
+        }
+        else if (commandType == nameof(RequestFailedWorkflowRetry))
+        {
+            if (TryReadSafeStringIgnoreCase(element, "failedEventId", out string failedId))
+            {
+                yield return $"predecessor-operation:{failedId}";
+            }
+
+            if (TryReadSafeStringIgnoreCase(element, "retryId", out string retryId))
+            {
+                yield return $"successor-operation:{retryId}";
+            }
+
+            yield return $"retry-profile:{Contracts.Recovery.RetryProfileCatalog.VersionV1}";
+        }
+        else if (commandType == nameof(ResumeParticipantResolutionReview))
+        {
+            if (TryReadSafeStringIgnoreCase(element, "participantWorkflowId", out string predWorkflow))
+            {
+                yield return $"predecessor-workflow:{predWorkflow}";
+                yield return $"supersedes:{predWorkflow}";
+            }
+
+            if (TryReadSafeStringIgnoreCase(element, "successorWorkflowId", out string succWorkflow))
+            {
+                yield return $"successor-workflow:{succWorkflow}";
+                yield return $"superseded_by:{succWorkflow}";
+            }
+
+            yield return $"retry-profile:{Contracts.Recovery.RetryProfileCatalog.VersionV1}";
         }
     }
 

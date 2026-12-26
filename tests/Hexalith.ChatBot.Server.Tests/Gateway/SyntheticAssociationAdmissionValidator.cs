@@ -35,7 +35,7 @@ internal sealed class SyntheticAssociationAdmissionValidator(Func<long> readRevi
         if (Clock is not null) { source.UtcNow = Clock.UtcNow; }
         long revision = readRevision();
         source.ProfileEvidence = new(context.TenantBinding.TenantId, context.Actor.ActorId, context.Submission.Request.CommandType,
-            context.Submission.Request.CommandId, ChatBotAdmissionProfile.Workflow, revision, "synthetic-guard",
+            context.Submission.Request.CommandId, context.AdmissionProfile ?? ChatBotAdmissionProfile.Workflow, revision, "synthetic-guard",
             DecisionProof, source.UtcNow, source.UtcNow.AddMinutes(1),
             AuthorizedDecisionSlotId: Hexalith.ChatBot.Server.Association.AssociationDecisionInput.Supports(context.Submission.Request.CommandType)
                 ? AuthorizedSlot ?? Hexalith.ChatBot.Contracts.Identities.AssociationDecisionSlot.ForRound(

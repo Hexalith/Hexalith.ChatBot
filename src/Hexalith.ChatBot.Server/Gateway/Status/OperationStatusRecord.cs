@@ -49,7 +49,11 @@ internal sealed record OperationStatusRecord(
     DateTimeOffset? CreatedAt = null,
     string? EquivalenceVersion = null,
     string? PredecessorOperationId = null,
-    Hexalith.ChatBot.Server.Operations.CommandOperationTransition? LastTransition = null)
+    Hexalith.ChatBot.Server.Operations.CommandOperationTransition? LastTransition = null,
+    string? SuccessorOperationId = null,
+    string? RetryProfileVersion = null,
+    Hexalith.ChatBot.Contracts.Enums.RecoveryFailureClassificationState? FailureClassification = null,
+    Hexalith.ChatBot.Contracts.Enums.OperationalStatusIndicator? OperationalState = null)
 {
     public const string AcceptedProjectionPending = "accepted-projection-pending";
     public const string Completed = "completed";

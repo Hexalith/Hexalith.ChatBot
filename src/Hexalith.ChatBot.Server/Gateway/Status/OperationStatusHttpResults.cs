@@ -37,6 +37,8 @@ internal static class OperationStatusHttpResults
             KnownCode(record.ReasonCode) && Enum.IsDefined(record.LifecycleState) &&
             (record.ExecutionState is null || Enum.IsDefined(record.ExecutionState.Value)) &&
             (record.ProjectionState is null || Enum.IsDefined(record.ProjectionState.Value)) &&
+            (record.FailureClassification is null || Enum.IsDefined(record.FailureClassification.Value)) &&
+            (record.OperationalState is null || Enum.IsDefined(record.OperationalState.Value)) &&
             (record.LastTransition is null || (KnownCode(record.LastTransition.ReasonCode) &&
                 Enum.IsDefined(record.LastTransition.State) && Enum.IsDefined(record.LastTransition.ProjectionState))) &&
             KnownOptionalCode(record.TerminalReason) &&
@@ -69,6 +71,19 @@ internal static class OperationStatusHttpResults
         {
             safeNextActions = [ChatBotMessageNextAction.None];
         }
+
+        RecoveryFailureClassificationState classification = knownReason
+            ? DeriveFailureClassification(record, entry, retryEligible)
+            : RecoveryFailureClassificationState.Failed;
+        OperationalStatusIndicator operationalState = knownReason
+            ? DeriveOperationalState(record, entry, retryEligible, classification)
+            : OperationalStatusIndicator.Terminal;
+        bool isTerminal = !knownReason
+            || classification is RecoveryFailureClassificationState.Failed
+                or RecoveryFailureClassificationState.Skipped
+                or RecoveryFailureClassificationState.Terminal
+            || (classification != RecoveryFailureClassificationState.Quarantined &&
+                record.LifecycleState is LifecycleState.Rejected or LifecycleState.Failed or LifecycleState.Skipped or LifecycleState.Corrected);
 
         return new OperationStatus
         {
@@ -125,6 +140,11 @@ internal static class OperationStatusHttpResults
             CreatedAt = knownReason ? record.CreatedAt?.ToUniversalTime() : null,
             EquivalenceVersion = knownReason && record.EquivalenceVersion == "v1" ? OperationStatusEquivalenceVersion.V1 : null,
             PredecessorOperationId = knownReason ? record.PredecessorOperationId : null,
+            SuccessorOperationId = knownReason ? record.SuccessorOperationId : null,
+            RetryProfileVersion = knownReason ? record.RetryProfileVersion : null,
+            FailureClassification = classification,
+            OperationalState = operationalState,
+            IsTerminal = isTerminal,
             HasPartialOutputs = knownReason && record.PartialOutputCodes is { Length: > 0 },
             LastTransition = knownReason && record.LastTransition is { } fact && KnownCode(fact.ReasonCode) ? new CommandOperationTransition
             {
@@ -155,6 +175,107 @@ internal static class OperationStatusHttpResults
 
     private static bool KnownCode(string? code)
         => code != ChatBotMessageCodes.GenericDenial && ChatBotMessageCatalog.IsKnown(code);
+
+    private static RecoveryFailureClassificationState DeriveFailureClassification(
+        OperationStatusRecord record,
+        ChatBotMessageCatalogEntry entry,
+        bool retryEligible)
+    {
+        if (record.FailureClassification is { } explicitState)
+        {
+            return Enum.Parse<RecoveryFailureClassificationState>(explicitState.ToString());
+        }
+
+        if (record.LifecycleState == LifecycleState.Skipped ||
+            record.ReasonCode is ChatBotMessageCodes.DuplicateSuppressed or ChatBotMessageCodes.MailboxOutOfScopeSkipped or ChatBotMessageCodes.AssociationSkipped)
+        {
+            return RecoveryFailureClassificationState.Skipped;
+        }
+
+        if (record.ReasonCode is ChatBotMessageCodes.WorkflowPoisonQuarantined or ChatBotMessageCodes.MailboxSourceQuarantined
+            or ChatBotMessageCodes.ServiceClientQuarantined or ChatBotMessageCodes.AiActorQuarantined
+            or ChatBotMessageCodes.CommandCapabilityQuarantined or ChatBotMessageCodes.OutboundChannelQuarantined)
+        {
+            return RecoveryFailureClassificationState.Quarantined;
+        }
+
+        if (record.LifecycleState is LifecycleState.NeedsReview or LifecycleState.Deferred)
+        {
+            return RecoveryFailureClassificationState.Review;
+        }
+
+        bool exhausted = record.LifecycleState == LifecycleState.Failed
+            || record.ReasonCode == ChatBotMessageCodes.RetryExhausted
+            || (!retryEligible && record.MaxAttempts > 0 && record.RetryCount >= record.MaxAttempts && entry.State == "retryable");
+        if (exhausted || entry.State == "failed")
+        {
+            return RecoveryFailureClassificationState.Failed;
+        }
+
+        if (retryEligible || entry.State == "retryable")
+        {
+            return RecoveryFailureClassificationState.Retryable;
+        }
+
+        if (record.LifecycleState is LifecycleState.Rejected or LifecycleState.Corrected || entry.IsTerminal)
+        {
+            return RecoveryFailureClassificationState.Terminal;
+        }
+
+        return RecoveryFailureClassificationState.Pending;
+    }
+
+    private static OperationalStatusIndicator DeriveOperationalState(
+        OperationStatusRecord record,
+        ChatBotMessageCatalogEntry entry,
+        bool retryEligible,
+        RecoveryFailureClassificationState classification)
+    {
+        if (record.OperationalState is { } explicitState)
+        {
+            return Enum.Parse<OperationalStatusIndicator>(explicitState.ToString());
+        }
+
+        if (record.ReasonCode is ChatBotMessageCodes.AssociationEvidenceExpired or ChatBotMessageCodes.AssociationStaleEvidence
+            or ChatBotMessageCodes.AssociationCorrectionStaleEvidence or ChatBotMessageCodes.AssociationCorrectionStaleSourceVersion
+            or ChatBotMessageCodes.AssociationCorrectionPropagationDelayed or ChatBotMessageCodes.VectorReindexSloExceeded
+            || record.ProjectionState == Hexalith.ChatBot.Contracts.Enums.CommandProjectionState.ProjectionLagging)
+        {
+            return OperationalStatusIndicator.Stale;
+        }
+
+        if (classification == RecoveryFailureClassificationState.Quarantined ||
+            record.ReasonCode is ChatBotMessageCodes.WorkflowPoisonQuarantined or ChatBotMessageCodes.MailboxSourceQuarantined)
+        {
+            return OperationalStatusIndicator.Blocked;
+        }
+
+        if (classification is RecoveryFailureClassificationState.Failed
+                or RecoveryFailureClassificationState.Skipped
+                or RecoveryFailureClassificationState.Terminal)
+        {
+            return OperationalStatusIndicator.Terminal;
+        }
+
+        if (entry.State is "blocked" or "denied" or "degraded")
+        {
+            return OperationalStatusIndicator.Blocked;
+        }
+
+        if (retryEligible || entry.State is "waiting" or "retryable" ||
+            record.ProjectionState == Hexalith.ChatBot.Contracts.Enums.CommandProjectionState.ProjectionPending ||
+            record.CompletionStatus == OperationStatusRecord.AcceptedProjectionPending)
+        {
+            return OperationalStatusIndicator.Waiting;
+        }
+
+        if (entry.IsTerminal || record.LifecycleState is LifecycleState.Rejected or LifecycleState.Failed or LifecycleState.Skipped or LifecycleState.Corrected)
+        {
+            return OperationalStatusIndicator.Terminal;
+        }
+
+        return OperationalStatusIndicator.Ready;
+    }
 
     private static bool TryParse<T>(string code, out T value) where T : struct, Enum
     {

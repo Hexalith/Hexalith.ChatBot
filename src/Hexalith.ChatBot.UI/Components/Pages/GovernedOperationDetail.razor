@@ -70,6 +70,31 @@
                         @ChatBotMetadataRendering.TextRow(UiText[ChatBotUiTextKey.SafeNextActionsLabel],
                             detail.SafeNextActions.Count == 0 ? UiText[ChatBotUiTextKey.FailureNextActionNone]
                             : string.Join(", ", detail.SafeNextActions.Select(action => UiText.FailureNextActionLabel(action.ToString()))))
+                        @if (detail.IsTerminal is not null)
+                        {
+                            @ChatBotMetadataRendering.TextRow(UiText[ChatBotUiTextKey.OperationDetailTerminalityLabel], BooleanLabel(detail.IsTerminal))
+                        }
+                        @if (!string.IsNullOrWhiteSpace(detail.OperationalState))
+                        {
+                            @ChatBotMetadataRendering.CodeRow(UiText[ChatBotUiTextKey.OperationDetailOperationalStateLabel], detail.OperationalState)
+                        }
+                        @if (!string.IsNullOrWhiteSpace(detail.FailureClassification))
+                        {
+                            @ChatBotMetadataRendering.CodeRow(UiText[ChatBotUiTextKey.OperationDetailFailureClassificationLabel], detail.FailureClassification)
+                        }
+                        @if (!string.IsNullOrWhiteSpace(detail.RetryProfileVersion))
+                        {
+                            @ChatBotMetadataRendering.CodeRow(UiText[ChatBotUiTextKey.OperationDetailRetryProfileLabel], detail.RetryProfileVersion)
+                        }
+                        @if (!string.IsNullOrWhiteSpace(detail.PredecessorOperationId))
+                        {
+                            @ChatBotMetadataRendering.CodeRow(UiText[ChatBotUiTextKey.OperationDetailPredecessorLabel], detail.PredecessorOperationId)
+                        }
+                        @if (!string.IsNullOrWhiteSpace(detail.SuccessorOperationId))
+                        {
+                            @ChatBotMetadataRendering.CodeRow(UiText[ChatBotUiTextKey.OperationDetailSuccessorLabel], detail.SuccessorOperationId)
+                        }
+                        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.OperationOwnerRoleLabel], detail.OwnerRole)
 
                         @if (detail.PriorOutcome is { } prior)
                         {

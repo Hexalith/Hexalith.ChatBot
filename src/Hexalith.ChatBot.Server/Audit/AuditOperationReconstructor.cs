@@ -66,6 +66,13 @@ internal static class AuditOperationReconstructor
         // Beyond presence: ASSEMBLE the end-state. The resulting-state token is the structural rebuild AC2 will diff
         // against the projection (path + transition + outcome), and the projection redaction token is the structural
         // field the projection must agree on.
+        string? predecessorId = ExtractEvidenceValue(representative.SourceEvidenceRefs,
+            "predecessor-association:", "predecessor-operation:", "predecessor-workflow:", "supersedes:");
+        string? successorId = ExtractEvidenceValue(representative.SourceEvidenceRefs,
+            "successor-association:", "successor-operation:", "successor-workflow:", "superseded_by:");
+        string? retryProfileVersion = ExtractEvidenceValue(representative.SourceEvidenceRefs, "retry-profile:");
+        bool isTerminal = IsTerminalTransition(representative.StateTransition, representative.Outcome);
+
         ReconstructedOperationState state = new(
             ResourceId: representative.ResourceId,
             Decision: representative.Decision,
@@ -74,13 +81,88 @@ internal static class AuditOperationReconstructor
             StateTransition: representative.StateTransition,
             Outcome: representative.Outcome,
             ProjectionRedactionState: ProjectionRedactionState(representative),
-            ResultingStateToken: $"{path.Code}:{representative.StateTransition}:{representative.Outcome}");
+            ResultingStateToken: $"{path.Code}:{representative.StateTransition}:{representative.Outcome}",
+            PredecessorId: predecessorId,
+            SuccessorId: successorId,
+            RetryProfileVersion: retryProfileVersion,
+            IsTerminal: isTerminal);
 
         return new AuditOperationReconstructionResult(
             AuditOperationReconstructability.Reconstructable,
             AuditOperationReconstructionResult.ReconstructableReasonCode,
             path.Code,
             state);
+    }
+
+    /// <summary>
+    /// Reconstructs a multi-step retry/reprocess lineage across distinct resource or correlation identities
+    /// strictly from canonical audit envelopes and verifies that no terminal record was reopened in place.
+    /// </summary>
+    public static ReconstructedOperationLineage ReconstructLineage(IReadOnlyList<AuditEnvelope> chainEnvelopes)
+    {
+        ArgumentNullException.ThrowIfNull(chainEnvelopes);
+        if (chainEnvelopes.Count == 0)
+        {
+            return new ReconstructedOperationLineage(false, AuditOperationReconstructionResult.ChainMissingReasonCode, [], [], true);
+        }
+
+        List<ReconstructedOperationState> steps = [];
+        List<(string PredecessorId, string SuccessorId)> links = [];
+        HashSet<string> closedTerminals = new(StringComparer.Ordinal);
+        bool terminalImmutabilityPreserved = true;
+
+        foreach (IGrouping<(string ResourceId, string CorrelationId), AuditEnvelope> group in chainEnvelopes
+            .GroupBy(static env => (env.ResourceId, env.CorrelationId)))
+        {
+            AuditEnvelope[] groupEnvelopes = group.ToArray();
+            AuditEnvelope representative = ResultBearingEnvelope(groupEnvelopes);
+            AuditOperationReconstructionResult result = Reconstruct(groupEnvelopes);
+            if (!result.IsReconstructable || result.State is null)
+            {
+                return new ReconstructedOperationLineage(false, result.ReasonCode, steps, links, terminalImmutabilityPreserved);
+            }
+
+            ReconstructedOperationState state = result.State;
+            // A closed terminal association may only receive AddWorkflowResolutionAnnotation (unchanged->unchanged)
+            // or be superseded by a NEW resource stream. RetryMailboxIntake converges on SourceIntakeId for
+            // retryable pre-capture intake failures and is tracked via retry-intake / successor-operation links.
+            bool isAllowedAnnotation = string.Equals(
+                    representative.CommandName,
+                    nameof(Contracts.Commands.AddWorkflowResolutionAnnotation),
+                    StringComparison.Ordinal) &&
+                state.StateTransition.Split("->", StringSplitOptions.None) is [var from, var to] &&
+                string.Equals(from, to, StringComparison.Ordinal);
+            bool isPreCaptureIntakeRetry = string.Equals(
+                representative.CommandName,
+                nameof(Contracts.Commands.RetryMailboxIntake),
+                StringComparison.Ordinal);
+            if (closedTerminals.Contains(state.ResourceId) && !isAllowedAnnotation && !isPreCaptureIntakeRetry)
+            {
+                terminalImmutabilityPreserved = false;
+                return new ReconstructedOperationLineage(false, "terminal_record_reopened_in_place", steps, links, false);
+            }
+
+            if (state.IsTerminal && !isPreCaptureIntakeRetry &&
+                !string.Equals(representative.CommandName, nameof(Contracts.Commands.CaptureMailboxMessageIntake), StringComparison.Ordinal))
+            {
+                _ = closedTerminals.Add(state.ResourceId);
+            }
+
+            if (!string.IsNullOrWhiteSpace(state.PredecessorId))
+            {
+                string target = !string.IsNullOrWhiteSpace(state.SuccessorId) ? state.SuccessorId : state.ResourceId;
+                links.Add((state.PredecessorId, target));
+            }
+            else if (!string.IsNullOrWhiteSpace(state.SuccessorId) &&
+                !string.Equals(state.SuccessorId, state.ResourceId, StringComparison.Ordinal))
+            {
+                links.Add((state.ResourceId, state.SuccessorId));
+            }
+
+            steps.Add(state);
+        }
+
+        return new ReconstructedOperationLineage(true, null, steps, links, terminalImmutabilityPreserved);
     }
 
     private static AuditEnvelope ResultBearingEnvelope(IReadOnlyList<AuditEnvelope> envelopes)
@@ -119,4 +201,36 @@ internal static class AuditOperationReconstructor
         => string.Equals(envelope.RedactionDecision, CoarseUserFacingRedactionStage.MetadataOnlyDecision, StringComparison.Ordinal)
             ? Projections.GovernedOperationView.MetadataOnlyRedactionState
             : envelope.RedactionDecision;
+
+    private static string? ExtractEvidenceValue(IReadOnlyList<string> refs, params string[] prefixes)
+    {
+        foreach (string prefix in prefixes)
+        {
+            foreach (string item in refs)
+            {
+                if (item.StartsWith(prefix, StringComparison.Ordinal) && item.Length > prefix.Length)
+                {
+                    string value = item[prefix.Length..];
+                    if (AuditMetadata.IsSafeStableIdentifier(value))
+                    {
+                        return value;
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsTerminalTransition(string stateTransition, string outcome)
+    {
+        if (outcome is "Rejected" or "Failed" or "Skipped" or "duplicate_suppressed")
+        {
+            return true;
+        }
+
+        return stateTransition.EndsWith("->Rejected", StringComparison.Ordinal)
+            || stateTransition.EndsWith("->Failed", StringComparison.Ordinal)
+            || stateTransition.EndsWith("->Skipped", StringComparison.Ordinal);
+    }
 }

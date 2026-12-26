@@ -45,4 +45,14 @@ public sealed record OperationStatus(
     bool? HasPartialOutputs = null,
     string ReasonCode = Hexalith.ChatBot.Contracts.Messages.ChatBotMessageCodes.CommandAccepted,
     bool RetryEligible = false,
-    OperationPriorOutcome? PriorOutcome = null);
+    OperationPriorOutcome? PriorOutcome = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? SuccessorOperationId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? RetryProfileVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    RecoveryFailureClassificationState? FailureClassification = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    OperationalStatusIndicator? OperationalState = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    bool? IsTerminal = null);
