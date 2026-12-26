@@ -27,8 +27,9 @@
   evidence: The inherited request carries these evidence claims and the capture projection verifies intake provenance and locators. The Projects owner proves exact Project access and current response identity. ChatBot mailbox and tenant policy owners must prove direct claim extraction or rule matching against canonical capture and current policy, including forged and stale claims, as part of story 2.6 policy work and A13 activation.
 
 - source_plan: `_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/story-generate-deterministic-authorized-association-candidates-plan.md`
+  status: resolved (Story 2.13, commit `1058a09e921a854a465e5bf8ce4fc28d3ae800bf`; CI green on `3d79847f2b5cc75b7fc91c4d07273eb568b154fe`, run `51998899630`)
   summary: Reconcile duplicate-equivalent candidate requests with historical association idempotency receipts.
-  evidence: The inherited coarse key includes every submitted fingerprint and the supplied scorer version. The v2 scorer deduplicates candidate evidence while prior receipt identities stay readable. The ChatBot workflow owner should prove canonical equivalent-request keys and old receipt continuity for concurrent retries with new command and association IDs in story 2.7 or 2.13 before live activation.
+  evidence: Resolved in Story 2.13 across `CoarseIdempotencyComposer`, `InMemoryCoarseIdempotencyStore`, and `DaprCoarseIdempotencyStore`, verified by `Story213RecoveryEndStateTests.Story25ConcurrentAssociationScoringRetriesShouldConvergeAndPreserveLegacyReceiptContinuity` (canonical equivalent-request keys with legacy receipt continuity for concurrent retries).
 
 - source_plan: `_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/story-govern-association-rules-and-confidence-thresholds-plan.md`
   summary: Qualify native EventStore proof of an absent association policy for a newly scoped tenant.
@@ -44,8 +45,9 @@
   evidence: Resolved in Story 2.9 via optional `intakeId` on `GET /api/v1/associations/{associationId}/routing-status` (`AssociationRoutingStatusQueryHandler`, `MailboxAssociationSourceReader.ReadRoutingScopeStateAsync` requiring validated native empty proof), verified over HTTP + `IChatBotClient` (`AssociationRoutingStatusReceivedFallbackTests.TypedClientOverHttpReadsRevisionZeroReceivedProofAndSubmitsSkipThroughCommandGateway`) and live Chromium E2E (`AssociationReviewSurfaceAcceptanceE2ETests.DeferredEscalationAndRevisionZeroReceivedSkipWorkAndPassAxe`).
 
 - source_plan: `_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/story-record-association-decisions-evidence-and-human-rationale-plan.md`
+  status: resolved (Story 2.13, commit `1058a09e921a854a465e5bf8ce4fc28d3ae800bf`; CI green on `3d79847f2b5cc75b7fc91c4d07273eb568b154fe`, run `51998899630`)
   summary: Qualify successor creation from the terminal skip audit envelope.
-  evidence: Story 2.13 owns ReprocessEmailAssociation. The existing mapping has no executor. Verify a new linked identity and unchanged original stream when recovery is implemented.
+  evidence: Resolved in Story 2.13 via `ReprocessEmailAssociation` (`AcceptedCommandDispatcher`, `AuditEnvelopeFactory`, `AssociationReviewService`), verified by `CommandGatewayAdmissionApiE2ETests.TerminalSkippedReprocessShouldVerifyBothWorkflowIdentitiesAndRejectMismatchedOrForgedInputs`, `Story213RecoverySurfaceTests.ReprocessFromAnnotatedSkippedWorkflowShouldBindReservedSuccessorAndOriginalSkipSlot`, and live Chromium EN/FR `Story213RecoveryStatusBrowserE2ETests.TerminalSkippedSurfaceShouldRenderRecoveryMetadataAndSubmitLinkedReprocess` (linked reserved successor identity, unchanged original skipped stream).
 
 ## Deferred from: code review of story-record-association-decisions-evidence-and-human-rationale-plan (2026-12-18)
 

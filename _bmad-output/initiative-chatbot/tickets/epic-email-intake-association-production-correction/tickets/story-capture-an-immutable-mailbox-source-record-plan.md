@@ -3,7 +3,7 @@ title: 'Capture an Immutable Mailbox Source Record'
 type: feature
 ticket: 2
 created: '2026-12-08'
-status: built
+status: done
 baseline_revision: '05f49d475bb656e2d2a25fd83a492cff44dec48b'
 route: full
 route_source: auto
@@ -141,3 +141,23 @@ context:
 - `for p in Architecture Contracts Client Server Workers Conformance; do dotnet test --project tests/Hexalith.ChatBot.$p.Tests/Hexalith.ChatBot.$p.Tests.csproj --configuration Release --no-build --no-restore || exit 1; done` -- expected: all 6 suites pass (0 failures, 0 unexpected skips).
 - `dotnet test --project tests/Hexalith.ChatBot.IntegrationTests/Hexalith.ChatBot.IntegrationTests.csproj --configuration Release --no-build --no-restore` -- expected: integration suite passes.
 - `python3 .github/scripts/with-source-mapping.py dotnet build Hexalith.ChatBot.slnx --configuration Debug -m:1` -- expected: Debug project-reference build succeeds.
+
+## Completion
+
+- **Completed commits:** `01c16028964b8944a05961c14eb5c6006a9acadc` (PR [#7](https://github.com/Hexalith/Hexalith.ChatBot/pull/7), merged on `main` at `7f19013c68bb66cd0b24122dc72624408658c9b4`), verified on green `origin/main` `3d79847f2b5cc75b7fc91c4d07273eb568b154fe`.
+- **Review status:** Closed across Quick review Pass 1 (Loop 1: 7 findings re-derived) and Pass 2 (8 findings patched and reverified; 0 open findings, 0 deferrals).
+- **Acceptance mapping:**
+  - **R1, R2, R20 (Immutable source capture, passthrough authenticity/header discrepancies, delegate/external posture, consent/lawful-basis gate, A6 data-class contract, zero-PII audit):**
+    - `Hexalith.ChatBot.Server.Tests` · `MailboxSourceCaptureGovernanceTests`: `AuthenticityEvaluatorShouldClassifyStrictReviewParanoidTerminalAndRejectPermissive`, `ConsentEvaluatorShouldReuseConsentGateAndBlockMissingOrInactiveBasis`, `DataClassContractEvaluatorShouldBindPublishedCatalogAndFailClosedWhenUnapproved`, `GatewayPreIdempotencyValidationShouldFailClosedWithoutPoisoningAndAllowRemediation`, `AuditEnvelopeFactoryShouldHashDelegateEmailsEmitMediaTypeSafelyHandleUnsafeHeadersAndMatchEvaluators`, `AssociationProjectionHandlerShouldSkipAttachmentCaptureForReviewAndTerminalOutcomes`.
+    - `Hexalith.ChatBot.Workers.Tests` · `GraphMailboxIntakeWorkerTests`: `CreatedNotificationShouldSubmitTypedMailboxCommandWithMailboxOrigin`, `ProviderLocalTimestampsShouldSubmitUtcWhilePreservingSourceTimezoneContext`, `AuthenticationResultsHeadersShouldMapToMetadataOnlyVerdictsAndDiscrepancies`, `RepeatedReceivedHeadersShouldPreserveProviderOrderAndInspectOriginalSenderDisagreement`, `ProviderSenderDifferentFromFromShouldRecordDelegateAuthorityAndPrincipalFor`, `WhitespaceMessageProviderEventIdShouldFallbackToNotificationProviderEventId`, `ParameterizedMimeMediaTypeShouldNormalizeToEssenceInContentProvenance`, `DisallowedOrUndefinedAuthenticityStrictnessShouldFailClosedBeforeGraphFetch`.
+  - **R24 (Canonical `tenant + mailbox + providerMessageId` deduplication vs conflict):**
+    - `Hexalith.ChatBot.Workers.Tests` · `GraphMailboxIntakeWorkerTests`: `DuplicateNotificationShouldSubmitSameProviderIdentityForGatewayIdempotency`, `FetchedMessageWithDifferentProviderIdentityShouldFailClosedWithoutSubmit`, `FetchedMessageFromDifferentMailboxShouldFailClosedWithoutSubmit`.
+    - `Hexalith.ChatBot.Server.Tests` · `MailboxSourceCaptureGovernanceTests.GatewayPreIdempotencyValidationShouldFailClosedWithoutPoisoningAndAllowRemediation` + `CommandGatewayTests`.
+  - **R10 (Fail-closed intake state classification, safe recovery metadata, authorized immutable source inspection):**
+    - `Hexalith.ChatBot.Server.Tests` · `MailboxSourceCaptureGovernanceTests`: `HttpMailboxSourceRecordEndpointShouldEnforceCanonicalUlidAuthAndRedactionPolicy`, `MailboxSourceRecordQueryHandlerShouldSanitizeUpnMailboxIdAndControlCharacters`.
+    - `Hexalith.ChatBot.Workers.Tests` · `GraphMailboxIntakeWorkerTests`: `RetryableGraphFailuresShouldRemainScopedRecoverableMailboxDegradation`, `RevokedCredentialShouldRecoverWithoutSubmittingCommand`, `RecoverableGatewaySubmissionFailuresShouldReturnSafeWorkerResult`, `WorkerShouldPreserveRecognizedTenantQuarantineAndRateLimitProblemCodes`.
+    - `Hexalith.ChatBot.Contracts.Tests` (`MailboxIntakeContractTests`) & `Hexalith.ChatBot.Client.Tests` (`ClientGenerationTests`).
+- **Verification evidence:**
+  - Product CI (`ci.yml`, full `build` + `required Aspire + DAPR topology acceptance`) passed on `origin/main` `3d79847f2b5cc75b7fc91c4d07273eb568b154fe`: [run 51998899630](https://github.com/Hexalith/Hexalith.ChatBot/actions/runs/51998899630) (`success`).
+  - Pass 2 Release package-mode verification on `01c16028`: Architecture 136/136, Contracts 619/619, Client 144/144, Server 4,370/4,370, Workers 61/61, Conformance 254/254 (0 failed, 0 skipped), plus source-mapped Debug build (0 errors, 0 warnings).
+- **Explicit scope gaps:** A6 (Story 1.6) and A13 (Story 1.8) remain open and fail closed; rebuildable association projections (Story 2.3), participant resolution (Story 2.4), and retryable intake recovery (`RetryMailboxIntake`, Story 2.13) are owned by their respective stories.

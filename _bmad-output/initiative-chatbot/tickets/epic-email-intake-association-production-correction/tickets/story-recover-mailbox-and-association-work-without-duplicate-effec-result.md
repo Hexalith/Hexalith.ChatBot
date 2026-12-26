@@ -1,7 +1,7 @@
 ---
 title: "Recover Mailbox and Association Work Without Duplicate Effects"
 ticket: 13
-status: built
+status: done
 interactive: true
 review: medium
 review_model: inherit
@@ -76,3 +76,13 @@ Implemented governed failure classification, bounded retry profiles, duplicate-f
 - Real Kestrel + Chromium + axe-core WCAG 2.2 AA (`XUNIT_REQUIRE_ZERO_SKIPS=1`):
   - `Story213RecoveryStatusBrowserE2ETests` + `RealRenderOperationDetailE2ETests`: **17/17 passed** (0 skipped)
   - `AssociationReviewSurfaceAcceptanceE2ETests`: **21/21 passed** (0 skipped)
+
+## Completion
+
+- **Completed commits:** `1058a09e921a854a465e5bf8ce4fc28d3ae800bf` (Story 2.13 implementation), `991c96adce1ef87d9b181f73ea77ddc73e407f4b` (6 baseline `Hexalith.Builds` v6.24.2 catalog-pin alignments), and `a9b5a056dccb827fcb6487ed8ae29378744fc219` (replaced C5 inline-HTML stubs in `DuplicateRetryFailureStatesE2ETests` with live Kestrel + Chromium + `axe-core`), verified on green `origin/main` `3d79847f2b5cc75b7fc91c4d07273eb568b154fe`.
+- **Review status:** Closed (`medium` independent two-pass review across 3 subagents; all 16 confirmed root causes fixed and verified, 0 open findings). Both prior deferrals resolved by Story 2.13 (Story 2.5 equivalent scoring idempotency and Story 2.8 terminal-skip `ReprocessEmailAssociation` successor) are marked resolved in `_bmad-output/initiative-chatbot/deferred-work.md` in this completion commit.
+- **Acceptance mapping:** All ACs (`AC1`–`AC8`, `Note 1`, `Note 2`, Story 2.5 deferral, and A6/A13 + Story 1.10 invariants; epic traces `R8`, `R10`, `R14`, `R21`, `R24`, `R25`, `R26`) are mapped to exact projects, classes, and methods in `## Verification & AC Proof` above, plus `Hexalith.ChatBot.UI.E2E.Tests` · `DuplicateRetryFailureStatesE2ETests` (live Kestrel + Chromium + `axe-core` after `a9b5a056`).
+- **Verification evidence:**
+  - Product CI (`ci.yml`, full Release package-mode `build` + `required Aspire + DAPR topology acceptance`) passed on `origin/main` `3d79847f2b5cc75b7fc91c4d07273eb568b154fe`: [run 51998899630](https://github.com/Hexalith/Hexalith.ChatBot/actions/runs/51998899630) (`success`).
+  - Live Kestrel + Chromium + `axe-core` (`XUNIT_REQUIRE_ZERO_SKIPS=1`): `Story213RecoveryStatusBrowserE2ETests` + `RealRenderOperationDetailE2ETests` (17/17, 0 skipped), `AssociationReviewSurfaceAcceptanceE2ETests` (21/21, 0 skipped), and `DuplicateRetryFailureStatesE2ETests` (live after `a9b5a056`, 0 skipped).
+- **Explicit scope gaps:** External destructive/live recovery qualification suites (`Live.IntegrationTests`, `Recovery.Tests`, `RecoveryGate.Tests`) remain fail-closed (`503 canonical_execution_unavailable`) while A6 (Story 1.6) and A13 (Story 1.8) remain open; full live recovery activation is owned by Stories 1.6, 1.8, 1.12, and Epic 12.

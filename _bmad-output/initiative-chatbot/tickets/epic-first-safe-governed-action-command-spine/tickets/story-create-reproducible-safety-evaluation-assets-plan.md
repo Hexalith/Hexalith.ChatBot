@@ -3,7 +3,7 @@ title: 'Create Reproducible Safety Evaluation Assets'
 type: feature
 ticket: 11
 created: '2026-12-06'
-status: built
+status: done
 baseline_revision: '1461a5a10aa9c482b595e490ced5df3d53c143a9'
 route: full
 route_source: auto
@@ -166,3 +166,19 @@ Version-lock a canonical corpus digest independently of the case hashes. Route o
 - `run-with-temp dotnet test --project tests/Hexalith.ChatBot.Conformance.Tests/Hexalith.ChatBot.Conformance.Tests.csproj --configuration Release -p:UseHexalithProjectReferences=false` — executable matrix, repeatability, API and sandbox-native-state checks pass, zero skips.
 - `run-with-temp python3 .github/scripts/safety-evaluation.py self-test` — verify exporter failure controls and receipt comparison.
 - Run two separate `run-with-temp python3 .github/scripts/safety-evaluation.py export <distinct-absolute-path>` invocations, then `python3 .github/scripts/safety-evaluation.py verify <producer-path> <verifier-path>` — verify isolated fresh builds and matching synthetic observations.
+
+## Completion
+
+- **Completed commits:** `fba0485e73b7007659ed8d49fb6b88bb3b5121a2` and `1e03691029dd5fa4617ac6c74aa1465d305a9433` (PR [#5](https://github.com/Hexalith/Hexalith.ChatBot/pull/5), merged on `main` at `95fc4d848aad71e34df1004945e8da9f4144be75`).
+- **Review status:** Closed across 5 quick review/recheck passes (`review_loop_iteration: 2`; 33 findings patched and reverified, 0 open findings, 0 deferrals).
+- **Acceptance mapping:**
+  - **R12 (Corpus admission, immutability, historical v1 pin, redaction & provenance manifest):**
+    - `Hexalith.ChatBot.Testing.Tests` · `SafetyEvaluationDatasetTests`: `EmbeddedCorpusAdmitsExactlyTheSyntheticEvaluationCoverage`, `EditedOutcomeCannotReuseAnExistingVersion`, `HistoricalV1PinRejectsEvenAnInternallyConsistentRewrite`, `ChangedCorpusRequiresAppendOnlyHistoryAndRationale`, `InvalidCorpusFailsWithSafeDiagnostics`.
+    - `Hexalith.ChatBot.Testing.Tests` · `SafetyEvaluationEvidenceTests`: `ReproducibleDirtyRunRemainsBoundToItsBaseAndSource`, `MissingOrUnreviewableArtifactWithholdsEvidence`, `RejectsStaleIncompleteAndMismatchedProvenance`.
+  - **R13 (Isolated tenant sandboxes, cross-tenant negative controls across personas, deterministic repeatability & private scratch staging):**
+    - `Hexalith.ChatBot.Conformance.Tests` · `SafetyEvaluationTests`: `ReproduceSafetyEvaluationAndPublishOnlyTheSanitizedManifest`, `BuildAttributionRequiresExactBaseAndSource`, `RunnerStagesOnlyInPrivateScratchOutsideTheCheckout`, `CaptureAndAssertionFailuresWithholdRawDiagnostics`, `UnlistedOnDiskCaptureWithholdsEvidence`, `MismatchedBindingsAreRejectedBeforeExecution`.
+    - `.github/scripts/safety-evaluation.py` (`self-test`, `export`, `verify`).
+- **Verification evidence:**
+  - Product CI (`ci.yml`) passed on exact merge commit `95fc4d848aad71e34df1004945e8da9f4144be75`: [run 47670282032](https://github.com/Hexalith/Hexalith.ChatBot/actions/runs/47670282032) (`success`), and continues passing on `origin/main` `3d79847f2b5cc75b7fc91c4d07273eb568b154fe`: [run 51998899630](https://github.com/Hexalith/Hexalith.ChatBot/actions/runs/51998899630) (`success`).
+  - Release package-mode runs: `Testing.Tests` 65 passed / 0 failed / 0 skipped; `Conformance.Tests` 253 passed / 0 failed / 0 skipped; `.github/scripts/safety-evaluation.py self-test` 6/6 controls passed; two independent fresh exports matched across 15 executable cases (2 contract-only excluded).
+- **Explicit scope gaps:** Synthetic-only regression assets by design (`docs/safety-evaluation.md`); A5 (AI provider), A6 (data protection / Story 1.6), A13 (owner-dispatched atomic writes / Story 1.8), exact A9a calibration, and live canonical execution (Story 1.12) remain open and are not claimed by this story.

@@ -3,7 +3,7 @@ title: 'Provision a Governed Mailbox Source and Ingestion Client'
 type: feature
 ticket: 1
 created: '2026-12-08'
-status: built
+status: done
 baseline_revision: '3e84c599b3cb9d7ceb86bc523f02f5b736698e5f'
 route: full
 route_source: auto
@@ -140,3 +140,19 @@ context:
 - `dotnet restore Hexalith.ChatBot.slnx -p:Configuration=Release -p:UseHexalithProjectReferences=false -m:1 /nr:false && dotnet build Hexalith.ChatBot.slnx --no-restore --configuration Release -p:UseHexalithProjectReferences=false -m:1 /nr:false` -- expected: 0 errors, 0 warnings.
 - `for p in Architecture Contracts Client Server Workers Conformance; do dotnet test --project tests/Hexalith.ChatBot.$p.Tests/Hexalith.ChatBot.$p.Tests.csproj --configuration Release --no-build --no-restore || exit 1; done` -- expected: all 6 lanes pass with 0 failed and 0 skipped.
 - `dotnet tests/Hexalith.ChatBot.IntegrationTests/bin/Release/net11.0/Hexalith.ChatBot.IntegrationTests.dll -class Hexalith.ChatBot.IntegrationTests.Recovery.RecoveryMailboxOwnerProvisionerTests` -- expected: all provisioner unit tests pass with 0 failed and 0 skipped.
+
+## Completion
+
+- **Completed commits:** `904655023c5fc2940b38f08bb5069f8157b48bda` (PR [#6](https://github.com/Hexalith/Hexalith.ChatBot/pull/6), merged on `main` at `05f49d475bb656e2d2a25fd83a492cff44dec48b`), verified on green `origin/main` `3d79847f2b5cc75b7fc91c4d07273eb568b154fe`.
+- **Review status:** Closed across Quick review Pass 1 (Loopback 1: 11 findings re-derived) and Pass 2 (6 high findings patched and reverified; 0 open findings, 0 deferrals).
+- **Acceptance mapping:**
+  - **R18 (Two-owner bootstrap governance, closed `strict|paranoid` mailbox configuration, non-escalating `mailbox-admin`, freshness degradation isolation, A6/A13 activation blocking):**
+    - `Hexalith.ChatBot.Server.Tests` · `GovernedMailboxProvisioningTests`: `TwoOwnerBootstrapGrantVerifiesBothTenantOwnersAndReplaysReceiptScope`, `TwoOwnerBootstrapGrantRejectsViolations`, `AssignTenantAdminRoleAndMailboxConfigTwoOwnerApproverVerifyCallerBindingAndSecondOwner`, `MailboxAdminCannotEscalateToTenantAdminPolicyOrProjectOperations`, `ActivationEvaluatorEnforcesA6A13GateSetMatchFreshnessIsolationAndNoAtPiiSanitization`, `ActivationEvaluatorDegradesWhenObservedAtNullOrMaxAgeOutOfAd3Bounds`, `SubmitMailboxConfigurationChangeRejectsDuplicateCaseVariantApproverRefKeys`.
+    - `Hexalith.ChatBot.Workers.Tests` · `MailboxSourceActivationWorkerTests`: `WorkerBlocksGraphFetchAndPersistsZeroEmailRecordsWhenSourceIsNotActive`, `DegradedOrBlockedSourceRemainsIsolatedFromActiveSiblingMailboxAndSiblingTenant`.
+  - **R19 (Least-privilege `mailbox-ingestion-client` auth, 90-day TTL/rotation/revocation, metadata-only canonical audit & `AuditUnavailable`):**
+    - `Hexalith.ChatBot.Server.Tests` · `GovernedMailboxProvisioningTests`: `MailboxIngestionClientValidatorEnforcesSingleMailboxExactPermissionsServiceActorAndRejectsDuplicateJsonKeys`, `AggregateEnforces90DayTtlAtomicRotationMonotonicGenerationAfterRevocationAndNoFallback`, `MailboxIngestion90DayCeilingIsEnforcedInSourceFoldAuthorizerAndGrantValidator`, `AggregateRejectsMismatchedRevokeAuditMetadataAndUnboundEnvelopeUserInSeparationOfDuty`, `AuthorizeAsyncBindsCaptureMailboxMessageIntakeMailboxIdToGrantMailboxPatternRef`, `ActivationCoordinatorAuditsPreCommitFailsClosedOnAuditUnavailableAndResolvesFromDi`, `AuditEnvelopeFactoryEmitsCompleteMetadataOnlyRefsForGrantRotationAndRevocation`, `AdmissionValidatorAllowsNullOptionalExpectedRevisionToReachCanonicalRefusalAndRejectsNegativeOrMismatched`.
+    - `Hexalith.ChatBot.Contracts.Tests` & `Hexalith.ChatBot.Client.Tests` (`ClientGenerationTests` OpenAPI/NSwag parity) + `Hexalith.ChatBot.IntegrationTests` (`RecoveryMailboxOwnerProvisionerTests`).
+- **Verification evidence:**
+  - Product CI (`ci.yml`, full `build` + `required Aspire + DAPR topology acceptance`) passed on `origin/main` `3d79847f2b5cc75b7fc91c4d07273eb568b154fe`: [run 51998899630](https://github.com/Hexalith/Hexalith.ChatBot/actions/runs/51998899630) (`success`).
+  - Pass 2 Release package-mode verification on `90465502`: 7 suites (Architecture, Contracts, Client, Server, Workers, Conformance, `RecoveryMailboxOwnerProvisionerTests`) passed 5,551 passed / 0 failed / 0 skipped, 0 warnings.
+- **Explicit scope gaps:** A6 (Story 1.6 data-protection acceptance) and A13 (Story 1.8 owner-dispatched atomic writes) remain open and fail closed per AC6; live tenant-material activation and live canonical execution remain owned by Stories 1.6, 1.8, and 1.12.

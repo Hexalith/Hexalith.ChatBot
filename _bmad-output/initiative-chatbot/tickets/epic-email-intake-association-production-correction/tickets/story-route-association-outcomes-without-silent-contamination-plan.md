@@ -3,7 +3,7 @@ title: Route Association Outcomes Without Silent Contamination
 type: feature
 ticket: 7
 created: '2026-12-18'
-status: built
+status: done
 baseline_revision: fc82e26b2a63777b257d333358ddcbad2bf08943
 route: full
 route_source: pinned
@@ -119,3 +119,20 @@ AD-9 excludes persisted Proposed. Treat a proposal as input while Received. Pres
 
 - Run `run-with-temp python3 .github/scripts/with-source-mapping.py dotnet build tests/Hexalith.ChatBot.Server.Tests/Hexalith.ChatBot.Server.Tests.csproj --configuration Debug -m:1` and the Contracts equivalent.
 - Run the built assemblies with `-class '*Association*'` and focused gateway, authority, policy refusal and ingress tests. Require zero failures and skips. Inspect serialized event, projection and audit contents and run `git diff --check`.
+
+## Completion
+
+- **Completed commits:** `75ccb190d265ca3b90c7aedfc6a8912a184193ac` and `82af742acf20ef37a7b37448451f6a9d3035a6d4`, verified in Release package mode on green `origin/main` `3d79847f2b5cc75b7fc91c4d07273eb568b154fe`.
+- **Review status:** Closed across Quick review Pass 1 (9 findings patched) and Resumed Quick review (7 findings patched; 0 open findings, 0 deferrals).
+- **Acceptance mapping:**
+  - **R3, R8, R11 (Automatic high-boundary association, complete version/policy/evidence binding, canonical audit):**
+    - `Hexalith.ChatBot.Server.Tests` · `CommandGatewayAdmissionApiE2ETests`: `CommandGatewayApi_ShouldScoreMailboxAssociationBeforeEventStoreSubmission`, `AssociationRoutingPersistsOnlyTheAuthorizedDisposition`, `AssociationCommitRechecksCurrentPolicyAndRuleOnlyProject`, `AssociationPreCommitAuditFailurePreventsDispatch`.
+  - **R4, R16 (Ambiguous/uncertain/unsafe fail-closed routing to `NeedsReview` with empty public candidates and suppressed Project privacy):**
+    - `Hexalith.ChatBot.Server.Tests` · `AssociationScoringOrchestratorTests`: `OwnerAmbiguityForcesReviewWithoutExposingUnrequestedProjects`, `ConflictingMatchesFromSourceAndMailboxSelectorsCannotAutoAssociate`, `RuleWithoutCurrentProjectsResponseCannotBeBypassedByAnotherThreadMatch`, `ScoreAsyncShouldFailClosedWhenAuthorizationEvidenceIsUnavailable`, `DependencyErrorsAndMalformedResultsBecomeEmptyMetadataOnlyReview`, `ContradictoryOwnerExclusionCannotBeHiddenByAnEligibleCandidate`, `ExcludedRowsCannotAffectPreparedPayload`, `LapsedOwnerEvidenceCannotExposeDirectoryCandidates`.
+  - **R8, R10, R11, R16 (Commit races, budget-exceeded pending retrieval, authorized non-terminal/terminal status retrieval & separate attempt auditing):**
+    - `Hexalith.ChatBot.Server.Tests` · `CommandGatewayAdmissionApiE2ETests`: `AssociationRevisionRefreshTimeoutRequiresIndependentPendingAdmission`, `CommandGatewayApi_ShouldPersistSourceLinkedReviewWhenAssociationAuthorizationEvidenceIsUnavailable`, `AssociationDispatchStaleRevisionAttemptIncludesObservedOwnerRevisionAndState`, `AssociationRefreshRefusesRevocationAndRecordsOnlyTheAttempt`, `AssociationScoringUsesUnavailableProductionDirectoryAndRefusesCanonicalWrite`.
+    - `Hexalith.ChatBot.Server.Tests` · `AssociationScoringOrchestratorTests`: `CallerCancellationDuringCaptureCannotBecomePendingReview`, `CallerCancellationDuringOwnerRefreshCannotBecomePendingReview`, `MissingStaleOrMismatchedCaptureContextNeverInvokesTheDirectory`.
+    - `Hexalith.ChatBot.Server.Tests` · `AssociationAggregateTests` & `AssociationProjectionTests`.
+- **Verification evidence:**
+  - Product CI (`ci.yml`, full Release package-mode `build` across all 11 ordinary test projects + `required Aspire + DAPR topology acceptance`) passed on `origin/main` `3d79847f2b5cc75b7fc91c4d07273eb568b154fe`: [run 51998899630](https://github.com/Hexalith/Hexalith.ChatBot/actions/runs/51998899630) (`success`), fulfilling the Release package-mode requirement after earlier Debug-only development runs (`812` distinct Contracts/Server cases passed on `82af742a`, 0 failed, 0 skipped).
+- **Explicit scope gaps:** A6 (Story 1.6) and A13 (Story 1.8) remain open and fail closed; commits in Story 2.7 tests use controlled synthetic fixtures while production writes stay refused (`503 canonical_execution_unavailable`). Live canonical execution is owned by Story 1.12; human decision rationale (Story 2.8), live S2 UI (Story 2.9), correction (Stories 2.10–2.12), and recovery (Story 2.13) remain owned by their respective tickets. Legacy Debug fixture `ChatBotTerminalRefusalTests` is tracked separately in `_bmad-output/backlog/story-remediate-epic-2-tea-high-test-review-defects-and-debug-fixture.md`.
