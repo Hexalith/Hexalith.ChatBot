@@ -577,6 +577,10 @@ after = ["2.11"]
 hitl = false
 risk = "medium"
 v6_key = "3-10-store-a-clean-attachment-in-the-governed-project-folder"
+notes = [
+  "Story 2.11 handoff (2026-12-26): local runtime contracts (CorrectionImpactManifest, ICorrectionPropagationStoreActivity, ICorrectionPropagationActivityCatalog, ICorrectedContextReadinessPolicy) are ready on main (60edfbdf/7a1d008d), but CorrectionPropagationWorkflowArchitectureTests does not yet enforce that newly introduced association-derived stores register an ICorrectionPropagationStoreActivity — add that architecture guard for AC6.",
+  "Story 2.11 handoff (2026-12-26): AddChatBotCorrectionPropagation() currently registers only legacy (ActorId == null) activities and CorrectionImpactManifest.BaseStores has no ChatBot-owned attachment store key — register the ActorId-bound attachment activity and extend BaseStores plus schema validation if introducing a dedicated ChatBot attachment store key.",
+]
 
 [[entry]]
 id = 11

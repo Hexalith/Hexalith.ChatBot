@@ -9,6 +9,8 @@ baseline_revision: "60edfbdf3e305e097dff4b8582a3ca60ae47b6e9"
 
 # Run Correction Propagation in the Supported Production Topology
 
+**Traces:** R26, R28
+
 ## Summary
 
 Hardened hosted Dapr Workflow registration, fail-closed `ChatBot:Workflow` configuration (`chatbot-workflow-statestore`), ASP.NET Core `/ready` + `/health/chatbot/workflows` health checks, Retry Profile v1 enforcement (deterministic exponential full-jitter backoff, fail-closed typed retryability, stricter-only profile overrides, bounded activity leases with explicit `association_correction_lease_expired`, and tenant-partitioned dead-letter persistence), operations-owned `CorrectionPropagationSloMonitor` wired into `PeriodicEnforcementCoordinator`, and live Dapr/Redis/Aspire production-topology acceptance coverage.

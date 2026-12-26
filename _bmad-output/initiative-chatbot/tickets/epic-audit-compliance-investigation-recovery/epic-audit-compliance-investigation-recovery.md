@@ -50,3 +50,7 @@ Other product outcomes remain with their sibling epics. Technical enablers and h
 - architecture — [Architecture spine](../../architecture-chatbot-2026-09-14/architecture-chatbot-2026-09-14.md)
 - trace — [Original v6 breakdown and traceability](../../archive-v6/epics.md)
 - companion — [Recovery provenance design](../../spec-epic-12-recovery-provenance/spec-epic-12-recovery-provenance.md)
+
+## Notes
+
+- Source conflict (2026-12-26): TE-2 retirement (2026-11-21; `6bb08df6` / `ffd863eb`, `docs/story-evidence-integrity.md`) removed `StoryEvidenceGate`, `story-evidence-policy.json`, and the `recovery-primary` PR completion lane. This supersedes AD-1, AD-2, and AD-4–AD-9 in `architecture-chatbot-epic-12-recovery-provenance-2026-08-24.md`, CAP-2–CAP-6 in `spec-epic-12-recovery-provenance.md`, binding spine AD-11, and Story 12.15 acceptance criteria (CAP-1 live-driver scenarios and AD-3/A10 disjoint-evidence boundaries survive). Replan Story 12.15 with Winston and Murat before Epic 12 starts, and relocate the Epic 12 companion folders under this epic folder during that replan.

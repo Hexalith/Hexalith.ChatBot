@@ -3,12 +3,14 @@ ticket: 2
 title: 'Work, converse, and interrupt AI safely in project context'
 type: 'feature'
 created: '2026-08-26'
-status: in-progress
+status: blocked
 review_loop_iteration: 5
 baseline_revision: "397507bebd85a672988e960e167c8cab6d102630"
 context:
   - '{project-root}/_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md'
   - '{project-root}/_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/implementation-conformance-addendum-2026-07-17.md'
+blocked_at: "2026-12-26"
+blocked_reason: "v6 carryover paused: Pass 5 (d9627eb8) unreviewed, positive 24-row Chrome matrix locked out by A13 (503), canonical FR28a-FR28f commands and Epic 3/4/A5 prerequisites unbuilt, and Epic 13 server-owned generation-session lifecycle action item remains open."
 ---
 
 <frozen-after-approval reason="human-owned intent — do not modify unless human renegotiates">

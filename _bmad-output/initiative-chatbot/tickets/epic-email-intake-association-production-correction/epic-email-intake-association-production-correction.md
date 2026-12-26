@@ -8,6 +8,7 @@ companions: ["_bmad-output/initiative-chatbot/architecture-chatbot-2026-09-14/ar
 after: []
 refined: true
 risk: "high"
+status: "in-progress"
 ---
 
 # Email Intake, Association & Production Correction
@@ -73,3 +74,10 @@ Other product outcomes remain with their sibling epics. Technical enablers and h
 - addendum — [PRD addendum](../../prd-Hexalith.ChatBot-2026-05-28/addendum.md)
 - architecture — [Architecture spine](../../architecture-chatbot-2026-09-14/architecture-chatbot-2026-09-14.md)
 - trace — [Original v6 breakdown and traceability](../../archive-v6/epics.md)
+- retrospective — [Epic 2 retrospective (rejected verdict, 2026-12-26)](epic-email-intake-association-production-correction-retrospective.md)
+
+## Notes
+
+- Decision (2026-12-26): Hold Epic 2 open (`in-progress`) without re-slicing its 13 stories after the rejected retrospective verdict (`1edeac8d`). External platform gates (`A6`, `A13`, `A9a`, `A11`, EventStore 5.8, Parties) and remaining story review records hold epic closure; eligible controlled-scope stories close in a separate records-only commit, and local follow-up work is tracked as standalone tickets under `_bmad-output/backlog/`.
+- Decision (2026-12-26): Confirmed Story 2.11 local correction-propagation runtime contracts (`60edfbdf` / `7a1d008d`) unblock Story 3.10 and Story 4.12 while Story 2.11 remains in `review` awaiting live A13 owner receipts and cross-process P2 evidence.
+- Open question: Story 2.8 `F60` — confirm whether standalone `AddWorkflowResolutionAnnotation` stays `NoteReference`-only or accepts optional inline free-text rationale (requires Contracts/OpenAPI update if inline).

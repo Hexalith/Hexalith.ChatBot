@@ -10,6 +10,8 @@ baseline_revision: "eaa67433facbe6954f359ef893258762f68ad2c7"
 
 # Story 2.13 Build Result
 
+**Traces:** R8, R10, R14, R21, R24, R25, R26
+
 Implemented governed failure classification, bounded retry profiles, duplicate-free recovery, audit-linked successor reprocessing, Story 2.8 F5 resume rescoring, Story 2.5 equivalent scoring idempotency with legacy receipt continuity, AC7 non-vacuous artifact-family duplicate registry enforcement, and authorized recovery status presentation across Contracts, OpenAPI/NSwag Client, Workers, Server, and UI.
 
 ## Verification & AC Proof

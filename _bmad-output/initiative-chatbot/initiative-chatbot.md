@@ -3,7 +3,7 @@ type: "initiative"
 title: "Hexalith.ChatBot"
 status: "in-progress"
 sources: ["_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md", "_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/addendum.md"]
-companions: ["_bmad-output/initiative-chatbot/architecture-chatbot-2026-09-14/architecture-chatbot-2026-09-14.md", "_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md", "_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md", "_bmad-output/initiative-chatbot/spec-Hexalith.ChatBot/spec-Hexalith.ChatBot.md"]
+companions: ["_bmad-output/initiative-chatbot/architecture-chatbot-2026-09-14/architecture-chatbot-2026-09-14.md", "_bmad-output/initiative-chatbot/architecture-chatbot-detailed/architecture-chatbot-detailed.md", "_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/DESIGN.md", "_bmad-output/initiative-chatbot/ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md", "_bmad-output/initiative-chatbot/spec-Hexalith.ChatBot/spec-Hexalith.ChatBot.md"]
 ---
 
 # Hexalith.ChatBot
@@ -171,12 +171,13 @@ Email ingestion must treat mailbox delivery as unreliable. The system must suppo
 - prd — [Final PRD](prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md)
 - addendum — [Approved PRD addendum](prd-Hexalith.ChatBot-2026-05-28/addendum.md)
 - architecture — [Binding architecture spine](architecture-chatbot-2026-09-14/architecture-chatbot-2026-09-14.md)
+- architecture-detailed — [Detailed architecture (subordinate to binding spine)](architecture-chatbot-detailed/architecture-chatbot-detailed.md)
 - design — [DESIGN](ux-Hexalith.ChatBot-2026-05-28/DESIGN.md)
 - experience — [EXPERIENCE](ux-Hexalith.ChatBot-2026-05-28/EXPERIENCE.md)
 - spec — [Canonical ChatBot spec](spec-Hexalith.ChatBot/spec-Hexalith.ChatBot.md)
 - evidence — [Planning and evidence index](index.md)
 - technical work — [TE-1 / TE-2 ledger](../planning-artifacts/technical-enablers.md)
-- deferrals — [Active deferred-work ledger](../implementation-artifacts/deferred-work.md)
+- deferrals — [Active deferred-work ledger](deferred-work.md)
 - release decisions — [Authoritative release decision log](../planning-artifacts/.decision-log.md)
 - evidence gate — [Repository completion policy](../../docs/story-evidence-integrity.md)
 
@@ -187,3 +188,7 @@ Email ingestion must treat mailbox delivery as unreliable. The system must suppo
 - Action item: Introduce a server-owned generation-session lifecycle and fail-closed Stop/Cancel target validation before production asynchronous generation is enabled or claimed. Owner: Winston / Amelia. Epic 13. Status: open.
 - Action item: Preserve live-render and SignalR authorization, reconnect, and duplicate-handling gates in release-readiness verification. Owner: Murat / Sally. Epic 13. Status: open.
 - Action item: Keep TE-1 outside product sprint tracking and retire the legacy compliance-audit transport or correct its stale generated-client-lag documentation. Owner: Paige / Amelia. Epic 13. Status: open.
+- Decision (2026-12-26): Adopted `architecture-chatbot-detailed/architecture-chatbot-detailed.md` into initiative `companions:` as subordinate detailed architecture beneath binding spine `architecture-chatbot-2026-09-14.md` (note for Winston: align Story 1.6 shared-store exception and `.NET 11` stack pin drift).
+- Decision (2026-12-26): Left `product-brief-Hexalith.ChatBot/product-brief-Hexalith.ChatBot.md` unadopted in place (superseded pre-PRD seed reconciled into PRD on 2026-09-14) and `archive-v6/epics.md` unadopted in place (frozen v6 archival trace referenced by all 13 epics).
+- Decision (2026-12-26): Left `architecture-chatbot-epic-12-recovery-provenance-2026-08-24/` and `spec-epic-12-recovery-provenance/` unadopted at initiative level (Epic 12 / Story 12.15 scoped; relocate under Epic 12 during Epic 12 replanning).
+- Source conflict (2026-12-26): TE-2 retirement (2026-11-21; `6bb08df6` / `ffd863eb`) deleted `StoryEvidenceGate` and `recovery-primary` PR completion lanes, conflicting with `architecture-chatbot-epic-12-recovery-provenance-2026-08-24.md` (AD-1, AD-2, AD-4–AD-9), `spec-epic-12-recovery-provenance.md` (CAP-2–CAP-6), binding spine AD-11, and Epic 12 Story 12.15 acceptance criteria. Replan Epic 12 / Story 12.15 with Winston and Murat before Epic 12 starts.

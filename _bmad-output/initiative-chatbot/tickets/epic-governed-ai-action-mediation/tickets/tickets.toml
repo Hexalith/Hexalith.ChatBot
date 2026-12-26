@@ -691,6 +691,10 @@ after = ["2.11"]
 hitl = false
 risk = "low"
 v6_key = "4-12-invalidate-ai-work-when-association-or-authority-changes"
+notes = [
+  "Story 2.11 handoff (2026-12-26): verify or extend the correction-registry architecture guard in CorrectionPropagationWorkflowArchitectureTests (introduced by Story 3.10) so every association-derived AI store fails architecture tests until registered with ICorrectionPropagationStoreActivity (AC1).",
+  "Story 2.11 handoff (2026-12-26): register ActorId-bound ICorrectionPropagationStoreActivity implementations in AddChatBotCorrectionPropagation() for AI stores (mapping across CorrectionImpactManifest BaseStores/OwnerFamilies such as ai-context-readiness, ai-proposals, prompt-context-cache, approved-action, executed-action, converted-intent, extending BaseStores if new keys are introduced).",
+]
 
 [[entry]]
 id = 13
