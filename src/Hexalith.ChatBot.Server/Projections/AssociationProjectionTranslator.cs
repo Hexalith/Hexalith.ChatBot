@@ -223,7 +223,7 @@ internal static class AssociationProjectionTranslator
             published.PredecessorAssociationId,
             published.SupersedesAssociationId,
             published.SupersededByAssociationId,
-            published.CorrectionRationale,
+            null,
             published.CorrectionRationaleRedactionState,
             published.CorrectionActorId ?? (correction ? published.ActorId : null),
             published.CorrectionActorType ?? (correction ? published.ActorType : null),

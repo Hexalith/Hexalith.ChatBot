@@ -375,6 +375,7 @@ public sealed class ChatBotProjectionFanOutEndpointsTests
             PriorProjectId = "prior-project",
             CorrectedProjectId = ProjectId,
             CorrectionRationale = "retained rationale",
+            CorrectionRationaleRedactionState = "metadata_only",
         };
         using HttpResponseMessage accepted = await client.PostAsJsonAsync(FanOutRoute, correction, token);
         accepted.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -424,7 +425,9 @@ public sealed class ChatBotProjectionFanOutEndpointsTests
         final.DerivationKernelVersion.ShouldBe(initial.DerivationKernelVersion);
         final.ConfidenceScore.ShouldBe(initial.ConfidenceScore);
         final.Candidates.Select(candidate => candidate.ProjectId).ShouldBe(initial.Candidates.Select(candidate => candidate.ProjectId));
-        final.CorrectionRationale.ShouldBe(initial.CorrectionRationale);
+        initial.CorrectionRationale.ShouldBeNull();
+        final.CorrectionRationale.ShouldBeNull();
+        final.CorrectionRationaleRedactionState.ShouldBe("metadata_only");
     }
 
     [Fact]

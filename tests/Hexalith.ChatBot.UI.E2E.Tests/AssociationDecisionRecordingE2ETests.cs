@@ -1,295 +1,440 @@
+using System.Threading.Channels;
+
+using Deque.AxeCore.Commons;
+using Deque.AxeCore.Playwright;
+
+using Hexalith.ChatBot.Contracts.Identities;
+
 using Microsoft.Playwright;
 
 using Shouldly;
 
+using ChatBotSurfaceOrigin = Hexalith.ChatBot.Contracts.Enums.ChatBotSurfaceOrigin;
+using Commands = Hexalith.ChatBot.Contracts.Commands;
+using Generated = Hexalith.ChatBot.Client.Generated;
+using LifecycleState = Hexalith.ChatBot.Client.Generated.LifecycleState;
+
 namespace Hexalith.ChatBot.UI.E2E.Tests;
 
-#pragma warning disable CA2007 // xUnit test methods should keep awaits on the xUnit synchronization context.
+#pragma warning disable CA2007 // Playwright/xUnit browser assertions stay on the xUnit synchronization context.
+
+/// <summary>
+/// Live Kestrel + Chromium + axe-core acceptance suite for Story 2.8 association decision recording
+/// on the real S2 Association Review surface (<c>/association-review/{AssociationId}</c>).
+/// </summary>
 public sealed class AssociationDecisionRecordingE2ETests
 {
+    private const string AssociationId = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    private const string TerminalAssociationId = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+    private const string IntakeId = "01ARZ3NDEKTSV4RRFFQ69G5FAY";
+    private const string CorrelationId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ";
+    private const string ProjectAlpha = "01ARZ3NDEKTSV4RRFFQ69G5FBB";
+    private const string ProjectBeta = "01ARZ3NDEKTSV4RRFFQ69G5FBC";
+    private const string EvidenceFingerprintAlpha = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
+    private const string EvidenceFingerprintBeta = "b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3";
+    private const string ChooseCandidateSelector = "[data-chatbot-stable-id$='association-action-choose-candidate'] fluent-button";
+    private const string RejectAllSelector = "[data-chatbot-stable-id$='association-action-reject-all'] fluent-button";
+    private const string DeferSelector = "[data-chatbot-stable-id$='association-action-defer'] fluent-button";
+    private const string ConfirmSubmitSelector = "[data-chatbot-stable-id='association-review-confirm-submit'] fluent-button";
+    private const string NoteSelector = "fluent-textarea[id$='association-decision-note'] textarea";
+
+    /// <summary>
+    /// Verifies that confirming an authorized candidate on the live Blazor S2 surface submits a metadata-only
+    /// <see cref="Commands.AssociateEmailToProject"/> command with <see cref="ChatBotSurfaceOrigin.Ui"/> and
+    /// re-queries <c>GetAssociationRoutingStatusAsync</c> after acceptance.
+    /// </summary>
     [Fact]
     public async Task AssociationDecision_ConfirmedCandidate_SubmitsMetadataOnlyCommandAndRequeriesStatus()
     {
-        BrowserHarness? harness = await BrowserHarness.TryStartAsync();
-        Assert.SkipWhen(harness is null, BrowserHarness.UnavailableReason);
-        ArgumentNullException.ThrowIfNull(harness);
+        Channel<(Commands.IChatBotCommand Command, ChatBotSurfaceOrigin Origin)> submissions =
+            Channel.CreateUnbounded<(Commands.IChatBotCommand, ChatBotSurfaceOrigin)>();
+        int readCount = 0;
+        int confirmed = 0;
+        DateTimeOffset observedAt = new(2026, 12, 19, 10, 15, 0, TimeSpan.Zero);
 
-        await using (harness)
+        await using RealRenderFixture fixture = new(() => new FakeChatBotClient
         {
-            await harness.Page.SetContentAsync(BuildAssociationDecisionFixture(AssociationDecisionFixtureScenario.HappyPath));
+            SubmitTaskIdOverride = "01ARZ3NDEKTSV4RRFFQ69G5FTK",
+            ConfigureAssociationRead = status =>
+            {
+                Interlocked.Increment(ref readCount);
+                ConfigureTwoCandidates(status, Volatile.Read(ref confirmed) > 0, observedAt);
+            },
+            SubmissionObserved = (command, _, origin) =>
+            {
+                Interlocked.Increment(ref confirmed);
+                submissions.Writer.TryWrite((command, origin));
+            },
+        });
+        await fixture.InitializeAsync();
+        fixture.BrowserAvailable.ShouldBeTrue(RealRenderFixture.NoBrowserSkipReason);
 
-            await WaitForVisibleAsync(harness.Page.GetByRole(AriaRole.Heading, new() { NameString = "Association review", Level = 1 }));
-            await WaitForVisibleAsync(harness.Page.GetByRole(AriaRole.Radio, new() { NameString = "Candidate Project Alpha. Confidence 91%. Evidence complete." }));
-            await harness.Page.GetByRole(AriaRole.Radio, new() { NameString = "Candidate Project Alpha. Confidence 91%. Evidence complete." }).CheckAsync();
-            await harness.Page.GetByLabel("Decision note").FillAsync("Reviewed against metadata-only evidence.");
-            await harness.Page.GetByRole(AriaRole.Button, new() { NameString = "Choose candidate" }).ClickAsync();
+        await using IBrowserContext context = await fixture.NewContextAsync();
+        IPage page = await OpenReviewAsync(context, fixture.BaseUri, AssociationId, "en");
 
-            (await harness.Page.EvaluateAsync<string>("() => window.__lastAssociationCommand?.commandType ?? ''")).ShouldBe("AssociateEmailToProject");
-            (await harness.Page.EvaluateAsync<string>("() => window.__lastAssociationCommand?.origin ?? ''")).ShouldBe("Ui");
-            (await harness.Page.EvaluateAsync<string>("() => window.__lastAssociationCommand?.selectedProjectId ?? ''")).ShouldBe("project-alpha");
-            (await harness.Page.EvaluateAsync<string>("() => window.__lastAssociationCommand?.decisionNote ?? ''")).ShouldBe("Reviewed against metadata-only evidence.");
-            (await harness.Page.EvaluateAsync<string>("() => window.__lastAssociationCommand?.candidateEvidenceFingerprint ?? ''")).ShouldBe("evidence:subject-match:sha256");
+        ILocator radio0 = page.Locator("#association-candidate-radio-0");
+        await Assertions.Expect(radio0).ToBeVisibleAsync();
+        await radio0.ClickAsync();
+        await Assertions.Expect(radio0).ToHaveAttributeAsync("aria-checked", "true");
 
-            await WaitForVisibleAsync(harness.Page.GetByRole(AriaRole.Status, new() { NameString = "Association decision status" }).GetByText("accepted-projection-pending"));
-            await WaitForVisibleAsync(harness.Page.GetByRole(AriaRole.Status, new() { NameString = "Audit reconciliation status" }).GetByText("reconciling"));
-            await WaitForVisibleAsync(harness.Page.GetByRole(AriaRole.Status, new() { NameString = "Routing status refresh" }).GetByText("GetAssociationRoutingStatusAsync re-query count: 1"));
-            await WaitForVisibleAsync(harness.Page.GetByText("Decision event: MailboxEmailAssociationConfirmed", new() { Exact = true }));
-            await WaitForVisibleAsync(harness.Page.GetByText("Evidence references: mailbox:intake:subject, mailbox:thread:participants", new() { Exact = true }));
+        ILocator note = page.Locator(NoteSelector);
+        await note.FillAsync("Reviewed against metadata-only evidence.");
 
-            string bodyText = await harness.Page.EvaluateAsync<string>("() => document.body.innerText");
-            AssertMetadataOnly(bodyText);
-        }
+        ILocator chooseCandidate = page.Locator(ChooseCandidateSelector);
+        await Assertions.Expect(chooseCandidate).ToHaveAttributeAsync("aria-disabled", "false");
+        await chooseCandidate.ClickAsync();
+
+        ILocator confirmSubmit = page.Locator(ConfirmSubmitSelector);
+        await Assertions.Expect(confirmSubmit).ToBeVisibleAsync();
+        await confirmSubmit.ClickAsync();
+
+        ILocator acceptedBanner = page.Locator("#association-review-accepted");
+        await Assertions.Expect(acceptedBanner).ToBeVisibleAsync();
+        await Assertions.Expect(acceptedBanner).ToContainTextAsync("01ARZ3NDEKTSV4RRFFQ69G5FCM");
+        await Assertions.Expect(acceptedBanner).ToContainTextAsync(CorrelationId);
+        await Assertions.Expect(acceptedBanner).ToContainTextAsync("01ARZ3NDEKTSV4RRFFQ69G5FTK");
+        await Assertions.Expect(acceptedBanner).ToContainTextAsync("Proposed");
+
+        submissions.Reader.TryRead(out (Commands.IChatBotCommand Command, ChatBotSurfaceOrigin Origin) submitted).ShouldBeTrue();
+        submitted.Origin.ShouldBe(ChatBotSurfaceOrigin.Ui);
+        Commands.AssociateEmailToProject command = submitted.Command.ShouldBeOfType<Commands.AssociateEmailToProject>();
+        command.AssociationId.ShouldBe(AssociationId);
+        command.IntakeId.ShouldBe(IntakeId);
+        command.ProjectId.ShouldBe(ProjectAlpha);
+        command.DecisionNote.ShouldBe("Reviewed against metadata-only evidence.");
+        command.CandidateEvidenceFingerprint.ShouldBe(EvidenceFingerprintAlpha);
+        command.SourceVersion.ShouldBe(9);
+        command.ExpectedRevision.ShouldBe(9);
+        command.DecisionSlotId.ShouldBe(AssociationDecisionSlot.ForRound(AssociationId, 9));
+
+        Volatile.Read(ref readCount).ShouldBeGreaterThanOrEqualTo(2);
+        await Assertions.Expect(page.Locator("#association-review-status")).ToContainTextAsync("Associated");
+
+        string bodyText = await page.Locator("body").InnerTextAsync();
+        bodyText.ShouldContain("mailbox:intake:subject");
+        AssertMetadataOnly(bodyText);
+        await AssertZeroAxeViolationsAsync(page, "AssociationDecision happy path");
     }
 
+    /// <summary>
+    /// Verifies that fail-closed states (expired evidence, unavailable audit, and terminal decided items) disable
+    /// durable mutation controls with focusable explanations, block command submission, and suppress restricted
+    /// evidence from both rendered text and DOM markup.
+    /// </summary>
     [Fact]
     public async Task AssociationDecision_FailClosedStates_BlockDurableWriteAndSuppressRestrictedEvidence()
     {
-        BrowserHarness? harness = await BrowserHarness.TryStartAsync();
-        Assert.SkipWhen(harness is null, BrowserHarness.UnavailableReason);
-        ArgumentNullException.ThrowIfNull(harness);
+        int submissionCount = 0;
+        DateTimeOffset observedAt = new(2026, 12, 19, 10, 15, 0, TimeSpan.Zero);
 
-        await using (harness)
+        await using RealRenderFixture fixture = new(() => new FakeChatBotClient
         {
-            await harness.Page.SetContentAsync(BuildAssociationDecisionFixture(AssociationDecisionFixtureScenario.FailClosed));
+            ConfigureAssociationRead = status =>
+            {
+                if (string.Equals(status.AssociationId, TerminalAssociationId, StringComparison.Ordinal))
+                {
+                    ConfigureTerminalDecided(status, observedAt);
+                    return;
+                }
 
-            await WaitForVisibleAsync(harness.Page.GetByRole(AriaRole.Heading, new() { NameString = "Association review", Level = 1 }));
-            await WaitForVisibleAsync(harness.Page.GetByRole(AriaRole.Alert, new() { NameString = "Blocked: Evidence expired. No durable decision was written." }));
-            await WaitForVisibleAsync(harness.Page.GetByText("evidence-expired", new() { Exact = true }));
-            await WaitForVisibleAsync(harness.Page.GetByText("already-decided", new() { Exact = true }));
-            await WaitForVisibleAsync(harness.Page.GetByText("audit-unavailable", new() { Exact = true }));
-            await WaitForVisibleAsync(harness.Page.GetByText("not-authorized", new() { Exact = true }));
-            await WaitForVisibleAsync(harness.Page.GetByText("Audit replay intent queued; operator alert emitted.", new() { Exact = true }));
-            await WaitForVisibleAsync(harness.Page.GetByLabel("Why unavailable? Evidence is stale; refresh before deciding."));
-            await WaitForVisibleAsync(harness.Page.GetByLabel("Why unavailable? This association is already terminal."));
-            await WaitForVisibleAsync(harness.Page.GetByLabel("Why unavailable? Audit writing is unavailable, so decision recording is blocked."));
+                ConfigureFailClosedExpiredAuditUnavailable(status, observedAt);
+            },
+            SubmissionObserved = (_, _, _) => Interlocked.Increment(ref submissionCount),
+        });
+        await fixture.InitializeAsync();
+        fixture.BrowserAvailable.ShouldBeTrue(RealRenderFixture.NoBrowserSkipReason);
 
-            // The disabled "Choose candidate" action must be a no-op. Following the repository E2E
-            // convention (see GovernedOperationsVisualFoundationE2ETests), assert the action is
-            // aria-disabled rather than clicking it: Playwright treats aria-disabled controls as
-            // not-enabled, so ClickAsync would time out waiting for the element to become enabled
-            // instead of proving the no-op.
-            ILocator chooseCandidate = harness.Page.GetByRole(AriaRole.Button, new() { NameString = "Choose candidate" });
-            (await chooseCandidate.GetAttributeAsync("aria-disabled")).ShouldBe("true");
-            (await harness.Page.EvaluateAsync<string>("() => window.__lastAssociationCommand?.commandType ?? ''")).ShouldBe(string.Empty);
-            await WaitForVisibleAsync(harness.Page.GetByText("Durable decision writes: 0", new() { Exact = true }));
+        await using IBrowserContext context = await fixture.NewContextAsync();
+        IPage page = await OpenReviewAsync(context, fixture.BaseUri, AssociationId, "en");
 
-            string bodyText = await harness.Page.EvaluateAsync<string>("() => document.body.innerText");
-            AssertMetadataOnly(bodyText);
-            bodyText.ShouldNotContain("NullReferenceException");
-            bodyText.ShouldNotContain("System.InvalidOperationException");
-        }
+        // Restricted/redacted evidence and unauthorized exclusions must never appear in DOM or text.
+        await Assertions.Expect(page.Locator("[data-chatbot-evidence-state='Redacted']")).ToHaveCountAsync(0);
+        await Assertions.Expect(page.Locator("[data-chatbot-evidence-state='Unauthorized']")).ToHaveCountAsync(0);
+
+        ILocator chooseCandidate = page.Locator(ChooseCandidateSelector);
+        ILocator rejectAll = page.Locator(RejectAllSelector);
+        ILocator defer = page.Locator(DeferSelector);
+
+        await Assertions.Expect(chooseCandidate).ToHaveAttributeAsync("aria-disabled", "true");
+        await Assertions.Expect(rejectAll).ToHaveAttributeAsync("aria-disabled", "true");
+        await Assertions.Expect(defer).ToHaveAttributeAsync("aria-disabled", "true");
+
+        ILocator chooseReason = page.Locator("[data-chatbot-stable-id$='association-action-choose-candidate'] .chatbot-governed-action__reason");
+        await Assertions.Expect(chooseReason).ToHaveAttributeAsync("tabindex", "0");
+        await Assertions.Expect(chooseReason).ToBeVisibleAsync();
+
+        // Attempting the disabled confirm action focuses the linked validation summary and emits zero writes.
+        await chooseCandidate.ClickAsync(new() { Force = true });
+        await Assertions.Expect(page.Locator("[data-chatbot-validation-summary]")).ToBeFocusedAsync();
+        Volatile.Read(ref submissionCount).ShouldBe(0);
+
+        string failClosedHtml = await page.ContentAsync();
+        failClosedHtml.ShouldNotContain("suppressed-unauthorized-project");
+        failClosedHtml.ShouldNotContain("fp-restricted-canary");
+        string failClosedBody = await page.Locator("body").InnerTextAsync();
+        AssertMetadataOnly(failClosedBody);
+        failClosedBody.ShouldNotContain("NullReferenceException");
+        failClosedBody.ShouldNotContain("System.InvalidOperationException");
+        await AssertZeroAxeViolationsAsync(page, "AssociationDecision fail-closed expired/audit-unavailable");
+
+        // Navigating to a terminal already-decided association hides all mutation buttons and emits zero writes.
+        (await page.GotoAsync($"{fixture.BaseUri}/association-review/{TerminalAssociationId}"))!.Ok.ShouldBeTrue();
+        await Assertions.Expect(page.Locator(".fluent-layout").First).ToHaveCSSAsync("display", "grid");
+        await Assertions.Expect(page.Locator("#association-review-status")).ToContainTextAsync("Rejected");
+        await Assertions.Expect(chooseCandidate).ToHaveCountAsync(0);
+        await Assertions.Expect(rejectAll).ToHaveCountAsync(0);
+        await Assertions.Expect(defer).ToHaveCountAsync(0);
+        Volatile.Read(ref submissionCount).ShouldBe(0);
+        await AssertZeroAxeViolationsAsync(page, "AssociationDecision terminal rejected");
     }
-
-    private static Task WaitForVisibleAsync(ILocator locator)
-        => locator.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 15_000 });
-
-    private static string BuildAssociationDecisionFixture(AssociationDecisionFixtureScenario scenario)
-    {
-        string css = ReadProjectFile("src/Hexalith.ChatBot.UI/wwwroot/css/chatbot.tokens.css");
-        return $$"""
-            <!doctype html>
-            <html lang="en">
-              <head>
-                <meta charset="utf-8" />
-                <title>Association decision recording fixture</title>
-                <style>
-                  {{css}}
-                  .association-decision-fixture { max-width: 1120px; margin: 0 auto; padding: 24px; }
-                  .association-decision-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 420px); gap: 20px; }
-                  .association-decision-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
-                  .association-decision-actions button { min-height: 44px; }
-                  .association-decision-reason { display: block; margin-top: 4px; }
-                  .association-decision-fixture textarea { width: 100%; min-height: 84px; }
-                </style>
-              </head>
-              <body>
-                <main class="chatbot-page association-decision-fixture"
-                      aria-labelledby="association-review-title"
-                      data-chatbot-surface="association-review-s2"
-                      data-fixture-scenario="{{scenario}}">
-                  <header class="chatbot-page-header">
-                    <span class="chatbot-metadata">S2</span>
-                    <h1 id="association-review-title" class="chatbot-page-title">Association review</h1>
-                    <p class="chatbot-body">Review authorized metadata before confirming, rejecting, deferring, or escalating.</p>
-                  </header>
-                  {{BuildScenarioBody(scenario)}}
-                </main>
-              </body>
-            </html>
-            """;
-    }
-
-    private static string BuildScenarioBody(AssociationDecisionFixtureScenario scenario)
-        => scenario switch
-        {
-            AssociationDecisionFixtureScenario.HappyPath => HappyPathBody,
-            AssociationDecisionFixtureScenario.FailClosed => FailClosedBody,
-            _ => throw new ArgumentOutOfRangeException(nameof(scenario)),
-        };
-
-    private const string HappyPathBody = """
-                  <div class="association-decision-grid">
-                    <section class="chatbot-section" aria-labelledby="candidate-title">
-                      <h2 id="candidate-title" class="chatbot-section-title">Candidate projects</h2>
-                      <div role="radiogroup" aria-label="Candidate projects">
-                        <label class="chatbot-list-row">
-                          <input type="radio"
-                                 name="candidate"
-                                 value="project-alpha"
-                                 aria-label="Candidate Project Alpha. Confidence 91%. Evidence complete." />
-                          <span>Project Alpha</span>
-                          <code class="chatbot-code">confidence:0.91</code>
-                          <code class="chatbot-code">fingerprint:evidence:subject-match:sha256</code>
-                        </label>
-                        <label class="chatbot-list-row">
-                          <input type="radio"
-                                 name="candidate"
-                                 value="project-beta"
-                                 aria-label="Candidate Project Beta. Confidence 64%. Evidence complete." />
-                          <span>Project Beta</span>
-                          <code class="chatbot-code">confidence:0.64</code>
-                        </label>
-                      </div>
-                      <label class="chatbot-field">
-                        <span class="chatbot-labelled-row">Decision note</span>
-                        <textarea aria-label="Decision note"></textarea>
-                      </label>
-                      <div class="association-decision-actions">
-                        <button type="button"
-                                aria-label="Choose candidate"
-                                aria-disabled="false"
-                                onclick="window.__lastAssociationCommand = {
-                                  commandType: 'AssociateEmailToProject',
-                                  origin: 'Ui',
-                                  associationId: '01HZXASSOC000000000000001',
-                                  intakeId: 'intake-001',
-                                  selectedProjectId: document.querySelector('input[name=candidate]:checked')?.value ?? '',
-                                  decisionKind: 'associate',
-                                  decisionNote: document.querySelector('textarea[aria-label=&quot;Decision note&quot;]').value,
-                                  candidateEvidenceFingerprint: 'evidence:subject-match:sha256',
-                                  sourceVersion: 9,
-                                  schemaVersion: 'chatbot.association-decision-command.v1'
-                                };
-                                window.__routingStatusRequeryCount = (window.__routingStatusRequeryCount ?? 0) + 1;
-                                document.querySelector('[data-decision-status]').textContent = 'accepted-projection-pending';
-                                document.querySelector('[data-audit-status]').textContent = 'reconciling';
-                                document.querySelector('[data-routing-refresh]').textContent = 'GetAssociationRoutingStatusAsync re-query count: ' + window.__routingStatusRequeryCount;">Choose candidate</button>
-                        <button type="button" aria-label="Reject all" aria-disabled="false">Reject all</button>
-                        <button type="button" aria-label="Defer" aria-disabled="false">Defer</button>
-                      </div>
-                    </section>
-                    <aside class="chatbot-section" aria-labelledby="decision-metadata-title">
-                      <h2 id="decision-metadata-title" class="chatbot-section-title">Decision metadata</h2>
-                      <dl class="chatbot-definition-list">
-                        <dt class="chatbot-labelled-row">Tenant</dt><dd><code class="chatbot-code">tenant-alpha</code></dd>
-                        <dt class="chatbot-labelled-row">Actor</dt><dd><code class="chatbot-code">actor:reviewer-001</code></dd>
-                        <dt class="chatbot-labelled-row">Correlation ID</dt><dd><code class="chatbot-code">01HZXCORRELATION00000000026</code></dd>
-                        <dt class="chatbot-labelled-row">Surface origin</dt><dd><code class="chatbot-code">Ui</code></dd>
-                        <dt class="chatbot-labelled-row">Policy snapshot</dt><dd><code class="chatbot-code">policy-snapshot:association-v1</code></dd>
-                        <dt class="chatbot-labelled-row">Redaction state</dt><dd><code class="chatbot-code">metadata_only</code></dd>
-                        <dt class="chatbot-labelled-row">Retention class</dt><dd><code class="chatbot-code">collaboration_input</code></dd>
-                      </dl>
-                      <p>Decision event: MailboxEmailAssociationConfirmed</p>
-                      <p>Evidence references: mailbox:intake:subject, mailbox:thread:participants</p>
-                      <p role="status" aria-label="Association decision status" data-decision-status>NeedsReview</p>
-                      <p role="status" aria-label="Audit reconciliation status" data-audit-status>available</p>
-                      <p role="status" aria-label="Routing status refresh" data-routing-refresh>GetAssociationRoutingStatusAsync re-query count: 0</p>
-                    </aside>
-                  </div>
-        """;
-
-    private const string FailClosedBody = """
-                  <section class="chatbot-section" aria-labelledby="blocked-title">
-                    <h2 id="blocked-title" class="chatbot-section-title">Fail-closed decision states</h2>
-                    <p role="alert" aria-label="Blocked: Evidence expired. No durable decision was written.">Blocked: Evidence expired. No durable decision was written.</p>
-                    <dl class="chatbot-definition-list">
-                      <dt class="chatbot-labelled-row">Safe problem</dt><dd><code class="chatbot-code">evidence-expired</code></dd>
-                      <dt class="chatbot-labelled-row">Idempotency result</dt><dd><code class="chatbot-code">already-decided</code></dd>
-                      <dt class="chatbot-labelled-row">Audit writer</dt><dd><code class="chatbot-code">audit-unavailable</code></dd>
-                      <dt class="chatbot-labelled-row">Candidate authorization</dt><dd><code class="chatbot-code">not-authorized</code></dd>
-                      <dt class="chatbot-labelled-row">Durable decision writes</dt><dd>Durable decision writes: 0</dd>
-                    </dl>
-                    <p>Audit replay intent queued; operator alert emitted.</p>
-                    <div class="association-decision-actions">
-                      <span>
-                        <button type="button" aria-label="Choose candidate" aria-disabled="true" aria-describedby="choose-disabled"
-                                onclick="if (this.getAttribute('aria-disabled') === 'true') { return; } window.__lastAssociationCommand = { commandType: 'AssociateEmailToProject' };">Choose candidate</button>
-                        <span id="choose-disabled" class="association-decision-reason" tabindex="0" aria-label="Why unavailable? Evidence is stale; refresh before deciding.">
-                          <strong>Why unavailable?</strong> Evidence is stale; refresh before deciding.
-                        </span>
-                      </span>
-                      <span>
-                        <button type="button" aria-label="Reject all" aria-disabled="true" aria-describedby="reject-disabled">Reject all</button>
-                        <span id="reject-disabled" class="association-decision-reason" tabindex="0" aria-label="Why unavailable? This association is already terminal.">
-                          <strong>Why unavailable?</strong> This association is already terminal.
-                        </span>
-                      </span>
-                      <span>
-                        <button type="button" aria-label="Defer" aria-disabled="true" aria-describedby="defer-disabled">Defer</button>
-                        <span id="defer-disabled" class="association-decision-reason" tabindex="0" aria-label="Why unavailable? Audit writing is unavailable, so decision recording is blocked.">
-                          <strong>Why unavailable?</strong> Audit writing is unavailable, so decision recording is blocked.
-                        </span>
-                      </span>
-                    </div>
-                    <section aria-label="Suppressed evidence">
-                      <h3>Suppressed evidence</h3>
-                      <p>Unauthorized project detail suppressed.</p>
-                      <p>Raw provider payload suppressed.</p>
-                      <p>Raw addresses suppressed.</p>
-                    </section>
-                  </section>
-        """;
-
-
 
     /// <summary>
-    /// AC3 names desktop, tablet, and phone in English and French plus forced-colors. Nothing in this suite
-    /// exercised any of them: the context was created with no viewport, no locale, and no forced-colors.
+    /// Verifies the live S2 association decision surface stays usable, reachable, and free of horizontal overflow
+    /// across desktop, tablet, and phone viewports in English and French as well as forced-colors mode.
     /// </summary>
     [Theory]
-    [InlineData(1440, 900, "en-US", ForcedColors.None)]
-    [InlineData(1024, 768, "en-US", ForcedColors.None)]
-    [InlineData(390, 844, "en-US", ForcedColors.None)]
-    [InlineData(1440, 900, "fr-FR", ForcedColors.None)]
-    [InlineData(390, 844, "fr-FR", ForcedColors.None)]
-    [InlineData(1440, 900, "en-US", ForcedColors.Active)]
+    [InlineData(1440, 900, "en-US", "en", ForcedColors.None)]
+    [InlineData(1024, 768, "en-US", "en", ForcedColors.None)]
+    [InlineData(390, 844, "en-US", "en", ForcedColors.None)]
+    [InlineData(1440, 900, "fr-FR", "fr", ForcedColors.None)]
+    [InlineData(390, 844, "fr-FR", "fr", ForcedColors.None)]
+    [InlineData(1440, 900, "en-US", "en", ForcedColors.Active)]
     public async Task AssociationDecision_RemainsUsableAcrossViewportsLocalesAndForcedColors(
         int width,
         int height,
         string locale,
+        string culture,
         ForcedColors forcedColors)
     {
-        BrowserHarness? harness = await BrowserHarness.TryStartAsync(
-            new ViewportSize { Width = width, Height = height },
-            locale,
-            forcedColors);
-        Assert.SkipWhen(harness is null, BrowserHarness.UnavailableReason);
-        ArgumentNullException.ThrowIfNull(harness);
+        DateTimeOffset observedAt = new(2026, 12, 19, 10, 15, 0, TimeSpan.Zero);
 
-        await using (harness)
+        await using RealRenderFixture fixture = new(() => new FakeChatBotClient
         {
-            await harness.Page.SetContentAsync(BuildAssociationDecisionFixture(AssociationDecisionFixtureScenario.HappyPath));
+            ConfigureAssociationRead = status => ConfigureTwoCandidates(status, confirmed: false, observedAt),
+        });
+        await fixture.InitializeAsync();
+        fixture.BrowserAvailable.ShouldBeTrue(RealRenderFixture.NoBrowserSkipReason);
 
-            ILocator candidate = harness.Page.GetByRole(AriaRole.Radio).First;
-            await WaitForVisibleAsync(candidate);
+        await using IBrowserContext context = await fixture.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = width, Height = height },
+            Locale = locale,
+            ForcedColors = forcedColors,
+            ReducedMotion = ReducedMotion.Reduce,
+        });
+        IPage page = await OpenReviewAsync(context, fixture.BaseUri, AssociationId, culture);
 
-            // The decision controls must stay reachable and hit-target sized at every width.
-            foreach (string action in new[] { "Choose candidate", "Reject all", "Defer" })
-            {
-                ILocator button = harness.Page.GetByRole(AriaRole.Button, new() { NameString = action });
-                await WaitForVisibleAsync(button);
-                LocatorBoundingBoxResult? box = await button.BoundingBoxAsync();
-                box.ShouldNotBeNull();
-                box.Height.ShouldBeGreaterThanOrEqualTo(24f, $"{action} at {width}x{height} {locale}");
-            }
+        ILocator candidate = page.Locator("#association-candidate-radio-0");
+        await Assertions.Expect(candidate).ToBeVisibleAsync();
 
-            // Nothing may overflow the viewport horizontally on any surface.
-            int scrollWidth = await harness.Page.EvaluateAsync<int>("() => document.documentElement.scrollWidth");
-            scrollWidth.ShouldBeLessThanOrEqualTo(width + 1, $"horizontal overflow at {width}x{height} {locale}");
-
-            string bodyText = await harness.Page.EvaluateAsync<string>("() => document.body.innerText");
-            AssertMetadataOnly(bodyText);
+        foreach (string selector in new[] { ChooseCandidateSelector, RejectAllSelector, DeferSelector })
+        {
+            ILocator button = page.Locator(selector);
+            await Assertions.Expect(button).ToBeVisibleAsync();
+            LocatorBoundingBoxResult? box = await button.BoundingBoxAsync();
+            box.ShouldNotBeNull();
+            box.Height.ShouldBeGreaterThanOrEqualTo(24f, $"{selector} at {width}x{height} {locale}");
         }
+
+        int scrollWidth = await page.EvaluateAsync<int>("() => document.documentElement.scrollWidth");
+        scrollWidth.ShouldBeLessThanOrEqualTo(width + 1, $"horizontal overflow at {width}x{height} {locale}");
+
+        string bodyText = await page.Locator("body").InnerTextAsync();
+        AssertMetadataOnly(bodyText);
+    }
+
+    private static async Task<IPage> OpenReviewAsync(
+        IBrowserContext context,
+        string baseUri,
+        string associationId,
+        string culture)
+    {
+        await context.AddCookiesAsync(
+        [
+            new Cookie
+            {
+                Name = ".AspNetCore.Culture",
+                Value = $"c={culture}|uic={culture}",
+                Url = baseUri,
+            },
+        ]);
+        IPage page = await context.NewPageAsync();
+        page.SetDefaultTimeout(15_000);
+        (await page.GotoAsync($"{baseUri}/association-review/{associationId}"))!.Ok.ShouldBeTrue();
+        await Assertions.Expect(page.Locator(".fluent-layout").First).ToHaveCSSAsync("display", "grid");
+        await Assertions.Expect(page.Locator("link[href='Hexalith.ChatBot.UI.styles.css']")).ToHaveCountAsync(1);
+        await Assertions.Expect(page.Locator("html")).ToHaveAttributeAsync("lang", culture);
+        await Assertions.Expect(page.Locator(".chatbot-association-review__body")).ToHaveAttributeAsync("aria-busy", "false");
+        return page;
+    }
+
+    private static void ConfigureTwoCandidates(
+        Generated.AssociationRoutingStatus status,
+        bool confirmed,
+        DateTimeOffset observedAt)
+    {
+        Generated.AssociationEvidenceReference alphaEvidence = new()
+        {
+            EvidenceReference = "mailbox:intake:subject",
+            EvidenceFingerprint = EvidenceFingerprintAlpha,
+            EvidenceKind = "ExplicitProjectIdentifier",
+            VisibilityState = Generated.AssociationEvidenceReferenceVisibilityState.Available,
+            RedactionState = Generated.AssociationEvidenceReferenceRedactionState.Metadata_only,
+            FreshnessState = Generated.AssociationEvidenceReferenceFreshnessState.Fresh,
+            ObservedAt = observedAt,
+        };
+        Generated.AssociationEvidenceReference betaEvidence = new()
+        {
+            EvidenceReference = "mailbox:thread:participants",
+            EvidenceFingerprint = EvidenceFingerprintBeta,
+            EvidenceKind = "ConversationThread",
+            VisibilityState = Generated.AssociationEvidenceReferenceVisibilityState.Available,
+            RedactionState = Generated.AssociationEvidenceReferenceRedactionState.Metadata_only,
+            FreshnessState = Generated.AssociationEvidenceReferenceFreshnessState.Fresh,
+            ObservedAt = observedAt,
+        };
+
+        status.AssociationId = AssociationId;
+        status.IntakeId = IntakeId;
+        status.CorrelationId = CorrelationId;
+        status.SourceMailboxId = "mailbox-controlled-01";
+        status.SourceConversationId = "conversation-thread-root-01";
+        status.SourceThreadId = "thread-segment-99";
+        status.LifecycleState = confirmed ? LifecycleState.Associated : LifecycleState.NeedsReview;
+        status.Outcome = confirmed
+            ? Generated.AssociationScoringOutcome.AutoAssociated
+            : Generated.AssociationScoringOutcome.CandidatesGenerated;
+        status.ThresholdBand = confirmed
+            ? Generated.AssociationThresholdBand.Auto
+            : Generated.AssociationThresholdBand.Ambiguous;
+        status.ConfidenceScore = 0.91;
+        status.SourceVersion = confirmed ? 10 : 9;
+        status.CurrentProjectId = confirmed ? ProjectAlpha : null;
+        status.DecisionEvidenceFingerprint = EvidenceFingerprintAlpha;
+        status.MailboxAssociationContext = new Generated.MailboxAssociationContextStatus
+        {
+            State = Generated.MailboxAssociationContextState.Current,
+            SourceVersion = status.SourceVersion,
+            CorrelationId = CorrelationId,
+            NextSafeAction = Generated.MailboxAssociationContextNextAction.None,
+        };
+        status.Candidates =
+        [
+            new Generated.AssociationCandidate
+            {
+                ProjectId = ProjectAlpha,
+                DisplayName = "Project Alpha",
+                ConfidenceScore = 0.91,
+                Rank = 1,
+                ReasonCodes = [Generated.AssociationReasonCode.ExplicitProjectIdentifierMatched],
+                EvidenceRefs = [alphaEvidence],
+                ConfidenceInputs = [],
+                RequiredEvidenceComplete = true,
+            },
+            new Generated.AssociationCandidate
+            {
+                ProjectId = ProjectBeta,
+                DisplayName = "Project Beta",
+                ConfidenceScore = 0.64,
+                Rank = 2,
+                ReasonCodes = [Generated.AssociationReasonCode.ConversationThreadMatched],
+                EvidenceRefs = [betaEvidence],
+                ConfidenceInputs = [],
+                RequiredEvidenceComplete = true,
+            },
+        ];
+        status.EvidenceRefs = [alphaEvidence, betaEvidence];
+        status.Exclusions = [];
+        status.DisabledActionReasonCodes = [];
+    }
+
+    private static void ConfigureFailClosedExpiredAuditUnavailable(
+        Generated.AssociationRoutingStatus status,
+        DateTimeOffset observedAt)
+    {
+        Generated.AssociationEvidenceReference expiredEvidence = new()
+        {
+            EvidenceReference = "mailbox:intake:subject",
+            EvidenceFingerprint = EvidenceFingerprintAlpha,
+            EvidenceKind = "ExplicitProjectIdentifier",
+            VisibilityState = Generated.AssociationEvidenceReferenceVisibilityState.Available,
+            RedactionState = Generated.AssociationEvidenceReferenceRedactionState.Metadata_only,
+            FreshnessState = Generated.AssociationEvidenceReferenceFreshnessState.Expired,
+            ObservedAt = observedAt.AddHours(-2),
+        };
+        Generated.AssociationEvidenceReference restrictedEvidence = new()
+        {
+            EvidenceReference = "suppressed-unauthorized-project",
+            EvidenceFingerprint = "fp-restricted-canary",
+            EvidenceKind = "RestrictedEvidence",
+            VisibilityState = Generated.AssociationEvidenceReferenceVisibilityState.Redacted,
+            RedactionState = Generated.AssociationEvidenceReferenceRedactionState.Redacted,
+            FreshnessState = Generated.AssociationEvidenceReferenceFreshnessState.Unavailable,
+            ObservedAt = observedAt,
+        };
+
+        status.AssociationId = AssociationId;
+        status.IntakeId = IntakeId;
+        status.CorrelationId = CorrelationId;
+        status.SourceMailboxId = "mailbox-controlled-01";
+        status.SourceConversationId = "conversation-thread-root-01";
+        status.LifecycleState = LifecycleState.NeedsReview;
+        status.Outcome = Generated.AssociationScoringOutcome.CandidatesGenerated;
+        status.ThresholdBand = Generated.AssociationThresholdBand.Ambiguous;
+        status.ConfidenceScore = 0.64;
+        status.SourceVersion = 9;
+        status.DecisionEvidenceFingerprint = EvidenceFingerprintAlpha;
+        status.MailboxAssociationContext = new Generated.MailboxAssociationContextStatus
+        {
+            State = Generated.MailboxAssociationContextState.Current,
+            SourceVersion = 9,
+            CorrelationId = CorrelationId,
+            NextSafeAction = Generated.MailboxAssociationContextNextAction.None,
+        };
+        status.Candidates =
+        [
+            new Generated.AssociationCandidate
+            {
+                ProjectId = ProjectAlpha,
+                DisplayName = "Project Alpha",
+                ConfidenceScore = 0.64,
+                Rank = 1,
+                ReasonCodes = [Generated.AssociationReasonCode.ExplicitProjectIdentifierMatched],
+                EvidenceRefs = [expiredEvidence],
+                ConfidenceInputs = [],
+                RequiredEvidenceComplete = true,
+            },
+        ];
+        status.EvidenceRefs = [expiredEvidence, restrictedEvidence];
+        status.DisabledActionReasonCodes = ["evidence-expired", "audit-unavailable", "not-authorized"];
+    }
+
+    private static void ConfigureTerminalDecided(
+        Generated.AssociationRoutingStatus status,
+        DateTimeOffset observedAt)
+    {
+        status.AssociationId = TerminalAssociationId;
+        status.IntakeId = IntakeId;
+        status.CorrelationId = CorrelationId;
+        status.SourceMailboxId = "mailbox-controlled-01";
+        status.SourceConversationId = "conversation-thread-root-01";
+        status.LifecycleState = LifecycleState.Rejected;
+        status.Outcome = Generated.AssociationScoringOutcome.FailedClosed;
+        status.ThresholdBand = Generated.AssociationThresholdBand.FailClosed;
+        status.SourceVersion = 10;
+        status.IsTerminal = true;
+        status.DetectedAt = observedAt;
+        status.Candidates = [];
+        status.EvidenceRefs = [];
+        status.Exclusions = [];
+        status.DisabledActionReasonCodes = ["already-decided"];
+        status.MailboxAssociationContext = new Generated.MailboxAssociationContextStatus
+        {
+            State = Generated.MailboxAssociationContextState.Current,
+            SourceVersion = 10,
+            CorrelationId = CorrelationId,
+            NextSafeAction = Generated.MailboxAssociationContextNextAction.None,
+        };
     }
 
     private static void AssertMetadataOnly(string text)
@@ -314,130 +459,16 @@ public sealed class AssociationDecisionRecordingE2ETests
         }
     }
 
-    private static string ReadProjectFile(string relativePath)
-        => File.ReadAllText(Path.Combine(FindSolutionRoot(), relativePath));
-
-    private static string FindSolutionRoot()
+    private static async Task AssertZeroAxeViolationsAsync(IPage page, string scenario)
     {
-        DirectoryInfo? directory = new(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Hexalith.ChatBot.slnx")))
+        AxeResult result = await page.RunAxe(new AxeRunOptions
         {
-            directory = directory.Parent;
-        }
-
-        directory.ShouldNotBeNull("The test process should run beneath the ChatBot repository.");
-        return directory.FullName;
-    }
-
-    private enum AssociationDecisionFixtureScenario
-    {
-        HappyPath,
-        FailClosed,
-    }
-
-    private sealed class BrowserHarness : IAsyncDisposable
-    {
-        private readonly IPlaywright _playwright;
-        private readonly IBrowser _browser;
-        private readonly IBrowserContext _context;
-
-        private BrowserHarness(IPlaywright playwright, IBrowser browser, IBrowserContext context, IPage page)
-        {
-            _playwright = playwright;
-            _browser = browser;
-            _context = context;
-            Page = page;
-        }
-
-        public IPage Page { get; }
-
-        /// <summary>Reason surfaced on the skip when no browser could be started.</summary>
-        public const string UnavailableReason =
-            "No Chrome/Chromium executable found. Set CHROME_EXECUTABLE_PATH to run the browser-backed assertions.";
-
-        public static async Task<BrowserHarness?> TryStartAsync(
-            ViewportSize? viewport = null,
-            string? locale = null,
-            ForcedColors forcedColors = ForcedColors.None)
-        {
-            string? chromeExecutable = ResolveChromeExecutable();
-            if (chromeExecutable is null)
-            {
-                return null;
-            }
-
-            IPlaywright? playwright = null;
-            IBrowser? browser = null;
-            IBrowserContext? context = null;
-            try
-            {
-                playwright = await Playwright.CreateAsync().ConfigureAwait(false);
-                browser = await playwright.Chromium.LaunchAsync(new()
-                {
-                    Headless = true,
-                    ExecutablePath = chromeExecutable,
-                    Args = ["--no-sandbox", "--disable-dev-shm-usage"],
-                }).ConfigureAwait(false);
-                context = await browser.NewContextAsync(new()
-                {
-                    ReducedMotion = ReducedMotion.Reduce,
-                    ViewportSize = viewport,
-                    Locale = locale,
-                    ForcedColors = forcedColors,
-                }).ConfigureAwait(false);
-                IPage page = await context.NewPageAsync().ConfigureAwait(false);
-                return new BrowserHarness(playwright, browser, context, page);
-            }
-            catch (Exception)
-            {
-                if (context is not null)
-                {
-                    await context.DisposeAsync().ConfigureAwait(false);
-                }
-
-                if (browser is not null)
-                {
-                    await browser.DisposeAsync().ConfigureAwait(false);
-                }
-
-                playwright?.Dispose();
-                return null;
-            }
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            await _context.DisposeAsync().ConfigureAwait(false);
-            await _browser.DisposeAsync().ConfigureAwait(false);
-            _playwright.Dispose();
-        }
-
-        /// <summary>
-        /// Probing a single hardcoded path meant a machine with Chromium but no google-chrome silently ran
-        /// no browser at all. Returning null here now produces a visible skip rather than a green run.
-        /// </summary>
-        private static string? ResolveChromeExecutable()
-        {
-            string? configured = Environment.GetEnvironmentVariable("CHROME_EXECUTABLE_PATH");
-            if (!string.IsNullOrWhiteSpace(configured))
-            {
-                return File.Exists(configured) ? configured : null;
-            }
-
-            string[] candidates =
-            [
-                "/usr/bin/google-chrome",
-                "/usr/bin/google-chrome-stable",
-                "/usr/bin/chromium",
-                "/usr/bin/chromium-browser",
-                "/snap/bin/chromium",
-                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-                "/Applications/Chromium.app/Contents/MacOS/Chromium",
-                @"C:\Program Files\Google\Chrome\Application\chrome.exe",
-                @"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-            ];
-
-            return Array.Find(candidates, File.Exists);
-        }
+            RunOnly = RunOnlyOptions.Tags("wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"),
+        });
+        string summary = string.Join(
+            Environment.NewLine,
+            result.Violations.Select(v => $"{v.Id} ({v.Impact}): {v.Help} -> {string.Join(", ", v.Nodes.Select(n => string.Join(" ", n.Target)))}"));
+        result.Violations.ShouldBeEmpty($"axe-core violations in scenario '{scenario}':{Environment.NewLine}{summary}");
     }
 }
+#pragma warning restore CA2007

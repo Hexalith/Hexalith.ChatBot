@@ -29,8 +29,14 @@ internal sealed class FakeChatBotClient(string? submissionErrorCode = null) : IC
     /// <summary>Gets an optional adjustment to the pending approval projected into the first conversation page.</summary>
     public Action<ProjectConversationItem>? ConfigurePendingApproval { get; init; }
 
+    /// <summary>Gets an optional callback for adjusting the items projected into the first conversation page.</summary>
+    public Action<List<ProjectConversationItem>>? ConfigureConversationItems { get; init; }
+
     /// <summary>Gets an optional observer for attempted submissions at the typed client boundary.</summary>
     public Action<IChatBotCommand, string?, ChatBotSurfaceOrigin>? SubmissionObserved { get; init; }
+
+    /// <summary>Gets an optional dynamic override for command submissions (return null to use default handling).</summary>
+    public Func<IChatBotCommand, string?, ChatBotSurfaceOrigin, Task<CommandSubmissionResponse>?>? SubmitOverride { get; init; }
 
     /// <summary>Controls when the typed submission finishes during browser interaction tests.</summary>
     public Task<CommandSubmissionResponse>? PendingSubmission { get; init; }
@@ -69,6 +75,11 @@ internal sealed class FakeChatBotClient(string? submissionErrorCode = null) : IC
         CancellationToken cancellationToken = default)
     {
         SubmissionObserved?.Invoke(command, correlationId, origin);
+
+        if (SubmitOverride?.Invoke(command, correlationId, origin) is { } overriddenSubmission)
+        {
+            return overriddenSubmission;
+        }
 
         if (PendingSubmission is not null)
         {
@@ -286,6 +297,7 @@ internal sealed class FakeChatBotClient(string? submissionErrorCode = null) : IC
             items.Insert(0, SubmittedItem("item:proposal-submitted", "proposal:submitted", 5));
         }
 
+        ConfigureConversationItems?.Invoke(items);
         return items;
     }
 

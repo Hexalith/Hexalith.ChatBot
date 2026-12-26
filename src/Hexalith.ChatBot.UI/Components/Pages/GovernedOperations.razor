@@ -114,6 +114,7 @@
                             {
                                 string familyToken = OperationalQueueFamilies.ToWireValue(family);
                                 <FluentButton Appearance="@(family == _queueFamily ? ButtonAppearance.Primary : ButtonAppearance.Outline)"
+                                              role="button"
                                               aria-pressed="@(family == _queueFamily ? "true" : "false")"
                                               aria-label="@($"{UiText[ChatBotUiTextKey.GovernedOperationsQueueFamilyLabel]}: {familyToken}")"
                                               OnClick="@(() => SelectFamilyAsync(family))">

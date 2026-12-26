@@ -41,6 +41,7 @@
     <div class="chatbot-governed-composer__modes" role="group" aria-label="@UiText[ChatBotUiTextKey.ProjectConversationComposerTitle]">
         <FluentButton Type="ButtonType.Button"
                       Appearance="ButtonAppearance.Outline"
+                      role="button"
                       aria-pressed="@(Mode is ProjectConversationComposerMode.Message ? "true" : "false")"
                       Disabled="@ControlsDisabled"
                       OnClick="@(() => OnModeChanged.InvokeAsync(ProjectConversationComposerMode.Message))">
@@ -48,6 +49,7 @@
         </FluentButton>
         <FluentButton Type="ButtonType.Button"
                       Appearance="ButtonAppearance.Outline"
+                      role="button"
                       aria-pressed="@(Mode is ProjectConversationComposerMode.AskAi ? "true" : "false")"
                       Disabled="@ControlsDisabled"
                       OnClick="@(() => OnModeChanged.InvokeAsync(ProjectConversationComposerMode.AskAi))">

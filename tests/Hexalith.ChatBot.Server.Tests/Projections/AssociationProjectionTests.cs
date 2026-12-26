@@ -1767,6 +1767,7 @@ public sealed class AssociationProjectionTests
                 PredecessorAssociationId = AssociationId,
                 SupersedesAssociationId = AssociationId,
                 CorrectionRationale = "Wrong project selected from safe metadata.",
+                CorrectionRationaleRedactionState = "metadata_only",
                 CorrectionActorId = "actor-alpha",
                 CorrectionActorType = "human",
                 CorrectedAt = new DateTimeOffset(2026, 5, 31, 9, 30, 0, TimeSpan.Zero),
@@ -1785,7 +1786,8 @@ public sealed class AssociationProjectionTests
         view.CorrectedProjectId.ShouldBe("project-002");
         view.PredecessorAssociationId.ShouldBe(AssociationId);
         view.SupersedesAssociationId.ShouldBe(AssociationId);
-        view.CorrectionRationale.ShouldBe("Wrong project selected from safe metadata.");
+        view.CorrectionRationale.ShouldBeNull();
+        view.CorrectionRationaleRedactionState.ShouldBe("metadata_only");
         view.CorrectionActorId.ShouldBe("actor-alpha");
         view.CorrectionActorType.ShouldBe("human");
         view.DownstreamImpactStatus.ShouldBe("preview-only");
