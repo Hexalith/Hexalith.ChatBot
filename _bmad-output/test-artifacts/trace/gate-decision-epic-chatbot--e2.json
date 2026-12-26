@@ -1,0 +1,36 @@
+{
+  "schema_version": "0.1.0",
+  "evaluated_at": "2026-12-26T20:30:00.000Z",
+  "repo": "Hexalith.ChatBot",
+  "target": {
+    "type": "epic",
+    "id": "chatbot--e2",
+    "label": "Epic 2: Email Intake, Association & Production Correction"
+  },
+  "collection_status": "COLLECTED",
+  "gate_basis": "priority_thresholds",
+  "gate_status": "FAIL",
+  "gate_policy": {
+    "p0_required": 100,
+    "p1_target": 90,
+    "p1_minimum": 80,
+    "overall_minimum": 80,
+    "sources": {
+      "p0_required": "skill defaults",
+      "p1_target": "skill defaults",
+      "p1_minimum": "skill defaults",
+      "overall_minimum": "skill defaults"
+    }
+  },
+  "rationale": "P0 coverage is 11% (required: 100%). 24 critical requirement(s) below FULL coverage.",
+  "p0_status": "NOT_MET",
+  "p1_status": "MET",
+  "overall_status": "NOT_MET",
+  "critical_open": 24,
+  "links": {
+    "trace_report_path": "_bmad-output/test-artifacts/trace/traceability-matrix-epic-chatbot--e2.md",
+    "trace_report_url": "",
+    "artifact_url": "",
+    "journey_evidence_url": ""
+  }
+}

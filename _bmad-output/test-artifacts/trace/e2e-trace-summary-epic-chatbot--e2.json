@@ -1,0 +1,989 @@
+{
+  "schema_version": "0.3.0",
+  "snapshot_at": "2026-12-26T20:30:00.000Z",
+  "repo": "Hexalith.ChatBot",
+  "collection_mode": "contract_static",
+  "collection_status": "COLLECTED",
+  "inventory_basis": "acceptance_criteria",
+  "gate_basis": "priority_thresholds",
+  "source_sha": "1058a09e921a854a465e5bf8ce4fc28d3ae800bf",
+  "target": {
+    "type": "epic",
+    "id": "chatbot--e2",
+    "label": "Epic 2: Email Intake, Association & Production Correction"
+  },
+  "decision_mode": "deterministic",
+  "evaluator": "Murat (Master Test Architect)",
+  "confidence": "high",
+  "oracle": {
+    "resolution_mode": "formal_requirements",
+    "confidence": "high",
+    "sources": [
+      "_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/epic-email-intake-association-production-correction.md",
+      "_bmad-output/initiative-chatbot/tickets/epic-email-intake-association-production-correction/tickets/tickets.toml",
+      "_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/prd-Hexalith.ChatBot-2026-05-28.md",
+      "_bmad-output/initiative-chatbot/prd-Hexalith.ChatBot-2026-05-28/addendum.md",
+      "_bmad-output/test-artifacts/nfr/nfr-assessment-epic-2.md",
+      "_bmad-output/test-artifacts/test-review/test-review-epic-2.md"
+    ],
+    "external_pointer_status": "not_used",
+    "synthetic": false,
+    "granularity": "requirements",
+    "rows": [
+      {
+        "id": "chatbot--e2--R1",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "FULL",
+        "parent": "parent R1",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s2--AC-1",
+            "story": "chatbot--e2-s2",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s2--AC-2",
+            "story": "chatbot--e2-s2",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s2--AC-6",
+            "story": "chatbot--e2-s2",
+            "coverage": "FULL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R2",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "FULL",
+        "parent": "parent R2",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s2--AC-1",
+            "story": "chatbot--e2-s2",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s2--AC-2",
+            "story": "chatbot--e2-s2",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s2--AC-4",
+            "story": "chatbot--e2-s2",
+            "coverage": "FULL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R3",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R3",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s5--AC-1",
+            "story": "chatbot--e2-s5",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s5--AC-2",
+            "story": "chatbot--e2-s5",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s5--AC-3",
+            "story": "chatbot--e2-s5",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s7--verify",
+            "story": "chatbot--e2-s7",
+            "coverage": "PARTIAL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R4",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R4",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s7--verify",
+            "story": "chatbot--e2-s7",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s9--AC-1",
+            "story": "chatbot--e2-s9",
+            "coverage": "FULL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R5",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R5",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s8--verify",
+            "story": "chatbot--e2-s8",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s9--AC-1",
+            "story": "chatbot--e2-s9",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s9--AC-3",
+            "story": "chatbot--e2-s9",
+            "coverage": "FULL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R6",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R6",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s8--verify",
+            "story": "chatbot--e2-s8",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s9--AC-2",
+            "story": "chatbot--e2-s9",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s9--AC-3",
+            "story": "chatbot--e2-s9",
+            "coverage": "FULL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R7",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R7",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s10--AC-1",
+            "story": "chatbot--e2-s10",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s10--AC-3",
+            "story": "chatbot--e2-s10",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s10--AC-5",
+            "story": "chatbot--e2-s10",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s11--verify",
+            "story": "chatbot--e2-s11",
+            "coverage": "PARTIAL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R8",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R8",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s7--verify",
+            "story": "chatbot--e2-s7",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s8--verify",
+            "story": "chatbot--e2-s8",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s10--AC-1",
+            "story": "chatbot--e2-s10",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s10--AC-2",
+            "story": "chatbot--e2-s10",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s11--verify",
+            "story": "chatbot--e2-s11",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s13--verify",
+            "story": "chatbot--e2-s13",
+            "coverage": "PARTIAL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R9",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R9",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s6--verify",
+            "story": "chatbot--e2-s6",
+            "coverage": "PARTIAL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R10",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R10",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s2--AC-4",
+            "story": "chatbot--e2-s2",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s2--AC-6",
+            "story": "chatbot--e2-s2",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s3--AC-1",
+            "story": "chatbot--e2-s3",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s7--verify",
+            "story": "chatbot--e2-s7",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s8--verify",
+            "story": "chatbot--e2-s8",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s9--AC-2",
+            "story": "chatbot--e2-s9",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s13--verify",
+            "story": "chatbot--e2-s13",
+            "coverage": "PARTIAL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R11",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R11",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s5--AC-1",
+            "story": "chatbot--e2-s5",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s5--AC-2",
+            "story": "chatbot--e2-s5",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s5--AC-3",
+            "story": "chatbot--e2-s5",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s7--verify",
+            "story": "chatbot--e2-s7",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s8--verify",
+            "story": "chatbot--e2-s8",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s9--AC-1",
+            "story": "chatbot--e2-s9",
+            "coverage": "FULL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R12",
+        "kind": "requirement",
+        "priority": "P1",
+        "priority_basis": "contributors",
+        "coverage": "FULL",
+        "parent": "parent R12",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s9--AC-1",
+            "story": "chatbot--e2-s9",
+            "coverage": "FULL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R13",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R13",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s4--AC-1",
+            "story": "chatbot--e2-s4",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s4--AC-2",
+            "story": "chatbot--e2-s4",
+            "coverage": "PARTIAL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R14",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R14",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s4--AC-1",
+            "story": "chatbot--e2-s4",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s13--verify",
+            "story": "chatbot--e2-s13",
+            "coverage": "PARTIAL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R15",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R15",
+        "missing_behaviors": [
+          "External participants contributing project context through email without requiring MVP external portal access (pinned owner contracts do not yet prove live email-only participation)"
+        ],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s4--AC-1",
+            "story": "chatbot--e2-s4",
+            "coverage": "FULL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R16",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R16",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s4--AC-1",
+            "story": "chatbot--e2-s4",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s4--AC-2",
+            "story": "chatbot--e2-s4",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s5--AC-3",
+            "story": "chatbot--e2-s5",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s7--verify",
+            "story": "chatbot--e2-s7",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s9--AC-1",
+            "story": "chatbot--e2-s9",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s9--AC-2",
+            "story": "chatbot--e2-s9",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s9--AC-3",
+            "story": "chatbot--e2-s9",
+            "coverage": "FULL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R17",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R17",
+        "missing_behaviors": [
+          "Blocking unresolved or unauthorized actors from accessing project files, creating task requests, triggering commands, or sending outbound communication (contributor s4--AC-1 states cross-tenant isolation only)"
+        ],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s4--AC-1",
+            "story": "chatbot--e2-s4",
+            "coverage": "FULL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R18",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "FULL",
+        "parent": "parent R18",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s1--AC-1",
+            "story": "chatbot--e2-s1",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s1--AC-2",
+            "story": "chatbot--e2-s1",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s1--AC-3",
+            "story": "chatbot--e2-s1",
+            "coverage": "FULL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R19",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R19",
+        "missing_behaviors": [
+          "Configuring service-client access for CLI, MCP, background workers, and AI actors beyond mailbox-ingestion-client"
+        ],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s1--AC-2",
+            "story": "chatbot--e2-s1",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s1--AC-3",
+            "story": "chatbot--e2-s1",
+            "coverage": "FULL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R20",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R20",
+        "missing_behaviors": [
+          "Consent or lawful-basis metadata enforcement across attachment capture and AI processing workflows"
+        ],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s2--AC-3",
+            "story": "chatbot--e2-s2",
+            "coverage": "FULL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R21",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R71",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s8--verify",
+            "story": "chatbot--e2-s8",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s10--AC-3",
+            "story": "chatbot--e2-s10",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s10--AC-5",
+            "story": "chatbot--e2-s10",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s11--verify",
+            "story": "chatbot--e2-s11",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s13--verify",
+            "story": "chatbot--e2-s13",
+            "coverage": "PARTIAL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R22",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R73",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s8--verify",
+            "story": "chatbot--e2-s8",
+            "coverage": "PARTIAL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R23",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R74",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s10--AC-1",
+            "story": "chatbot--e2-s10",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s10--AC-2",
+            "story": "chatbot--e2-s10",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s10--AC-5",
+            "story": "chatbot--e2-s10",
+            "coverage": "PARTIAL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R24",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R75",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s2--AC-5",
+            "story": "chatbot--e2-s2",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s13--verify",
+            "story": "chatbot--e2-s13",
+            "coverage": "PARTIAL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R25",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R76",
+        "missing_behaviors": [
+          "Family-specific retry/recovery commands across attachment capture, approved-action/command pre-commit failure, audit projection rebuild, notification delivery, and data-subject/retention work outside Epic 2 mailbox/association scope"
+        ],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s13--verify",
+            "story": "chatbot--e2-s13",
+            "coverage": "PARTIAL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R26",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R77",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s9--AC-3",
+            "story": "chatbot--e2-s9",
+            "coverage": "FULL"
+          },
+          {
+            "id": "chatbot--e2-s11--verify",
+            "story": "chatbot--e2-s11",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s12--verify",
+            "story": "chatbot--e2-s12",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s13--verify",
+            "story": "chatbot--e2-s13",
+            "coverage": "PARTIAL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R27",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R110",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s3--AC-2",
+            "story": "chatbot--e2-s3",
+            "coverage": "PARTIAL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R28",
+        "kind": "requirement",
+        "priority": "P0",
+        "priority_basis": "contributors",
+        "coverage": "PARTIAL",
+        "parent": "parent R111",
+        "missing_behaviors": [
+          "Owner-accepted Conversations and Folders reassignment/compensation commands and authenticated acknowledgements (open A13 M0 gate)"
+        ],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s11--verify",
+            "story": "chatbot--e2-s11",
+            "coverage": "PARTIAL"
+          },
+          {
+            "id": "chatbot--e2-s12--verify",
+            "story": "chatbot--e2-s12",
+            "coverage": "PARTIAL"
+          }
+        ]
+      },
+      {
+        "id": "chatbot--e2--R29",
+        "kind": "requirement",
+        "priority": "P1",
+        "priority_basis": "contributors",
+        "coverage": "FULL",
+        "parent": "parent R117",
+        "missing_behaviors": [],
+        "contributors": [
+          {
+            "id": "chatbot--e2-s10--AC-4",
+            "story": "chatbot--e2-s10",
+            "coverage": "FULL"
+          }
+        ]
+      }
+    ]
+  },
+  "coverage": {
+    "inventory": {
+      "covered": 5,
+      "total": 29,
+      "pct": 17
+    },
+    "priority_breakdown": {
+      "P0": {
+        "total": 27,
+        "covered": 3,
+        "pct": 11
+      },
+      "P1": {
+        "total": 2,
+        "covered": 2,
+        "pct": 100
+      },
+      "P2": {
+        "total": 0,
+        "covered": 0,
+        "pct": 100
+      },
+      "P3": {
+        "total": 0,
+        "covered": 0,
+        "pct": 100
+      }
+    },
+    "by_level": {
+      "e2e": {
+        "tests": 24,
+        "criteria_covered": 10
+      },
+      "api": {
+        "tests": 19,
+        "criteria_covered": 13
+      },
+      "component": {
+        "tests": 5,
+        "criteria_covered": 2
+      },
+      "unit": {
+        "tests": 64,
+        "criteria_covered": 24
+      },
+      "live": {
+        "tests": 0,
+        "criteria_covered": 0
+      },
+      "other": {
+        "tests": 0,
+        "criteria_covered": 0
+      }
+    }
+  },
+  "tests": {
+    "files": 50,
+    "cases": 112,
+    "skipped_cases": 0,
+    "fixme_cases": 0,
+    "pending_cases": 0
+  },
+  "risk_summary": {
+    "critical_open": 24,
+    "high_open": 0,
+    "medium_open": 0,
+    "low_open": 0
+  },
+  "heuristics": {
+    "endpoint_gaps": [
+      {
+        "id": "chatbot--e2--R27",
+        "endpoint": "/api/v1/admin/projections/{tenantId}/{projectionName}/replay",
+        "reason": "EventStore 5.8 admin replay requires GlobalAdministrator and couples domain/projection names; no tenant-authorized product replay endpoint qualified."
+      },
+      {
+        "id": "chatbot--e2--R9",
+        "endpoint": "Native EventStore absent-stream workload route",
+        "reason": "Pinned owner route returns 503 when native proof of an uncreated tenant policy stream is absent (Story 2.6 deferral)."
+      }
+    ],
+    "auth_negative_path_gaps": [
+      {
+        "id": "chatbot--e2--R13",
+        "reason": "Live Parties/Tenants owner-authority enforcement and EventStore no-write typed conflicts remain unverified under open A13."
+      },
+      {
+        "id": "chatbot--e2--R28",
+        "reason": "Authenticated Conversations/Folders owner reassignment acknowledgements remain blocked by open A13."
+      }
+    ],
+    "happy_path_only_gaps": [],
+    "ui_journey_gaps": [],
+    "ui_state_gaps": [],
+    "counts": {
+      "endpoints_without_tests": 2,
+      "auth_missing_negative_paths": 2,
+      "happy_path_only_criteria": 0,
+      "ui_journeys_without_e2e": 0,
+      "ui_states_missing_coverage": 0
+    }
+  },
+  "live_evidence": {
+    "present": false,
+    "results_file": "_bmad-output/test-artifacts/live-verification-results.json",
+    "freshness": "not_present",
+    "recorded_source_sha": "",
+    "current_source_sha": "1058a09e921a854a465e5bf8ce4fc28d3ae800bf",
+    "producer": "",
+    "counted": 0,
+    "stale": 0,
+    "unverifiable": 0,
+    "failed": 0,
+    "fresh_failed": 0,
+    "contradicted": 0,
+    "blocked": 0,
+    "skipped": 0,
+    "unmatched": 0,
+    "invalid": 0,
+    "requirements_live_only": 0
+  },
+  "blockers": [],
+  "rejected_evidence": [],
+  "recommendations": [
+    {
+      "priority": "URGENT",
+      "action": "Close open A6/A13/A9a/A10/A11 gates and remaining deferrals across 24 P0 requirements below FULL coverage",
+      "requirements": [
+        "chatbot--e2--R3",
+        "chatbot--e2--R4",
+        "chatbot--e2--R5",
+        "chatbot--e2--R6",
+        "chatbot--e2--R7",
+        "chatbot--e2--R8",
+        "chatbot--e2--R9",
+        "chatbot--e2--R10",
+        "chatbot--e2--R11",
+        "chatbot--e2--R13",
+        "chatbot--e2--R14",
+        "chatbot--e2--R15",
+        "chatbot--e2--R16",
+        "chatbot--e2--R17",
+        "chatbot--e2--R19",
+        "chatbot--e2--R20",
+        "chatbot--e2--R21",
+        "chatbot--e2--R22",
+        "chatbot--e2--R23",
+        "chatbot--e2--R24",
+        "chatbot--e2--R25",
+        "chatbot--e2--R26",
+        "chatbot--e2--R27",
+        "chatbot--e2--R28"
+      ]
+    },
+    {
+      "priority": "URGENT",
+      "action": "Once A6/A13 permit canonical writes, execute hosted Recovery.Tests + RecoveryGate.Tests on exact committed candidate SHA (Live.IntegrationTests 5/5 passed locally; Recovery.Tests currently fails closed on 503 canonical_execution_unavailable by design)",
+      "requirements": [
+        "chatbot--e2--R8",
+        "chatbot--e2--R10",
+        "chatbot--e2--R14",
+        "chatbot--e2--R21",
+        "chatbot--e2--R24",
+        "chatbot--e2--R25",
+        "chatbot--e2--R26",
+        "chatbot--e2--R28"
+      ]
+    },
+    {
+      "priority": "HIGH",
+      "action": "Commit verified local remediation (0 Critical C5 stubs, F22/F30 resolved, 6 catalog-pin fixes passing 7,518/7,518 ordinary CI tests, Story 2.5 R3/R11/R16 AC links) and resolve remaining Story 2.3/2.4/2.6/2.8 deferrals",
+      "requirements": [
+        "chatbot--e2--R5",
+        "chatbot--e2--R6",
+        "chatbot--e2--R9",
+        "chatbot--e2--R13",
+        "chatbot--e2--R16",
+        "chatbot--e2--R22",
+        "chatbot--e2--R27"
+      ]
+    }
+  ],
+  "links": {
+    "trace_report_path": "_bmad-output/test-artifacts/trace/traceability-matrix-epic-chatbot--e2.md",
+    "trace_report_url": "",
+    "artifact_url": "",
+    "journey_evidence_url": ""
+  },
+  "gate_status": "FAIL",
+  "gate_policy": {
+    "p0_required": 100,
+    "p1_target": 90,
+    "p1_minimum": 80,
+    "overall_minimum": 80,
+    "sources": {
+      "p0_required": "skill defaults",
+      "p1_target": "skill defaults",
+      "p1_minimum": "skill defaults",
+      "overall_minimum": "skill defaults"
+    }
+  },
+  "gate_criteria": {
+    "p0_coverage_required": "100%",
+    "p0_coverage_actual": "11%",
+    "p0_status": "NOT_MET",
+    "p1_coverage_target": "90%",
+    "p1_coverage_minimum": "80%",
+    "p1_coverage_actual": "100%",
+    "p1_status": "MET",
+    "overall_coverage_minimum": "80%",
+    "overall_coverage_actual": "17%",
+    "overall_status": "NOT_MET"
+  }
+}

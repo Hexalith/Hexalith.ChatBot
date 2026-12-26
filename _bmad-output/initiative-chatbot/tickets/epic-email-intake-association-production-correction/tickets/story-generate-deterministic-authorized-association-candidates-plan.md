@@ -63,9 +63,9 @@ Paths under `src/Hexalith.ChatBot.Server/`:
 - [x] Extend `tests/Hexalith.ChatBot.Server.Tests/Association/Scoring/DeterministicAssociationScorerTests.cs`, `Adapters/Projects/ProjectsProjectDirectoryTests.cs`, `Gateway/Stages/AssociationScoringOrchestratorTests.cs`, `Gateway/CommandGatewayAdmissionApiE2ETests.cs` and `Operations/AssociationAggregateTests.cs` within their projects to cover the matrix and persisted review state. Bind the synthetic scoring corpus to exact case inputs, expected outcomes, thresholds, kernel version and regression history.
 **Acceptance Criteria:**
 
-- When live AI is disabled or unavailable, deterministic scoring and the admitted review path shall work without an AI call.
-- When the classifier fixtures run, association, task intent and action risk shall use separate implementations, versions, score spaces and fixture data.
-- When candidate generation is measured, record p95 against the ten-second target and identify the workload. Verify the review fallback with a stable identity and next action under simulated delay. Live MVP workload and A9a calibration evidence remain gated on owner qualification.
+- R3, R11. When live AI is disabled or unavailable, deterministic scoring and the admitted review path shall work without an AI call.
+- R3, R11. When the classifier fixtures run, association, task intent and action risk shall use separate implementations, versions, score spaces and fixture data.
+- R3, R11, R16. When candidate generation is measured, record p95 against the ten-second target and identify the workload. Verify the review fallback with a stable identity and next action under simulated delay. Live MVP workload and A9a calibration evidence remain gated on owner qualification.
 
 ## Implementation Notes
 
