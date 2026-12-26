@@ -1,10 +1,8 @@
 # Story Completion
 
 This policy defines how a ChatBot story or technical-enabler item reaches `done`. The TE-2
-story-evidence integrity gate was marked for retirement on 2026-11-21 by
-`_bmad-output/planning-artifacts/sprint-change-proposal-2026-11-21.md`, but commit `9eddb5f9`
-restored the CI gate (`story-evidence-policy.json` and `StoryEvidenceGate`) until `Hexalith.CiCd`
-adoption lands; both this lifecycle policy and the active CI gate currently apply.
+story-evidence CI gate (`story-evidence-policy.json` and `StoryEvidenceGate`) was retired in
+`6bb08df6` / `ffd863eb` (2026-12-20). This lifecycle policy governs story completion.
 
 ## Lifecycle
 
@@ -21,7 +19,8 @@ A story may move to `done` only when all of these hold:
 
 1. **Review is closed.** The latest code-review round has no open patch or decision item, and
    every deferral has an owner and a closure condition in
-   `_bmad-output/implementation-artifacts/deferred-work.md`.
+   `_bmad-output/initiative-chatbot/deferred-work.md` (any prior deferrals resolved by the story
+   are marked resolved in the same commit).
 2. **Acceptance is mapped.** The spec's `## Completion` section names the exact commit being
    completed and maps every acceptance criterion to the tests that prove it (project, class and
    method).
@@ -37,15 +36,15 @@ A story may move to `done` only when all of these hold:
    approvals or external acceptance, is named in the Completion section together with the story
    that now owns it.
 
-Do not commit TRX files or bulk diagnostics. Keep the Completion section short: record decisions
-and current state, and leave run-by-run history to commits and CI run links.
+Do not commit TRX files or bulk diagnostics. Keep story results short (`*-result.md`, target
+<=25 KB): record decisions (`Ruling:`), explicit `NOT VERIFIED` rows, and current AC proof state,
+and leave run-by-run history to commits and CI run links.
 
 ## History
 
 TE-2 (`sprint-change-proposal-2026-08-03.md`) reconciled story status, File Lists, scoped diffs,
-TRX provenance and primary-path lanes mechanically in module CI. `bf0f44ff` removed its tool,
-policy and scripts during the shared-CI migration, and `9eddb5f9` subsequently restored them in
-active `.github/workflows/ci.yml` while ChatBot awaits `Hexalith.CiCd` adoption. The Hexalith
-baseline keeps story-evidence checks out of module CI once `Hexalith.CiCd` is adopted. The
-evidence contracts and reports under `_bmad-output/implementation-artifacts/evidence/` remain as
-frozen history for the stories they completed. No new contracts are created.
+TRX provenance and primary-path lanes mechanically in module CI. `6bb08df6` / `ffd863eb` retired
+the tool, policy, and scripts in line with the Hexalith baseline that keeps story-evidence checks
+out of module CI. The evidence contracts and reports under
+`_bmad-output/implementation-artifacts/evidence/` remain as frozen history for the stories they
+completed. No new contracts are created.

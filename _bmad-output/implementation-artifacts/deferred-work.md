@@ -1,3 +1,6 @@
+> **FROZEN LEGACY LEDGER (BMAD v6):** Do not append new deferrals or update v7 story items here.
+> Use `_bmad-output/initiative-chatbot/deferred-work.md` as the single active deferral ledger.
+
 # Deferred Work
 
 ### DW-1: [MEDIUM · PR integration] Exact-head story evidence does not test the GitHub pull-request merge result.
