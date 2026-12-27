@@ -1,9 +1,7 @@
-using System.Text;
-
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.IdentityModel.Tokens;
+using Microsoft.Extensions.Options;
 
 namespace Hexalith.ChatBot.Server.Authentication;
 
@@ -12,8 +10,9 @@ namespace Hexalith.ChatBot.Server.Authentication;
 /// supplies <c>Authentication:JwtBearer:Authority</c> (OIDC discovery, e.g. the Aspire Keycloak realm) or a
 /// symmetric <c>SigningKey</c> (dev). The bearer scheme is registered either way, because the EventStore
 /// conforming-host inventory refuses to start a host whose ChatBot boundary policy names an unregistered scheme;
-/// without configuration it has no issuer or signing key, so it authenticates nothing and every ChatBot route
-/// returns the typed authentication denial.
+/// without configuration it explicitly disables the optional receiver through
+/// <see cref="Hexalith.EventStore.ServiceDefaults.Authentication.JwtBearerAuthenticationContract"/> so it
+/// authenticates nothing and every ChatBot route returns the typed authentication denial.
 /// </summary>
 /// <remarks>
 /// Tenant authority comes ONLY from the authenticated token: the gateway binds <c>tenantId</c> from the
@@ -35,56 +34,10 @@ internal static class ChatBotJwtAuthentication
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
-        if (!IsConfigured(configuration))
-        {
-            _ = services
-                .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-                .AddJwtBearer(static options =>
-                {
-                    options.MapInboundClaims = false;
-                    options.TokenValidationParameters = new TokenValidationParameters
-                    {
-                        ValidateIssuerSigningKey = true,
-                        ValidateLifetime = true,
-                    };
-                });
-            return services;
-        }
-
-        string? authority = configuration["Authentication:JwtBearer:Authority"];
-        string? issuer = configuration["Authentication:JwtBearer:Issuer"];
-        string? audience = configuration["Authentication:JwtBearer:Audience"];
-        string? signingKey = configuration["Authentication:JwtBearer:SigningKey"];
-        bool requireHttpsMetadata = bool.TryParse(configuration["Authentication:JwtBearer:RequireHttpsMetadata"], out bool requireHttps) && requireHttps;
-
         _ = services
             .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-            .AddJwtBearer(options =>
-            {
-                options.MapInboundClaims = false;
-                options.RequireHttpsMetadata = requireHttpsMetadata;
-                options.TokenValidationParameters = new TokenValidationParameters
-                {
-                    ValidateIssuer = !string.IsNullOrWhiteSpace(issuer),
-                    ValidateAudience = !string.IsNullOrWhiteSpace(audience),
-                    ValidateIssuerSigningKey = true,
-                    ValidateLifetime = true,
-                    ClockSkew = TimeSpan.FromMinutes(1),
-                    ValidIssuer = issuer,
-                    ValidAudience = audience,
-                };
-
-                if (!string.IsNullOrWhiteSpace(authority))
-                {
-                    options.Authority = authority;
-                }
-                else if (!string.IsNullOrWhiteSpace(signingKey))
-                {
-                    options.TokenValidationParameters.IssuerSigningKey =
-                        new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey));
-                }
-            });
-
+            .AddJwtBearer();
+        _ = services.AddSingleton<IConfigureOptions<JwtBearerOptions>, ConfigureChatBotJwtBearerOptions>();
         return services;
     }
 }

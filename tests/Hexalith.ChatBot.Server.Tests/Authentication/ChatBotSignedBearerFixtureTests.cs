@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
 
+using Hexalith.EventStore.ServiceDefaults.Authentication;
+
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -32,6 +34,9 @@ public sealed class ChatBotSignedBearerFixtureTests
         options.TokenValidationParameters.ValidateIssuerSigningKey.ShouldBeTrue();
         options.TokenValidationParameters.ValidateIssuer.ShouldBeTrue();
         options.TokenValidationParameters.ValidateAudience.ShouldBeTrue();
+        JwtHostInventory inventory = factory.Services.GetRequiredService<JwtHostInventory>();
+        inventory.Report.ShouldContainKey("Bearer/human-bearer");
+        inventory.Report["Bearer/human-bearer"].ShouldMatch("^[a-f0-9]{64}/[a-f0-9]{64}$");
         using HttpRequestMessage request = new(HttpMethod.Get, "/health/chatbot");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ChatBotSignedBearerFixture.CreateToken(
             "fixture-tenant", invalidSignature: credential == "signature", invalidIssuer: credential == "issuer", invalidAudience: credential == "audience"));
@@ -39,5 +44,39 @@ public sealed class ChatBotSignedBearerFixtureTests
         using HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(expectedStatus);
+    }
+
+    [Fact]
+    public async Task UnconfiguredBearerReceiverExplicitlyDisablesOptionalAuthentication()
+    {
+        using WebApplicationFactory<Program> factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            _ = builder.UseSetting("Authentication:JwtBearer:Authority", string.Empty);
+            _ = builder.UseSetting("Authentication:JwtBearer:SigningKey", string.Empty);
+        });
+        using HttpClient client = factory.CreateClient();
+        JwtHostInventory inventory = factory.Services.GetRequiredService<JwtHostInventory>();
+        inventory.Report.ShouldNotContainKey("Bearer/human-bearer");
+
+        using HttpRequestMessage request = new(HttpMethod.Get, "/health/chatbot");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ChatBotSignedBearerFixture.CreateToken("fixture-tenant"));
+
+        using HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public void SymmetricBearerWithoutAllowedAlgorithmsFailsClosedAtStartup()
+    {
+        using WebApplicationFactory<Program> factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            _ = builder.UseSetting("Authentication:JwtBearer:Authority", string.Empty);
+            _ = builder.UseSetting("Authentication:JwtBearer:SigningKey", new string('k', 64));
+            _ = builder.UseSetting("Authentication:JwtBearer:Issuer", "chatbot-boundary-fixture");
+            _ = builder.UseSetting("Authentication:JwtBearer:Audience", "chatbot-boundary-tests");
+        });
+
+        _ = Should.Throw<OptionsValidationException>(() => factory.CreateClient());
     }
 }

@@ -21,6 +21,7 @@ internal static class ChatBotSignedBearerFixture
         _ = builder.UseSetting("Authentication:JwtBearer:SigningKey", SigningKey);
         _ = builder.UseSetting("Authentication:JwtBearer:Issuer", Issuer);
         _ = builder.UseSetting("Authentication:JwtBearer:Audience", Audience);
+        _ = builder.UseSetting("Authentication:JwtBearer:AllowedAlgorithms:0", "HS256");
     }
 
     /// <summary>Mints a short-lived signed token whose validated claims bind exactly one tenant.</summary>

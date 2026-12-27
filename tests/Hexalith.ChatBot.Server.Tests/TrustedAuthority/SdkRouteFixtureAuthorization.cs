@@ -3,6 +3,7 @@ using Hexalith.EventStore.ServiceDefaults.Authentication;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Hexalith.ChatBot.Server.Tests.TrustedAuthority;
 
@@ -28,12 +29,8 @@ internal static class SdkRouteFixtureAuthorization
     {
         ArgumentNullException.ThrowIfNull(services);
         HttpRouteCatalogFixture.Configure(services);
-        if (!services.Any(static service => service.ServiceType == typeof(SdkRouteFixtureAuthenticationHandler)))
-        {
-            _ = services
-                .AddAuthentication()
-                .AddScheme<AuthenticationSchemeOptions, SdkRouteFixtureAuthenticationHandler>(SchemeName, null);
-        }
+        services.TryAddTransient<SdkRouteFixtureAuthenticationHandler>();
+        _ = services.AddOptions<AuthenticationSchemeOptions>(SchemeName);
         _ = services.PostConfigure<AuthenticationOptions>(options =>
         {
             options.SchemeMap[EventStoreWorkloadAuthenticationDefaults.WorkloadScheme].HandlerType =

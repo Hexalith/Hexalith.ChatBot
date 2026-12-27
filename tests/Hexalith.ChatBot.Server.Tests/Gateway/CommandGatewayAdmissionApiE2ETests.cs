@@ -5188,7 +5188,10 @@ public sealed partial class CommandGatewayAdmissionApiE2ETests
         response.StatusCode.ShouldBe(forbidden ? HttpStatusCode.Forbidden : HttpStatusCode.Unauthorized);
         ChatBotAuthorizationFailureAuditFact fact = auditWriter.AuthorizationFailures.ShouldHaveSingleItem();
         fact.ReasonCode.ShouldBe(forbidden ? ChatBotAuthorizationReasonCodes.AuthorizationDenied : ChatBotAuthorizationReasonCodes.AuthenticationDenied);
-        fact.TenantId.ShouldBe(forbidden ? "credential-tenant" : "unavailable");
+        // EventStore's HumanClaimsNormalization intentionally strips human authority claims (including
+        // eventstore:tenant) from workload-marked tokens on human bearer schemes while retaining sub and
+        // the workload marker so the human policy returns 403 without ever projecting human tenant authority.
+        fact.TenantId.ShouldBe("unavailable");
         fact.ActorId.ShouldBe(forbidden ? "actor-credential-tenant" : "anonymous");
         fact.CommandType.ShouldBe(metadata == "normal" ? "RecordGovernedNote" : AuditMetadata.UnknownCommandName);
         fact.TaskId.ShouldBeNull();
@@ -5209,7 +5212,8 @@ public sealed partial class CommandGatewayAdmissionApiE2ETests
         {
             safeOutput.ShouldNotContain(sentinel);
         }
-        // The fact names the signed workload identity; the public denial never does.
+        // The fact names the signed workload subject without projecting stripped human tenant authority;
+        // the public denial discloses neither.
         body.ShouldNotContain("credential-tenant");
         body.ShouldNotContain("actor-credential-tenant");
         if (forbidden)

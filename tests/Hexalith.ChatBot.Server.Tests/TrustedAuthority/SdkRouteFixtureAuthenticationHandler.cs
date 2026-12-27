@@ -5,22 +5,25 @@ using Hexalith.EventStore.DomainService;
 using Hexalith.EventStore.ServiceDefaults.Authentication;
 
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Hexalith.ChatBot.Server.Tests.TrustedAuthority;
 
 /// <summary>
-/// Test transport for handler-level tests. The original actor and relay identities remain unchanged
-/// so absent, contradictory and wrong-operation relay evidence still reaches the denial controls.
+/// Test transport for handler-level tests. Inherits <see cref="JwtBearerHandler"/> so EventStore's startup
+/// <see cref="JwtHostInventory"/> still inspects the real <c>EventStoreWorkload</c> options contract, while the
+/// original actor and relay identities remain unchanged so absent, contradictory and wrong-operation relay evidence
+/// still reaches the denial controls.
 /// </summary>
-/// <param name="options">The scheme options.</param>
+/// <param name="options">The bearer scheme options.</param>
 /// <param name="logger">The logger factory.</param>
 /// <param name="encoder">The URL encoder.</param>
 internal sealed class SdkRouteFixtureAuthenticationHandler(
-    IOptionsMonitor<AuthenticationSchemeOptions> options,
+    IOptionsMonitor<JwtBearerOptions> options,
     ILoggerFactory logger,
-    UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    UrlEncoder encoder) : JwtBearerHandler(options, logger, encoder)
 {
     /// <inheritdoc />
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()

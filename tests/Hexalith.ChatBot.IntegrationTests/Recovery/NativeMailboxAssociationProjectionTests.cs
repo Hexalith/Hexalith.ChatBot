@@ -177,6 +177,7 @@ public sealed class NativeMailboxAssociationProjectionTests(ITestOutputHelper ou
         builder.Configuration["Authentication:JwtBearer:SigningKey"] = signingKey;
         builder.Configuration["Authentication:JwtBearer:Issuer"] = TestIssuer;
         builder.Configuration["Authentication:JwtBearer:Audience"] = binding.TenantId;
+        builder.Configuration["Authentication:JwtBearer:AllowedAlgorithms:0"] = "HS256";
         builder.Configuration["Authentication:JwtBearer:AllowInsecureSymmetricKey"] = "true";
         builder.Services.AddOptions<DomainProjectionIdentityOptions>().Configure(options =>
         {
