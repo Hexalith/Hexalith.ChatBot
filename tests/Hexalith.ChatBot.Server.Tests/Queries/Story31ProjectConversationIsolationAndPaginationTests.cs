@@ -717,7 +717,7 @@ public sealed class Story31ProjectConversationIsolationAndPaginationTests
             await store.UpsertApprovalEventAsync(newerApproval, ct);
             publisher.DetailCalls.Count.ShouldBe(countAfterApproval, "duplicate approval redelivery must not emit spurious signal");
 
-            FailureStateEventView failureEvent = new(TenantAlpha, ProjectAlpha, FailureStateKind.RetryScheduled, FailureStatus.Retryable, "dependency_degraded", BaseTimeUtc, 11, CorrelationId, "op-001");
+            FailureStateEventView failureEvent = new(TenantAlpha, ProjectAlpha, FailureStateKind.RetryQueued, FailureStatus.Retryable, "dependency_degraded", BaseTimeUtc, 11, CorrelationId, "op-001");
             await store.UpsertFailureStateEventAsync(failureEvent, ct);
             int countAfterFailure = publisher.DetailCalls.Count;
             countAfterFailure.ShouldBe(countAfterApproval + 1);
