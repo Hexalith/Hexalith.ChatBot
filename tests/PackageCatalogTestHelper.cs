@@ -55,7 +55,7 @@ internal static class PackageCatalogTestHelper
             ("Fluxor", "6.11.0"),
             ("Microsoft.Playwright", "1.66.1"),
             ("xunit.v3", "4.0.4"),
-            ("bunit", "2.15.2"),
+            ("bunit", "2.16.3"),
         ];
 
         foreach ((string packageId, string expectedVersion) in expected)
