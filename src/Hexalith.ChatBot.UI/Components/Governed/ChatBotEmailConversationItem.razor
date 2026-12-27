@@ -20,7 +20,9 @@
                          HorizontalGap="0.75rem"
                          Class="chatbot-email-conversation-item__header">
                 <ChatBotActorBadge Category="@ActorCategory"
-                                   DisplayLabel="@AttributedActorLabel" />
+                                   DisplayLabel="@AttributedActorLabel"
+                                   OriginLabel="@ActorOriginLabel"
+                                   AuthorityPostureLabel="@ActorAuthorityPostureLabel" />
                 @if (IsSystemDecision)
                 {
                     <FluentText As="TextTag.Span" Class="chatbot-email-conversation-item__decision">@SystemDecisionLabel</FluentText>
@@ -212,6 +214,22 @@
             Item.SurfaceOrigin,
             Item.IsExternalSender,
             IsSystemDecision ? ChatBotActorCategory.BackgroundWorker : ChatBotActorCategory.MailboxEvent);
+
+    private string ActorOriginLabel
+        => UiText.ActorOriginText(ChatBotActorAttribution.ResolveOriginToken(
+            Item.ActorKind,
+            Item.ParticipantOrigin,
+            Item.SurfaceOrigin,
+            Item.SourceProvenance));
+
+    private string? ActorAuthorityPostureLabel
+        => ChatBotActorAttribution.ResolveAuthorityPostureToken(
+            Item.ActorKind,
+            ActorCategory,
+            Item.ParticipantAuthorityPosture,
+            Item.IsExternalSender) is { } posture
+            ? UiText.ActorAuthorityPostureText(posture)
+            : null;
 
     private string AttributedActorLabel
         => IsContentAvailable && !string.IsNullOrWhiteSpace(Item.EmailSenderDisplay)

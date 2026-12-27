@@ -3078,11 +3078,13 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                 return DomainResult.NoOp();
             }
 
+            string origin = SurfaceOrigin(envelope, "mailbox");
             events.Add(new MailboxParticipantResolved(command.ResolutionId, command.IntakeId, resolved.SourceParticipantId,
                 resolved.PartyId, resolved.PartyTenantId, slot.EvidenceReference, slot.EvidenceFingerprint,
                 command.SourceMailboxId, "m365-mailbox-intake", command.ResolutionKernelVersion, "metadata_only",
                 "collaboration_input", checked(command.ExpectedRevision + events.Count + 1), "chatbot.participant-resolution-event.v2",
-                workflow, command.Observation, resolved.ParticipantType, resolved.PartyOwnerVersion, resolved.PartyEvidenceRef));
+                workflow, command.Observation, resolved.ParticipantType, resolved.PartyOwnerVersion, resolved.PartyEvidenceRef,
+                slot.Role, origin));
         }
 
         foreach (UnresolvedMailboxParticipantEvidence unresolved in command.UnresolvedParticipants)
@@ -3095,12 +3097,13 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                 return DomainResult.NoOp();
             }
 
+            string origin = SurfaceOrigin(envelope, "mailbox");
             events.Add(new MailboxParticipantUnresolved(command.ResolutionId, command.IntakeId, slot.SourceParticipantId,
                 slot.EvidenceReference, slot.EvidenceFingerprint, unresolved.Reason,
                 ParticipantResolutionMetadata.UnresolvedReviewActions, command.SourceMailboxId, "m365-mailbox-intake",
                 command.ResolutionKernelVersion, "metadata_only", "collaboration_input",
                 checked(command.ExpectedRevision + events.Count + 1), "chatbot.participant-resolution-event.v2",
-                workflow, command.Observation));
+                workflow, command.Observation, slot.Role, origin));
         }
 
         return remaining.Count == 0 ? DomainResult.Success(events) : DomainResult.NoOp();
@@ -3123,7 +3126,8 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
 
         return DomainResult.Success([new ParticipantResolutionDispositioned(command.ResolutionId, command.IntakeId, previous.SourceMailboxId,
             previous.SourceParticipantId, previous.WorkflowId, command.Disposition, command.Reason, previous.EvidenceReference,
-            previous.EvidenceFingerprint, envelope.UserId, MailboxAssociationContextFold.SafeCorrelation(envelope.CorrelationId))]);
+            previous.EvidenceFingerprint, envelope.UserId, MailboxAssociationContextFold.SafeCorrelation(envelope.CorrelationId),
+            previous.SourceRole, SurfaceOrigin(envelope, "ui"))]);
     }
 
     /// <summary>Creates one new unresolved attempt from a quarantined predecessor with fresh owner evidence.</summary>
@@ -3149,7 +3153,8 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
 
         return DomainResult.Success([new ParticipantResolutionResumed(command.ResolutionId, command.IntakeId, previous.SourceMailboxId,
             previous.SourceParticipantId, previous.WorkflowId, command.SuccessorWorkflowId, previous.EvidenceReference,
-            previous.EvidenceFingerprint, command.Observation, command.FreshEvidenceRef!)]);
+            previous.EvidenceFingerprint, command.Observation, command.FreshEvidenceRef!,
+            SourceRole: previous.SourceRole, SurfaceOrigin: SurfaceOrigin(envelope, "ui"))]);
     }
 
     private static bool ValidResolutionEnvelope(string resolutionId, string intakeId, long revision, GovernedOperationState? state, CommandEnvelope? envelope)

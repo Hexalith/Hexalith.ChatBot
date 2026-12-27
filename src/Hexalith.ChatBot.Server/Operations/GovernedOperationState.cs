@@ -933,7 +933,7 @@ public sealed class GovernedOperationState
         var previous = _participantSlots.GetValueOrDefault(key);
         _participantSlots[key] = new(e.ResolutionId, e.IntakeId, e.SourceParticipantId, workflow, e.SourceMailboxId,
             e.EvidenceReference, e.EvidenceFingerprint, ParticipantResolutionStatus.Resolved, e.Observation,
-            previous?.PredecessorWorkflowId, previous?.FreshEvidenceRef);
+            previous?.PredecessorWorkflowId, previous?.FreshEvidenceRef, e.SourceRole ?? previous?.SourceRole);
     }
 
     public void Apply(MailboxParticipantUnresolved e)
@@ -942,8 +942,11 @@ public sealed class GovernedOperationState
         NoteApplied();
         _ = _participantResolutionIds.Add(e.ResolutionId);
         string workflow = e.ParticipantWorkflowId ?? e.ResolutionId;
-        _participantSlots[(workflow, e.SourceParticipantId)] = new(e.ResolutionId, e.IntakeId, e.SourceParticipantId,
-            workflow, e.SourceMailboxId, e.EvidenceReference, e.EvidenceFingerprint, ParticipantResolutionStatus.Unresolved, e.Observation);
+        var key = (workflow, e.SourceParticipantId);
+        var previous = _participantSlots.GetValueOrDefault(key);
+        _participantSlots[key] = new(e.ResolutionId, e.IntakeId, e.SourceParticipantId,
+            workflow, e.SourceMailboxId, e.EvidenceReference, e.EvidenceFingerprint, ParticipantResolutionStatus.Unresolved,
+            e.Observation, previous?.PredecessorWorkflowId, previous?.FreshEvidenceRef, e.SourceRole ?? previous?.SourceRole);
     }
 
     /// <summary>Replays the terminal or quarantined disposition of the exact slot.</summary>
@@ -964,10 +967,12 @@ public sealed class GovernedOperationState
         ArgumentNullException.ThrowIfNull(resumed);
         NoteApplied();
         _participantSuccessors[(resumed.PredecessorWorkflowId, resumed.SourceParticipantId)] = resumed.ParticipantWorkflowId;
+        ParticipantWorkflowSlot? predecessor = _participantSlots.GetValueOrDefault((resumed.PredecessorWorkflowId, resumed.SourceParticipantId));
         _participantSlots[(resumed.ParticipantWorkflowId, resumed.SourceParticipantId)] = new(
             resumed.ResolutionId, resumed.IntakeId, resumed.SourceParticipantId, resumed.ParticipantWorkflowId,
             resumed.SourceMailboxId, resumed.EvidenceReference, resumed.EvidenceFingerprint, ParticipantResolutionStatus.Unresolved,
-            resumed.Observation, resumed.PredecessorWorkflowId, resumed.FreshEvidenceRef);
+            resumed.Observation, resumed.PredecessorWorkflowId, resumed.FreshEvidenceRef,
+            resumed.SourceRole ?? predecessor?.SourceRole);
     }
 
     /// <summary>Original scoring operation, cleared by any intervening association disposition.</summary>

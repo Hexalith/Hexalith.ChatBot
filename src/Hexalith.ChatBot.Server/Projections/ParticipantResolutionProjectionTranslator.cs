@@ -51,12 +51,28 @@ internal static class ParticipantResolutionProjectionTranslator
             _ => [],
         };
 
+        string? safeSourceRole = published.SourceRole is "sender" or "recipient"
+            ? published.SourceRole
+            : null;
+        string? safeOrigin = NormalizeSurfaceOrigin(published.SurfaceOrigin);
+
         return new(published.TenantId!, published.AggregateId!, published.IntakeId!, published.SourceMailboxId!, published.SourceParticipantId!,
             resolved ? published.PartyId : null, status, reason, actions, published.EvidenceReference!,
             published.EvidenceFingerprint!, published.SequenceNumber, published.Timestamp,
             MailboxAssociationContextFold.SafeCorrelation(published.CorrelationId),
             resolved ? published.ParticipantType : null, resolved ? published.PartyTenantId : null,
             ParticipantResolutionMetadata.ValidWorkflow(published.ParticipantWorkflowId) ? published.ParticipantWorkflowId : null,
-            ParticipantResolutionMetadata.ValidWorkflow(published.PredecessorWorkflowId) ? published.PredecessorWorkflowId : null);
+            ParticipantResolutionMetadata.ValidWorkflow(published.PredecessorWorkflowId) ? published.PredecessorWorkflowId : null,
+            resolved && ParticipantResolutionMetadata.Safe(published.PartyOwnerVersion) ? published.PartyOwnerVersion : null,
+            safeSourceRole,
+            safeOrigin);
     }
+
+    internal static string? NormalizeSurfaceOrigin(string? value)
+        => value?.Trim().ToLowerInvariant() switch
+        {
+            "ui" or "api" or "cli" or "mcp" or "worker" or "mailbox" or "ai" or "service" or "system" => value.Trim().ToLowerInvariant(),
+            "workflow" => "system",
+            _ => null,
+        };
 }

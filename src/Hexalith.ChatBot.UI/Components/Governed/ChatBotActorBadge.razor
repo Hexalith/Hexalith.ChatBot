@@ -6,6 +6,8 @@
              HorizontalGap="0.375rem"
              Class="chatbot-actor-badge"
              data-chatbot-actor-category="@Category"
+             data-chatbot-actor-origin="@OriginDataToken"
+             data-chatbot-actor-posture="@PostureDataToken"
              aria-label="@AccessibleName">
     <FluentBadge Appearance="BadgeAppearance.Tint"
                  Color="BadgeColor.Subtle"
@@ -15,12 +17,25 @@
     </FluentBadge>
     <FluentText As="TextTag.Span" Class="chatbot-actor-badge__category">@UiText.ActorCategoryLabel(Category)</FluentText>
     <FluentText As="TextTag.Span" Class="chatbot-actor-badge__label">@ResolvedDisplayLabel</FluentText>
+    @if (!string.IsNullOrWhiteSpace(RoleLabel))
+    {
+        <FluentText As="TextTag.Span" Class="chatbot-actor-badge__role">@RoleLabel</FluentText>
+    }
+    @if (!string.IsNullOrWhiteSpace(OriginLabel))
+    {
+        <FluentText As="TextTag.Span" Class="chatbot-actor-badge__origin">@($"{UiText[ChatBotUiTextKey.ActorOriginLabel]}: {OriginLabel}")</FluentText>
+    }
+    @if (!string.IsNullOrWhiteSpace(AuthorityPostureLabel))
+    {
+        <FluentText As="TextTag.Span" Class="chatbot-actor-badge__posture">@AuthorityPostureLabel</FluentText>
+    }
     @if (!IsResolved && !string.IsNullOrWhiteSpace(UnresolvedActionLabel))
     {
         <FluentButton Appearance="ButtonAppearance.Subtle"
                       Type="ButtonType.Button"
                       Class="chatbot-touch-target-dense-secondary"
                       aria-label="@UnresolvedActionAccessibleLabel"
+                      aria-describedby="@UnresolvedDescriptionId"
                       OnClick="OnUnresolvedAction">
             @UnresolvedActionLabel
         </FluentButton>
@@ -35,10 +50,22 @@
     public string? DisplayLabel { get; set; }
 
     [Parameter]
+    public string? OriginLabel { get; set; }
+
+    [Parameter]
+    public string? RoleLabel { get; set; }
+
+    [Parameter]
+    public string? AuthorityPostureLabel { get; set; }
+
+    [Parameter]
     public bool IsResolved { get; set; } = true;
 
     [Parameter]
     public string? UnresolvedActionLabel { get; set; }
+
+    [Parameter]
+    public string? UnresolvedDescriptionId { get; set; }
 
     [Parameter]
     public EventCallback OnUnresolvedAction { get; set; }
@@ -48,7 +75,16 @@
             ? DisplayLabel
             : UiText[ChatBotUiTextKey.UnresolvedActor];
 
-    private string AccessibleName => UiText.ActorBadgeAccessibleLabel(Category, ResolvedDisplayLabel);
+    private string? OriginDataToken => string.IsNullOrWhiteSpace(OriginLabel) ? null : OriginLabel;
+
+    private string? PostureDataToken => string.IsNullOrWhiteSpace(AuthorityPostureLabel) ? null : AuthorityPostureLabel;
+
+    private string AccessibleName
+        => string.IsNullOrWhiteSpace(OriginLabel) &&
+           string.IsNullOrWhiteSpace(RoleLabel) &&
+           string.IsNullOrWhiteSpace(AuthorityPostureLabel)
+            ? UiText.ActorBadgeAccessibleLabel(Category, ResolvedDisplayLabel)
+            : UiText.ActorBadgeAccessibleLabel(Category, ResolvedDisplayLabel, OriginLabel, RoleLabel, AuthorityPostureLabel);
 
     private string UnresolvedActionAccessibleLabel => UiText.ActorBadgeResolveAccessibleLabel(Category, ResolvedDisplayLabel);
 }

@@ -478,6 +478,7 @@ public sealed class Story31ProjectConversationIsolationAndPaginationTests
         });
         meterListener.Start();
 
+        const string testCorrelationId = "01ARZ3NDEKTSV4RRFFQ69G5F31";
         List<Activity> activities = [];
         using ActivityListener activityListener = new()
         {
@@ -485,7 +486,8 @@ public sealed class Story31ProjectConversationIsolationAndPaginationTests
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
             ActivityStopped = activity =>
             {
-                if (activity.OperationName == "chatbot.project_conversation.read")
+                if (activity.OperationName == "chatbot.project_conversation.read" &&
+                    string.Equals(activity.GetTagItem("chatbot.correlation_id")?.ToString(), testCorrelationId, StringComparison.Ordinal))
                 {
                     lock (activities)
                     {
@@ -505,7 +507,7 @@ public sealed class Story31ProjectConversationIsolationAndPaginationTests
         {
             long start = Stopwatch.GetTimestamp();
             Hexalith.ChatBot.Client.Generated.ProjectConversationResponse response = await typedClient
-                .GetProjectConversationAsync(ProjectAlpha, pageSize: 25, correlationId: CorrelationId, cancellationToken: ct);
+                .GetProjectConversationAsync(ProjectAlpha, pageSize: 25, correlationId: testCorrelationId, cancellationToken: ct);
             durationsMs[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             response.Status.ShouldBe(Hexalith.ChatBot.Client.Generated.ProjectConversationReadStatus.Current);
         }
@@ -534,7 +536,7 @@ public sealed class Story31ProjectConversationIsolationAndPaginationTests
         Activity span = activities[0];
         span.GetTagItem("chatbot.tenant").ShouldBe(TenantAlpha);
         span.GetTagItem("chatbot.scope").ShouldBe("tenant-project-conversation");
-        span.GetTagItem("chatbot.correlation_id").ShouldBe(CorrelationId);
+        span.GetTagItem("chatbot.correlation_id").ShouldBe(testCorrelationId);
         span.GetTagItem("chatbot.read.status").ShouldBe("current");
         Convert.ToDouble(span.GetTagItem("chatbot.projection.lag_s")).ShouldBe(12.0, 0.001);
         string allSpanTags = string.Join(";", span.Tags.Select(static t => $"{t.Key}={t.Value}"));

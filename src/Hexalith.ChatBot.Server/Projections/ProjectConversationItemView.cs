@@ -236,6 +236,15 @@ internal sealed record ProjectConversationItemView(
     /// <summary>Gets the metadata-only recipient count from the captured source email.</summary>
     public int? SourceRecipientCount { get; init; }
 
+    /// <summary>Gets the participant source role captured at intake time (<c>sender</c> or <c>recipient</c>).</summary>
+    public string? ParticipantSourceRole { get; init; }
+
+    /// <summary>Gets the immutable participant resolution or owner version token.</summary>
+    public string? ParticipantResolutionVersion { get; init; }
+
+    /// <summary>Gets the immutable surface, worker, or mailbox origin token for this item.</summary>
+    public string? ParticipantOrigin { get; init; }
+
     /// <summary>Determines whether two item views are equivalent apart from projection materialization time.</summary>
     public bool IsEquivalentTo(ProjectConversationItemView other)
     {
@@ -1150,6 +1159,13 @@ internal sealed record ProjectConversationItemView(
             _ => ProjectConversationActorKind.RestrictedParticipant,
         };
 
+        string safeOrigin = !string.IsNullOrWhiteSpace(participant.SurfaceOrigin)
+            ? participant.SurfaceOrigin
+            : "mailbox";
+        string resolutionVersion = !string.IsNullOrWhiteSpace(participant.PartyOwnerVersion)
+            ? participant.PartyOwnerVersion
+            : $"{participant.DerivationKernelVersion}@v{participant.SourceVersion}";
+
         return new ProjectConversationItemView(
             association.TenantId,
             association.ProjectId,
@@ -1199,10 +1215,16 @@ internal sealed record ProjectConversationItemView(
             participant.EvidenceFingerprint,
             participant.AllowedReviewActions,
             participant.RedactionState,
+            SurfaceOrigin: safeOrigin,
             DownstreamImpactStatus: association.DownstreamImpactStatus,
             PropagationStatus: association.PropagationStatus,
             PriorProjectId: association.PriorProjectId,
-            IsCorrectedContextStale: association.IsCorrectedContextStale == true || association.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed);
+            IsCorrectedContextStale: association.IsCorrectedContextStale == true || association.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
+        {
+            ParticipantSourceRole = participant.SourceRole is "sender" or "recipient" ? participant.SourceRole : null,
+            ParticipantResolutionVersion = resolutionVersion,
+            ParticipantOrigin = safeOrigin,
+        };
     }
 
     public static ProjectConversationItemView FromAttachment(

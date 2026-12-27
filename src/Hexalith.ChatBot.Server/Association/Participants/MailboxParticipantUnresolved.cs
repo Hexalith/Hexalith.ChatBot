@@ -20,4 +20,6 @@ public sealed record MailboxParticipantUnresolved(
     long SourceVersion,
     string SchemaVersion,
     string? ParticipantWorkflowId = null,
-    ParticipantResolutionObservation? Observation = null) : IEventPayload;
+    ParticipantResolutionObservation? Observation = null,
+    string? SourceRole = null,
+    string? SurfaceOrigin = null) : IEventPayload;

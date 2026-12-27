@@ -2155,6 +2155,17 @@ components:
         - background-worker
         - cli
         - mcp
+        - ui-api
+        - system-process
+    ParticipantDisplayState:
+      type: string
+      enum:
+        - available
+        - stable-id-fallback
+        - stale
+        - unavailable
+        - redacted
+        - unauthorized
     EmailSourceContentState:
       type: string
       enum:
@@ -2597,8 +2608,9 @@ components:
           $ref: "#/components/schemas/ProjectConversationActorKind"
         actorLabel:
           type: string
-          minLength: 1
-          maxLength: 120
+          minLength: 0
+          maxLength: 256
+          description: Authorized actor display label, stable PartyId fallback, or empty string when redacted/unresolved.
         occurredAt:
           type: string
           format: date-time
@@ -2874,6 +2886,9 @@ components:
           type: string
           enum:
             - metadata_only
+            - redacted
+            - unavailable
+            - unauthorized
         sourceProviderAttachmentId:
           type: string
           minLength: 1
@@ -3478,6 +3493,62 @@ components:
           minLength: 1
           maxLength: 120
           description: Safe declared media-type essence for permitted email content.
+        participantSourceRole:
+          type: string
+          enum:
+            - sender
+            - recipient
+            - redacted
+          description: Source role at capture time, or redacted when suppressed for the viewer.
+        participantResolutionVersion:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Immutable participant resolution or owner-context version token.
+        participantOrigin:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Immutable surface, worker, mailbox, or system origin token for attribution.
+        participantDisplayState:
+          $ref: "#/components/schemas/ParticipantDisplayState"
+        participantDisplayFreshness:
+          $ref: "#/components/schemas/SourceEvidenceFreshness"
+        participantDisplayObservedAtUtc:
+          type: string
+          format: date-time
+          description: UTC observation timestamp paired with participantDisplayFreshness.
+        participantAuthorityPosture:
+          type: string
+          enum:
+            - resolved-party
+            - non-authoritative-external
+            - non-authoritative-service
+            - non-authoritative-ai
+            - non-authoritative-display
+            - unresolved-no-authority
+            - stale-no-authority
+            - restricted-no-authority
+          description: Explicit non-authoritative or resolved authority posture token for attribution rendering.
+        participantAuthorityUnavailableReason:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: "^[a-z][a-z0-9-]*$"
+          description: Safe machine token explaining why resolved-authority actions remain unavailable.
+        participantFieldRedactions:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            enum:
+              - display-label
+              - party-id
+              - source-role
+              - evidence-reference
+              - evidence-fingerprint
+              - review-actions
+          description: Field-level participant redactions applied consistently across visible markup, accessibility metadata, and off-surface outputs.
     AiResponseProgress:
       type: object
       additionalProperties: false

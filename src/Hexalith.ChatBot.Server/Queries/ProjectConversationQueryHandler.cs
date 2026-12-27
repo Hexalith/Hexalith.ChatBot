@@ -6,6 +6,7 @@ using Grpc.Core;
 
 using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Queries;
+using Hexalith.ChatBot.Server.Adapters.Parties;
 using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Authentication;
 using Hexalith.ChatBot.Server.Authorization;
@@ -32,7 +33,8 @@ internal sealed class ProjectConversationQueryHandler(
     ISystemClock? clock = null,
     IChatBotMetrics? metrics = null,
     EventStoreDomainDiagnostics? diagnostics = null,
-    IMailboxMessageContentSource? messageContentSource = null)
+    IMailboxMessageContentSource? messageContentSource = null,
+    IParticipantDisplayDirectory? participantDisplayDirectory = null)
     : ChatBotReadQueryHandler<ProjectConversationQuery>(requestContextResolver, requestAuthorizer, attempts)
 {
     private const string ReadActivityName = "chatbot.project_conversation.read";
@@ -115,6 +117,15 @@ internal sealed class ProjectConversationQueryHandler(
                 correctedContextBlocked,
                 cancellationToken).ConfigureAwait(false);
             RequireCurrentAuthority(principal);
+            IReadOnlyDictionary<string, ParticipantAttributionEnrichment> participantEnrichments = await BuildParticipantEnrichmentsAsync(
+                query.TenantId,
+                request.ProjectId,
+                page,
+                principal,
+                correctedContextBlocked,
+                nowUtc,
+                cancellationToken).ConfigureAwait(false);
+            RequireCurrentAuthority(principal);
 
             DateTimeOffset cursorExpiresAtUtc = nowUtc.Add(ProjectConversationCursorPosition.DefaultLifetime);
             string? nextCursor = ChatBotReadQueryResultMapper.EncodeNextCursor(
@@ -128,7 +139,8 @@ internal sealed class ProjectConversationQueryHandler(
                 query.CorrelationId,
                 aiContextPackage,
                 correctedContextBlocked,
-                emailEnrichments);
+                emailEnrichments,
+                participantEnrichments);
 
             double? lagSeconds = page.LatestItem is { ProjectedAtUtc: { } projectedAtUtc } latest
                 ? Math.Max(0, (projectedAtUtc.ToUniversalTime() - latest.OccurredAt.ToUniversalTime()).TotalSeconds)
@@ -406,6 +418,384 @@ internal sealed class ProjectConversationQueryHandler(
         }
 
         return EmailSourceContentState.Available;
+    }
+
+    private static readonly HashSet<string> AllowedParticipantFieldRedactions = new(StringComparer.Ordinal)
+    {
+        "display-label",
+        "party-id",
+        "source-role",
+        "evidence-reference",
+        "evidence-fingerprint",
+        "review-actions",
+    };
+
+    private static readonly string[] AllParticipantFieldRedactions =
+    [
+        "display-label",
+        "party-id",
+        "source-role",
+        "evidence-reference",
+        "evidence-fingerprint",
+        "review-actions",
+    ];
+
+    private async Task<IReadOnlyDictionary<string, ParticipantAttributionEnrichment>> BuildParticipantEnrichmentsAsync(
+        string tenantId,
+        string projectId,
+        ProjectConversationPage page,
+        ChatBotAuthorityPrincipal principal,
+        bool correctedContextBlocked,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<ProjectConversationItemView> authoritative = page.AuthoritativeItems ?? page.Items;
+        HashSet<(string AssociationId, long SourceVersion)> priorCorrections = authoritative
+            .Where(item => item.PriorProjectId == projectId && item.CorrectedProjectId != projectId)
+            .Select(static item => (item.AssociationId, item.SourceVersion))
+            .ToHashSet();
+        HashSet<(string AssociationId, string IntakeId)> priorEmails = ProjectConversationItemView
+            .CurrentContextRows(authoritative)
+            .Where(item => ProjectConversationItemView.IsSourceEmailEnrichableKind(item.Kind) &&
+                priorCorrections.Contains((item.AssociationId, item.SourceVersion)))
+            .Select(static item => (item.AssociationId, item.IntakeId))
+            .ToHashSet();
+
+        Dictionary<string, ParticipantAttributionEnrichment> enrichments = new(StringComparer.Ordinal);
+        foreach (ProjectConversationItemView item in page.Items)
+        {
+            if (item.Kind != ProjectConversationItemKind.Participant)
+            {
+                continue;
+            }
+
+            DateTimeOffset defaultObservedAt = item.ProjectedAtUtc ?? item.OccurredAt;
+            if (string.Equals(item.RedactionState, "unauthorized", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(item.ParticipantRedactionState, "unauthorized", StringComparison.OrdinalIgnoreCase))
+            {
+                enrichments[item.ItemId] = UnauthorizedParticipantEnrichment(defaultObservedAt);
+                continue;
+            }
+
+            if (string.Equals(item.RedactionState, "redacted", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(item.ParticipantRedactionState, "redacted", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(item.RedactionState, "audit_only", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(item.ParticipantRedactionState, "audit_only", StringComparison.OrdinalIgnoreCase))
+            {
+                enrichments[item.ItemId] = PreRedactedParticipantEnrichment(defaultObservedAt);
+                continue;
+            }
+
+            bool isResolved = item.ParticipantStatus == ParticipantResolutionStatus.Resolved &&
+                !string.IsNullOrWhiteSpace(item.PartyId) &&
+                item.ParticipantDisplayKind is ProjectConversationParticipantDisplayKind.InternalParticipant
+                    or ProjectConversationParticipantDisplayKind.ExternalParticipant;
+            if (!isResolved)
+            {
+                bool isRestrictedProjection = item.ParticipantDisplayKind == ProjectConversationParticipantDisplayKind.RestrictedParticipant;
+                enrichments[item.ItemId] = isRestrictedProjection
+                    ? UnauthorizedParticipantEnrichment(defaultObservedAt)
+                    : new ParticipantAttributionEnrichment(
+                        ParticipantDisplayState.Unavailable,
+                        SourceEvidenceFreshness.Stale,
+                        defaultObservedAt,
+                        AuthorityPosture: "unresolved-no-authority",
+                        AuthorityUnavailableReason: item.ParticipantStatus == ParticipantResolutionStatus.Quarantined
+                            ? "participant-quarantined"
+                            : item.ParticipantStatus == ParticipantResolutionStatus.Rejected
+                                ? "participant-rejected"
+                                : "unresolved-participant",
+                        SafeActorLabel: string.Empty,
+                        EffectiveActorKind: ProjectConversationActorKind.UnresolvedParticipant,
+                        EffectiveDisplayKind: ProjectConversationParticipantDisplayKind.UnresolvedParticipant,
+                        SuppressPartyId: true);
+                continue;
+            }
+
+            bool isStaleContext = correctedContextBlocked ||
+                item.IsCorrectedContextStale == true ||
+                item.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed ||
+                ProjectConversationItemView.IsSupersededPriorProject(item, projectId, null) ||
+                priorEmails.Contains((item.AssociationId, item.IntakeId));
+
+            if (participantDisplayDirectory is null)
+            {
+                enrichments[item.ItemId] = BuildFallbackResolvedEnrichment(
+                    item,
+                    isStaleContext ? ParticipantDisplayState.Stale : ParticipantDisplayState.Unavailable,
+                    SourceEvidenceFreshness.Stale,
+                    defaultObservedAt,
+                    isStaleContext ? "stale-participant-display" : "participant-display-unavailable");
+                continue;
+            }
+
+            ParticipantDisplaySnapshot snapshot;
+            try
+            {
+                snapshot = await participantDisplayDirectory
+                    .GetSafeDisplayAsync(tenantId, item.PartyId!, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (IsTransientDependencyFailure(ex, cancellationToken))
+            {
+                enrichments[item.ItemId] = BuildFallbackResolvedEnrichment(
+                    item,
+                    ParticipantDisplayState.Unavailable,
+                    SourceEvidenceFreshness.Stale,
+                    nowUtc,
+                    "participant-display-unavailable");
+                continue;
+            }
+
+            RequireCurrentAuthority(principal);
+            enrichments[item.ItemId] = MapParticipantDisplaySnapshot(item, snapshot, isStaleContext, defaultObservedAt);
+        }
+
+        return enrichments;
+    }
+
+    private static ParticipantAttributionEnrichment MapParticipantDisplaySnapshot(
+        ProjectConversationItemView item,
+        ParticipantDisplaySnapshot snapshot,
+        bool isStaleContext,
+        DateTimeOffset defaultObservedAt)
+    {
+        DateTimeOffset observedAt = snapshot.ObservedAtUtc ?? defaultObservedAt;
+        string[] fieldRedactions = (snapshot.RedactedFields ?? [])
+            .Where(static token => !string.IsNullOrWhiteSpace(token) && AllowedParticipantFieldRedactions.Contains(token))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(static token => token, StringComparer.Ordinal)
+            .ToArray();
+
+        ParticipantDisplayState explicitState = snapshot.DisplayState ?? ResolveImplicitDisplayState(snapshot, fieldRedactions);
+        if (explicitState == ParticipantDisplayState.Unauthorized)
+        {
+            return UnauthorizedParticipantEnrichment(observedAt);
+        }
+
+        if (snapshot.DisplayKind == ProjectConversationParticipantDisplayKind.UnresolvedParticipant &&
+            snapshot.DisplayState is null)
+        {
+            return new ParticipantAttributionEnrichment(
+                ParticipantDisplayState.Unavailable,
+                SourceEvidenceFreshness.Stale,
+                observedAt,
+                AuthorityPosture: "unresolved-no-authority",
+                AuthorityUnavailableReason: "unresolved-participant",
+                SafeActorLabel: string.Empty,
+                EffectiveActorKind: ProjectConversationActorKind.UnresolvedParticipant,
+                EffectiveDisplayKind: ProjectConversationParticipantDisplayKind.UnresolvedParticipant,
+                EffectiveParticipantRedactionState: "unavailable",
+                EffectiveItemRedactionState: "unavailable",
+                SuppressPartyId: true);
+        }
+
+        bool isExternal = item.ParticipantDisplayKind == ProjectConversationParticipantDisplayKind.ExternalParticipant ||
+            snapshot.DisplayKind == ProjectConversationParticipantDisplayKind.ExternalParticipant;
+        ProjectConversationParticipantDisplayKind effectiveDisplayKind = isExternal
+            ? ProjectConversationParticipantDisplayKind.ExternalParticipant
+            : ProjectConversationParticipantDisplayKind.InternalParticipant;
+        ProjectConversationActorKind effectiveActorKind = isExternal
+            ? ProjectConversationActorKind.ExternalParticipant
+            : ProjectConversationActorKind.InternalParticipant;
+
+        HashSet<string> redactedSet = new(fieldRedactions, StringComparer.Ordinal);
+        if (explicitState == ParticipantDisplayState.Redacted && redactedSet.Count == 0)
+        {
+            _ = redactedSet.Add("display-label");
+        }
+
+        bool suppressDisplayLabel = redactedSet.Contains("display-label");
+        bool suppressPartyId = redactedSet.Contains("party-id");
+        bool suppressSourceRole = redactedSet.Contains("source-role");
+        bool suppressEvidenceRef = redactedSet.Contains("evidence-reference");
+        bool suppressEvidenceFingerprint = redactedSet.Contains("evidence-fingerprint");
+        bool suppressReviewActions = redactedSet.Contains("review-actions");
+
+        SourceEvidenceFreshness freshness = snapshot.Freshness ?? explicitState switch
+        {
+            ParticipantDisplayState.Stale or ParticipantDisplayState.Unavailable => SourceEvidenceFreshness.Stale,
+            _ => SourceEvidenceFreshness.Fresh,
+        };
+        if (isStaleContext && freshness == SourceEvidenceFreshness.Fresh)
+        {
+            freshness = SourceEvidenceFreshness.Stale;
+        }
+
+        bool isStaleOrExpired = isStaleContext ||
+            explicitState == ParticipantDisplayState.Stale ||
+            freshness is SourceEvidenceFreshness.Stale or SourceEvidenceFreshness.Expired;
+
+        string? sanitizedLabel = suppressDisplayLabel || isStaleOrExpired || explicitState == ParticipantDisplayState.Unavailable
+            ? null
+            : SanitizeParticipantDisplayLabel(snapshot.SafeDisplayLabel);
+
+        ParticipantDisplayState effectiveState = explicitState switch
+        {
+            ParticipantDisplayState.Redacted => ParticipantDisplayState.Redacted,
+            _ when redactedSet.Count > 0 => ParticipantDisplayState.Redacted,
+            ParticipantDisplayState.Unavailable => ParticipantDisplayState.Unavailable,
+            _ when isStaleOrExpired => ParticipantDisplayState.Stale,
+            _ when !string.IsNullOrWhiteSpace(sanitizedLabel) => ParticipantDisplayState.Available,
+            _ => ParticipantDisplayState.StableIdFallback,
+        };
+
+        string safeActorLabel = effectiveState == ParticipantDisplayState.Available && sanitizedLabel is not null
+            ? sanitizedLabel
+            : !suppressPartyId && !string.IsNullOrWhiteSpace(item.PartyId) && effectiveState is ParticipantDisplayState.StableIdFallback or ParticipantDisplayState.Stale or ParticipantDisplayState.Unavailable
+                ? item.PartyId!
+                : string.Empty;
+
+        string authorityPosture;
+        string? unavailableReason = null;
+        if (effectiveState == ParticipantDisplayState.Redacted && suppressPartyId)
+        {
+            authorityPosture = "restricted-no-authority";
+            unavailableReason = "participant-redacted";
+        }
+        else if (isStaleOrExpired)
+        {
+            authorityPosture = "stale-no-authority";
+            unavailableReason = effectiveState == ParticipantDisplayState.Unavailable
+                ? "participant-display-unavailable"
+                : "stale-participant-display";
+        }
+        else if (effectiveState == ParticipantDisplayState.Unavailable)
+        {
+            authorityPosture = "stale-no-authority";
+            unavailableReason = "participant-display-unavailable";
+        }
+        else if (isExternal)
+        {
+            authorityPosture = "non-authoritative-external";
+            unavailableReason = "non-authoritative-actor";
+        }
+        else if (effectiveState == ParticipantDisplayState.Redacted)
+        {
+            authorityPosture = "non-authoritative-display";
+            unavailableReason = "participant-redacted";
+        }
+        else
+        {
+            authorityPosture = "resolved-party";
+        }
+
+        string effectiveParticipantRedaction = redactedSet.Count > 0 || effectiveState == ParticipantDisplayState.Redacted
+            ? "redacted"
+            : effectiveState == ParticipantDisplayState.Unavailable
+                ? "unavailable"
+                : "metadata_only";
+
+        string[]? sortedRedactions = redactedSet.Count > 0
+            ? redactedSet.OrderBy(static token => token, StringComparer.Ordinal).ToArray()
+            : null;
+
+        return new ParticipantAttributionEnrichment(
+            effectiveState,
+            freshness,
+            observedAt,
+            authorityPosture,
+            unavailableReason,
+            safeActorLabel,
+            effectiveActorKind,
+            effectiveDisplayKind,
+            effectiveParticipantRedaction,
+            EffectiveItemRedactionState: effectiveParticipantRedaction,
+            FieldRedactions: sortedRedactions,
+            SuppressPartyId: suppressPartyId,
+            SuppressSourceRole: suppressSourceRole,
+            SuppressEvidenceReference: suppressEvidenceRef,
+            SuppressEvidenceFingerprint: suppressEvidenceFingerprint,
+            SuppressReviewActions: suppressReviewActions);
+    }
+
+    private static ParticipantDisplayState ResolveImplicitDisplayState(
+        ParticipantDisplaySnapshot snapshot,
+        string[] fieldRedactions)
+    {
+        if (snapshot.DisplayKind == ProjectConversationParticipantDisplayKind.RestrictedParticipant)
+        {
+            return ParticipantDisplayState.Unauthorized;
+        }
+
+        if (snapshot.DisplayKind == ProjectConversationParticipantDisplayKind.UnresolvedParticipant)
+        {
+            return ParticipantDisplayState.Unavailable;
+        }
+
+        if (fieldRedactions.Length > 0)
+        {
+            return ParticipantDisplayState.Redacted;
+        }
+
+        return string.IsNullOrWhiteSpace(snapshot.SafeDisplayLabel)
+            ? ParticipantDisplayState.StableIdFallback
+            : ParticipantDisplayState.Available;
+    }
+
+    private static ParticipantAttributionEnrichment PreRedactedParticipantEnrichment(DateTimeOffset observedAt)
+        => new(
+            ParticipantDisplayState.Redacted,
+            SourceEvidenceFreshness.Fresh,
+            observedAt,
+            AuthorityPosture: "restricted-no-authority",
+            AuthorityUnavailableReason: "participant-redacted",
+            SafeActorLabel: string.Empty,
+            EffectiveParticipantRedactionState: "redacted",
+            EffectiveItemRedactionState: "redacted",
+            FieldRedactions: AllParticipantFieldRedactions,
+            SuppressPartyId: true,
+            SuppressSourceRole: true,
+            SuppressEvidenceReference: true,
+            SuppressEvidenceFingerprint: true,
+            SuppressReviewActions: true);
+
+    private static ParticipantAttributionEnrichment BuildFallbackResolvedEnrichment(
+        ProjectConversationItemView item,
+        ParticipantDisplayState state,
+        SourceEvidenceFreshness freshness,
+        DateTimeOffset observedAt,
+        string unavailableReason)
+        => new(
+            state,
+            freshness,
+            observedAt,
+            AuthorityPosture: "stale-no-authority",
+            AuthorityUnavailableReason: unavailableReason,
+            SafeActorLabel: item.PartyId ?? string.Empty,
+            EffectiveActorKind: item.ActorKind,
+            EffectiveDisplayKind: item.ParticipantDisplayKind,
+            EffectiveParticipantRedactionState: state == ParticipantDisplayState.Unavailable ? "unavailable" : "metadata_only",
+            EffectiveItemRedactionState: state == ParticipantDisplayState.Unavailable ? "unavailable" : "metadata_only");
+
+    private static ParticipantAttributionEnrichment UnauthorizedParticipantEnrichment(DateTimeOffset observedAt)
+        => new(
+            ParticipantDisplayState.Unauthorized,
+            SourceEvidenceFreshness.Expired,
+            observedAt,
+            AuthorityPosture: "restricted-no-authority",
+            AuthorityUnavailableReason: "participant-unauthorized",
+            SafeActorLabel: string.Empty,
+            EffectiveActorKind: ProjectConversationActorKind.RestrictedParticipant,
+            EffectiveDisplayKind: ProjectConversationParticipantDisplayKind.RestrictedParticipant,
+            EffectiveParticipantRedactionState: "unauthorized",
+            EffectiveItemRedactionState: "unauthorized",
+            FieldRedactions: AllParticipantFieldRedactions,
+            SuppressPartyId: true,
+            SuppressSourceRole: true,
+            SuppressEvidenceReference: true,
+            SuppressEvidenceFingerprint: true,
+            SuppressReviewActions: true);
+
+    private static string? SanitizeParticipantDisplayLabel(string? raw)
+    {
+        string? sanitized = EmailContentSanitizer.SanitizeSingleLine(raw, 120);
+        if (string.IsNullOrWhiteSpace(sanitized) || sanitized.Contains('@', StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return sanitized;
     }
 
     private static string CursorScope(string tenantId, string projectId)

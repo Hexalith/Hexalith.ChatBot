@@ -52,4 +52,10 @@ public enum ProjectConversationActorKind
 
     [EnumMember(Value = "mcp")]
     Mcp,
+
+    [EnumMember(Value = "ui-api")]
+    UiApi,
+
+    [EnumMember(Value = "system-process")]
+    SystemProcess,
 }

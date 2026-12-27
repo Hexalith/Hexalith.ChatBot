@@ -119,6 +119,12 @@ body {
     margin: 0;
 }
 
+.chatbot-actor-badge__origin,
+.chatbot-actor-badge__role,
+.chatbot-actor-badge__posture {
+    overflow-wrap: anywhere;
+}
+
 .chatbot-email-conversation-item__body,
 .chatbot-email-conversation-item__redacted {
     margin: 0;
@@ -206,6 +212,7 @@ body {
 .chatbot-ai-action-preview__reason,
 .chatbot-conversation-status-summary__reason,
 .chatbot-participant-conversation-item__reason,
+.chatbot-participant-conversation-item__authority,
 .chatbot-decision-conversation-item__reason,
 .chatbot-attachment-conversation-item__reason,
 .chatbot-approval-conversation-item__reason,

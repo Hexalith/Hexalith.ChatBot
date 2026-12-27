@@ -535,6 +535,15 @@ public sealed class ProjectConversationService(IChatBotClient client)
             EmailContentMediaType = item.EmailContentMediaType,
             IsExternalSender = item.ExternalSender?.ExternalSender == true,
             IsDelegatedSender = item.DelegatedSender is not null,
+            ParticipantSourceRole = WireToken(item.ParticipantSourceRole),
+            ParticipantResolutionVersion = item.ParticipantResolutionVersion,
+            ParticipantOrigin = item.ParticipantOrigin,
+            ParticipantDisplayState = WireToken(item.ParticipantDisplayState),
+            ParticipantDisplayFreshness = WireToken(item.ParticipantDisplayFreshness),
+            ParticipantDisplayObservedAtUtc = item.ParticipantDisplayObservedAtUtc,
+            ParticipantAuthorityPosture = WireToken(item.ParticipantAuthorityPosture),
+            ParticipantAuthorityUnavailableReason = item.ParticipantAuthorityUnavailableReason,
+            ParticipantFieldRedactions = item.ParticipantFieldRedactions?.Select(WireToken).Where(static token => !string.IsNullOrWhiteSpace(token)).Select(static token => token!).ToArray() ?? [],
         };
 
     private static ProjectConversationItemStatusSummaryModel MapStatusSummary(ProjectConversationItemStatusSummary? summary)

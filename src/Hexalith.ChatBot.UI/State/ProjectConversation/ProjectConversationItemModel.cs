@@ -253,6 +253,33 @@ public sealed record ProjectConversationItemModel(
     /// <summary>Gets a value indicating whether the source email used a delegated sender posture.</summary>
     public bool IsDelegatedSender { get; init; }
 
+    /// <summary>Gets the participant source role at capture time (<c>sender</c>, <c>recipient</c>, or <c>redacted</c>).</summary>
+    public string? ParticipantSourceRole { get; init; }
+
+    /// <summary>Gets the immutable participant resolution or owner-context version token.</summary>
+    public string? ParticipantResolutionVersion { get; init; }
+
+    /// <summary>Gets the immutable surface, worker, mailbox, or system origin token.</summary>
+    public string? ParticipantOrigin { get; init; }
+
+    /// <summary>Gets the canonical wire token for owner-context participant display visibility/staleness state.</summary>
+    public string? ParticipantDisplayState { get; init; }
+
+    /// <summary>Gets the canonical wire token (<c>fresh</c>, <c>stale</c>, or <c>expired</c>) for participant display freshness.</summary>
+    public string? ParticipantDisplayFreshness { get; init; }
+
+    /// <summary>Gets the UTC observation timestamp paired with <see cref="ParticipantDisplayFreshness"/>.</summary>
+    public DateTimeOffset? ParticipantDisplayObservedAtUtc { get; init; }
+
+    /// <summary>Gets the explicit authority posture token for attribution rendering.</summary>
+    public string? ParticipantAuthorityPosture { get; init; }
+
+    /// <summary>Gets the safe machine reason token explaining why resolved-authority actions remain unavailable.</summary>
+    public string? ParticipantAuthorityUnavailableReason { get; init; }
+
+    /// <summary>Gets the field-level participant redactions applied consistently across visible and off-surface outputs.</summary>
+    public IReadOnlyList<string> ParticipantFieldRedactions { get; init; } = [];
+
     public bool IsAiResponseActive
         => AiResponseProgress is { IsTerminal: false } &&
             ProjectConversationAiResponseProgressStates.IsActive(AiResponseProgress.State);

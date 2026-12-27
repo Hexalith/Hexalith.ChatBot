@@ -1404,4 +1404,47 @@
   <data name="EmailOffSurface_DisabledReason" xml:space="preserve"><value>Le contenu source restreint de l’e-mail ne peut pas être copié, exporté ni lu à voix haute.</value></data>
   <data name="Decision_AuditOnly_Value" xml:space="preserve"><value>Audit uniquement</value></data>
   <data name="Decision_Unauthorized_Value" xml:space="preserve"><value>Non autorisé</value></data>
+  <data name="ActorOrigin_Label" xml:space="preserve"><value>Origine</value></data>
+  <data name="ActorOrigin_UiApi" xml:space="preserve"><value>UI/API</value></data>
+  <data name="ActorOrigin_Mailbox" xml:space="preserve"><value>Boîte aux lettres</value></data>
+  <data name="ActorOrigin_Worker" xml:space="preserve"><value>Agent d’arrière-plan</value></data>
+  <data name="ActorOrigin_Service" xml:space="preserve"><value>Client de service</value></data>
+  <data name="ActorOrigin_Cli" xml:space="preserve"><value>CLI</value></data>
+  <data name="ActorOrigin_Mcp" xml:space="preserve"><value>MCP</value></data>
+  <data name="ActorOrigin_Ai" xml:space="preserve"><value>Acteur IA</value></data>
+  <data name="ActorOrigin_System" xml:space="preserve"><value>Processus système</value></data>
+  <data name="ActorOrigin_External" xml:space="preserve"><value>Partie externe</value></data>
+  <data name="ActorAuthority_PostureLabel" xml:space="preserve"><value>Posture d’autorité</value></data>
+  <data name="ActorAuthority_ResolvedParty" xml:space="preserve"><value>Participant résolu</value></data>
+  <data name="ActorAuthority_NonAuthoritativeExternal" xml:space="preserve"><value>Externe — sans autorité Projet</value></data>
+  <data name="ActorAuthority_NonAuthoritativeService" xml:space="preserve"><value>Client de service — sans autorité Projet</value></data>
+  <data name="ActorAuthority_NonAuthoritativeAi" xml:space="preserve"><value>Acteur IA — sans autorité Projet</value></data>
+  <data name="ActorAuthority_NonAuthoritativeDisplay" xml:space="preserve"><value>Rôle d’affichage seul — sans autorité Projet</value></data>
+  <data name="ActorAuthority_Unresolved" xml:space="preserve"><value>Non résolu — sans autorité Projet</value></data>
+  <data name="ActorAuthority_Stale" xml:space="preserve"><value>Affichage obsolète — ne peut pas autoriser d’actions</value></data>
+  <data name="ActorAuthority_Restricted" xml:space="preserve"><value>Restreint — sans autorité Projet</value></data>
+  <data name="ActorBadge_AccessibleLabelWithContext" xml:space="preserve"><value>Acteur {0} : {1} ({2})</value></data>
+  <data name="Participant_SourceRole_Label" xml:space="preserve"><value>Rôle source</value></data>
+  <data name="Participant_SourceRole_Sender" xml:space="preserve"><value>Expéditeur</value></data>
+  <data name="Participant_SourceRole_Recipient" xml:space="preserve"><value>Destinataire</value></data>
+  <data name="Participant_SourceRole_Redacted" xml:space="preserve"><value>Rôle expurgé</value></data>
+  <data name="Participant_ResolutionVersion_Label" xml:space="preserve"><value>Version de résolution</value></data>
+  <data name="Participant_DisplayState_Label" xml:space="preserve"><value>État d’affichage</value></data>
+  <data name="Participant_DisplayFreshness_Label" xml:space="preserve"><value>Fraîcheur d’affichage</value></data>
+  <data name="Participant_DisplayState_Available" xml:space="preserve"><value>Affichage propriétaire autorisé</value></data>
+  <data name="Participant_DisplayState_StableIdFallback" xml:space="preserve"><value>Repli sur l’identifiant Party stable</value></data>
+  <data name="Participant_DisplayState_Stale" xml:space="preserve"><value>Métadonnées d’affichage obsolètes</value></data>
+  <data name="Participant_DisplayState_Unavailable" xml:space="preserve"><value>Métadonnées d’affichage indisponibles</value></data>
+  <data name="Participant_DisplayState_Redacted" xml:space="preserve"><value>Détails du participant expurgés</value></data>
+  <data name="Participant_DisplayState_Unauthorized" xml:space="preserve"><value>Détails du participant restreints</value></data>
+  <data name="Participant_AuthorityAction_Label" xml:space="preserve"><value>Actions nécessitant une autorité résolue</value></data>
+  <data name="Participant_AuthorityUnavailable_Unresolved" xml:space="preserve"><value>Les actions nécessitant une autorité résolue restent indisponibles tant que la résolution du participant n’est pas vérifiée.</value></data>
+  <data name="Participant_AuthorityUnavailable_Stale" xml:space="preserve"><value>Les métadonnées d’affichage obsolètes du participant ne peuvent pas autoriser d’actions de confiance avant actualisation.</value></data>
+  <data name="Participant_AuthorityUnavailable_Directory" xml:space="preserve"><value>Les métadonnées d’affichage du participant sont actuellement indisponibles ; les actions nécessitant une autorité résolue restent indisponibles.</value></data>
+  <data name="Participant_AuthorityUnavailable_Redacted" xml:space="preserve"><value>Un ou plusieurs détails du participant sont expurgés pour votre accès actuel ; les actions nécessitant une autorité résolue restent indisponibles.</value></data>
+  <data name="Participant_AuthorityUnavailable_Unauthorized" xml:space="preserve"><value>Vous n’êtes pas autorisé à consulter les détails de ce participant ni à effectuer d’actions nécessitant une autorité résolue.</value></data>
+  <data name="Participant_AuthorityUnavailable_NonAuthoritative" xml:space="preserve"><value>Les expéditeurs externes, clients de service, acteurs IA et rôles d’affichage n’accordent pas d’autorité Projet.</value></data>
+  <data name="Participant_OffSurface_DisabledReason" xml:space="preserve"><value>Les détails restreints du participant ne peuvent pas être copiés, exportés ni lus à voix haute.</value></data>
+  <data name="Participant_OffSurface_EscalationGuidance" xml:space="preserve"><value>Demandez une revue autorisée du participant ou actualisez avant de vous fier à son identité.</value></data>
+  <data name="Participant_Explanation_DisclosedTemplate" xml:space="preserve"><value>Explication de l’autorité du participant : {0}</value></data>
 </root>

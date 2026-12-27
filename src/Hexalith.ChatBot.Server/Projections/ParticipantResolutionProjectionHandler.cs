@@ -28,8 +28,18 @@ internal sealed class ParticipantResolutionProjectionHandler(
         ParticipantResolutionView? existing = await store
             .GetAsync(notification.TenantId, notification.ResolutionId, notification.SourceParticipantId, cancellationToken)
             .ConfigureAwait(false);
-        if (existing is not null && existing.SourceVersion >= notification.SourceVersion)
+        if (existing is not null && existing.SourceVersion > notification.SourceVersion)
         {
+            return ProjectionOutcome.Ignored;
+        }
+
+        if (existing is not null && existing.SourceVersion == notification.SourceVersion)
+        {
+            if (conversationStore is not null)
+            {
+                await conversationStore.UpsertParticipantResolutionAsync(existing, cancellationToken).ConfigureAwait(false);
+            }
+
             return ProjectionOutcome.Ignored;
         }
 
@@ -43,6 +53,16 @@ internal sealed class ParticipantResolutionProjectionHandler(
             : ProjectConversationParticipantDisplayKind.UnresolvedParticipant;
         ParticipantResolutionStatus status = notification.Status == ParticipantResolutionStatus.Resolved && !proven
             ? ParticipantResolutionStatus.Unresolved : notification.Status;
+
+        string? safeSourceRole = notification.SourceRole is "sender" or "recipient"
+            ? notification.SourceRole
+            : existing?.SourceRole;
+        string? safePartyOwnerVersion = proven && ParticipantResolutionMetadata.Safe(notification.PartyOwnerVersion)
+            ? notification.PartyOwnerVersion
+            : null;
+        string safeSurfaceOrigin = ParticipantResolutionProjectionTranslator.NormalizeSurfaceOrigin(notification.SurfaceOrigin)
+            ?? ParticipantResolutionProjectionTranslator.NormalizeSurfaceOrigin(existing?.SurfaceOrigin)
+            ?? "mailbox";
 
         ParticipantResolutionView view = new(
             notification.TenantId,
@@ -74,7 +94,10 @@ internal sealed class ParticipantResolutionProjectionHandler(
             existing?.RecordedAt ?? notification.RecordedAt,
             clock.UtcNow,
             notification.ParticipantWorkflowId ?? existing?.ParticipantWorkflowId,
-            notification.PredecessorWorkflowId ?? existing?.PredecessorWorkflowId);
+            notification.PredecessorWorkflowId ?? existing?.PredecessorWorkflowId,
+            safeSourceRole,
+            safePartyOwnerVersion,
+            safeSurfaceOrigin);
 
         await store.SaveAsync(view, cancellationToken).ConfigureAwait(false);
         if (conversationStore is not null)

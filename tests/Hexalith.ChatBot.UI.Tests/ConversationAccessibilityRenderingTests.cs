@@ -159,7 +159,9 @@ public sealed class ConversationAccessibilityRenderingTests
                 Ids(stream).Where(id => id != titleId).ShouldBe(
                 [
                     $"chatbot-evidence-item:participant-{scope}-participant-evidence-reason",
+                    $"participant-item:participant-{scope}-accessible-description",
                     $"participant-item:participant-{scope}-unavailable-reason",
+                    $"participant-authority-item:participant-{scope}-disabled-reason",
                     $"chatbot-evidence-item:participant-{scope}-participant-evidence-chip-reason",
                     $"chatbot-evidence-item:attachment-{scope}-attachment-evidence-reason",
                     $"attachment-item:attachment-{scope}-unavailable-reason",

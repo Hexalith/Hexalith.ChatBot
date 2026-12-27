@@ -18,8 +18,10 @@
                                      UnavailableReason="@UnavailableReason"
                                      StableId="@($"{Item.ItemId}{ScopeSuffix}-attachment-evidence")" />
                 <FluentText As="TextTag.Span" Class="chatbot-attachment-conversation-item__status">@LocalizedStatus</FluentText>
-                <ChatBotActorBadge Category="ChatBotActorCategory.MailboxEvent"
-                                   DisplayLabel="@UiText[ChatBotUiTextKey.AttachmentActorLabel]" />
+                <ChatBotActorBadge Category="@ChatBotActorAttribution.ResolveCategory(Item.ActorKind, Item.SurfaceOrigin, Item.IsExternalSender, ChatBotActorCategory.MailboxEvent)"
+                                   DisplayLabel="@UiText[ChatBotUiTextKey.AttachmentActorLabel]"
+                                   OriginLabel="@UiText.ActorOriginText(ChatBotActorAttribution.ResolveOriginToken(Item.ActorKind, Item.ParticipantOrigin, Item.SurfaceOrigin, Item.SourceProvenance))"
+                                   AuthorityPostureLabel="@(ChatBotActorAttribution.ResolveAuthorityPostureToken(Item.ActorKind, ChatBotActorAttribution.ResolveCategory(Item.ActorKind, Item.SurfaceOrigin, Item.IsExternalSender, ChatBotActorCategory.MailboxEvent), Item.ParticipantAuthorityPosture, Item.IsExternalSender) is { } p ? UiText.ActorAuthorityPostureText(p) : null)" />
                 <time datetime="@FormatUtc(Item.OccurredAt)"
                       class="chatbot-metadata">
                     @FormatDisplayUtc(Item.OccurredAt)

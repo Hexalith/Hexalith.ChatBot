@@ -26,7 +26,10 @@ public sealed record ParticipantResolutionView(
     DateTimeOffset RecordedAt,
     DateTimeOffset LastUpdatedAt,
     string? ParticipantWorkflowId = null,
-    string? PredecessorWorkflowId = null)
+    string? PredecessorWorkflowId = null,
+    string? SourceRole = null,
+    string? PartyOwnerVersion = null,
+    string? SurfaceOrigin = null)
 {
     public const string CurrentSchemaVersion = "chatbot.participant-resolution-view.v1";
     public const string CurrentDerivationKernelVersion = "participant-resolution.kernel.v1";

@@ -9,4 +9,5 @@ public sealed record ParticipantResolutionResumed(
     string ResolutionId, string IntakeId, string SourceMailboxId, string SourceParticipantId,
     string PredecessorWorkflowId, string ParticipantWorkflowId, string EvidenceReference, string EvidenceFingerprint,
     ParticipantResolutionObservation Observation, string FreshEvidenceRef,
-    ParticipantResolutionBlockedReason Reason = ParticipantResolutionBlockedReason.UnresolvedParticipant) : IEventPayload;
+    ParticipantResolutionBlockedReason Reason = ParticipantResolutionBlockedReason.UnresolvedParticipant,
+    string? SourceRole = null, string? SurfaceOrigin = null) : IEventPayload;

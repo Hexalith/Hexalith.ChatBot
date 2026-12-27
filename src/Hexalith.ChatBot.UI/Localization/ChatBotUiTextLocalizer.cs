@@ -39,6 +39,93 @@ public sealed class ChatBotUiTextLocalizer(IStringLocalizer<SharedResource> loca
     public string ActorBadgeAccessibleLabel(ChatBotActorCategory category, string displayLabel)
         => Get(ChatBotUiTextKey.ActorBadgeAccessibleLabel, ActorCategoryLabel(category), displayLabel);
 
+    public string ActorBadgeAccessibleLabel(
+        ChatBotActorCategory category,
+        string displayLabel,
+        string? originLabel,
+        string? roleLabel = null,
+        string? authorityPostureLabel = null)
+    {
+        List<string> contextParts = [];
+        if (!string.IsNullOrWhiteSpace(roleLabel))
+        {
+            contextParts.Add(roleLabel);
+        }
+
+        if (!string.IsNullOrWhiteSpace(originLabel))
+        {
+            contextParts.Add($"{Get(ChatBotUiTextKey.ActorOriginLabel)}: {originLabel}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(authorityPostureLabel))
+        {
+            contextParts.Add(authorityPostureLabel);
+        }
+
+        return contextParts.Count == 0
+            ? ActorBadgeAccessibleLabel(category, displayLabel)
+            : Get(ChatBotUiTextKey.ActorBadgeAccessibleLabelWithContext, ActorCategoryLabel(category), displayLabel, string.Join(", ", contextParts));
+    }
+
+    public string ActorOriginText(string? originToken)
+        => Get(originToken?.Trim().ToLowerInvariant() switch
+        {
+            "ui" or "api" or "ui-api" or "ui-composer" or "uicomposer" => ChatBotUiTextKey.ActorOriginUiApi,
+            "mailbox" or "m365-mailbox-intake" or "m365mailboxintake" => ChatBotUiTextKey.ActorOriginMailbox,
+            "worker" or "background-worker" => ChatBotUiTextKey.ActorOriginWorker,
+            "service" or "service-client" => ChatBotUiTextKey.ActorOriginService,
+            "cli" => ChatBotUiTextKey.ActorOriginCli,
+            "mcp" => ChatBotUiTextKey.ActorOriginMcp,
+            "ai" or "ai-actor" => ChatBotUiTextKey.ActorOriginAi,
+            "system" or "system-process" or "workflow" => ChatBotUiTextKey.ActorOriginSystem,
+            "external" or "external-party" => ChatBotUiTextKey.ActorOriginExternal,
+            _ => ChatBotUiTextKey.ActorOriginMailbox,
+        });
+
+    public string ActorAuthorityPostureText(string? postureToken)
+        => Get(postureToken?.Trim().ToLowerInvariant() switch
+        {
+            "resolved-party" => ChatBotUiTextKey.ActorAuthorityResolvedParty,
+            "non-authoritative-external" => ChatBotUiTextKey.ActorAuthorityNonAuthoritativeExternal,
+            "non-authoritative-service" => ChatBotUiTextKey.ActorAuthorityNonAuthoritativeService,
+            "non-authoritative-ai" => ChatBotUiTextKey.ActorAuthorityNonAuthoritativeAi,
+            "non-authoritative-display" => ChatBotUiTextKey.ActorAuthorityNonAuthoritativeDisplay,
+            "unresolved-no-authority" => ChatBotUiTextKey.ActorAuthorityUnresolved,
+            "stale-no-authority" => ChatBotUiTextKey.ActorAuthorityStale,
+            "restricted-no-authority" => ChatBotUiTextKey.ActorAuthorityRestricted,
+            _ => ChatBotUiTextKey.ActorAuthorityNonAuthoritativeDisplay,
+        });
+
+    public string ParticipantSourceRoleText(string? roleToken)
+        => Get(roleToken?.Trim().ToLowerInvariant() switch
+        {
+            "sender" => ChatBotUiTextKey.ParticipantSourceRoleSender,
+            "recipient" => ChatBotUiTextKey.ParticipantSourceRoleRecipient,
+            _ => ChatBotUiTextKey.ParticipantSourceRoleRedacted,
+        });
+
+    public string ParticipantDisplayStateText(string? stateToken)
+        => Get(stateToken?.Trim().ToLowerInvariant() switch
+        {
+            "available" => ChatBotUiTextKey.ParticipantDisplayStateAvailable,
+            "stable-id-fallback" or "stableidfallback" => ChatBotUiTextKey.ParticipantDisplayStateStableIdFallback,
+            "stale" => ChatBotUiTextKey.ParticipantDisplayStateStale,
+            "redacted" => ChatBotUiTextKey.ParticipantDisplayStateRedacted,
+            "unauthorized" => ChatBotUiTextKey.ParticipantDisplayStateUnauthorized,
+            _ => ChatBotUiTextKey.ParticipantDisplayStateUnavailable,
+        });
+
+    public string ParticipantAuthorityUnavailableText(string? reasonToken)
+        => Get(reasonToken?.Trim().ToLowerInvariant() switch
+        {
+            "stale-participant-display" => ChatBotUiTextKey.ParticipantAuthorityUnavailableStale,
+            "participant-display-unavailable" => ChatBotUiTextKey.ParticipantAuthorityUnavailableDirectory,
+            "participant-redacted" => ChatBotUiTextKey.ParticipantAuthorityUnavailableRedacted,
+            "participant-unauthorized" => ChatBotUiTextKey.ParticipantAuthorityUnavailableUnauthorized,
+            "non-authoritative-actor" => ChatBotUiTextKey.ParticipantAuthorityUnavailableNonAuthoritative,
+            _ => ChatBotUiTextKey.ParticipantAuthorityUnavailableUnresolved,
+        });
+
     public string ActorBadgeResolveAccessibleLabel(ChatBotActorCategory category, string displayLabel)
         => Get(ChatBotUiTextKey.ActorBadgeResolveAccessibleLabel, ActorCategoryLabel(category), displayLabel);
 

@@ -7,4 +7,5 @@ namespace Hexalith.ChatBot.Server.Association.Participants;
 public sealed record ParticipantWorkflowSlot(
     string ResolutionId, string IntakeId, string SourceParticipantId, string WorkflowId,
     string SourceMailboxId, string EvidenceReference, string EvidenceFingerprint, ParticipantResolutionStatus Status,
-    ParticipantResolutionObservation? Observation, string? PredecessorWorkflowId = null, string? FreshEvidenceRef = null);
+    ParticipantResolutionObservation? Observation, string? PredecessorWorkflowId = null, string? FreshEvidenceRef = null,
+    string? SourceRole = null);

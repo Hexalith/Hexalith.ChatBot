@@ -3893,6 +3893,36 @@ namespace Hexalith.ChatBot.Client.Generated
         [System.Runtime.Serialization.EnumMember(Value = @"mcp")]
         Mcp = 14,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"ui-api")]
+        UiApi = 15,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"system-process")]
+        SystemProcess = 16,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum ParticipantDisplayState
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"available")]
+        Available = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"stable-id-fallback")]
+        StableIdFallback = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"stale")]
+        Stale = 2,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"unavailable")]
+        Unavailable = 3,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"redacted")]
+        Redacted = 4,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"unauthorized")]
+        Unauthorized = 5,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -4487,6 +4517,9 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
         public ProjectConversationActorKind ActorKind { get; set; } = default!;
 
+        /// <summary>
+        /// Authorized actor display label, stable PartyId fallback, or empty string when redacted/unresolved.
+        /// </summary>
         [Newtonsoft.Json.JsonProperty("actorLabel", Required = Newtonsoft.Json.Required.Always)]
         public string ActorLabel { get; set; } = default!;
 
@@ -5293,6 +5326,58 @@ namespace Hexalith.ChatBot.Client.Generated
         /// </summary>
         [Newtonsoft.Json.JsonProperty("emailContentMediaType", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string? EmailContentMediaType { get; set; } = default!;
+
+        /// <summary>
+        /// Source role at capture time, or redacted when suppressed for the viewer.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("participantSourceRole", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public ProjectConversationItemParticipantSourceRole? ParticipantSourceRole { get; set; } = default!;
+
+        /// <summary>
+        /// Immutable participant resolution or owner-context version token.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("participantResolutionVersion", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? ParticipantResolutionVersion { get; set; } = default!;
+
+        /// <summary>
+        /// Immutable surface, worker, mailbox, or system origin token for attribution.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("participantOrigin", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? ParticipantOrigin { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("participantDisplayState", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public ParticipantDisplayState? ParticipantDisplayState { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("participantDisplayFreshness", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public SourceEvidenceFreshness? ParticipantDisplayFreshness { get; set; } = default!;
+
+        /// <summary>
+        /// UTC observation timestamp paired with participantDisplayFreshness.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("participantDisplayObservedAtUtc", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTimeOffset? ParticipantDisplayObservedAtUtc { get; set; } = default!;
+
+        /// <summary>
+        /// Explicit non-authoritative or resolved authority posture token for attribution rendering.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("participantAuthorityPosture", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public ProjectConversationItemParticipantAuthorityPosture? ParticipantAuthorityPosture { get; set; } = default!;
+
+        /// <summary>
+        /// Safe machine token explaining why resolved-authority actions remain unavailable.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("participantAuthorityUnavailableReason", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? ParticipantAuthorityUnavailableReason { get; set; } = default!;
+
+        /// <summary>
+        /// Field-level participant redactions applied consistently across visible markup, accessibility metadata, and off-surface outputs.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("participantFieldRedactions", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore, ItemConverterType = typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public System.Collections.Generic.ICollection<ParticipantFieldRedactions>? ParticipantFieldRedactions { get; set; } = default!;
 
     }
 
@@ -12142,6 +12227,15 @@ namespace Hexalith.ChatBot.Client.Generated
         [System.Runtime.Serialization.EnumMember(Value = @"metadata_only")]
         Metadata_only = 0,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"redacted")]
+        Redacted = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"unavailable")]
+        Unavailable = 2,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"unauthorized")]
+        Unauthorized = 3,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -12324,6 +12418,75 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [System.Runtime.Serialization.EnumMember(Value = @"unsafe-context")]
         UnsafeContext = 19,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum ProjectConversationItemParticipantSourceRole
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"sender")]
+        Sender = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"recipient")]
+        Recipient = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"redacted")]
+        Redacted = 2,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum ProjectConversationItemParticipantAuthorityPosture
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"resolved-party")]
+        ResolvedParty = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"non-authoritative-external")]
+        NonAuthoritativeExternal = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"non-authoritative-service")]
+        NonAuthoritativeService = 2,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"non-authoritative-ai")]
+        NonAuthoritativeAi = 3,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"non-authoritative-display")]
+        NonAuthoritativeDisplay = 4,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"unresolved-no-authority")]
+        UnresolvedNoAuthority = 5,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"stale-no-authority")]
+        StaleNoAuthority = 6,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"restricted-no-authority")]
+        RestrictedNoAuthority = 7,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum ParticipantFieldRedactions
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"display-label")]
+        DisplayLabel = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"party-id")]
+        PartyId = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"source-role")]
+        SourceRole = 2,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"evidence-reference")]
+        EvidenceReference = 3,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"evidence-fingerprint")]
+        EvidenceFingerprint = 4,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"review-actions")]
+        ReviewActions = 5,
 
     }
 

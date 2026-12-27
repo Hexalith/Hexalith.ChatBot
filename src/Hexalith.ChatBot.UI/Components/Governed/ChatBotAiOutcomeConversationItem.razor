@@ -19,7 +19,9 @@
                                  PolicyReason="@RiskSummary" />
                 <FluentText As="TextTag.Span" Class="chatbot-ai-outcome-conversation-item__status">@UiText.AiOutcomeStatusLabel(Item.AiOutcomeStatus)</FluentText>
                 <ChatBotActorBadge Category="ChatBotActorCategory.AiActor"
-                                   DisplayLabel="@ActorLabel" />
+                                   DisplayLabel="@ActorLabel"
+                                   OriginLabel="@UiText.ActorOriginText(ChatBotActorAttribution.ResolveOriginToken(Item.ActorKind, Item.ParticipantOrigin, Item.SurfaceOrigin, Item.SourceProvenance))"
+                                   AuthorityPostureLabel="@UiText.ActorAuthorityPostureText(ChatBotActorAttribution.ResolveAuthorityPostureToken(Item.ActorKind, ChatBotActorCategory.AiActor, Item.ParticipantAuthorityPosture, false) ?? "non-authoritative-ai")" />
                 <time datetime="@FormatUtc(Item.OccurredAt)"
                       class="chatbot-metadata">
                     @FormatDisplayUtc(Item.OccurredAt)

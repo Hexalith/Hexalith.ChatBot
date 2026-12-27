@@ -46,7 +46,8 @@ internal static class ChatBotReadQueryResultMapper
         string requestCorrelationId,
         ProjectAiContextPackage? aiContextPackage,
         bool correctedContextBlocked = false,
-        IReadOnlyDictionary<string, EmailSourceContextEnrichment>? emailEnrichments = null)
+        IReadOnlyDictionary<string, EmailSourceContextEnrichment>? emailEnrichments = null,
+        IReadOnlyDictionary<string, ParticipantAttributionEnrichment>? participantEnrichments = null)
     {
         ProjectConversationReadStatus status = ProjectConversationReadStatus.Empty;
         LifecycleState state = LifecycleState.Proposed;
@@ -133,6 +134,9 @@ internal static class ChatBotReadQueryResultMapper
                 item,
                 emailEnrichments is not null && emailEnrichments.TryGetValue(item.ItemId, out EmailSourceContextEnrichment? enrichment)
                     ? enrichment
+                    : null,
+                participantEnrichments is not null && participantEnrichments.TryGetValue(item.ItemId, out ParticipantAttributionEnrichment? participantEnrichment)
+                    ? participantEnrichment
                     : null)).ToArray(),
             new ProjectConversationCursorPage(nextCursor, page.HasMore, page.PageSize)
             {
@@ -460,7 +464,8 @@ internal static class ChatBotReadQueryResultMapper
 
     private static ProjectConversationItem ToContractItem(
         ProjectConversationItemView item,
-        EmailSourceContextEnrichment? emailEnrichment = null)
+        EmailSourceContextEnrichment? emailEnrichment = null,
+        ParticipantAttributionEnrichment? participantEnrichment = null)
     {
         bool isEmailStaleByProjection = item.Kind == ProjectConversationItemKind.EmailDerived &&
             (item.IsCorrectedContextStale == true || item.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed);
@@ -474,6 +479,21 @@ internal static class ChatBotReadQueryResultMapper
                 ContentMediaType: emailEnrichment.ContentMediaType);
         }
 
+        bool isParticipantStaleByProjection = item.Kind == ProjectConversationItemKind.Participant &&
+            (item.IsCorrectedContextStale == true || item.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed);
+        if (isParticipantStaleByProjection &&
+            participantEnrichment is { DisplayState: ParticipantDisplayState.Available or ParticipantDisplayState.StableIdFallback })
+        {
+            participantEnrichment = participantEnrichment with
+            {
+                DisplayState = ParticipantDisplayState.Stale,
+                Freshness = SourceEvidenceFreshness.Stale,
+                AuthorityPosture = "stale-no-authority",
+                AuthorityUnavailableReason = "stale-participant-display",
+                SafeActorLabel = participantEnrichment.SuppressPartyId ? string.Empty : (item.PartyId ?? string.Empty),
+            };
+        }
+
         bool suppressEmailSensitiveMetadata = item.Kind == ProjectConversationItemKind.EmailDerived &&
             emailEnrichment?.SuppressSensitiveMetadata == true;
         string effectiveRedactionState = suppressEmailSensitiveMetadata
@@ -484,7 +504,10 @@ internal static class ChatBotReadQueryResultMapper
                 EmailSourceContentState.Unavailable => "unavailable",
                 _ => "redacted",
             }
-            : item.RedactionState;
+            : item.Kind == ProjectConversationItemKind.Participant &&
+              !string.IsNullOrWhiteSpace(participantEnrichment?.EffectiveItemRedactionState)
+                ? participantEnrichment.EffectiveItemRedactionState!
+                : item.RedactionState;
         ProjectConversationItemView effectiveItem = suppressEmailSensitiveMetadata
             ? item with
             {
@@ -497,7 +520,32 @@ internal static class ChatBotReadQueryResultMapper
                 DelegatedSender = null,
                 ExternalSender = null,
             }
-            : item;
+            : item.Kind == ProjectConversationItemKind.Participant && participantEnrichment is not null
+                ? item with
+                {
+                    ActorKind = participantEnrichment.EffectiveActorKind ?? item.ActorKind,
+                    ActorLabel = participantEnrichment.SafeActorLabel ?? item.ActorLabel,
+                    PartyId = participantEnrichment.SuppressPartyId ? null : item.PartyId,
+                    ParticipantDisplayKind = participantEnrichment.EffectiveDisplayKind ?? item.ParticipantDisplayKind,
+                    ParticipantEvidenceReference = participantEnrichment.SuppressEvidenceReference ? null : item.ParticipantEvidenceReference,
+                    ParticipantEvidenceFingerprint = participantEnrichment.SuppressEvidenceFingerprint ? null : item.ParticipantEvidenceFingerprint,
+                    ParticipantAllowedReviewActions = participantEnrichment.SuppressReviewActions ? [] : item.ParticipantAllowedReviewActions,
+                    ParticipantRedactionState = participantEnrichment.EffectiveParticipantRedactionState ?? item.ParticipantRedactionState,
+                    ParticipantBlockedReason = participantEnrichment.DisplayState == ParticipantDisplayState.Unauthorized ? null : item.ParticipantBlockedReason,
+                    SafeNextAction = participantEnrichment.SuppressReviewActions ? "none" : item.SafeNextAction,
+                    RedactionState = effectiveRedactionState,
+                }
+                : item;
+
+        string? participantSourceRole = effectiveItem.Kind == ProjectConversationItemKind.Participant
+            ? (participantEnrichment?.SuppressSourceRole == true ? "redacted" : effectiveItem.ParticipantSourceRole)
+            : null;
+        string? participantResolutionVersion = effectiveItem.Kind == ProjectConversationItemKind.Participant
+            ? effectiveItem.ParticipantResolutionVersion
+            : null;
+        string? participantOrigin = ResolveAttributionOrigin(effectiveItem);
+        string? participantAuthorityPosture = participantEnrichment?.AuthorityPosture ?? ResolveDefaultAuthorityPosture(effectiveItem);
+        string? participantAuthorityUnavailableReason = participantEnrichment?.AuthorityUnavailableReason ?? ResolveDefaultAuthorityUnavailableReason(effectiveItem);
 
         return new ProjectConversationItem(
             effectiveItem.ItemId,
@@ -721,7 +769,136 @@ internal static class ChatBotReadQueryResultMapper
             EmailContentMediaType = suppressEmailSensitiveMetadata
                 ? null
                 : emailEnrichment?.ContentMediaType ?? EmailContentSanitizer.SanitizeMediaType(effectiveItem.SourceContentMediaType),
+            ParticipantSourceRole = participantSourceRole,
+            ParticipantResolutionVersion = participantResolutionVersion,
+            ParticipantOrigin = participantOrigin,
+            ParticipantDisplayState = participantEnrichment?.DisplayState,
+            ParticipantDisplayFreshness = participantEnrichment?.Freshness,
+            ParticipantDisplayObservedAtUtc = participantEnrichment?.ObservedAtUtc,
+            ParticipantAuthorityPosture = participantAuthorityPosture,
+            ParticipantAuthorityUnavailableReason = participantAuthorityUnavailableReason,
+            ParticipantFieldRedactions = participantEnrichment?.FieldRedactions,
         };
+    }
+
+    private static string? ResolveAttributionOrigin(ProjectConversationItemView item)
+    {
+        if (!string.IsNullOrWhiteSpace(item.ParticipantOrigin))
+        {
+            return item.ParticipantOrigin;
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.SurfaceOrigin))
+        {
+            return item.SurfaceOrigin;
+        }
+
+        return item.ActorKind switch
+        {
+            ProjectConversationActorKind.Mailbox or ProjectConversationActorKind.MailboxAttachment => "mailbox",
+            ProjectConversationActorKind.Cli => "cli",
+            ProjectConversationActorKind.Mcp => "mcp",
+            ProjectConversationActorKind.UiApi => "ui",
+            ProjectConversationActorKind.ServiceClient => "service",
+            ProjectConversationActorKind.BackgroundWorker => "worker",
+            ProjectConversationActorKind.SystemProcess
+                or ProjectConversationActorKind.SystemDecision
+                or ProjectConversationActorKind.ApprovalSystem
+                or ProjectConversationActorKind.SystemStatus => "system",
+            ProjectConversationActorKind.AiActor => "ai",
+            _ => string.Equals(item.SourceProvenance, AssociationCandidateView.MailboxSourceProvenance, StringComparison.Ordinal)
+                ? "mailbox"
+                : null,
+        };
+    }
+
+    private static string? ResolveDefaultAuthorityPosture(ProjectConversationItemView item)
+    {
+        if (item.Kind == ProjectConversationItemKind.Participant)
+        {
+            if (item.ParticipantDisplayKind == ProjectConversationParticipantDisplayKind.RestrictedParticipant)
+            {
+                return "restricted-no-authority";
+            }
+
+            if (item.ParticipantStatus != ParticipantResolutionStatus.Resolved ||
+                item.ParticipantDisplayKind == ProjectConversationParticipantDisplayKind.UnresolvedParticipant)
+            {
+                return "unresolved-no-authority";
+            }
+
+            if (item.IsCorrectedContextStale == true ||
+                item.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
+            {
+                return "stale-no-authority";
+            }
+
+            return item.ParticipantDisplayKind == ProjectConversationParticipantDisplayKind.ExternalParticipant
+                ? "non-authoritative-external"
+                : "resolved-party";
+        }
+
+        if (item.ExternalSender?.ExternalSender == true ||
+            item.ActorKind is ProjectConversationActorKind.ExternalParticipant)
+        {
+            return "non-authoritative-external";
+        }
+
+        return item.ActorKind switch
+        {
+            ProjectConversationActorKind.ServiceClient => "non-authoritative-service",
+            ProjectConversationActorKind.AiActor => "non-authoritative-ai",
+            ProjectConversationActorKind.UnresolvedParticipant => "unresolved-no-authority",
+            ProjectConversationActorKind.RestrictedParticipant => "restricted-no-authority",
+            _ => null,
+        };
+    }
+
+    private static string? ResolveDefaultAuthorityUnavailableReason(ProjectConversationItemView item)
+    {
+        if (item.Kind == ProjectConversationItemKind.Participant)
+        {
+            if (item.ParticipantDisplayKind == ProjectConversationParticipantDisplayKind.RestrictedParticipant)
+            {
+                return "participant-unauthorized";
+            }
+
+            if (item.ParticipantStatus == ParticipantResolutionStatus.Quarantined)
+            {
+                return "participant-quarantined";
+            }
+
+            if (item.ParticipantStatus == ParticipantResolutionStatus.Rejected)
+            {
+                return "participant-rejected";
+            }
+
+            if (item.ParticipantStatus != ParticipantResolutionStatus.Resolved ||
+                item.ParticipantDisplayKind == ProjectConversationParticipantDisplayKind.UnresolvedParticipant)
+            {
+                return "unresolved-participant";
+            }
+
+            if (item.IsCorrectedContextStale == true ||
+                item.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed)
+            {
+                return "stale-participant-display";
+            }
+
+            if (item.ParticipantDisplayKind == ProjectConversationParticipantDisplayKind.ExternalParticipant)
+            {
+                return "non-authoritative-actor";
+            }
+
+            return null;
+        }
+
+        return item.ActorKind is ProjectConversationActorKind.ServiceClient
+            or ProjectConversationActorKind.AiActor
+            or ProjectConversationActorKind.ExternalParticipant
+            || item.ExternalSender?.ExternalSender == true
+            ? "non-authoritative-actor"
+            : null;
     }
 
     private static IReadOnlyList<AssociationReasonCode> BuildAssociationReasonCodes(AssociationCandidateView view)

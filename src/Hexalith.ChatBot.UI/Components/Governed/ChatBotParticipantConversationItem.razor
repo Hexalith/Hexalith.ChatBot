@@ -5,28 +5,44 @@
 <article class="chatbot-participant-conversation-item"
          data-chatbot-conversation-item-kind="@Item.Kind"
          data-chatbot-conversation-item-id="@Item.ItemId"
+         data-chatbot-participant-display-state="@Projection.DisplayState"
+         data-chatbot-participant-freshness="@Projection.FreshnessState"
+         data-chatbot-participant-authority-posture="@Projection.AuthorityPostureToken"
+         data-chatbot-participant-off-surface-redaction="@Projection.RedactionState"
          tabindex="0"
-         aria-label="@AccessibleLabel">
+         aria-label="@Projection.AccessibleName"
+         aria-describedby="@ArticleDescribedBy">
     <FluentCard Class="chatbot-participant-conversation-item__surface">
         <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.75rem">
             <FluentStack Orientation="Orientation.Horizontal"
                          VerticalAlignment="VerticalAlignment.Center"
                          HorizontalGap="0.75rem"
                          Class="chatbot-participant-conversation-item__header">
-                <ChatBotEvidenceChip State="@EvidenceState"
+                <ChatBotEvidenceChip State="@Projection.EvidenceState"
                                      Text="@EvidenceText"
                                      UnavailableReason="@EvidenceUnavailableReason"
+                                     OffSurfaceAffordance="@EvidenceOffSurfaceAffordance"
                                      StableId="@($"{Item.ItemId}{ScopeSuffix}-participant-evidence")" />
                 <FluentText As="TextTag.Span" Class="chatbot-participant-conversation-item__status">@LocalizedParticipantStatus</FluentText>
-                <ChatBotActorBadge Category="@ActorCategory"
-                                   DisplayLabel="@DisplayLabel"
-                                   IsResolved="@IsResolved"
-                                   UnresolvedActionLabel="@UnresolvedActionLabel" />
+                <ChatBotActorBadge Category="@Projection.ActorCategory"
+                                   DisplayLabel="@Projection.SafeActorLabel"
+                                   OriginLabel="@Projection.SafeOriginLabel"
+                                   RoleLabel="@Projection.SafeSourceRoleLabel"
+                                   AuthorityPostureLabel="@Projection.SafeAuthorityPostureLabel"
+                                   IsResolved="@Projection.IsResolved"
+                                   UnresolvedActionLabel="@UnresolvedActionLabel"
+                                   UnresolvedDescriptionId="@(ShowUnavailableReason ? UnavailableReasonId : null)"
+                                   OnUnresolvedAction="@AnnounceExplanationAsync" />
                 <time datetime="@FormatUtc(Item.OccurredAt)"
                       class="chatbot-metadata">
                     @FormatDisplayUtc(Item.OccurredAt)
                 </time>
             </FluentStack>
+            <p id="@AccessibleDescriptionId" class="chatbot-visually-hidden">@Projection.AccessibleDescription</p>
+            <span class="chatbot-visually-hidden"
+                  role="status"
+                  aria-live="polite"
+                  aria-atomic="true">@_explanationAnnouncement</span>
     <ChatBotConversationItemStatusSummary ItemId="@Item.ItemId"
                                           Summary="@Item.StatusSummary" />
     <ChatBotConversationItemClassificationBadge ItemId="@Item.ItemId"
@@ -37,28 +53,63 @@
         <p id="@UnavailableReasonId"
            class="chatbot-participant-conversation-item__reason"
            tabindex="0">
-            <strong>@UiText[ChatBotUiTextKey.WhyUnavailable]</strong> @UnavailableReason
+            <strong>@UiText[ChatBotUiTextKey.WhyUnavailable]</strong> @Projection.SafeUnavailableReason
         </p>
     }
+    @if (Projection.IsAuthorityActionUnavailable)
+    {
+        <div class="chatbot-participant-conversation-item__authority"
+             data-chatbot-participant-authority-blocked="true">
+            <ChatBotGovernedAction Label="@UiText[ChatBotUiTextKey.ParticipantAuthorityActionLabel]"
+                                   State="ChatBotGovernedActionState.DisabledWithReason"
+                                   DisabledReason="@Projection.SafeUnavailableReason"
+                                   AdditionalDescribedBy="@(ShowUnavailableReason ? UnavailableReasonId : null)"
+                                   StableId="@($"participant-authority-{Item.ItemId}{ScopeSuffix}")"
+                                   CriticalAction="false"
+                                   OnDisabledAttempt="@AnnounceExplanationAsync" />
+        </div>
+    }
     <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem" Class="chatbot-participant-conversation-item__metadata">
-        @TextRow(UiText[ChatBotUiTextKey.ParticipantDisplayKindLabel], DisplayKindText)
+        @TextRow(UiText[ChatBotUiTextKey.ParticipantDisplayKindLabel], Projection.SafeDisplayKindLabel)
         @TextRow(UiText[ChatBotUiTextKey.ParticipantStatusLabel], LocalizedParticipantStatus)
-        @CodeRow(UiText[ChatBotUiTextKey.ParticipantResolutionLabel], Item.ParticipantResolutionId)
-        @CodeRow(UiText[ChatBotUiTextKey.SourceParticipantLabel], Item.SourceParticipantId)
-        @if (!string.IsNullOrWhiteSpace(Item.PartyId) && IsResolved)
+        @TextRow(UiText[ChatBotUiTextKey.ParticipantDisplayStateLabel], UiText.ParticipantDisplayStateText(Projection.DisplayState))
+        @TextRow(UiText[ChatBotUiTextKey.ParticipantDisplayFreshnessLabel], FreshnessChipText)
+        @if (!string.IsNullOrWhiteSpace(Projection.SafeSourceRoleLabel))
         {
-            @CodeRow(UiText[ChatBotUiTextKey.PartyIdLabel], Item.PartyId)
+            @TextRow(UiText[ChatBotUiTextKey.ParticipantSourceRoleLabel], Projection.SafeSourceRoleLabel)
         }
-        @if (!string.IsNullOrWhiteSpace(Item.ParticipantBlockedReason))
+        @TextRow(UiText[ChatBotUiTextKey.ActorOriginLabel], Projection.SafeOriginLabel)
+        @if (!string.IsNullOrWhiteSpace(Projection.SafeAuthorityPostureLabel))
+        {
+            @TextRow(UiText[ChatBotUiTextKey.ActorAuthorityPostureLabel], Projection.SafeAuthorityPostureLabel)
+        }
+        @CodeRow(UiText[ChatBotUiTextKey.ParticipantResolutionLabel], Item.ParticipantResolutionId)
+        @if (!string.IsNullOrWhiteSpace(Item.ParticipantResolutionVersion))
+        {
+            @CodeRow(UiText[ChatBotUiTextKey.ParticipantResolutionVersionLabel], Item.ParticipantResolutionVersion)
+        }
+        @CodeRow(UiText[ChatBotUiTextKey.SourceParticipantLabel], Item.SourceParticipantId)
+        @if (!string.IsNullOrWhiteSpace(Projection.SafePartyId) && Projection.IsResolved)
+        {
+            @CodeRow(UiText[ChatBotUiTextKey.PartyIdLabel], Projection.SafePartyId)
+        }
+        @if (!string.IsNullOrWhiteSpace(Projection.SafeBlockedReason))
         {
             @TextRow(UiText[ChatBotUiTextKey.ParticipantBlockedReasonLabel], LocalizedParticipantBlockedReason)
         }
-        @CodeRow(UiText[ChatBotUiTextKey.ParticipantEvidenceReferenceLabel], Item.ParticipantEvidenceReference)
-        @CodeRow(UiText[ChatBotUiTextKey.ParticipantEvidenceFingerprintLabel], Item.ParticipantEvidenceFingerprint)
-        @if (Item.ParticipantAllowedReviewActions.Count > 0)
+        @if (!string.IsNullOrWhiteSpace(Projection.SafeEvidenceReference))
+        {
+            @CodeRow(UiText[ChatBotUiTextKey.ParticipantEvidenceReferenceLabel], Projection.SafeEvidenceReference)
+        }
+        @if (!string.IsNullOrWhiteSpace(Projection.SafeEvidenceFingerprint))
+        {
+            @CodeRow(UiText[ChatBotUiTextKey.ParticipantEvidenceFingerprintLabel], Projection.SafeEvidenceFingerprint)
+        }
+        @if (Projection.SafeAllowedReviewActions.Count > 0)
         {
             @TextRow(UiText[ChatBotUiTextKey.ParticipantAllowedReviewActionsLabel], LocalizedParticipantReviewActions)
         }
+        @CodeRow(UiText[ChatBotUiTextKey.SourceProvenanceLabel], Item.SourceProvenance)
         @CodeRow(UiText[ChatBotUiTextKey.SourceMailboxLabel], Item.SourceMailboxId)
         @CodeRow(UiText[ChatBotUiTextKey.LifecycleStateLabel], Item.LifecycleState)
         @if (Item.SafeNextAction == "review-participant-evidence")
@@ -76,10 +127,14 @@
         @CodeRow(UiText[ChatBotUiTextKey.CorrelationIdLabel], Item.CorrelationId)
     </FluentStack>
     <div class="chatbot-participant-conversation-item__chips" aria-label="@UiText[ChatBotUiTextKey.ProjectConversationMetadata]">
-        <ChatBotEvidenceChip State="@EvidenceState"
+        <ChatBotEvidenceChip State="@Projection.EvidenceState"
                              Text="@EvidenceText"
                              UnavailableReason="@EvidenceUnavailableReason"
+                             OffSurfaceAffordance="@EvidenceOffSurfaceAffordance"
                              StableId="@($"{Item.ItemId}{ScopeSuffix}-participant-evidence-chip")" />
+        <ChatBotEvidenceChip State="@FreshnessEvidenceState"
+                             Text="@FreshnessChipText"
+                             StableId="@($"{Item.ItemId}{ScopeSuffix}-participant-freshness-chip")" />
         <ChatBotEvidenceChip State="ChatBotEvidenceState.Redacted"
                              Text="@(Item.ParticipantRedactionState ?? Item.RedactionState)" />
         <ChatBotEvidenceChip State="ChatBotEvidenceState.Available"
@@ -102,76 +157,78 @@
     [Parameter]
     public string? IdScope { get; set; }
 
+    private ChatBotParticipantOffSurfaceProjection? _cachedProjection;
+
+    private string _explanationAnnouncement = string.Empty;
+
+    protected override void OnParametersSet()
+    {
+        _cachedProjection = ChatBotParticipantOffSurfaceProjection.Create(Item, UiText);
+    }
+
+    private ChatBotParticipantOffSurfaceProjection Projection
+        => _cachedProjection ??= ChatBotParticipantOffSurfaceProjection.Create(Item, UiText);
+
     private string ScopeSuffix => string.IsNullOrWhiteSpace(IdScope) ? string.Empty : $"-{IdScope}";
 
-    private bool IsRestricted => string.Equals(Item.ParticipantDisplayKind, "RestrictedParticipant", StringComparison.Ordinal);
+    private bool ShowUnavailableReason
+        => Projection.IsAuthorityActionUnavailable || !string.IsNullOrWhiteSpace(Projection.SafeBlockedReason);
 
-    private bool IsUnresolved => string.Equals(Item.ParticipantDisplayKind, "UnresolvedParticipant", StringComparison.Ordinal);
-
-    private bool IsResolved => !IsUnresolved && !IsRestricted &&
-        string.Equals(Item.ParticipantStatus, "Resolved", StringComparison.Ordinal);
-
-    private bool ShowUnavailableReason => IsUnresolved || IsRestricted || !string.IsNullOrWhiteSpace(Item.ParticipantBlockedReason);
+    private ChatBotOffSurfaceAffordanceContract EvidenceOffSurfaceAffordance
+        => Projection.BuildContract(ChatBotOffSurfaceAffordanceKind.EvidenceCopy);
 
     private string ResolvedSafeNextAction
         => string.IsNullOrWhiteSpace(Item.SafeNextAction) ? "none" : Item.SafeNextAction;
 
-    private string DisplayLabel
-        => Item.ParticipantDisplayKind switch
-        {
-            "InternalParticipant" => string.IsNullOrWhiteSpace(Item.ActorLabel) ? UiText[ChatBotUiTextKey.ParticipantInternalLabel] : Item.ActorLabel,
-            "ExternalParticipant" => string.IsNullOrWhiteSpace(Item.ActorLabel) ? UiText[ChatBotUiTextKey.ParticipantExternalLabel] : Item.ActorLabel,
-            "UnresolvedParticipant" => UiText[ChatBotUiTextKey.ParticipantUnresolvedLabel],
-            _ => UiText[ChatBotUiTextKey.ParticipantRestrictedLabel],
-        };
-
-    private string DisplayKindText
-        => Item.ParticipantDisplayKind switch
-        {
-            "InternalParticipant" => UiText[ChatBotUiTextKey.ParticipantInternalLabel],
-            "ExternalParticipant" => UiText[ChatBotUiTextKey.ParticipantExternalLabel],
-            "UnresolvedParticipant" => UiText[ChatBotUiTextKey.ParticipantUnresolvedLabel],
-            _ => UiText[ChatBotUiTextKey.ParticipantRestrictedLabel],
-        };
-
     private string LocalizedParticipantStatus => UiText.ParticipantStatusLabel(Item.ParticipantStatus);
 
-    private string LocalizedParticipantBlockedReason => UiText.ParticipantBlockedReasonLabel(Item.ParticipantBlockedReason);
+    private string LocalizedParticipantBlockedReason => UiText.ParticipantBlockedReasonLabel(Projection.SafeBlockedReason);
 
     private string LocalizedParticipantReviewActions
-        => string.Join(", ", Item.ParticipantAllowedReviewActions.Select(UiText.ParticipantReviewActionLabel));
+        => string.Join(", ", Projection.SafeAllowedReviewActions.Select(UiText.ParticipantReviewActionLabel));
 
     private string EvidenceText
-        => string.IsNullOrWhiteSpace(Item.ParticipantEvidenceReference)
+        => string.IsNullOrWhiteSpace(Projection.SafeEvidenceReference)
             ? UiText[ChatBotUiTextKey.AssociationReviewEvidenceRestricted]
-            : Item.ParticipantEvidenceReference;
+            : Projection.SafeEvidenceReference;
 
-    private string? EvidenceUnavailableReason => ShowUnavailableReason ? UnavailableReason : null;
+    private string? EvidenceUnavailableReason => ShowUnavailableReason ? ResolvedUnavailableReason : null;
 
-    private string UnavailableReason
-        => string.IsNullOrWhiteSpace(Item.ParticipantBlockedReason)
+    private string ResolvedUnavailableReason
+        => string.IsNullOrWhiteSpace(Projection.SafeUnavailableReason)
             ? UiText[ChatBotUiTextKey.ParticipantUnavailableReason]
-            : UiText.Get(ChatBotUiTextKey.ParticipantUnavailableReasonTemplate, LocalizedParticipantBlockedReason);
+            : Projection.SafeUnavailableReason;
 
     private string? UnresolvedActionLabel
-        => ShowUnavailableReason ? UiText[ChatBotUiTextKey.WhyUnavailable] : null;
+        => !Projection.IsResolved ? UiText[ChatBotUiTextKey.WhyUnavailable] : null;
 
-    private ChatBotEvidenceState EvidenceState
-        => IsRestricted
-            ? ChatBotEvidenceState.Unauthorized
-            : IsUnresolved
-                ? ChatBotEvidenceState.Unavailable
-                : ChatBotEvidenceState.Available;
+    private string FreshnessChipText
+        => ChatBotParticipantOffSurfaceProjection.FormatFreshnessChipText(
+            UiText,
+            Projection.FreshnessState,
+            Item.ParticipantDisplayObservedAtUtc);
 
-    private ChatBotActorCategory ActorCategory
-        => string.Equals(Item.ParticipantDisplayKind, "InternalParticipant", StringComparison.Ordinal)
-            ? ChatBotActorCategory.HumanUser
-            : ChatBotActorCategory.ExternalParty;
+    private ChatBotEvidenceState FreshnessEvidenceState
+        => string.Equals(Projection.FreshnessState, "fresh", StringComparison.Ordinal)
+            ? ChatBotEvidenceState.Available
+            : ChatBotEvidenceState.Unavailable;
 
-    private string AccessibleLabel
-        => UiText.Get(ChatBotUiTextKey.ProjectConversationParticipantItemAccessible, DisplayKindText, DisplayLabel, Item.LifecycleState);
+    private string AccessibleDescriptionId => $"participant-{Item.ItemId}{ScopeSuffix}-accessible-description";
 
     private string UnavailableReasonId => $"participant-{Item.ItemId}{ScopeSuffix}-unavailable-reason";
+
+    private string ArticleDescribedBy
+        => ShowUnavailableReason
+            ? $"{AccessibleDescriptionId} {UnavailableReasonId}"
+            : AccessibleDescriptionId;
+
+    private Task AnnounceExplanationAsync()
+    {
+        _explanationAnnouncement = UiText.Get(
+            ChatBotUiTextKey.ParticipantExplanationDisclosedTemplate,
+            Projection.SafeUnavailableReason);
+        return Task.CompletedTask;
+    }
 
     private static string FormatUtc(DateTimeOffset timestamp)
         => timestamp.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture);

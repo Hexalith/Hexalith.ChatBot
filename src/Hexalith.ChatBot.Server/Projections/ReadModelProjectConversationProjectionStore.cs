@@ -1119,18 +1119,31 @@ internal sealed class ReadModelProjectConversationProjectionStore(
         string itemKey = ProjectConversationItemView.KeyFor(item.TenantId, item.ProjectId, item.ItemId);
         ProjectConversationItemView? existing = await GetAsync<ProjectConversationItemView>(itemKey, cancellationToken)
             .ConfigureAwait(false);
+        ProjectConversationIndex index = await GetIndexAsync(item.TenantId, item.ProjectId, cancellationToken).ConfigureAwait(false);
+        bool indexed = index.ItemIds.Contains(item.ItemId, StringComparer.Ordinal);
         if (existing is not null && !ProjectConversationItemView.ShouldReplace(existing, item))
         {
             return false;
         }
 
-        item = item.WithProjectedAt(existing, clock);
-        await SaveAsync(itemKey, item, cancellationToken)
-            .ConfigureAwait(false);
+        if (existing is not null && existing.IsEquivalentTo(item) && indexed)
+        {
+            return false;
+        }
 
-        ProjectConversationIndex index = await GetIndexAsync(item.TenantId, item.ProjectId, cancellationToken).ConfigureAwait(false);
-        string[] itemIds = index.ItemIds.Concat([item.ItemId]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-        await SaveAsync(IndexKeyFor(item.TenantId, item.ProjectId), new ProjectConversationIndex(item.TenantId, item.ProjectId, itemIds), cancellationToken).ConfigureAwait(false);
+        if (existing is null || !existing.IsEquivalentTo(item))
+        {
+            item = item.WithProjectedAt(existing, clock);
+            await SaveAsync(itemKey, item, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (!indexed)
+        {
+            string[] itemIds = index.ItemIds.Concat([item.ItemId]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            await SaveAsync(IndexKeyFor(item.TenantId, item.ProjectId), new ProjectConversationIndex(item.TenantId, item.ProjectId, itemIds), cancellationToken).ConfigureAwait(false);
+        }
+
         return true;
     }
 

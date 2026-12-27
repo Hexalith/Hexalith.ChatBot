@@ -54,8 +54,10 @@
                     }
                 }
                 <FluentText As="TextTag.Span" Class="chatbot-approval-conversation-item__status">@UiText.ApprovalStatusLabel(Item.ApprovalStatus)</FluentText>
-                <ChatBotActorBadge Category="ChatBotActorCategory.BackgroundWorker"
-                                   DisplayLabel="@Item.ActorLabel" />
+                <ChatBotActorBadge Category="@ChatBotActorAttribution.ResolveCategory(Item.ActorKind, Item.SurfaceOrigin, Item.IsExternalSender, ChatBotActorCategory.BackgroundWorker)"
+                                   DisplayLabel="@Item.ActorLabel"
+                                   OriginLabel="@UiText.ActorOriginText(ChatBotActorAttribution.ResolveOriginToken(Item.ActorKind, Item.ParticipantOrigin, Item.SurfaceOrigin, Item.SourceProvenance))"
+                                   AuthorityPostureLabel="@(ChatBotActorAttribution.ResolveAuthorityPostureToken(Item.ActorKind, ChatBotActorAttribution.ResolveCategory(Item.ActorKind, Item.SurfaceOrigin, Item.IsExternalSender, ChatBotActorCategory.BackgroundWorker), Item.ParticipantAuthorityPosture, Item.IsExternalSender) is { } p ? UiText.ActorAuthorityPostureText(p) : null)" />
                 <time datetime="@FormatUtc(Item.OccurredAt)"
                       class="chatbot-metadata">
                     @FormatDisplayUtc(Item.OccurredAt)

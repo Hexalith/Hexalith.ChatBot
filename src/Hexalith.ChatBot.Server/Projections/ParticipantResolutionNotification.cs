@@ -20,4 +20,7 @@ internal sealed record ParticipantResolutionNotification(
     MailboxPartyResolutionState? ParticipantType = null,
     string? PartyTenantId = null,
     string? ParticipantWorkflowId = null,
-    string? PredecessorWorkflowId = null);
+    string? PredecessorWorkflowId = null,
+    string? PartyOwnerVersion = null,
+    string? SourceRole = null,
+    string? SurfaceOrigin = null);

@@ -713,6 +713,92 @@ public static class ChatBotUiTextKey
     public const string EmailContentStateUnauthorized = "EmailContentState_Unauthorized";
     /// <summary>Safe redacted explanation without hidden text or suppressed identities.</summary>
     public const string EmailContentStateRedactedDetail = "EmailContentState_RedactedDetail";
+    /// <summary>Localized label for immutable actor or participant origin.</summary>
+    public const string ActorOriginLabel = "ActorOrigin_Label";
+    /// <summary>Localized origin label for UI/API entries.</summary>
+    public const string ActorOriginUiApi = "ActorOrigin_UiApi";
+    /// <summary>Localized origin label for mailbox entries.</summary>
+    public const string ActorOriginMailbox = "ActorOrigin_Mailbox";
+    /// <summary>Localized origin label for background worker entries.</summary>
+    public const string ActorOriginWorker = "ActorOrigin_Worker";
+    /// <summary>Localized origin label for service client entries.</summary>
+    public const string ActorOriginService = "ActorOrigin_Service";
+    /// <summary>Localized origin label for CLI entries.</summary>
+    public const string ActorOriginCli = "ActorOrigin_Cli";
+    /// <summary>Localized origin label for MCP entries.</summary>
+    public const string ActorOriginMcp = "ActorOrigin_Mcp";
+    /// <summary>Localized origin label for AI actor entries.</summary>
+    public const string ActorOriginAi = "ActorOrigin_Ai";
+    /// <summary>Localized origin label for system process entries.</summary>
+    public const string ActorOriginSystem = "ActorOrigin_System";
+    /// <summary>Localized origin label for external party entries.</summary>
+    public const string ActorOriginExternal = "ActorOrigin_External";
+    /// <summary>Localized label for attribution authority posture.</summary>
+    public const string ActorAuthorityPostureLabel = "ActorAuthority_PostureLabel";
+    /// <summary>Localized authority posture for a verified resolved internal participant.</summary>
+    public const string ActorAuthorityResolvedParty = "ActorAuthority_ResolvedParty";
+    /// <summary>Localized non-authoritative posture for external senders or parties.</summary>
+    public const string ActorAuthorityNonAuthoritativeExternal = "ActorAuthority_NonAuthoritativeExternal";
+    /// <summary>Localized non-authoritative posture for service clients.</summary>
+    public const string ActorAuthorityNonAuthoritativeService = "ActorAuthority_NonAuthoritativeService";
+    /// <summary>Localized non-authoritative posture for AI actors.</summary>
+    public const string ActorAuthorityNonAuthoritativeAi = "ActorAuthority_NonAuthoritativeAi";
+    /// <summary>Localized non-authoritative posture for display roles or redacted metadata.</summary>
+    public const string ActorAuthorityNonAuthoritativeDisplay = "ActorAuthority_NonAuthoritativeDisplay";
+    /// <summary>Localized non-authoritative posture for unresolved participants.</summary>
+    public const string ActorAuthorityUnresolved = "ActorAuthority_Unresolved";
+    /// <summary>Localized non-authoritative posture when participant display metadata is stale or unavailable.</summary>
+    public const string ActorAuthorityStale = "ActorAuthority_Stale";
+    /// <summary>Localized non-authoritative posture for restricted or unauthorized participants.</summary>
+    public const string ActorAuthorityRestricted = "ActorAuthority_Restricted";
+    /// <summary>Localized accessible label template for actor badges carrying origin/role/authority context.</summary>
+    public const string ActorBadgeAccessibleLabelWithContext = "ActorBadge_AccessibleLabelWithContext";
+    /// <summary>Localized label for participant source role captured at intake time.</summary>
+    public const string ParticipantSourceRoleLabel = "Participant_SourceRole_Label";
+    /// <summary>Localized participant source role for sender.</summary>
+    public const string ParticipantSourceRoleSender = "Participant_SourceRole_Sender";
+    /// <summary>Localized participant source role for recipient.</summary>
+    public const string ParticipantSourceRoleRecipient = "Participant_SourceRole_Recipient";
+    /// <summary>Localized participant source role when redacted.</summary>
+    public const string ParticipantSourceRoleRedacted = "Participant_SourceRole_Redacted";
+    /// <summary>Localized label for participant resolution version.</summary>
+    public const string ParticipantResolutionVersionLabel = "Participant_ResolutionVersion_Label";
+    /// <summary>Localized label for participant owner-context display state.</summary>
+    public const string ParticipantDisplayStateLabel = "Participant_DisplayState_Label";
+    /// <summary>Localized label for participant display freshness.</summary>
+    public const string ParticipantDisplayFreshnessLabel = "Participant_DisplayFreshness_Label";
+    /// <summary>Localized display state when authorized owner display label is available.</summary>
+    public const string ParticipantDisplayStateAvailable = "Participant_DisplayState_Available";
+    /// <summary>Localized display state when stable Party ID fallback is shown.</summary>
+    public const string ParticipantDisplayStateStableIdFallback = "Participant_DisplayState_StableIdFallback";
+    /// <summary>Localized display state when owner display metadata is stale.</summary>
+    public const string ParticipantDisplayStateStale = "Participant_DisplayState_Stale";
+    /// <summary>Localized display state when owner display metadata is unavailable.</summary>
+    public const string ParticipantDisplayStateUnavailable = "Participant_DisplayState_Unavailable";
+    /// <summary>Localized display state when participant details are field-redacted.</summary>
+    public const string ParticipantDisplayStateRedacted = "Participant_DisplayState_Redacted";
+    /// <summary>Localized display state when viewer is no longer authorized for participant details.</summary>
+    public const string ParticipantDisplayStateUnauthorized = "Participant_DisplayState_Unauthorized";
+    /// <summary>Localized label for the focusable-disabled resolved-authority actions indicator.</summary>
+    public const string ParticipantAuthorityActionLabel = "Participant_AuthorityAction_Label";
+    /// <summary>Safe explanation when resolved-authority actions are unavailable due to unresolved participant.</summary>
+    public const string ParticipantAuthorityUnavailableUnresolved = "Participant_AuthorityUnavailable_Unresolved";
+    /// <summary>Safe explanation when resolved-authority actions are unavailable due to stale display metadata.</summary>
+    public const string ParticipantAuthorityUnavailableStale = "Participant_AuthorityUnavailable_Stale";
+    /// <summary>Safe explanation when resolved-authority actions are unavailable due to unavailable display directory.</summary>
+    public const string ParticipantAuthorityUnavailableDirectory = "Participant_AuthorityUnavailable_Directory";
+    /// <summary>Safe explanation when resolved-authority actions are unavailable due to redacted participant details.</summary>
+    public const string ParticipantAuthorityUnavailableRedacted = "Participant_AuthorityUnavailable_Redacted";
+    /// <summary>Safe explanation when resolved-authority actions are unavailable due to unauthorized access.</summary>
+    public const string ParticipantAuthorityUnavailableUnauthorized = "Participant_AuthorityUnavailable_Unauthorized";
+    /// <summary>Safe explanation that non-authoritative actor classes do not grant Project authority.</summary>
+    public const string ParticipantAuthorityUnavailableNonAuthoritative = "Participant_AuthorityUnavailable_NonAuthoritative";
+    /// <summary>Safe off-surface disabled reason for restricted participant details.</summary>
+    public const string ParticipantOffSurfaceDisabledReason = "Participant_OffSurface_DisabledReason";
+    /// <summary>Safe off-surface escalation guidance for restricted participant details.</summary>
+    public const string ParticipantOffSurfaceEscalationGuidance = "Participant_OffSurface_EscalationGuidance";
+    /// <summary>Localized polite status announcement template when participant explanation is activated.</summary>
+    public const string ParticipantExplanationDisclosedTemplate = "Participant_Explanation_DisclosedTemplate";
     /// <summary>Safe audit-only retention explanation.</summary>
     public const string EmailContentStateAuditOnlyDetail = "EmailContentState_AuditOnlyDetail";
     /// <summary>Safe stale-context explanation.</summary>
@@ -2401,5 +2487,48 @@ public static class ChatBotUiTextKey
         EmailOffSurfaceDisabledReason,
         DecisionAuditOnlyValue,
         DecisionUnauthorizedValue,
+        ActorOriginLabel,
+        ActorOriginUiApi,
+        ActorOriginMailbox,
+        ActorOriginWorker,
+        ActorOriginService,
+        ActorOriginCli,
+        ActorOriginMcp,
+        ActorOriginAi,
+        ActorOriginSystem,
+        ActorOriginExternal,
+        ActorAuthorityPostureLabel,
+        ActorAuthorityResolvedParty,
+        ActorAuthorityNonAuthoritativeExternal,
+        ActorAuthorityNonAuthoritativeService,
+        ActorAuthorityNonAuthoritativeAi,
+        ActorAuthorityNonAuthoritativeDisplay,
+        ActorAuthorityUnresolved,
+        ActorAuthorityStale,
+        ActorAuthorityRestricted,
+        ActorBadgeAccessibleLabelWithContext,
+        ParticipantSourceRoleLabel,
+        ParticipantSourceRoleSender,
+        ParticipantSourceRoleRecipient,
+        ParticipantSourceRoleRedacted,
+        ParticipantResolutionVersionLabel,
+        ParticipantDisplayStateLabel,
+        ParticipantDisplayFreshnessLabel,
+        ParticipantDisplayStateAvailable,
+        ParticipantDisplayStateStableIdFallback,
+        ParticipantDisplayStateStale,
+        ParticipantDisplayStateUnavailable,
+        ParticipantDisplayStateRedacted,
+        ParticipantDisplayStateUnauthorized,
+        ParticipantAuthorityActionLabel,
+        ParticipantAuthorityUnavailableUnresolved,
+        ParticipantAuthorityUnavailableStale,
+        ParticipantAuthorityUnavailableDirectory,
+        ParticipantAuthorityUnavailableRedacted,
+        ParticipantAuthorityUnavailableUnauthorized,
+        ParticipantAuthorityUnavailableNonAuthoritative,
+        ParticipantOffSurfaceDisabledReason,
+        ParticipantOffSurfaceEscalationGuidance,
+        ParticipantExplanationDisclosedTemplate,
     ];
 }

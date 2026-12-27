@@ -30,4 +30,6 @@ internal sealed record PublishedParticipantResolutionEvent(
     ParticipantResolutionObservation? Observation = null,
     ParticipantResolutionStatus? Status = null,
     string? ParticipantWorkflowId = null,
-    string? PredecessorWorkflowId = null);
+    string? PredecessorWorkflowId = null,
+    [property: JsonPropertyName("sourceRole")] string? SourceRole = null,
+    [property: JsonPropertyName("surfaceOrigin")] string? SurfaceOrigin = null);

@@ -7,4 +7,5 @@ namespace Hexalith.ChatBot.Server.Association.Participants;
 public sealed record ParticipantResolutionDispositioned(
     string ResolutionId, string IntakeId, string SourceMailboxId, string SourceParticipantId, string ParticipantWorkflowId,
     ParticipantResolutionStatus Status, ParticipantResolutionBlockedReason Reason, string EvidenceReference,
-    string EvidenceFingerprint, string ActorId, string CorrelationId) : IEventPayload;
+    string EvidenceFingerprint, string ActorId, string CorrelationId,
+    string? SourceRole = null, string? SurfaceOrigin = null) : IEventPayload;

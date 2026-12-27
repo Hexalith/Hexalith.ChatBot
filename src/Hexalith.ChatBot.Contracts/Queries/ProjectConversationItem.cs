@@ -243,4 +243,31 @@ public sealed record ProjectConversationItem(
 
     /// <summary>Gets the safe declared media-type essence of the permitted email content.</summary>
     public string? EmailContentMediaType { get; init; }
+
+    /// <summary>Gets the source role at the time of capture (<c>sender</c>, <c>recipient</c>, or <c>redacted</c>).</summary>
+    public string? ParticipantSourceRole { get; init; }
+
+    /// <summary>Gets the immutable participant resolution or owner version token.</summary>
+    public string? ParticipantResolutionVersion { get; init; }
+
+    /// <summary>Gets the immutable surface, worker, or mailbox origin token for this attributed entry.</summary>
+    public string? ParticipantOrigin { get; init; }
+
+    /// <summary>Gets the current display visibility and staleness state from an authorized owner-context read.</summary>
+    public ParticipantDisplayState? ParticipantDisplayState { get; init; }
+
+    /// <summary>Gets the single freshness indicator (<c>fresh</c>, <c>stale</c>, or <c>expired</c>) for participant display metadata.</summary>
+    public SourceEvidenceFreshness? ParticipantDisplayFreshness { get; init; }
+
+    /// <summary>Gets the UTC observation timestamp paired with <see cref="ParticipantDisplayFreshness"/>.</summary>
+    public DateTimeOffset? ParticipantDisplayObservedAtUtc { get; init; }
+
+    /// <summary>Gets the explicit authority posture token so non-authoritative actors never imply Project authority.</summary>
+    public string? ParticipantAuthorityPosture { get; init; }
+
+    /// <summary>Gets the safe machine reason code explaining why resolved-authority actions remain unavailable.</summary>
+    public string? ParticipantAuthorityUnavailableReason { get; init; }
+
+    /// <summary>Gets the field-level participant redactions applied consistently across visible and off-surface outputs.</summary>
+    public IReadOnlyList<string>? ParticipantFieldRedactions { get; init; }
 }

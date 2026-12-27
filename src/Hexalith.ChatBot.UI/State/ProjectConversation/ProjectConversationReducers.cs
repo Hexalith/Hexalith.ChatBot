@@ -135,6 +135,15 @@ public static class ProjectConversationReducers
                  !string.Equals(incoming.LifecycleState, prior.LifecycleState, StringComparison.Ordinal) ||
                  !string.Equals(incoming.SourceContentState, prior.SourceContentState, StringComparison.Ordinal) ||
                  !string.Equals(incoming.SourceEvidenceFreshness, prior.SourceEvidenceFreshness, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.ParticipantDisplayState, prior.ParticipantDisplayState, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.ParticipantDisplayFreshness, prior.ParticipantDisplayFreshness, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.ParticipantRedactionState, prior.ParticipantRedactionState, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.ParticipantDisplayKind, prior.ParticipantDisplayKind, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.ParticipantStatus, prior.ParticipantStatus, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.ParticipantAuthorityPosture, prior.ParticipantAuthorityPosture, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.ParticipantBlockedReason, prior.ParticipantBlockedReason, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.ParticipantAuthorityUnavailableReason, prior.ParticipantAuthorityUnavailableReason, StringComparison.Ordinal) ||
+                 !incoming.ParticipantFieldRedactions.SequenceEqual(prior.ParticipantFieldRedactions, StringComparer.Ordinal) ||
                  incoming.IsCorrectedContextStale != prior.IsCorrectedContextStale));
 
             bool requiresImmediateSafetyUpdate = action.Conversation.IsBlockedOrStale

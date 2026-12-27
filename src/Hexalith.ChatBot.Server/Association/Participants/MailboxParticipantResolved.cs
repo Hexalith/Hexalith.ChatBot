@@ -23,4 +23,6 @@ public sealed record MailboxParticipantResolved(
     ParticipantResolutionObservation? Observation = null,
     MailboxPartyResolutionState? ParticipantType = null,
     string? PartyOwnerVersion = null,
-    string? PartyEvidenceRef = null) : IEventPayload;
+    string? PartyEvidenceRef = null,
+    string? SourceRole = null,
+    string? SurfaceOrigin = null) : IEventPayload;

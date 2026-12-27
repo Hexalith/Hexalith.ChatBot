@@ -24,7 +24,9 @@
                                      OnActivate="@OpenWhyThisProjectAsync" />
                 <FluentText As="TextTag.Span" Class="chatbot-decision-conversation-item__status">@Item.LifecycleState</FluentText>
                 <ChatBotActorBadge Category="@DecisionActorCategory"
-                                   DisplayLabel="@Item.ActorLabel" />
+                                   DisplayLabel="@Item.ActorLabel"
+                                   OriginLabel="@DecisionOriginLabel"
+                                   AuthorityPostureLabel="@DecisionAuthorityPostureLabel" />
                 <time datetime="@FormatUtc(Item.OccurredAt)"
                       class="chatbot-metadata">
                     @FormatDisplayUtc(Item.OccurredAt)
@@ -129,6 +131,22 @@
             Item.SurfaceOrigin,
             Item.IsExternalSender,
             ChatBotActorCategory.BackgroundWorker);
+
+    private string DecisionOriginLabel
+        => UiText.ActorOriginText(ChatBotActorAttribution.ResolveOriginToken(
+            Item.ActorKind,
+            Item.ParticipantOrigin,
+            Item.SurfaceOrigin,
+            Item.SourceProvenance));
+
+    private string? DecisionAuthorityPostureLabel
+        => ChatBotActorAttribution.ResolveAuthorityPostureToken(
+            Item.ActorKind,
+            DecisionActorCategory,
+            Item.ParticipantAuthorityPosture,
+            Item.IsExternalSender) is { } posture
+            ? UiText.ActorAuthorityPostureText(posture)
+            : null;
 
     private string ConfidenceLabel
         => Formatter.FormatConfidence(Item.ConfidenceScore);
