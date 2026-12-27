@@ -168,6 +168,9 @@ public sealed class ConversationAccessibilityRenderingTests
                     $"chatbot-approval-item:approval-{scope}-approve-reason",
                     $"item:failure-{scope}-failure-announcement",
                     $"item:failure-{scope}-safe-action-disabled-reason",
+                    $"email-description-item:email-{scope}",
+                    $"email-evidence-toggle-item:email-{scope}",
+                    $"email-evidence-region-item:email-{scope}",
                 ]);
             }
 

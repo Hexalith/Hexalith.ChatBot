@@ -31,7 +31,8 @@ internal sealed class ProjectConversationQueryHandler(
     ICorrectedContextReadinessPolicy? correctedContextReadiness = null,
     ISystemClock? clock = null,
     IChatBotMetrics? metrics = null,
-    EventStoreDomainDiagnostics? diagnostics = null)
+    EventStoreDomainDiagnostics? diagnostics = null,
+    IMailboxMessageContentSource? messageContentSource = null)
     : ChatBotReadQueryHandler<ProjectConversationQuery>(requestContextResolver, requestAuthorizer, attempts)
 {
     private const string ReadActivityName = "chatbot.project_conversation.read";
@@ -105,6 +106,16 @@ internal sealed class ProjectConversationQueryHandler(
                     cancellationToken)
                 .ConfigureAwait(false);
 
+            RequireCurrentAuthority(principal);
+            IReadOnlyDictionary<string, EmailSourceContextEnrichment> emailEnrichments = await BuildEmailEnrichmentsAsync(
+                query.TenantId,
+                request.ProjectId,
+                page,
+                principal,
+                correctedContextBlocked,
+                cancellationToken).ConfigureAwait(false);
+            RequireCurrentAuthority(principal);
+
             DateTimeOffset cursorExpiresAtUtc = nowUtc.Add(ProjectConversationCursorPosition.DefaultLifetime);
             string? nextCursor = ChatBotReadQueryResultMapper.EncodeNextCursor(
                 page,
@@ -116,7 +127,8 @@ internal sealed class ProjectConversationQueryHandler(
                 nextCursor,
                 query.CorrelationId,
                 aiContextPackage,
-                correctedContextBlocked);
+                correctedContextBlocked,
+                emailEnrichments);
 
             double? lagSeconds = page.LatestItem is { ProjectedAtUtc: { } projectedAtUtc } latest
                 ? Math.Max(0, (projectedAtUtc.ToUniversalTime() - latest.OccurredAt.ToUniversalTime()).TotalSeconds)
@@ -184,6 +196,217 @@ internal sealed class ProjectConversationQueryHandler(
             ProjectConversationReadStatus.Degraded => "degraded",
             _ => "unknown",
         };
+
+    private async Task<IReadOnlyDictionary<string, EmailSourceContextEnrichment>> BuildEmailEnrichmentsAsync(
+        string tenantId,
+        string projectId,
+        ProjectConversationPage page,
+        ChatBotAuthorityPrincipal principal,
+        bool correctedContextBlocked,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<ProjectConversationItemView> authoritative = page.AuthoritativeItems ?? page.Items;
+        HashSet<(string AssociationId, long SourceVersion)> priorCorrections = authoritative
+            .Where(item => item.PriorProjectId == projectId && item.CorrectedProjectId != projectId)
+            .Select(static item => (item.AssociationId, item.SourceVersion))
+            .ToHashSet();
+
+        Dictionary<string, EmailSourceContextEnrichment> enrichments = new(StringComparer.Ordinal);
+        foreach (ProjectConversationItemView item in page.Items)
+        {
+            if (item.Kind != ProjectConversationItemKind.EmailDerived)
+            {
+                continue;
+            }
+
+            DateTimeOffset observedAt = item.SourceCapturedAtUtc ?? item.SourceReceivedAtUtc ?? item.OccurredAt;
+            string? metadataMediaType = EmailContentSanitizer.SanitizeMediaType(item.SourceContentMediaType);
+
+            if (string.Equals(item.RedactionState, "unauthorized", StringComparison.OrdinalIgnoreCase))
+            {
+                enrichments[item.ItemId] = new EmailSourceContextEnrichment(
+                    EmailSourceContentState.Unauthorized,
+                    SourceEvidenceFreshness.Stale,
+                    observedAt,
+                    SuppressSensitiveMetadata: true);
+                continue;
+            }
+
+            if (string.Equals(item.RedactionState, "redacted", StringComparison.OrdinalIgnoreCase))
+            {
+                enrichments[item.ItemId] = new EmailSourceContextEnrichment(
+                    EmailSourceContentState.Redacted,
+                    SourceEvidenceFreshness.Fresh,
+                    observedAt,
+                    SuppressSensitiveMetadata: true);
+                continue;
+            }
+
+            if (string.Equals(item.RedactionState, "audit_only", StringComparison.OrdinalIgnoreCase))
+            {
+                enrichments[item.ItemId] = new EmailSourceContextEnrichment(
+                    EmailSourceContentState.AuditOnly,
+                    SourceEvidenceFreshness.Fresh,
+                    observedAt,
+                    SuppressSensitiveMetadata: true);
+                continue;
+            }
+
+            if (string.Equals(item.RedactionState, "unavailable", StringComparison.OrdinalIgnoreCase))
+            {
+                enrichments[item.ItemId] = new EmailSourceContextEnrichment(
+                    EmailSourceContentState.Unavailable,
+                    SourceEvidenceFreshness.Stale,
+                    observedAt,
+                    SuppressSensitiveMetadata: true);
+                continue;
+            }
+
+            bool isStaleContext = correctedContextBlocked ||
+                item.IsCorrectedContextStale == true ||
+                item.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed ||
+                ProjectConversationItemView.IsSupersededPriorProject(item, projectId, null) ||
+                priorCorrections.Contains((item.AssociationId, item.SourceVersion));
+            if (isStaleContext)
+            {
+                enrichments[item.ItemId] = new EmailSourceContextEnrichment(
+                    EmailSourceContentState.Stale,
+                    SourceEvidenceFreshness.Stale,
+                    observedAt,
+                    ContentMediaType: metadataMediaType);
+                continue;
+            }
+
+            string? sourceMessageKey = !string.IsNullOrWhiteSpace(item.SourceProviderMessageId)
+                ? item.SourceProviderMessageId
+                : item.IntakeId;
+            if (messageContentSource is null || string.IsNullOrWhiteSpace(sourceMessageKey))
+            {
+                enrichments[item.ItemId] = new EmailSourceContextEnrichment(
+                    EmailSourceContentState.MetadataOnly,
+                    SourceEvidenceFreshness.Fresh,
+                    observedAt,
+                    ContentMediaType: metadataMediaType);
+                continue;
+            }
+
+            MailboxMessageContentResult result;
+            try
+            {
+                result = await messageContentSource
+                    .GetAsync(tenantId, projectId, sourceMessageKey, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (IsTransientDependencyFailure(ex, cancellationToken))
+            {
+                enrichments[item.ItemId] = new EmailSourceContextEnrichment(
+                    EmailSourceContentState.Unavailable,
+                    SourceEvidenceFreshness.Stale,
+                    observedAt,
+                    ContentMediaType: metadataMediaType);
+                continue;
+            }
+
+            RequireCurrentAuthority(principal);
+            enrichments[item.ItemId] = MapEmailContentResult(result, observedAt, metadataMediaType);
+        }
+
+        return enrichments;
+    }
+
+    private static EmailSourceContextEnrichment MapEmailContentResult(
+        MailboxMessageContentResult result,
+        DateTimeOffset defaultObservedAt,
+        string? metadataMediaType)
+    {
+        EmailSourceContentState state = ResolveContentState(result);
+        DateTimeOffset observedAt = result.ObservedAtUtc ?? defaultObservedAt;
+        SourceEvidenceFreshness freshness = result.Freshness ?? (state is EmailSourceContentState.Stale or EmailSourceContentState.Unavailable or EmailSourceContentState.Unauthorized
+            ? SourceEvidenceFreshness.Stale
+            : SourceEvidenceFreshness.Fresh);
+
+        if (state != EmailSourceContentState.Available)
+        {
+            bool suppressSensitive = state is EmailSourceContentState.Unauthorized or EmailSourceContentState.Redacted or EmailSourceContentState.AuditOnly;
+            return new EmailSourceContextEnrichment(
+                state,
+                freshness,
+                observedAt,
+                ContentMediaType: suppressSensitive ? null : metadataMediaType,
+                SuppressSensitiveMetadata: suppressSensitive);
+        }
+
+        string? mediaType = EmailContentSanitizer.SanitizeMediaType(result.ContentType) ?? metadataMediaType;
+        string? sender = EmailContentSanitizer.SanitizeSingleLine(result.SenderDisplay, EmailContentSanitizer.MaxSenderOrRecipientLength);
+        string[]? recipients = result.AuthorizedRecipients?
+            .Select(static r => EmailContentSanitizer.SanitizeSingleLine(r, EmailContentSanitizer.MaxSenderOrRecipientLength))
+            .Where(static r => !string.IsNullOrWhiteSpace(r))
+            .Select(static r => r!)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (recipients is { Length: 0 })
+        {
+            recipients = null;
+        }
+
+        string? subject = EmailContentSanitizer.SanitizeSingleLine(result.Subject, EmailContentSanitizer.MaxSubjectLength);
+        string? body = EmailContentSanitizer.SanitizeBody(result.Content, mediaType);
+        bool hasAnyPermittedContent = sender is not null || recipients is not null || subject is not null || body is not null;
+
+        return new EmailSourceContextEnrichment(
+            hasAnyPermittedContent ? EmailSourceContentState.Available : EmailSourceContentState.MetadataOnly,
+            freshness,
+            observedAt,
+            SenderDisplay: sender,
+            Recipients: recipients,
+            SubjectContext: subject,
+            BodyContext: body,
+            ContentMediaType: mediaType);
+    }
+
+    private static EmailSourceContentState ResolveContentState(MailboxMessageContentResult result)
+    {
+        if (result.ContentState is { } explicitState)
+        {
+            return explicitState;
+        }
+
+        if (string.Equals(result.RedactionState, "unauthorized", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(result.ReasonCode, "unauthorized", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(result.ReasonCode, "authorization_denied", StringComparison.OrdinalIgnoreCase))
+        {
+            return EmailSourceContentState.Unauthorized;
+        }
+
+        if (string.Equals(result.RedactionState, "audit_only", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(result.RedactionState, "audit-only", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(result.ReasonCode, "audit_only", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(result.ReasonCode, "audit-only", StringComparison.OrdinalIgnoreCase))
+        {
+            return EmailSourceContentState.AuditOnly;
+        }
+
+        if (string.Equals(result.RedactionState, "redacted", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(result.ReasonCode, TaskIntentReasonCodes.RedactedSource, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(result.ReasonCode, "redacted", StringComparison.OrdinalIgnoreCase))
+        {
+            return EmailSourceContentState.Redacted;
+        }
+
+        if (string.Equals(result.ReasonCode, TaskIntentReasonCodes.StaleCorrectedContext, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(result.ReasonCode, "stale", StringComparison.OrdinalIgnoreCase))
+        {
+            return EmailSourceContentState.Stale;
+        }
+
+        if (!result.Available ||
+            string.Equals(result.RedactionState, "unavailable", StringComparison.OrdinalIgnoreCase))
+        {
+            return EmailSourceContentState.Unavailable;
+        }
+
+        return EmailSourceContentState.Available;
+    }
 
     private static string CursorScope(string tenantId, string projectId)
         => QueryCursorScope.Create()

@@ -65,7 +65,7 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
             },
             (_, existing, incoming) =>
             {
-                if (!ProjectConversationItemView.ShouldReplace(existing, incoming))
+                if (!ProjectConversationItemView.ShouldReplace(existing, incoming) || existing.IsEquivalentTo(incoming))
                 {
                     written = false;
                     return existing;
@@ -142,13 +142,27 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         cancellationToken.ThrowIfCancellationRequested();
 
         string sourceKey = ProjectConversationSourceEmailView.KeyFor(source.TenantId, source.IntakeId);
-        _sourceEmails.AddOrUpdate(
+        bool sourceUpdated = false;
+        _ = _sourceEmails.AddOrUpdate(
             sourceKey,
-            static (_, incoming) => incoming,
-            static (_, existing, incoming) => ProjectConversationSourceEmailView.ShouldReplace(existing, incoming) ? incoming : existing,
+            (_, incoming) =>
+            {
+                sourceUpdated = true;
+                return incoming;
+            },
+            (_, existing, incoming) =>
+            {
+                if (!ProjectConversationSourceEmailView.ShouldReplace(existing, incoming) || existing == incoming)
+                {
+                    sourceUpdated = false;
+                    return existing;
+                }
+
+                sourceUpdated = true;
+                return incoming;
+            },
             source);
-        if (!_sourceEmails.TryGetValue(sourceKey, out ProjectConversationSourceEmailView? effective) ||
-            !Equals(effective, source))
+        if (!sourceUpdated)
         {
             return;
         }
@@ -168,8 +182,14 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
                             return existing;
                         }
 
+                        ProjectConversationItemView enriched = existing.WithSourceEmail(incoming);
+                        if (existing.IsEquivalentTo(enriched))
+                        {
+                            return existing;
+                        }
+
                         materialized = true;
-                        return existing.WithSourceEmail(incoming);
+                        return enriched;
                     },
                     source);
             }
@@ -647,7 +667,7 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
             },
             (_, existing, incoming) =>
             {
-                if (!ProjectConversationItemView.ShouldReplace(existing, incoming))
+                if (!ProjectConversationItemView.ShouldReplace(existing, incoming) || existing.IsEquivalentTo(incoming))
                 {
                     written = false;
                     return existing;
@@ -840,7 +860,7 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
             },
             (_, existing, incoming) =>
             {
-                if (!ProjectConversationItemView.ShouldReplace(existing, incoming))
+                if (!ProjectConversationItemView.ShouldReplace(existing, incoming) || existing.IsEquivalentTo(incoming))
                 {
                     written = false;
                     return existing;

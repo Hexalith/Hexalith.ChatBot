@@ -2150,6 +2150,27 @@ components:
         - approval-system
         - system-status
         - ai-actor
+        - human-user
+        - service-client
+        - background-worker
+        - cli
+        - mcp
+    EmailSourceContentState:
+      type: string
+      enum:
+        - available
+        - metadata-only
+        - redacted
+        - audit-only
+        - stale
+        - unavailable
+        - unauthorized
+    SourceEvidenceFreshness:
+      type: string
+      enum:
+        - fresh
+        - stale
+        - expired
     AiOutcomeKind:
       type: string
       enum:
@@ -2647,6 +2668,10 @@ components:
           type: string
           enum:
             - metadata_only
+            - redacted
+            - audit_only
+            - unavailable
+            - unauthorized
         retentionClass:
           type: string
           enum:
@@ -3404,6 +3429,55 @@ components:
           items:
             $ref: "#/components/schemas/ProjectConversationReviewHistoryEntry"
           description: Append-only safe human/system review metadata; never raw notes, provider details, prompts, command bodies, or audit envelopes.
+        sourceIntakeId:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: Immutable mailbox intake identifier linking the entry to its source record.
+        sourceEmailVersion:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Immutable source intake event version, distinct from association sourceVersion.
+        sourceCapturedAtUtc:
+          type: string
+          format: date-time
+          description: UTC timestamp when ChatBot captured the mailbox source record.
+        sourceContentState:
+          $ref: "#/components/schemas/EmailSourceContentState"
+        sourceEvidenceFreshness:
+          $ref: "#/components/schemas/SourceEvidenceFreshness"
+        sourceEvidenceObservedAtUtc:
+          type: string
+          format: date-time
+          description: UTC observation timestamp paired with sourceEvidenceFreshness.
+        emailSenderDisplay:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: Sanitized permitted sender or origin display label when authorized.
+        emailRecipients:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 256
+          description: Sanitized permitted recipient display entries when authorized.
+        emailSubjectContext:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: Sanitized permitted email subject context when authorized.
+        emailBodyContext:
+          type: string
+          minLength: 1
+          maxLength: 4000
+          description: Sanitized permitted plain-text email body context with active and hidden markup removed.
+        emailContentMediaType:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Safe declared media-type essence for permitted email content.
     AiResponseProgress:
       type: object
       additionalProperties: false

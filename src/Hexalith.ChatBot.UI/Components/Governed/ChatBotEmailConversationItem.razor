@@ -1,12 +1,18 @@
 @namespace Hexalith.ChatBot.UI.Components.Governed
+@using Hexalith.FrontComposer.Contracts.Attributes
+@using Hexalith.FrontComposer.Shell.Components.Badges
 @inject ChatBotCultureFormatter Formatter
 @inject ChatBotUiTextLocalizer UiText
 
 <article class="chatbot-email-conversation-item"
          data-chatbot-conversation-item-kind="@Item.Kind"
          data-chatbot-conversation-item-id="@Item.ItemId"
+         data-chatbot-email-content-state="@Projection.ContentState"
+         data-chatbot-email-lifecycle-state="@Item.LifecycleState"
+         data-chatbot-email-off-surface-redaction="@Projection.RedactionState"
          tabindex="0"
-         aria-label="@AccessibleLabel">
+         aria-label="@Projection.AccessibleName"
+         aria-describedby="@AccessibleDescriptionId">
     <FluentCard Class="chatbot-email-conversation-item__surface">
         <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.75rem">
             <FluentStack Orientation="Orientation.Horizontal"
@@ -14,55 +20,143 @@
                          HorizontalGap="0.75rem"
                          Class="chatbot-email-conversation-item__header">
                 <ChatBotActorBadge Category="@ActorCategory"
-                                   DisplayLabel="@Item.ActorLabel" />
+                                   DisplayLabel="@AttributedActorLabel" />
                 @if (IsSystemDecision)
                 {
                     <FluentText As="TextTag.Span" Class="chatbot-email-conversation-item__decision">@SystemDecisionLabel</FluentText>
                 }
-                <time datetime="@Item.OccurredAt.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture)"
+                <FcStatusBadge Slot="@EntryStatusSlot"
+                               Label="@EntryStatusLabel" />
+                <time datetime="@FormatUtc(Item.OccurredAt)"
                       class="chatbot-metadata">
-                    @Item.OccurredAt.ToUniversalTime().ToString("u", System.Globalization.CultureInfo.InvariantCulture)
+                    @FormatDisplayUtc(Item.OccurredAt)
                 </time>
             </FluentStack>
-    <ChatBotConversationItemStatusSummary ItemId="@Item.ItemId"
-                                          Summary="@Item.StatusSummary" />
-    <ChatBotConversationItemClassificationBadge ItemId="@Item.ItemId"
-                                                Classification="@Item.Classification"
-                                                DetectedIntent="@Item.DetectedIntent" />
-    <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem" Class="chatbot-email-conversation-item__metadata">
-        @CodeRow(UiText[ChatBotUiTextKey.SourceProvenanceLabel], Item.SourceProvenanceDisplayToken ?? Item.SourceProvenance)
-        @CodeRow(UiText[ChatBotUiTextKey.SourceMailboxLabel], Item.SourceMailboxId)
-        @CodeRowIf(UiText[ChatBotUiTextKey.SourceProviderMessageLabel], Item.SourceProviderMessageId)
-        @CodeRowIf(UiText[ChatBotUiTextKey.InternetMessageLabel], Item.InternetMessageId)
-        @CodeRow(UiText[ChatBotUiTextKey.OperationLabel], Item.AssociationId)
-        @CodeRow(UiText[ChatBotUiTextKey.ConversationContext], Item.SourceConversationId)
-        @CodeRowIf(UiText[ChatBotUiTextKey.SourceThreadLabel], Item.SourceThreadId)
-        @CodeRow(UiText[ChatBotUiTextKey.ProjectLabel], Item.ProjectId)
-        @CodeRow(UiText[ChatBotUiTextKey.LifecycleStateLabel], Item.LifecycleState)
-        @TextRow(UiText[ChatBotUiTextKey.ConfidenceLabel], ConfidenceLabel)
-        @CodeRow(UiText[ChatBotUiTextKey.ThresholdBandLabel], Item.ThresholdBand)
-        @CodeRow(UiText[ChatBotUiTextKey.SafeNextActionsLabel], ResolvedSafeNextAction)
-        @TimeRowIf(UiText[ChatBotUiTextKey.ReceivedAtLabel], Item.SourceReceivedAtUtc)
-        @TimeRowIf(UiText[ChatBotUiTextKey.SentAtLabel], Item.SourceSentAtUtc)
-        @TimeRowIf(UiText[ChatBotUiTextKey.CreatedAtLabel], Item.SourceCreatedAtUtc)
-        @CodeRowIf(UiText[ChatBotUiTextKey.SourceTimezoneLabel], Item.SourceTimezone)
-        @CodeRow(UiText[ChatBotUiTextKey.CorrelationIdLabel], Item.CorrelationId)
-    </FluentStack>
-    <div class="chatbot-email-conversation-item__chips" aria-label="@UiText[ChatBotUiTextKey.ProjectConversationMetadata]">
-        <ChatBotEvidenceChip State="ChatBotEvidenceState.Available"
-                             Text="@Item.SourceProvenance" />
-        <ChatBotEvidenceChip State="ChatBotEvidenceState.Redacted"
-                             Text="@Item.RedactionState" />
-        <ChatBotEvidenceChip State="ChatBotEvidenceState.Available"
-                             Text="@ConfidenceLabel" />
-        <ChatBotEvidenceChip State="ChatBotEvidenceState.Available"
-                             Text="@UiText[ChatBotUiTextKey.WhyProjectOpenAction]"
-                             StableId="@($"why-{Item.AssociationId}{ScopeSuffix}")"
-                             CanOpenEvidence="true"
-                             OnActivate="@OpenWhyThisProjectAsync" />
-    </div>
-    <ChatBotConversationItemReviewHistory ItemId="@Item.ItemId"
-                                          Entries="@Item.ReviewHistory" />
+
+            <section class="chatbot-email-conversation-item__content"
+                     aria-label="@UiText[ChatBotUiTextKey.EmailConversationContentTitle]"
+                     data-chatbot-email-content-region="@Projection.ContentState">
+                @if (IsContentAvailable)
+                {
+                    <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.375rem">
+                        @TextRow(UiText[ChatBotUiTextKey.SourceProvenanceLabel], SourceTypeDisplay)
+                        @TextRowIf(UiText[ChatBotUiTextKey.EmailConversationSenderLabel], Item.EmailSenderDisplay)
+                        @TextRowIf(UiText[ChatBotUiTextKey.EmailConversationRecipientsLabel], RecipientsDisplay)
+                        @TextRowIf(UiText[ChatBotUiTextKey.EmailConversationSubjectLabel], Item.EmailSubjectContext)
+                        @if (!string.IsNullOrWhiteSpace(Item.EmailBodyContext))
+                        {
+                            <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
+                                <FluentText Weight="TextWeight.Semibold">@UiText[ChatBotUiTextKey.EmailConversationBodyLabel]</FluentText>
+                                <FluentText As="TextTag.Paragraph" Class="chatbot-email-conversation-item__body">@Item.EmailBodyContext</FluentText>
+                            </FluentStack>
+                        }
+                        @TimeRowWithTimezoneIf(UiText[ChatBotUiTextKey.ReceivedAtLabel], Item.SourceReceivedAtUtc, Item.SourceTimezone)
+                        @TimeRowIf(UiText[ChatBotUiTextKey.EmailConversationCapturedAtLabel], Item.SourceCapturedAtUtc)
+                        @TextRow(UiText[ChatBotUiTextKey.LifecycleStateLabel], UiText.AssociationLifecycleStateLabel(Item.LifecycleState))
+                    </FluentStack>
+                    <p id="@AccessibleDescriptionId" class="chatbot-visually-hidden">@Projection.AccessibleDescription</p>
+                }
+                else if (IsRestrictedOrUnavailable)
+                {
+                    <p id="@AccessibleDescriptionId"
+                       class="chatbot-email-conversation-item__redacted"
+                       tabindex="0"
+                       data-chatbot-email-redacted-state="@Projection.ContentState">
+                        <strong>@UiText.EmailContentStateLabel(Projection.ContentState)</strong>
+                        @UiText.EmailContentStateDetail(Projection.ContentState)
+                    </p>
+                }
+                else
+                {
+                    <p id="@AccessibleDescriptionId" class="chatbot-metadata">@Projection.AccessibleDescription</p>
+                }
+            </section>
+
+            <ChatBotConversationItemStatusSummary ItemId="@Item.ItemId"
+                                                  Summary="@Item.StatusSummary" />
+            <ChatBotConversationItemClassificationBadge ItemId="@Item.ItemId"
+                                                        Classification="@Item.Classification"
+                                                        DetectedIntent="@Item.DetectedIntent" />
+
+            <div class="chatbot-email-conversation-item__evidence-control">
+                <FluentButton Type="ButtonType.Button"
+                              Appearance="ButtonAppearance.Subtle"
+                              Id="@EvidenceToggleId"
+                              role="button"
+                              Class="chatbot-email-conversation-item__evidence-toggle chatbot-touch-target-dense-secondary"
+                              aria-expanded="@(_isSourceEvidenceExpanded ? "true" : "false")"
+                              aria-controls="@EvidenceRegionId"
+                              data-chatbot-stable-id="@($"email-evidence-toggle-{Item.ItemId}{ScopeSuffix}")"
+                              OnClick="@ToggleSourceEvidence">
+                    @UiText[ChatBotUiTextKey.EmailSourceEvidenceTitle]
+                    <span> (@(_isSourceEvidenceExpanded ? UiText[ChatBotUiTextKey.EmailSourceEvidenceExpandedState] : UiText[ChatBotUiTextKey.EmailSourceEvidenceCollapsedState]))</span>
+                </FluentButton>
+                <span class="chatbot-visually-hidden"
+                      role="status"
+                      aria-live="polite"
+                      aria-atomic="true"
+                      data-chatbot-email-disclosure-status="@(_disclosureAnnouncement is null ? null : (_isSourceEvidenceExpanded ? "expanded" : "collapsed"))">
+                    @_disclosureAnnouncement
+                </span>
+            </div>
+
+            <section id="@EvidenceRegionId"
+                     class="chatbot-email-conversation-item__evidence"
+                     aria-labelledby="@EvidenceToggleId"
+                     data-chatbot-email-source-evidence="authoritative"
+                     hidden="@(!_isSourceEvidenceExpanded)">
+                <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.5rem">
+                    <div class="chatbot-email-conversation-item__chips" aria-label="@UiText[ChatBotUiTextKey.ProjectConversationMetadata]">
+                        <ChatBotEvidenceChip State="@Projection.EvidenceState"
+                                             Text="@SourceEvidenceChipLabel"
+                                             UnavailableReason="@UnavailableEvidenceReason"
+                                             StableId="@($"email-source-evidence-{Item.ItemId}{ScopeSuffix}")"
+                                             FreshnessState="@ResolvedEvidenceFreshness"
+                                             ObservedAtUtc="@ResolvedEvidenceObservedAtUtc"
+                                             ShowFreshnessIndicator="true"
+                                             OffSurfaceAffordance="@Projection.BuildContract(ChatBotOffSurfaceAffordanceKind.EvidenceCopy)" />
+                        <ChatBotEvidenceChip State="@RedactionChipState"
+                                             Text="@UiText.RedactionStateLabel(Item.RedactionState)"
+                                             StableId="@($"email-redaction-{Item.ItemId}{ScopeSuffix}")" />
+                        <ChatBotEvidenceChip State="ChatBotEvidenceState.Available"
+                                             Text="@ConfidenceLabel"
+                                             StableId="@($"email-confidence-{Item.ItemId}{ScopeSuffix}")" />
+                        <ChatBotEvidenceChip State="ChatBotEvidenceState.Available"
+                                             Text="@UiText[ChatBotUiTextKey.WhyProjectOpenAction]"
+                                             StableId="@($"why-{Item.AssociationId}{ScopeSuffix}")"
+                                             CanOpenEvidence="true"
+                                             OnActivate="@OpenWhyThisProjectAsync" />
+                    </div>
+                    <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem" Class="chatbot-email-conversation-item__metadata">
+                        @TextRow(UiText[ChatBotUiTextKey.SourceProvenanceLabel], SourceTypeDisplay)
+                        @CodeRow(UiText[ChatBotUiTextKey.SourceMailboxLabel], Item.SourceMailboxId)
+                        @CodeRowIf(UiText[ChatBotUiTextKey.EmailConversationSourceIntakeIdLabel], SuppressSensitiveMetadata ? null : Item.SourceIntakeId)
+                        @CodeRowIf(UiText[ChatBotUiTextKey.SourceProviderMessageLabel], SuppressSensitiveMetadata ? null : Item.SourceProviderMessageId)
+                        @CodeRowIf(UiText[ChatBotUiTextKey.InternetMessageLabel], SuppressSensitiveMetadata ? null : Item.InternetMessageId)
+                        @CodeRow(UiText[ChatBotUiTextKey.OperationLabel], Item.AssociationId)
+                        @CodeRow(UiText[ChatBotUiTextKey.ConversationContext], Item.SourceConversationId)
+                        @CodeRowIf(UiText[ChatBotUiTextKey.SourceThreadLabel], SuppressSensitiveMetadata ? null : Item.SourceThreadId)
+                        @CodeRowIf(UiText[ChatBotUiTextKey.ProjectLabel], Item.ProjectId)
+                        @LabelTextCodeRow(UiText[ChatBotUiTextKey.LifecycleStateLabel], UiText.AssociationLifecycleStateLabel(Item.LifecycleState), Item.LifecycleState)
+                        @TextRow(UiText[ChatBotUiTextKey.ConfidenceLabel], ConfidenceLabel)
+                        @LabelTextCodeRow(UiText[ChatBotUiTextKey.ThresholdBandLabel], UiText.ConfidenceBandLabel(Item.ThresholdBand), Item.ThresholdBand)
+                        @LabelTextCodeRow(UiText[ChatBotUiTextKey.SafeNextActionsLabel], UiText.FailureNextActionLabel(ResolvedSafeNextAction), ResolvedSafeNextAction)
+                        @LabelTextCodeRow(UiText[ChatBotUiTextKey.RedactionStateLabel], UiText.RedactionStateLabel(Item.RedactionState), Item.RedactionState)
+                        @CodeRow(UiText[ChatBotUiTextKey.RetentionClassLabel], Item.RetentionClass)
+                        @CodeRow(UiText[ChatBotUiTextKey.EmailConversationAssociationVersionLabel], Item.SourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                        @CodeRowIf(UiText[ChatBotUiTextKey.EmailConversationSourceVersionLabel], Item.SourceEmailVersion?.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                        @TimeRowIf(UiText[ChatBotUiTextKey.EmailConversationCapturedAtLabel], Item.SourceCapturedAtUtc)
+                        @TimeRowIf(UiText[ChatBotUiTextKey.ReceivedAtLabel], Item.SourceReceivedAtUtc)
+                        @TimeRowIf(UiText[ChatBotUiTextKey.SentAtLabel], Item.SourceSentAtUtc)
+                        @TimeRowIf(UiText[ChatBotUiTextKey.CreatedAtLabel], Item.SourceCreatedAtUtc)
+                        @TextRowIf(UiText[ChatBotUiTextKey.SourceTimezoneLabel], Item.SourceTimezone)
+                        @CodeRow(UiText[ChatBotUiTextKey.CorrelationIdLabel], Item.CorrelationId)
+                    </FluentStack>
+                </FluentStack>
+            </section>
+
+            <ChatBotConversationItemReviewHistory ItemId="@Item.ItemId"
+                                                  Entries="@Item.ReviewHistory" />
         </FluentStack>
     </FluentCard>
 </article>
@@ -81,14 +175,91 @@
     [Parameter]
     public string? IdScope { get; set; }
 
+    private bool _isSourceEvidenceExpanded = true;
+    private string? _disclosureAnnouncement;
+    private ChatBotEmailOffSurfaceProjection? _cachedProjection;
+
+    protected override void OnParametersSet()
+    {
+        base.OnParametersSet();
+        _cachedProjection = ChatBotEmailOffSurfaceProjection.Create(Item, UiText);
+    }
+
     private string ScopeSuffix => string.IsNullOrWhiteSpace(IdScope) ? string.Empty : $"-{IdScope}";
+
+    private string AccessibleDescriptionId => $"email-description-{Item.ItemId}{ScopeSuffix}";
+
+    private string EvidenceToggleId => $"email-evidence-toggle-{Item.ItemId}{ScopeSuffix}";
+
+    private string EvidenceRegionId => $"email-evidence-region-{Item.ItemId}{ScopeSuffix}";
+
+    private ChatBotEmailOffSurfaceProjection Projection
+        => _cachedProjection ??= ChatBotEmailOffSurfaceProjection.Create(Item, UiText);
 
     private bool IsSystemDecision => string.Equals(Item.ActorKind, "SystemDecision", StringComparison.Ordinal);
 
+    private bool IsContentAvailable => string.Equals(Projection.ContentState, "available", StringComparison.Ordinal);
+
+    private bool IsRestrictedOrUnavailable
+        => Projection.ContentState is "redacted" or "audit-only" or "stale" or "unavailable" or "unauthorized";
+
+    private bool SuppressSensitiveMetadata
+        => Projection.ContentState is "redacted" or "audit-only" or "unauthorized";
+
     private ChatBotActorCategory ActorCategory
-        => IsSystemDecision
-            ? ChatBotActorCategory.BackgroundWorker
-            : ChatBotActorCategory.MailboxEvent;
+        => ChatBotActorAttribution.ResolveCategory(
+            Item.ActorKind,
+            Item.SurfaceOrigin,
+            Item.IsExternalSender,
+            IsSystemDecision ? ChatBotActorCategory.BackgroundWorker : ChatBotActorCategory.MailboxEvent);
+
+    private string AttributedActorLabel
+        => IsContentAvailable && !string.IsNullOrWhiteSpace(Item.EmailSenderDisplay)
+            ? Item.EmailSenderDisplay
+            : Item.ActorLabel;
+
+    private string SourceTypeDisplay
+        => SuppressSensitiveMetadata
+            ? UiText.EmailContentStateLabel(Projection.ContentState)
+            : !string.IsNullOrWhiteSpace(Item.SourceProvenanceDisplayToken)
+                ? Item.SourceProvenanceDisplayToken
+                : Item.SourceProvenance;
+
+    private string? RecipientsDisplay
+        => !SuppressSensitiveMetadata && Item.EmailRecipients.Count > 0
+            ? string.Join(", ", Item.EmailRecipients)
+            : null;
+
+    private string SourceEvidenceChipLabel
+        => SuppressSensitiveMetadata
+            ? UiText.EmailContentStateLabel(Projection.ContentState)
+            : SourceTypeDisplay;
+
+    private string? UnavailableEvidenceReason
+        => IsRestrictedOrUnavailable
+            ? UiText.EmailContentStateDetail(Projection.ContentState)
+            : null;
+
+    private ChatBotEvidenceState RedactionChipState
+        => Projection.ContentState switch
+        {
+            "unauthorized" => ChatBotEvidenceState.Unauthorized,
+            "unavailable" => ChatBotEvidenceState.Unavailable,
+            _ => ChatBotEvidenceState.Redacted,
+        };
+
+    private string ResolvedEvidenceFreshness
+        => Item.SourceEvidenceFreshness is "fresh" or "stale" or "expired"
+            ? Item.SourceEvidenceFreshness
+            : (Item.IsCorrectedContextStale == true ||
+               Projection.ContentState is "stale" or "unavailable" or "unauthorized" ||
+               string.Equals(Item.LifecycleState, "Correcting", StringComparison.Ordinal) ||
+               string.Equals(Item.LifecycleState, "CorrectionDelayed", StringComparison.Ordinal))
+                ? "stale"
+                : "fresh";
+
+    private DateTimeOffset ResolvedEvidenceObservedAtUtc
+        => Item.SourceEvidenceObservedAtUtc ?? Item.SourceCapturedAtUtc ?? Item.SourceReceivedAtUtc ?? Item.OccurredAt;
 
     private string SystemDecisionLabel
         => string.IsNullOrWhiteSpace(Item.DecisionLabel)
@@ -101,10 +272,51 @@
     private string ConfidenceLabel
         => Formatter.FormatConfidence(Item.ConfidenceScore);
 
-    private string AccessibleLabel
-        => IsSystemDecision
-            ? UiText.Get(ChatBotUiTextKey.ProjectConversationSystemDecisionAccessible, Item.ActorLabel, Item.LifecycleState)
-            : UiText.Get(ChatBotUiTextKey.ProjectConversationEmailItemAccessible, Item.ActorLabel, Item.LifecycleState);
+    private BadgeSlot EntryStatusSlot
+        => Item.LifecycleState switch
+        {
+            "Failed" => BadgeSlot.Danger,
+            "Correcting" or "CorrectionDelayed" or "NeedsReview" or "Deferred" or "Proposed" => BadgeSlot.Warning,
+            "Rejected" or "Skipped" => BadgeSlot.Neutral,
+            "Corrected" when Item.IsCorrectedContextStale == true => BadgeSlot.Warning,
+            _ when string.Equals(ResolvedSafeNextAction, "wait-for-projection", StringComparison.OrdinalIgnoreCase) => BadgeSlot.Warning,
+            _ when Projection.ContentState is "unavailable" or "stale" or "unauthorized" => BadgeSlot.Warning,
+            _ => BadgeSlot.Success,
+        };
+
+    private string EntryStatusLabel
+    {
+        get
+        {
+            if (string.Equals(Item.LifecycleState, "Failed", StringComparison.Ordinal))
+            {
+                return UiText[ChatBotUiTextKey.EmailEntryStateDegraded];
+            }
+
+            if (string.Equals(Item.LifecycleState, "Proposed", StringComparison.Ordinal) ||
+                string.Equals(ResolvedSafeNextAction, "wait-for-projection", StringComparison.OrdinalIgnoreCase))
+            {
+                return UiText[ChatBotUiTextKey.EmailEntryStateProjectionPending];
+            }
+
+            if (string.Equals(Item.LifecycleState, "Rejected", StringComparison.Ordinal) ||
+                string.Equals(Item.LifecycleState, "Skipped", StringComparison.Ordinal))
+            {
+                return $"{UiText.AssociationLifecycleStateLabel(Item.LifecycleState)} · {UiText[ChatBotUiTextKey.EmailEntryStateTerminal]}";
+            }
+
+            return UiText.AssociationLifecycleStateLabel(Item.LifecycleState);
+        }
+    }
+
+    private void ToggleSourceEvidence()
+    {
+        _isSourceEvidenceExpanded = !_isSourceEvidenceExpanded;
+        string stateText = _isSourceEvidenceExpanded
+            ? UiText[ChatBotUiTextKey.EmailSourceEvidenceExpandedState]
+            : UiText[ChatBotUiTextKey.EmailSourceEvidenceCollapsedState];
+        _disclosureAnnouncement = UiText.Get(ChatBotUiTextKey.EmailSourceEvidenceDisclosedTemplate, stateText);
+    }
 
     private static string FormatUtc(DateTimeOffset timestamp)
         => timestamp.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture);
@@ -115,9 +327,8 @@
     private async Task OpenWhyThisProjectAsync()
         => await OnWhyThisProjectRequested.InvokeAsync(Item).ConfigureAwait(true);
 
-    // Story 13.4: the former <dl> data dump renders as a structured Fluent
-    // key-value block (one row = label FluentText + value). Opaque tokens (ids, refs, versions, enum tokens)
-    // keep <code class="chatbot-code">; localized/prose values and timestamps drop the monospace (AC3).
+    // Structured Fluent key-value rows: genuine opaque tokens (ids, versions, enum codes) keep
+    // <code class="chatbot-code">; primary human-readable data uses FluentText and timestamps use plain <time>.
     private static RenderFragment CodeRow(string label, string? value) =>@<FluentStack Orientation="Orientation.Horizontal" HorizontalGap="0.5rem" VerticalAlignment="VerticalAlignment.Center">
         <FluentText Weight="TextWeight.Semibold">@label</FluentText>
         <code class="chatbot-code">@value</code>
@@ -128,6 +339,12 @@
         <FluentText>@value</FluentText>
     </FluentStack>;
 
+    private static RenderFragment LabelTextCodeRow(string label, string? text, string? token) =>@<FluentStack Orientation="Orientation.Horizontal" HorizontalGap="0.5rem" VerticalAlignment="VerticalAlignment.Center">
+        <FluentText Weight="TextWeight.Semibold">@label</FluentText>
+        <FluentText>@text</FluentText>
+        <code class="chatbot-code">@token</code>
+    </FluentStack>;
+
     private static RenderFragment TimeRow(string label, DateTimeOffset value) =>@<FluentStack Orientation="Orientation.Horizontal" HorizontalGap="0.5rem" VerticalAlignment="VerticalAlignment.Center">
         <FluentText Weight="TextWeight.Semibold">@label</FluentText>
         <time datetime="@FormatUtc(value)">@FormatDisplayUtc(value)</time>
@@ -136,6 +353,21 @@
     private static RenderFragment? CodeRowIf(string label, string? value)
         => string.IsNullOrWhiteSpace(value) ? null : CodeRow(label, value);
 
+    private static RenderFragment? TextRowIf(string label, string? value)
+        => string.IsNullOrWhiteSpace(value) ? null : TextRow(label, value);
+
     private static RenderFragment? TimeRowIf(string label, DateTimeOffset? value)
         => value is null ? null : TimeRow(label, value.Value);
+
+    private static RenderFragment? TimeRowWithTimezoneIf(string label, DateTimeOffset? value, string? timezone)
+        => value is null
+            ? null
+            : @<FluentStack Orientation="Orientation.Horizontal" HorizontalGap="0.5rem" VerticalAlignment="VerticalAlignment.Center">
+                <FluentText Weight="TextWeight.Semibold">@label</FluentText>
+                <time datetime="@FormatUtc(value.Value)">@FormatDisplayUtc(value.Value)</time>
+                @if (!string.IsNullOrWhiteSpace(timezone))
+                {
+                    <FluentText>(@timezone)</FluentText>
+                }
+            </FluentStack>;
 }

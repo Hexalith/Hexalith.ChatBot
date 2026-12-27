@@ -132,7 +132,10 @@ public static class ProjectConversationReducers
             bool hasInPlaceSafetyChange = action.Conversation.Items.Any(incoming =>
                 existingById.TryGetValue(incoming.ItemId, out ProjectConversationItemModel? prior) &&
                 (!string.Equals(incoming.RedactionState, prior.RedactionState, StringComparison.Ordinal) ||
-                 !string.Equals(incoming.LifecycleState, prior.LifecycleState, StringComparison.Ordinal)));
+                 !string.Equals(incoming.LifecycleState, prior.LifecycleState, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.SourceContentState, prior.SourceContentState, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.SourceEvidenceFreshness, prior.SourceEvidenceFreshness, StringComparison.Ordinal) ||
+                 incoming.IsCorrectedContextStale != prior.IsCorrectedContextStale));
 
             bool requiresImmediateSafetyUpdate = action.Conversation.IsBlockedOrStale
                 || action.Conversation.IsAllCoveringEmpty

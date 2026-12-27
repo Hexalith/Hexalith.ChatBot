@@ -221,6 +221,28 @@ internal sealed record ProjectConversationItemView(
     /// <summary>Gets the UTC timestamp when this item version was durably materialized in the projection store.</summary>
     public DateTimeOffset? ProjectedAtUtc { get; init; }
 
+    /// <summary>Gets the immutable source intake event version, distinct from association <see cref="SourceVersion"/>.</summary>
+    public long? SourceEmailVersion { get; init; }
+
+    /// <summary>Gets the UTC timestamp when ChatBot captured the mailbox source record.</summary>
+    public DateTimeOffset? SourceCapturedAtUtc { get; init; }
+
+    /// <summary>Gets the metadata-only declared media-type essence from source content provenance.</summary>
+    public string? SourceContentMediaType { get; init; }
+
+    /// <summary>Gets the metadata-only intake outcome state from the captured source email.</summary>
+    public MailboxIntakeOutcomeState? SourceIntakeOutcomeState { get; init; }
+
+    /// <summary>Gets the metadata-only recipient count from the captured source email.</summary>
+    public int? SourceRecipientCount { get; init; }
+
+    /// <summary>Determines whether two item views are equivalent apart from projection materialization time.</summary>
+    public bool IsEquivalentTo(ProjectConversationItemView other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        return (this with { ProjectedAtUtc = null }) == (other with { ProjectedAtUtc = null });
+    }
+
     public ProjectConversationItemView WithProjectedAt(ProjectConversationItemView? existing, ISystemClock? clock)
     {
         if (ProjectedAtUtc is not null)
@@ -291,7 +313,17 @@ internal sealed record ProjectConversationItemView(
             return this;
         }
 
-        return IsSourceEmailEnrichableKind(Kind) ? this with
+        if (!IsSourceEmailEnrichableKind(Kind))
+        {
+            return this;
+        }
+
+        if (SourceEmailVersion is { } existingSourceVersion && source.SourceVersion < existingSourceVersion)
+        {
+            return this;
+        }
+
+        return this with
         {
             SourceProviderMessageId = source.SourceProviderMessageId,
             InternetMessageId = source.InternetMessageId,
@@ -300,11 +332,16 @@ internal sealed record ProjectConversationItemView(
             SourceCreatedAtUtc = source.SourceCreatedAtUtc,
             SourceTimezone = source.SourceTimezone,
             SourceProvenanceDisplayToken = source.SourceProvenanceDisplayToken,
+            SourceEmailVersion = source.SourceVersion,
+            SourceCapturedAtUtc = source.CapturedAtUtc,
+            SourceContentMediaType = source.ContentProvenance?.ContentMediaType,
+            SourceIntakeOutcomeState = source.IntakeOutcomeState,
+            SourceRecipientCount = source.RecipientCount,
             CorrelationId = string.IsNullOrWhiteSpace(CorrelationId) ? source.CorrelationId : CorrelationId,
             Authenticity = source.Authenticity,
             DelegatedSender = source.DelegatedSender,
             ExternalSender = source.ExternalSender,
-        } : this;
+        };
     }
 
     public ProjectConversationItemStatusSummary BuildStatusSummary()
@@ -670,14 +707,24 @@ internal sealed record ProjectConversationItemView(
     }
 
     private string SafeRedactionState()
-        => FirstNonBlank(
+    {
+        string? raw = FirstNonBlank(
             DecisionNoteRedactionState,
             CorrectionRationaleRedactionState,
             ParticipantRedactionState,
             AttachmentRedactionState,
             ApprovalDecisionRationaleRedactionState,
             AiGeneratedSummaryRedactionState,
-            RedactionState) ?? "unavailable";
+            RedactionState);
+
+        return raw switch
+        {
+            "metadata_only" => "metadata_only",
+            "redacted" or "audit_only" or "unauthorized" => "redacted",
+            "unavailable" => "unavailable",
+            _ => "unavailable",
+        };
+    }
 
     private ProjectConversationReviewHistoryEntry? BuildDecisionReviewEntry()
     {
@@ -983,7 +1030,17 @@ internal sealed record ProjectConversationItemView(
             CorrectionId: view.CorrectionId,
             PropagationStatus: view.PropagationStatus,
             IsCorrectedContextStale: view.IsCorrectedContextStale || view.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed,
-            ResponsibleOwnerRole: view.ResponsibleOwnerRole);
+            ResponsibleOwnerRole: view.ResponsibleOwnerRole,
+            Authenticity: source?.Authenticity,
+            DelegatedSender: source?.DelegatedSender,
+            ExternalSender: source?.ExternalSender)
+        {
+            SourceEmailVersion = source?.SourceVersion,
+            SourceCapturedAtUtc = source?.CapturedAtUtc,
+            SourceContentMediaType = source?.ContentProvenance?.ContentMediaType,
+            SourceIntakeOutcomeState = source?.IntakeOutcomeState,
+            SourceRecipientCount = source is null ? null : source.RecipientCount,
+        };
     }
 
     public static ProjectConversationItemView? FromAssociationDecision(
@@ -1063,7 +1120,17 @@ internal sealed record ProjectConversationItemView(
             PropagationEstimatedCompletionAtUtc: view.PropagationEstimatedCompletionAtUtc,
             PropagationStatus: view.PropagationStatus,
             IsCorrectedContextStale: view.IsCorrectedContextStale || view.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed,
-            ResponsibleOwnerRole: view.ResponsibleOwnerRole);
+            ResponsibleOwnerRole: view.ResponsibleOwnerRole,
+            Authenticity: source?.Authenticity,
+            DelegatedSender: source?.DelegatedSender,
+            ExternalSender: source?.ExternalSender)
+        {
+            SourceEmailVersion = source?.SourceVersion,
+            SourceCapturedAtUtc = source?.CapturedAtUtc,
+            SourceContentMediaType = source?.ContentProvenance?.ContentMediaType,
+            SourceIntakeOutcomeState = source?.IntakeOutcomeState,
+            SourceRecipientCount = source is null ? null : source.RecipientCount,
+        };
     }
 
     public static ProjectConversationItemView FromParticipant(

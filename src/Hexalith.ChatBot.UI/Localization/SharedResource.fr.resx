@@ -1372,4 +1372,36 @@
   <data name="ProjectConversation_RefreshAction" xml:space="preserve"><value>Actualiser la conversation</value></data>
   <data name="ProjectWorkspace_State_ContextBlocked" xml:space="preserve"><value>Contexte bloqué</value></data>
   <data name="ProjectWorkspace_State_StaleProjection" xml:space="preserve"><value>Projection obsolète</value></data>
+  <data name="EmailConversation_Content_Title" xml:space="preserve"><value>Contexte de l’e-mail</value></data>
+  <data name="EmailConversation_Sender_Label" xml:space="preserve"><value>Expéditeur</value></data>
+  <data name="EmailConversation_Recipients_Label" xml:space="preserve"><value>Destinataires</value></data>
+  <data name="EmailConversation_Subject_Label" xml:space="preserve"><value>Objet</value></data>
+  <data name="EmailConversation_Body_Label" xml:space="preserve"><value>Contenu du message</value></data>
+  <data name="EmailConversation_CapturedAt_Label" xml:space="preserve"><value>Capturé le</value></data>
+  <data name="EmailConversation_SourceVersion_Label" xml:space="preserve"><value>Version de la source</value></data>
+  <data name="EmailConversation_AssociationVersion_Label" xml:space="preserve"><value>Version de l’association</value></data>
+  <data name="EmailConversation_SourceIntakeId_Label" xml:space="preserve"><value>Identifiant d’ingestion</value></data>
+  <data name="EmailSourceEvidence_Title" xml:space="preserve"><value>Preuve source faisant autorité</value></data>
+  <data name="EmailSourceEvidence_ExpandedState" xml:space="preserve"><value>Développé</value></data>
+  <data name="EmailSourceEvidence_CollapsedState" xml:space="preserve"><value>Réduit</value></data>
+  <data name="EmailSourceEvidence_DisclosedTemplate" xml:space="preserve"><value>Preuve source faisant autorité : {0}.</value></data>
+  <data name="EmailContentState_Available" xml:space="preserve"><value>Contenu source autorisé</value></data>
+  <data name="EmailContentState_MetadataOnly" xml:space="preserve"><value>Métadonnées uniquement</value></data>
+  <data name="EmailContentState_Redacted" xml:space="preserve"><value>Contenu source expurgé</value></data>
+  <data name="EmailContentState_AuditOnly" xml:space="preserve"><value>Conservé uniquement pour l’audit</value></data>
+  <data name="EmailContentState_Stale" xml:space="preserve"><value>Contexte source obsolète</value></data>
+  <data name="EmailContentState_Unavailable" xml:space="preserve"><value>Contenu source indisponible</value></data>
+  <data name="EmailContentState_Unauthorized" xml:space="preserve"><value>Contenu source restreint</value></data>
+  <data name="EmailContentState_RedactedDetail" xml:space="preserve"><value>Seules les métadonnées autorisées sont affichées, sans texte source masqué ni identité supprimée.</value></data>
+  <data name="EmailContentState_AuditOnlyDetail" xml:space="preserve"><value>Ce message est conservé uniquement pour l’audit de conformité et ne peut pas être affiché dans la conversation.</value></data>
+  <data name="EmailContentState_StaleDetail" xml:space="preserve"><value>Le contenu source est retenu pendant la correction ou l’actualisation de l’association.</value></data>
+  <data name="EmailContentState_UnavailableDetail" xml:space="preserve"><value>Le contenu source est actuellement indisponible ; la provenance des métadonnées reste visible.</value></data>
+  <data name="EmailContentState_UnauthorizedDetail" xml:space="preserve"><value>Vous n’avez pas l’autorisation de consulter le contenu source ni les identifiants masqués de cet e-mail.</value></data>
+  <data name="EmailEntryState_ProjectionPending" xml:space="preserve"><value>Projection en attente</value></data>
+  <data name="EmailEntryState_Terminal" xml:space="preserve"><value>État terminal</value></data>
+  <data name="EmailEntryState_Degraded" xml:space="preserve"><value>État source dégradé</value></data>
+  <data name="EmailOffSurface_EscalationGuidance" xml:space="preserve"><value>Demandez une revue autorisée ou actualisez pour accéder aux preuves d’e-mail restreintes.</value></data>
+  <data name="EmailOffSurface_DisabledReason" xml:space="preserve"><value>Le contenu source restreint de l’e-mail ne peut pas être copié, exporté ni lu à voix haute.</value></data>
+  <data name="Decision_AuditOnly_Value" xml:space="preserve"><value>Audit uniquement</value></data>
+  <data name="Decision_Unauthorized_Value" xml:space="preserve"><value>Non autorisé</value></data>
 </root>

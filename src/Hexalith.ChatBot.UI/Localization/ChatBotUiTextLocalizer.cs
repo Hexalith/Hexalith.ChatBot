@@ -222,10 +222,40 @@ public sealed class ChatBotUiTextLocalizer(IStringLocalizer<SharedResource> loca
     public string RedactionStateLabel(string? state)
         => Get(state switch
         {
-            "Metadata_only" or "metadata_only" => ChatBotUiTextKey.DecisionMetadataOnlyValue,
+            "Metadata_only" or "metadata_only" or "metadata-only" => ChatBotUiTextKey.DecisionMetadataOnlyValue,
             "Redacted" or "redacted" => ChatBotUiTextKey.DecisionRedactedValue,
+            "Audit_only" or "audit_only" or "audit-only" => ChatBotUiTextKey.DecisionAuditOnlyValue,
+            "Unauthorized" or "unauthorized" => ChatBotUiTextKey.DecisionUnauthorizedValue,
             "Unavailable" or "unavailable" => ChatBotUiTextKey.DecisionUnavailableValue,
             _ => ChatBotUiTextKey.DecisionUnavailableValue,
+        });
+
+    /// <summary>Resolves the localized headline for an associated email's source content visibility state.</summary>
+    /// <param name="contentState">Canonical wire token (<c>available</c>, <c>metadata-only</c>, <c>redacted</c>, <c>audit-only</c>, <c>stale</c>, <c>unavailable</c>, or <c>unauthorized</c>).</param>
+    /// <returns>The localized content state headline.</returns>
+    public string EmailContentStateLabel(string? contentState)
+        => Get(contentState switch
+        {
+            "available" or "Available" => ChatBotUiTextKey.EmailContentStateAvailable,
+            "metadata-only" or "metadata_only" or "MetadataOnly" => ChatBotUiTextKey.EmailContentStateMetadataOnly,
+            "redacted" or "Redacted" => ChatBotUiTextKey.EmailContentStateRedacted,
+            "audit-only" or "audit_only" or "AuditOnly" => ChatBotUiTextKey.EmailContentStateAuditOnly,
+            "stale" or "Stale" => ChatBotUiTextKey.EmailContentStateStale,
+            "unauthorized" or "Unauthorized" => ChatBotUiTextKey.EmailContentStateUnauthorized,
+            _ => ChatBotUiTextKey.EmailContentStateUnavailable,
+        });
+
+    /// <summary>Resolves the safe localized detail text for a non-available email source content state.</summary>
+    /// <param name="contentState">Canonical wire token.</param>
+    /// <returns>The localized safe explanation.</returns>
+    public string EmailContentStateDetail(string? contentState)
+        => Get(contentState switch
+        {
+            "redacted" or "Redacted" => ChatBotUiTextKey.EmailContentStateRedactedDetail,
+            "audit-only" or "audit_only" or "AuditOnly" => ChatBotUiTextKey.EmailContentStateAuditOnlyDetail,
+            "stale" or "Stale" => ChatBotUiTextKey.EmailContentStateStaleDetail,
+            "unauthorized" or "Unauthorized" => ChatBotUiTextKey.EmailContentStateUnauthorizedDetail,
+            _ => ChatBotUiTextKey.EmailContentStateUnavailableDetail,
         });
 
     public string ClassificationKindLabel(string? kind)

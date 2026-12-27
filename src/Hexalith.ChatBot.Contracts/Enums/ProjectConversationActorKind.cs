@@ -37,4 +37,19 @@ public enum ProjectConversationActorKind
 
     [EnumMember(Value = "ai-actor")]
     AiActor,
+
+    [EnumMember(Value = "human-user")]
+    HumanUser,
+
+    [EnumMember(Value = "service-client")]
+    ServiceClient,
+
+    [EnumMember(Value = "background-worker")]
+    BackgroundWorker,
+
+    [EnumMember(Value = "cli")]
+    Cli,
+
+    [EnumMember(Value = "mcp")]
+    Mcp,
 }

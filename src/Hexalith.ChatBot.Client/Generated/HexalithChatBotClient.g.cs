@@ -3878,6 +3878,63 @@ namespace Hexalith.ChatBot.Client.Generated
         [System.Runtime.Serialization.EnumMember(Value = @"ai-actor")]
         AiActor = 9,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"human-user")]
+        HumanUser = 10,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"service-client")]
+        ServiceClient = 11,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"background-worker")]
+        BackgroundWorker = 12,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"cli")]
+        Cli = 13,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"mcp")]
+        Mcp = 14,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum EmailSourceContentState
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"available")]
+        Available = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"metadata-only")]
+        MetadataOnly = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"redacted")]
+        Redacted = 2,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"audit-only")]
+        AuditOnly = 3,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"stale")]
+        Stale = 4,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"unavailable")]
+        Unavailable = 5,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"unauthorized")]
+        Unauthorized = 6,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum SourceEvidenceFreshness
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"fresh")]
+        Fresh = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"stale")]
+        Stale = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"expired")]
+        Expired = 2,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -5174,6 +5231,68 @@ namespace Hexalith.ChatBot.Client.Generated
         /// </summary>
         [Newtonsoft.Json.JsonProperty("reviewHistory", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public System.Collections.Generic.ICollection<ProjectConversationReviewHistoryEntry>? ReviewHistory { get; set; } = default!;
+
+        /// <summary>
+        /// Immutable mailbox intake identifier linking the entry to its source record.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("sourceIntakeId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? SourceIntakeId { get; set; } = default!;
+
+        /// <summary>
+        /// Immutable source intake event version, distinct from association sourceVersion.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("sourceEmailVersion", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public long? SourceEmailVersion { get; set; } = default!;
+
+        /// <summary>
+        /// UTC timestamp when ChatBot captured the mailbox source record.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("sourceCapturedAtUtc", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTimeOffset? SourceCapturedAtUtc { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceContentState", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public EmailSourceContentState? SourceContentState { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceEvidenceFreshness", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public SourceEvidenceFreshness? SourceEvidenceFreshness { get; set; } = default!;
+
+        /// <summary>
+        /// UTC observation timestamp paired with sourceEvidenceFreshness.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("sourceEvidenceObservedAtUtc", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTimeOffset? SourceEvidenceObservedAtUtc { get; set; } = default!;
+
+        /// <summary>
+        /// Sanitized permitted sender or origin display label when authorized.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("emailSenderDisplay", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? EmailSenderDisplay { get; set; } = default!;
+
+        /// <summary>
+        /// Sanitized permitted recipient display entries when authorized.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("emailRecipients", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.ICollection<string>? EmailRecipients { get; set; } = default!;
+
+        /// <summary>
+        /// Sanitized permitted email subject context when authorized.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("emailSubjectContext", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? EmailSubjectContext { get; set; } = default!;
+
+        /// <summary>
+        /// Sanitized permitted plain-text email body context with active and hidden markup removed.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("emailBodyContext", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? EmailBodyContext { get; set; } = default!;
+
+        /// <summary>
+        /// Safe declared media-type essence for permitted email content.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("emailContentMediaType", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? EmailContentMediaType { get; set; } = default!;
 
     }
 
@@ -11953,6 +12072,18 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [System.Runtime.Serialization.EnumMember(Value = @"metadata_only")]
         Metadata_only = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"redacted")]
+        Redacted = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"audit_only")]
+        Audit_only = 2,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"unavailable")]
+        Unavailable = 3,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"unauthorized")]
+        Unauthorized = 4,
 
     }
 

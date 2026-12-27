@@ -113,22 +113,46 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             return;
         }
 
+        bool itemUnchanged = existing is not null && existing.IsEquivalentTo(item);
         item = item.WithProjectedAt(existing, clock);
         ProjectConversationIndex index = await GetIndexAsync(item.TenantId, item.ProjectId, cancellationToken).ConfigureAwait(false);
-        string[] itemIds = index.ItemIds.Concat([item.ItemId]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-        await UpsertTenantProjectIndexAsync(item.TenantId, item.ProjectId, cancellationToken).ConfigureAwait(false);
+        bool inProjectIndex = index.ItemIds.Contains(item.ItemId, StringComparer.Ordinal);
         ProjectConversationIntakeIndex intakeIndex = await GetIntakeIndexAsync(item.TenantId, item.IntakeId, cancellationToken).ConfigureAwait(false);
-        ProjectConversationItemRef[] itemRefs = intakeIndex.Items
-            .Concat([new ProjectConversationItemRef(item.ProjectId, item.ItemId)])
-            .Distinct()
-            .OrderBy(static item => item.ProjectId, StringComparer.Ordinal)
-            .ThenBy(static item => item.ItemId, StringComparer.Ordinal)
-            .ToArray();
+        ProjectConversationItemRef itemRef = new(item.ProjectId, item.ItemId);
+        bool inIntakeIndex = intakeIndex.Items.Contains(itemRef);
+        if (itemUnchanged && inProjectIndex && inIntakeIndex)
+        {
+            return;
+        }
 
-        await SaveAsync(itemKey, item, cancellationToken)
-            .ConfigureAwait(false);
-        await SaveAsync(indexKey, new ProjectConversationIndex(item.TenantId, item.ProjectId, itemIds), cancellationToken).ConfigureAwait(false);
-        await SaveAsync(IntakeIndexKeyFor(item.TenantId, item.IntakeId), new ProjectConversationIntakeIndex(item.TenantId, item.IntakeId, itemRefs), cancellationToken).ConfigureAwait(false);
+        string[] itemIds = inProjectIndex
+            ? index.ItemIds.ToArray()
+            : index.ItemIds.Concat([item.ItemId]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        await UpsertTenantProjectIndexAsync(item.TenantId, item.ProjectId, cancellationToken).ConfigureAwait(false);
+        ProjectConversationItemRef[] itemRefs = inIntakeIndex
+            ? intakeIndex.Items.ToArray()
+            : intakeIndex.Items
+                .Concat([itemRef])
+                .Distinct()
+                .OrderBy(static entry => entry.ProjectId, StringComparer.Ordinal)
+                .ThenBy(static entry => entry.ItemId, StringComparer.Ordinal)
+                .ToArray();
+
+        if (!itemUnchanged)
+        {
+            await SaveAsync(itemKey, item, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (!inProjectIndex)
+        {
+            await SaveAsync(indexKey, new ProjectConversationIndex(item.TenantId, item.ProjectId, itemIds), cancellationToken).ConfigureAwait(false);
+        }
+
+        if (!inIntakeIndex)
+        {
+            await SaveAsync(IntakeIndexKeyFor(item.TenantId, item.IntakeId), new ProjectConversationIntakeIndex(item.TenantId, item.IntakeId, itemRefs), cancellationToken).ConfigureAwait(false);
+        }
 
         if (ProjectConversationItemView.IsAssociationContextKind(item.Kind))
         {
@@ -171,8 +195,11 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             return;
         }
 
-        await SaveAsync(sourceKey, source, cancellationToken)
-            .ConfigureAwait(false);
+        if (existing is null || existing != source)
+        {
+            await SaveAsync(sourceKey, source, cancellationToken)
+                .ConfigureAwait(false);
+        }
 
         ProjectConversationIntakeIndex intakeIndex = await GetIntakeIndexAsync(source.TenantId, source.IntakeId, cancellationToken).ConfigureAwait(false);
         bool materialized = false;
@@ -183,9 +210,13 @@ internal sealed class ReadModelProjectConversationProjectionStore(
                 .ConfigureAwait(false);
             if (item is not null && ProjectConversationItemView.IsSourceEmailEnrichableKind(item.Kind))
             {
-                await SaveAsync(itemKey, item.WithSourceEmail(source), cancellationToken)
-                    .ConfigureAwait(false);
-                materialized = true;
+                ProjectConversationItemView enriched = item.WithSourceEmail(source);
+                if (!item.IsEquivalentTo(enriched))
+                {
+                    await SaveAsync(itemKey, enriched, cancellationToken)
+                        .ConfigureAwait(false);
+                    materialized = true;
+                }
             }
         }
 

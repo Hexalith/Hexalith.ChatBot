@@ -671,6 +671,70 @@ public static class ChatBotUiTextKey
     public const string ProjectWorkspaceStateNoProjectSelected = "ProjectWorkspace_State_NoProjectSelected";
     public const string ProjectWorkspaceStateProjectSwitchSuccess = "ProjectWorkspace_State_ProjectSwitchSuccess";
     public const string ProjectWorkspaceStateStaleProjection = "ProjectWorkspace_State_StaleProjection";
+    /// <summary>Localized heading for the email conversation content region.</summary>
+    public const string EmailConversationContentTitle = "EmailConversation_Content_Title";
+    /// <summary>Localized label for attributed email sender/origin.</summary>
+    public const string EmailConversationSenderLabel = "EmailConversation_Sender_Label";
+    /// <summary>Localized label for authorized email recipients.</summary>
+    public const string EmailConversationRecipientsLabel = "EmailConversation_Recipients_Label";
+    /// <summary>Localized label for sanitized email subject context.</summary>
+    public const string EmailConversationSubjectLabel = "EmailConversation_Subject_Label";
+    /// <summary>Localized label for sanitized email body context.</summary>
+    public const string EmailConversationBodyLabel = "EmailConversation_Body_Label";
+    /// <summary>Localized label for email capture time.</summary>
+    public const string EmailConversationCapturedAtLabel = "EmailConversation_CapturedAt_Label";
+    /// <summary>Localized label for immutable source intake version.</summary>
+    public const string EmailConversationSourceVersionLabel = "EmailConversation_SourceVersion_Label";
+    /// <summary>Localized label for association version.</summary>
+    public const string EmailConversationAssociationVersionLabel = "EmailConversation_AssociationVersion_Label";
+    /// <summary>Localized label for immutable source intake identifier.</summary>
+    public const string EmailConversationSourceIntakeIdLabel = "EmailConversation_SourceIntakeId_Label";
+    /// <summary>Localized heading and disclosure label for authoritative email source evidence.</summary>
+    public const string EmailSourceEvidenceTitle = "EmailSourceEvidence_Title";
+    /// <summary>Localized text for expanded source evidence disclosure state.</summary>
+    public const string EmailSourceEvidenceExpandedState = "EmailSourceEvidence_ExpandedState";
+    /// <summary>Localized text for collapsed source evidence disclosure state.</summary>
+    public const string EmailSourceEvidenceCollapsedState = "EmailSourceEvidence_CollapsedState";
+    /// <summary>Localized template announcing source evidence disclosure state changes.</summary>
+    public const string EmailSourceEvidenceDisclosedTemplate = "EmailSourceEvidence_DisclosedTemplate";
+    /// <summary>Localized label when permitted email source content is available.</summary>
+    public const string EmailContentStateAvailable = "EmailContentState_Available";
+    /// <summary>Localized label when email context is metadata-only.</summary>
+    public const string EmailContentStateMetadataOnly = "EmailContentState_MetadataOnly";
+    /// <summary>Localized label when email source content or metadata is redacted.</summary>
+    public const string EmailContentStateRedacted = "EmailContentState_Redacted";
+    /// <summary>Localized label when email source is retained for compliance audit only.</summary>
+    public const string EmailContentStateAuditOnly = "EmailContentState_AuditOnly";
+    /// <summary>Localized label when email source context is stale.</summary>
+    public const string EmailContentStateStale = "EmailContentState_Stale";
+    /// <summary>Localized label when email source content is unavailable.</summary>
+    public const string EmailContentStateUnavailable = "EmailContentState_Unavailable";
+    /// <summary>Localized label when viewer lacks authority for email source content.</summary>
+    public const string EmailContentStateUnauthorized = "EmailContentState_Unauthorized";
+    /// <summary>Safe redacted explanation without hidden text or suppressed identities.</summary>
+    public const string EmailContentStateRedactedDetail = "EmailContentState_RedactedDetail";
+    /// <summary>Safe audit-only retention explanation.</summary>
+    public const string EmailContentStateAuditOnlyDetail = "EmailContentState_AuditOnlyDetail";
+    /// <summary>Safe stale-context explanation.</summary>
+    public const string EmailContentStateStaleDetail = "EmailContentState_StaleDetail";
+    /// <summary>Safe unavailable-source explanation.</summary>
+    public const string EmailContentStateUnavailableDetail = "EmailContentState_UnavailableDetail";
+    /// <summary>Safe unauthorized-source explanation.</summary>
+    public const string EmailContentStateUnauthorizedDetail = "EmailContentState_UnauthorizedDetail";
+    /// <summary>Localized entry badge label for projection-pending email entries.</summary>
+    public const string EmailEntryStateProjectionPending = "EmailEntryState_ProjectionPending";
+    /// <summary>Localized entry badge label for terminal email entries.</summary>
+    public const string EmailEntryStateTerminal = "EmailEntryState_Terminal";
+    /// <summary>Localized entry badge label for degraded email entries.</summary>
+    public const string EmailEntryStateDegraded = "EmailEntryState_Degraded";
+    /// <summary>Localized escalation guidance for restricted email off-surface artifacts.</summary>
+    public const string EmailOffSurfaceEscalationGuidance = "EmailOffSurface_EscalationGuidance";
+    /// <summary>Localized disabled reason for restricted email off-surface artifacts.</summary>
+    public const string EmailOffSurfaceDisabledReason = "EmailOffSurface_DisabledReason";
+    /// <summary>Localized redaction value for audit-only records.</summary>
+    public const string DecisionAuditOnlyValue = "Decision_AuditOnly_Value";
+    /// <summary>Localized redaction value for unauthorized records.</summary>
+    public const string DecisionUnauthorizedValue = "Decision_Unauthorized_Value";
     public const string ProjectWorkspaceStateUnauthorizedRedacted = "ProjectWorkspace_State_UnauthorizedRedacted";
     public const string ProjectWorkspaceTitle = "ProjectWorkspace_Title";
     public const string ProjectWorkspaceUnauthorizedNextAction = "ProjectWorkspace_Unauthorized_NextAction";
@@ -2305,5 +2369,37 @@ public static class ChatBotUiTextKey
         ProjectConversationRefreshAction,
         ProjectWorkspaceStateContextBlocked,
         ProjectWorkspaceStateStaleProjection,
+        EmailConversationContentTitle,
+        EmailConversationSenderLabel,
+        EmailConversationRecipientsLabel,
+        EmailConversationSubjectLabel,
+        EmailConversationBodyLabel,
+        EmailConversationCapturedAtLabel,
+        EmailConversationSourceVersionLabel,
+        EmailConversationAssociationVersionLabel,
+        EmailConversationSourceIntakeIdLabel,
+        EmailSourceEvidenceTitle,
+        EmailSourceEvidenceExpandedState,
+        EmailSourceEvidenceCollapsedState,
+        EmailSourceEvidenceDisclosedTemplate,
+        EmailContentStateAvailable,
+        EmailContentStateMetadataOnly,
+        EmailContentStateRedacted,
+        EmailContentStateAuditOnly,
+        EmailContentStateStale,
+        EmailContentStateUnavailable,
+        EmailContentStateUnauthorized,
+        EmailContentStateRedactedDetail,
+        EmailContentStateAuditOnlyDetail,
+        EmailContentStateStaleDetail,
+        EmailContentStateUnavailableDetail,
+        EmailContentStateUnauthorizedDetail,
+        EmailEntryStateProjectionPending,
+        EmailEntryStateTerminal,
+        EmailEntryStateDegraded,
+        EmailOffSurfaceEscalationGuidance,
+        EmailOffSurfaceDisabledReason,
+        DecisionAuditOnlyValue,
+        DecisionUnauthorizedValue,
     ];
 }

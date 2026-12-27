@@ -214,6 +214,45 @@ public sealed record ProjectConversationItemModel(
 
     public bool IsAiOutcome => string.Equals(Kind, "AiOutcome", StringComparison.Ordinal);
 
+    /// <summary>Gets the immutable mailbox intake identifier linked to this email-derived entry.</summary>
+    public string? SourceIntakeId { get; init; }
+
+    /// <summary>Gets the immutable source intake event version, distinct from association <see cref="SourceVersion"/>.</summary>
+    public long? SourceEmailVersion { get; init; }
+
+    /// <summary>Gets the UTC timestamp when ChatBot captured the authoritative mailbox source record.</summary>
+    public DateTimeOffset? SourceCapturedAtUtc { get; init; }
+
+    /// <summary>Gets the canonical wire token for email source content visibility or redaction state.</summary>
+    public string? SourceContentState { get; init; }
+
+    /// <summary>Gets the canonical wire token (<c>fresh</c>, <c>stale</c>, or <c>expired</c>) for source evidence freshness.</summary>
+    public string? SourceEvidenceFreshness { get; init; }
+
+    /// <summary>Gets the UTC observation timestamp paired with <see cref="SourceEvidenceFreshness"/>.</summary>
+    public DateTimeOffset? SourceEvidenceObservedAtUtc { get; init; }
+
+    /// <summary>Gets the sanitized permitted sender or origin display label when authorized.</summary>
+    public string? EmailSenderDisplay { get; init; }
+
+    /// <summary>Gets the sanitized permitted recipient display entries when authorized.</summary>
+    public IReadOnlyList<string> EmailRecipients { get; init; } = [];
+
+    /// <summary>Gets the sanitized permitted email subject context when authorized.</summary>
+    public string? EmailSubjectContext { get; init; }
+
+    /// <summary>Gets the sanitized permitted plain-text email body context when authorized.</summary>
+    public string? EmailBodyContext { get; init; }
+
+    /// <summary>Gets the safe declared media-type essence for permitted email content.</summary>
+    public string? EmailContentMediaType { get; init; }
+
+    /// <summary>Gets a value indicating whether the source email came from an external sender posture.</summary>
+    public bool IsExternalSender { get; init; }
+
+    /// <summary>Gets a value indicating whether the source email used a delegated sender posture.</summary>
+    public bool IsDelegatedSender { get; init; }
+
     public bool IsAiResponseActive
         => AiResponseProgress is { IsTerminal: false } &&
             ProjectConversationAiResponseProgressStates.IsActive(AiResponseProgress.State);

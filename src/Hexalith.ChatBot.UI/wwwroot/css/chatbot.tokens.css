@@ -73,6 +73,8 @@ body {
 .chatbot-conversation-stream,
 .chatbot-conversation-stream__list,
 .chatbot-email-conversation-item,
+.chatbot-email-conversation-item__content,
+.chatbot-email-conversation-item__evidence,
 .chatbot-decision-conversation-item,
 .chatbot-participant-conversation-item,
 .chatbot-attachment-conversation-item,
@@ -115,6 +117,12 @@ body {
    by motion alone. Fluent components own typography and foreground roles; this hook owns layout only. */
 .chatbot-streaming-status {
     margin: 0;
+}
+
+.chatbot-email-conversation-item__body,
+.chatbot-email-conversation-item__redacted {
+    margin: 0;
+    overflow-wrap: anywhere;
 }
 
 .chatbot-section-title,
@@ -290,6 +298,8 @@ body {
 .chatbot-conversation-review-history:focus-within,
 .chatbot-email-conversation-item:focus,
 .chatbot-email-conversation-item:focus-visible,
+.chatbot-email-conversation-item__redacted:focus,
+.chatbot-email-conversation-item__redacted:focus-visible,
 .chatbot-decision-conversation-item:focus,
 .chatbot-decision-conversation-item:focus-visible,
 .chatbot-decision-conversation-item__reason:focus,
@@ -406,6 +416,8 @@ body {
     .chatbot-conversation-classification,
     .chatbot-conversation-review-history,
     .chatbot-email-conversation-item,
+    .chatbot-email-conversation-item__evidence,
+    .chatbot-email-conversation-item__redacted,
     .chatbot-decision-conversation-item,
     .chatbot-decision-conversation-item__reason,
     .chatbot-participant-conversation-item,
@@ -454,6 +466,8 @@ body {
     .chatbot-conversation-review-history:focus-within,
     .chatbot-email-conversation-item:focus,
     .chatbot-email-conversation-item:focus-visible,
+    .chatbot-email-conversation-item__redacted:focus,
+    .chatbot-email-conversation-item__redacted:focus-visible,
     .chatbot-decision-conversation-item:focus,
     .chatbot-decision-conversation-item:focus-visible,
     .chatbot-decision-conversation-item__reason:focus,

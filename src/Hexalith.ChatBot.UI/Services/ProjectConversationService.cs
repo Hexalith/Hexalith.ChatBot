@@ -520,7 +520,22 @@ public sealed class ProjectConversationService(IChatBotClient client)
             MapClassification(item.Classification),
             MapDetectedIntent(item.DetectedIntent),
             MapAiSummaryProvenance(item.AiSummaryProvenance),
-            item.ReviewHistory?.Select(MapReviewHistoryEntry).ToArray() ?? []);
+            item.ReviewHistory?.Select(MapReviewHistoryEntry).ToArray() ?? [])
+        {
+            SourceIntakeId = item.SourceIntakeId,
+            SourceEmailVersion = item.SourceEmailVersion,
+            SourceCapturedAtUtc = item.SourceCapturedAtUtc,
+            SourceContentState = WireToken(item.SourceContentState),
+            SourceEvidenceFreshness = WireToken(item.SourceEvidenceFreshness),
+            SourceEvidenceObservedAtUtc = item.SourceEvidenceObservedAtUtc,
+            EmailSenderDisplay = item.EmailSenderDisplay,
+            EmailRecipients = item.EmailRecipients?.ToArray() ?? [],
+            EmailSubjectContext = item.EmailSubjectContext,
+            EmailBodyContext = item.EmailBodyContext,
+            EmailContentMediaType = item.EmailContentMediaType,
+            IsExternalSender = item.ExternalSender?.ExternalSender == true,
+            IsDelegatedSender = item.DelegatedSender is not null,
+        };
 
     private static ProjectConversationItemStatusSummaryModel MapStatusSummary(ProjectConversationItemStatusSummary? summary)
         => new((summary?.Facets ?? [])

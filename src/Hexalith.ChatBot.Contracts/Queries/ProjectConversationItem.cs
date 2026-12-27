@@ -209,4 +209,38 @@ public sealed record ProjectConversationItem(
     IReadOnlyList<ProjectConversationReviewHistoryEntry>? ReviewHistory = null,
     MailboxAuthenticityMetadata? Authenticity = null,
     MailboxDelegatedSenderSnapshot? DelegatedSender = null,
-    MailboxExternalSenderPosture? ExternalSender = null);
+    MailboxExternalSenderPosture? ExternalSender = null)
+{
+    /// <summary>Gets the immutable mailbox intake identifier linked to this email-derived entry.</summary>
+    public string? SourceIntakeId { get; init; }
+
+    /// <summary>Gets the immutable source intake event version, distinct from association <see cref="SourceVersion"/>.</summary>
+    public long? SourceEmailVersion { get; init; }
+
+    /// <summary>Gets the UTC timestamp when ChatBot captured the authoritative mailbox source record.</summary>
+    public DateTimeOffset? SourceCapturedAtUtc { get; init; }
+
+    /// <summary>Gets the visibility and redaction state of associated email source content.</summary>
+    public EmailSourceContentState? SourceContentState { get; init; }
+
+    /// <summary>Gets the single freshness indicator for this item's authoritative source evidence.</summary>
+    public SourceEvidenceFreshness? SourceEvidenceFreshness { get; init; }
+
+    /// <summary>Gets the UTC observation timestamp paired with <see cref="SourceEvidenceFreshness"/>.</summary>
+    public DateTimeOffset? SourceEvidenceObservedAtUtc { get; init; }
+
+    /// <summary>Gets the sanitized permitted sender or origin display label when authorized.</summary>
+    public string? EmailSenderDisplay { get; init; }
+
+    /// <summary>Gets the sanitized permitted recipient display entries when authorized.</summary>
+    public IReadOnlyList<string>? EmailRecipients { get; init; }
+
+    /// <summary>Gets the sanitized permitted email subject context when authorized.</summary>
+    public string? EmailSubjectContext { get; init; }
+
+    /// <summary>Gets the sanitized permitted plain-text email body context when authorized.</summary>
+    public string? EmailBodyContext { get; init; }
+
+    /// <summary>Gets the safe declared media-type essence of the permitted email content.</summary>
+    public string? EmailContentMediaType { get; init; }
+}
