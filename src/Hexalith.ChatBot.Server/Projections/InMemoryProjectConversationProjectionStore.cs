@@ -25,6 +25,7 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> _approvalItemsByApproval = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> _itemsByIntake = new(StringComparer.Ordinal);
     private readonly IProjectConversationChangePublisher _changePublisher;
+    private readonly ISystemClock? _clock;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="InMemoryProjectConversationProjectionStore"/> class.
@@ -33,10 +34,16 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
     /// Optional Story 10.6b transport publisher. When omitted (direct unit construction) the no-op publisher is used so
     /// no projection-changed signal is emitted; DI injects the configured publisher.
     /// </param>
-    public InMemoryProjectConversationProjectionStore(IProjectConversationChangePublisher? changePublisher = null)
-        => _changePublisher = changePublisher ?? NoOpProjectConversationChangePublisher.Instance;
+    /// <param name="clock">Optional UTC clock used to stamp <see cref="ProjectConversationItemView.ProjectedAtUtc"/>.</param>
+    public InMemoryProjectConversationProjectionStore(
+        IProjectConversationChangePublisher? changePublisher = null,
+        ISystemClock? clock = null)
+    {
+        _changePublisher = changePublisher ?? NoOpProjectConversationChangePublisher.Instance;
+        _clock = clock;
+    }
 
-    public Task UpsertAsync(ProjectConversationItemView item, CancellationToken cancellationToken = default)
+    public async Task UpsertAsync(ProjectConversationItemView item, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(item);
         cancellationToken.ThrowIfCancellationRequested();
@@ -48,15 +55,32 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         }
 
         string key = ProjectConversationItemView.KeyFor(item.TenantId, item.ProjectId, item.ItemId);
+        bool written = false;
         ProjectConversationItemView effective = _items.AddOrUpdate(
             key,
-            static (_, incoming) => incoming,
-            static (_, existing, incoming) => ProjectConversationItemView.ShouldReplace(existing, incoming) ? incoming : existing,
+            (_, incoming) =>
+            {
+                written = true;
+                return incoming.WithProjectedAt(null, _clock);
+            },
+            (_, existing, incoming) =>
+            {
+                if (!ProjectConversationItemView.ShouldReplace(existing, incoming))
+                {
+                    written = false;
+                    return existing;
+                }
+
+                written = true;
+                return incoming.WithProjectedAt(existing, _clock);
+            },
             item);
-        if (!ReferenceEquals(effective, item))
+        if (!written)
         {
-            return Task.CompletedTask;
+            return;
         }
+
+        item = effective;
         _ = _itemsByIntake
             .GetOrAdd(IntakeIndexKeyFor(item.TenantId, item.IntakeId), static _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal))
             .TryAdd(key, 0);
@@ -83,7 +107,9 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
             }
         }
 
-        return Task.CompletedTask;
+        await _changePublisher
+            .PublishProjectConversationProjectionChangedAsync(item.TenantId, item.SourceVersion, item.CorrelationId, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     public Task<ProjectConversationSourceEmailView?> GetSourceEmailAsync(
@@ -110,7 +136,7 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
             : null;
     }
 
-    public Task UpsertSourceEmailAsync(ProjectConversationSourceEmailView source, CancellationToken cancellationToken = default)
+    public async Task UpsertSourceEmailAsync(ProjectConversationSourceEmailView source, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
         cancellationToken.ThrowIfCancellationRequested();
@@ -124,9 +150,10 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         if (!_sourceEmails.TryGetValue(sourceKey, out ProjectConversationSourceEmailView? effective) ||
             !Equals(effective, source))
         {
-            return Task.CompletedTask;
+            return;
         }
 
+        bool materialized = false;
         if (_itemsByIntake.TryGetValue(IntakeIndexKeyFor(source.TenantId, source.IntakeId), out ConcurrentDictionary<string, byte>? itemKeys))
         {
             foreach (string itemKey in itemKeys.Keys)
@@ -134,15 +161,29 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
                 _items.AddOrUpdate(
                     itemKey,
                     static (_, _) => throw new InvalidOperationException("Cannot enrich a missing conversation item."),
-                    static (_, existing, incoming) => existing.WithSourceEmail(incoming),
+                    (_, existing, incoming) =>
+                    {
+                        if (!ProjectConversationItemView.IsSourceEmailEnrichableKind(existing.Kind))
+                        {
+                            return existing;
+                        }
+
+                        materialized = true;
+                        return existing.WithSourceEmail(incoming);
+                    },
                     source);
             }
         }
 
-        return Task.CompletedTask;
+        if (materialized)
+        {
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(source.TenantId, source.SourceVersion, source.CorrelationId, cancellationToken)
+                .ConfigureAwait(false);
+        }
     }
 
-    public Task UpsertParticipantResolutionAsync(ParticipantResolutionView participant, CancellationToken cancellationToken = default)
+    public async Task UpsertParticipantResolutionAsync(ParticipantResolutionView participant, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(participant);
         cancellationToken.ThrowIfCancellationRequested();
@@ -156,7 +197,7 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         if (!_participants.TryGetValue(participantKey, out ParticipantResolutionView? effective) ||
             !Equals(effective, participant))
         {
-            return Task.CompletedTask;
+            return;
         }
 
         string intakeKey = IntakeIndexKeyFor(participant.TenantId, participant.IntakeId);
@@ -164,6 +205,7 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
             .GetOrAdd(intakeKey, static _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal))
             .TryAdd(participantKey, 0);
 
+        bool materialized = false;
         if (_itemsByIntake.TryGetValue(intakeKey, out ConcurrentDictionary<string, byte>? itemKeys))
         {
             foreach (string itemKey in itemKeys.Keys)
@@ -171,15 +213,20 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
                 if (_items.TryGetValue(itemKey, out ProjectConversationItemView? association) &&
                     ProjectConversationItemView.IsAssociationContextKind(association.Kind))
                 {
-                    UpsertMaterializedParticipant(participant, association);
+                    materialized |= UpsertMaterializedParticipant(participant, association);
                 }
             }
         }
 
-        return Task.CompletedTask;
+        if (materialized)
+        {
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(participant.TenantId, participant.SourceVersion, participant.CorrelationId, cancellationToken)
+                .ConfigureAwait(false);
+        }
     }
 
-    public Task UpsertAttachmentReferencesAsync(ProjectConversationAttachmentSetView attachments, CancellationToken cancellationToken = default)
+    public async Task UpsertAttachmentReferencesAsync(ProjectConversationAttachmentSetView attachments, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(attachments);
         cancellationToken.ThrowIfCancellationRequested();
@@ -193,7 +240,7 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         if (!_attachments.TryGetValue(attachmentKey, out ProjectConversationAttachmentSetView? effective) ||
             !Equals(effective, attachments))
         {
-            return Task.CompletedTask;
+            return;
         }
 
         string intakeKey = IntakeIndexKeyFor(attachments.TenantId, attachments.IntakeId);
@@ -201,6 +248,7 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
             .GetOrAdd(intakeKey, static _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal))
             .TryAdd(attachmentKey, 0);
 
+        bool materialized = false;
         if (_itemsByIntake.TryGetValue(intakeKey, out ConcurrentDictionary<string, byte>? itemKeys))
         {
             foreach (string itemKey in itemKeys.Keys)
@@ -208,12 +256,17 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
                 if (_items.TryGetValue(itemKey, out ProjectConversationItemView? association) &&
                     ProjectConversationItemView.IsAssociationContextKind(association.Kind))
                 {
-                    UpsertMaterializedAttachments(attachments, association);
+                    materialized |= UpsertMaterializedAttachments(attachments, association);
                 }
             }
         }
 
-        return Task.CompletedTask;
+        if (materialized)
+        {
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(attachments.TenantId, attachments.SourceVersion, attachments.CorrelationId, cancellationToken)
+                .ConfigureAwait(false);
+        }
     }
 
     public Task<IReadOnlyList<ProjectConversationAttachmentStorageCandidate>> GetAttachmentStorageCandidatesAsync(
@@ -322,7 +375,7 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
             association.CorrelationId));
     }
 
-    public Task<bool> UpsertAttachmentStorageOutcomeAsync(
+    public async Task<bool> UpsertAttachmentStorageOutcomeAsync(
         ProjectConversationAttachmentStorageOutcomeView outcome,
         CancellationToken cancellationToken = default)
     {
@@ -334,12 +387,13 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!_attachments.TryGetValue(attachmentKey, out var existing)) { return Task.FromResult(false); }
+            if (!_attachments.TryGetValue(attachmentKey, out var existing)) { return false; }
             updated = existing.Apply(attachment => attachment.WithStorageOutcome(outcome), outcome.SourceVersion, outcome.CorrelationId);
-            if (ReferenceEquals(existing, updated)) { return Task.FromResult(false); }
+            if (ReferenceEquals(existing, updated)) { return false; }
             if (_attachments.TryUpdate(attachmentKey, updated, existing)) { break; }
         }
 
+        bool materialized = false;
         string intakeKey = IntakeIndexKeyFor(outcome.TenantId, outcome.IntakeId);
         if (_itemsByIntake.TryGetValue(intakeKey, out ConcurrentDictionary<string, byte>? itemKeys))
         {
@@ -349,15 +403,22 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
                     ProjectConversationItemView.IsAssociationContextKind(association.Kind) &&
                     string.Equals(association.AssociationId, outcome.AssociationId, StringComparison.Ordinal))
                 {
-                    UpsertMaterializedAttachments(updated, association);
+                    materialized |= UpsertMaterializedAttachments(updated, association);
                 }
             }
         }
 
-        return Task.FromResult(true);
+        if (materialized)
+        {
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(outcome.TenantId, outcome.SourceVersion, outcome.CorrelationId, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        return true;
     }
 
-    public Task UpsertAttachmentSafetyOutcomeAsync(
+    public async Task UpsertAttachmentSafetyOutcomeAsync(
         ProjectConversationAttachmentSafetyOutcomeView outcome,
         CancellationToken cancellationToken = default)
     {
@@ -369,12 +430,13 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!_attachments.TryGetValue(attachmentKey, out var existing)) { return Task.CompletedTask; }
+            if (!_attachments.TryGetValue(attachmentKey, out var existing)) { return; }
             updated = existing.Apply(attachment => attachment.WithSafetyOutcome(outcome), outcome.SourceVersion, outcome.CorrelationId);
-            if (ReferenceEquals(existing, updated)) { return Task.CompletedTask; }
+            if (ReferenceEquals(existing, updated)) { return; }
             if (_attachments.TryUpdate(attachmentKey, updated, existing)) { break; }
         }
 
+        bool materialized = false;
         string intakeKey = IntakeIndexKeyFor(outcome.TenantId, outcome.IntakeId);
         if (_itemsByIntake.TryGetValue(intakeKey, out ConcurrentDictionary<string, byte>? itemKeys))
         {
@@ -384,15 +446,20 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
                     ProjectConversationItemView.IsAssociationContextKind(association.Kind) &&
                     string.Equals(association.AssociationId, outcome.AssociationId, StringComparison.Ordinal))
                 {
-                    UpsertMaterializedAttachments(updated, association);
+                    materialized |= UpsertMaterializedAttachments(updated, association);
                 }
             }
         }
 
-        return Task.CompletedTask;
+        if (materialized)
+        {
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(outcome.TenantId, outcome.SourceVersion, outcome.CorrelationId, cancellationToken)
+                .ConfigureAwait(false);
+        }
     }
 
-    public Task UpsertApprovalEventAsync(ApprovalEventView approval, CancellationToken cancellationToken = default)
+    public async Task UpsertApprovalEventAsync(ApprovalEventView approval, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(approval);
         cancellationToken.ThrowIfCancellationRequested();
@@ -412,7 +479,7 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
             approval = approval.WithRequestContext(request);
         }
 
-        UpsertMaterializedApprovalEvent(approval, approvalKey);
+        bool written = UpsertMaterializedApprovalEvent(approval, approvalKey);
         if (approval.EventKind is ApprovalEventKind.Request &&
             _approvalItemsByApproval.TryGetValue(approvalKey, out ConcurrentDictionary<string, byte>? itemKeys))
         {
@@ -421,21 +488,31 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
                 if (_approvalEvents.TryGetValue(itemKey, out ApprovalEventView? existing) &&
                     existing.EventKind is not ApprovalEventKind.Request)
                 {
-                    UpsertMaterializedApprovalEvent(existing.WithRequestContext(approval), approvalKey);
+                    written |= UpsertMaterializedApprovalEvent(existing.WithRequestContext(approval), approvalKey);
                 }
             }
         }
 
-        return Task.CompletedTask;
+        if (written)
+        {
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(approval.TenantId, approval.SourceVersion, approval.CorrelationId, cancellationToken)
+                .ConfigureAwait(false);
+        }
     }
 
-    public Task UpsertFailureStateEventAsync(FailureStateEventView failure, CancellationToken cancellationToken = default)
+    public async Task UpsertFailureStateEventAsync(FailureStateEventView failure, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(failure);
         cancellationToken.ThrowIfCancellationRequested();
 
-        UpsertMaterializedFailureStateEvent(failure);
-        return Task.CompletedTask;
+        bool written = UpsertMaterializedFailureStateEvent(failure);
+        if (written)
+        {
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(failure.TenantId, failure.SourceVersion, failure.CorrelationId, cancellationToken)
+                .ConfigureAwait(false);
+        }
     }
 
     public async Task UpsertAiOutcomeEventAsync(AiOutcomeEventView outcome, CancellationToken cancellationToken = default)
@@ -443,45 +520,71 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         ArgumentNullException.ThrowIfNull(outcome);
         cancellationToken.ThrowIfCancellationRequested();
 
-        UpsertMaterializedAiOutcomeEvent(outcome);
+        bool written = UpsertMaterializedAiOutcomeEvent(outcome);
+        if (!written)
+        {
+            return;
+        }
 
         // Story 10.6b transport (reuse path): when a server-verified AI response progress row is materialized — the
         // producer's rendering/completed/failed/unavailable states or the cancellation path's stopped state — publish a
         // metadata-only "project-conversation changed" signal so subscribed UI clients re-query the typed read state and
-        // render the new partial/terminal progress. Non-progress outcomes (proposals, denials) emit no signal.
+        // render the new partial/terminal progress. Non-progress outcomes publish only the bounded detail signal.
         if (!string.IsNullOrWhiteSpace(outcome.AiResponseProgressState))
         {
             await _changePublisher.PublishProjectConversationChangedAsync(outcome.TenantId, cancellationToken).ConfigureAwait(false);
         }
+        else
+        {
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(outcome.TenantId, outcome.SourceVersion, outcome.CorrelationId, cancellationToken)
+                .ConfigureAwait(false);
+        }
     }
 
-    public Task UpsertTaskIntentAsync(TaskIntentRecord record, CancellationToken cancellationToken = default)
+    public async Task UpsertTaskIntentAsync(TaskIntentRecord record, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(record);
         cancellationToken.ThrowIfCancellationRequested();
 
+        string taskIntentKey = ProjectConversationKeySegment.TaskIntentKey(record.TenantId, record.ProjectId, record.TaskIntentId);
         _taskIntents.AddOrUpdate(
-            record.TaskIntentId,
+            taskIntentKey,
             static (_, incoming) => incoming,
             static (_, existing, incoming) => ShouldReplaceTaskIntent(existing, incoming) ? incoming : existing,
             record);
-        if (!_taskIntents.TryGetValue(record.TaskIntentId, out TaskIntentRecord? effective) ||
+        if (!_taskIntents.TryGetValue(taskIntentKey, out TaskIntentRecord? effective) ||
             !Equals(effective, record))
         {
-            return Task.CompletedTask;
+            return;
         }
 
-        string prefix = $"{record.TenantId}:project-conversation:{record.ProjectId}:";
+        bool materialized = false;
+        string prefix = ProjectConversationKeySegment.ProjectItemPrefix(record.TenantId, record.ProjectId);
         foreach (string itemKey in _items.Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal)).ToArray())
         {
             _items.AddOrUpdate(
                 itemKey,
                 static (_, _) => throw new InvalidOperationException("Cannot materialize task intent for a missing conversation item."),
-                static (_, existing, incoming) => ShouldAttachTaskIntent(existing, incoming) ? existing with { CapturedTaskIntent = incoming } : existing,
+                (_, existing, incoming) =>
+                {
+                    if (!ShouldAttachTaskIntent(existing, incoming))
+                    {
+                        return existing;
+                    }
+
+                    materialized = true;
+                    return existing with { CapturedTaskIntent = incoming };
+                },
                 record);
         }
 
-        return Task.CompletedTask;
+        if (materialized)
+        {
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(record.TenantId, record.SourceVersion, record.CorrelationId, cancellationToken)
+                .ConfigureAwait(false);
+        }
     }
 
     public Task UpsertAiActionProposalAsync(
@@ -513,8 +616,9 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         ArgumentException.ThrowIfNullOrWhiteSpace(associationId);
         cancellationToken.ThrowIfCancellationRequested();
 
+        string proposalPrefix = $"{ProjectConversationKeySegment.Encode(tenantId)}:proposal:";
         IReadOnlyList<AiActionProposalRecord> proposals = _aiActionProposals
-            .Where(item => item.Key.StartsWith($"{tenantId}:proposal:", StringComparison.Ordinal) &&
+            .Where(item => item.Key.StartsWith(proposalPrefix, StringComparison.Ordinal) &&
                 string.Equals(item.Value.AssociationId, associationId, StringComparison.Ordinal) &&
                 item.Value.EvidenceSnapshotSourceVersion is > 0 &&
                 item.Value.EvidenceSnapshotSourceVersion <= correctedSourceVersion)
@@ -524,7 +628,7 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         return Task.FromResult(proposals);
     }
 
-    public Task UpsertProjectConversationMessageAsync(
+    public async Task UpsertProjectConversationMessageAsync(
         ProjectConversationMessageAppended message,
         CancellationToken cancellationToken = default)
     {
@@ -533,12 +637,32 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
 
         ProjectConversationItemView item = ProjectConversationItemView.FromUserMessage(message);
         string key = ProjectConversationItemView.KeyFor(item.TenantId, item.ProjectId, item.ItemId);
-        _items.AddOrUpdate(
+        bool written = false;
+        _ = _items.AddOrUpdate(
             key,
-            static (_, incoming) => incoming,
-            static (_, existing, incoming) => ProjectConversationItemView.ShouldReplace(existing, incoming) ? incoming : existing,
+            (_, incoming) =>
+            {
+                written = true;
+                return incoming.WithProjectedAt(null, _clock);
+            },
+            (_, existing, incoming) =>
+            {
+                if (!ProjectConversationItemView.ShouldReplace(existing, incoming))
+                {
+                    written = false;
+                    return existing;
+                }
+
+                written = true;
+                return incoming.WithProjectedAt(existing, _clock);
+            },
             item);
-        return Task.CompletedTask;
+        if (written)
+        {
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(item.TenantId, item.SourceVersion, item.CorrelationId, cancellationToken)
+                .ConfigureAwait(false);
+        }
     }
 
     public Task<TaskIntentRecord?> GetTaskIntentAsync(
@@ -548,8 +672,9 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        string taskIntentKey = ProjectConversationKeySegment.TaskIntentKey(tenantId, projectId, taskIntentId);
         return Task.FromResult(
-            _taskIntents.TryGetValue(taskIntentId, out TaskIntentRecord? record) &&
+            _taskIntents.TryGetValue(taskIntentKey, out TaskIntentRecord? record) &&
             string.Equals(record.TenantId, tenantId, StringComparison.Ordinal) &&
             string.Equals(record.ProjectId, projectId, StringComparison.Ordinal)
                 ? record
@@ -563,12 +688,17 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         int pageSize,
         CancellationToken cancellationToken = default)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(pageSize, 100);
         cancellationToken.ThrowIfCancellationRequested();
 
-        string prefix = $"{tenantId}:project-conversation:{projectId}:";
+        string prefix = ProjectConversationKeySegment.ProjectItemPrefix(tenantId, projectId);
         ProjectConversationItemView[] ordered = _items
             .Where(pair => pair.Key.StartsWith(prefix, StringComparison.Ordinal))
             .Select(static pair => pair.Value)
+            .Where(item =>
+                string.Equals(item.TenantId, tenantId, StringComparison.Ordinal) &&
+                string.Equals(item.ProjectId, projectId, StringComparison.Ordinal))
             .OrderByDescending(static item => item.OccurredAt)
             .ThenByDescending(static item => item.ItemId, StringComparer.Ordinal)
             .ToArray();
@@ -591,10 +721,13 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        string prefix = $"{tenantId}:project-conversation:{projectId}:";
+        string prefix = ProjectConversationKeySegment.ProjectItemPrefix(tenantId, projectId);
         ProjectConversationItemView[] items = _items
             .Where(pair => pair.Key.StartsWith(prefix, StringComparison.Ordinal))
             .Select(static pair => pair.Value)
+            .Where(item =>
+                string.Equals(item.TenantId, tenantId, StringComparison.Ordinal) &&
+                string.Equals(item.ProjectId, projectId, StringComparison.Ordinal))
             .OrderBy(static item => item.OccurredAt)
             .ThenBy(static item => item.ItemId, StringComparer.Ordinal)
             .ToArray();
@@ -681,10 +814,10 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         };
 
     private static string IntakeIndexKeyFor(string tenantId, string intakeId)
-        => $"{tenantId}:project-conversation:{intakeId}:items";
+        => $"{ProjectConversationKeySegment.Encode(tenantId)}:project-conversation:{ProjectConversationKeySegment.EncodeIntakeId(intakeId)}:items";
 
     private static string ProposalStateKeyFor(string tenantId, string proposalId)
-        => $"{tenantId}:proposal:{proposalId}";
+        => $"{ProjectConversationKeySegment.Encode(tenantId)}:proposal:{ProjectConversationKeySegment.Encode(proposalId)}";
 
     private static bool IsAttachmentStorageAssociationEligible(ProjectConversationItemView item)
         => ProjectConversationItemView.IsAssociationContextKind(item.Kind) &&
@@ -693,38 +826,83 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
             string.IsNullOrWhiteSpace(item.SupersededByAssociationId) &&
             item.IsCorrectedContextStale is not true;
 
-    private void UpsertMaterializedParticipant(ParticipantResolutionView participant, ProjectConversationItemView association)
+    private bool UpsertMaterializedParticipant(ParticipantResolutionView participant, ProjectConversationItemView association)
     {
         ProjectConversationItemView item = ProjectConversationItemView.FromParticipant(participant, association);
         string key = ProjectConversationItemView.KeyFor(item.TenantId, item.ProjectId, item.ItemId);
-        _items.AddOrUpdate(
+        bool written = false;
+        _ = _items.AddOrUpdate(
             key,
-            static (_, incoming) => incoming,
-            static (_, existing, incoming) => ProjectConversationItemView.ShouldReplace(existing, incoming) ? incoming : existing,
+            (_, incoming) =>
+            {
+                written = true;
+                return incoming.WithProjectedAt(null, _clock);
+            },
+            (_, existing, incoming) =>
+            {
+                if (!ProjectConversationItemView.ShouldReplace(existing, incoming))
+                {
+                    written = false;
+                    return existing;
+                }
+
+                written = true;
+                return incoming.WithProjectedAt(existing, _clock);
+            },
             item);
+        if (!written)
+        {
+            return false;
+        }
+
         _ = _itemsByIntake
             .GetOrAdd(IntakeIndexKeyFor(item.TenantId, item.IntakeId), static _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal))
             .TryAdd(key, 0);
+        return true;
     }
 
-    private void UpsertMaterializedAttachments(ProjectConversationAttachmentSetView attachmentSet, ProjectConversationItemView association)
+    private bool UpsertMaterializedAttachments(ProjectConversationAttachmentSetView attachmentSet, ProjectConversationItemView association)
     {
+        bool anyWritten = false;
         foreach (ProjectConversationAttachmentReferenceView attachment in attachmentSet.Attachments)
         {
             ProjectConversationItemView item = ProjectConversationItemView.FromAttachment(attachment, association);
             string key = ProjectConversationItemView.KeyFor(item.TenantId, item.ProjectId, item.ItemId);
-            _items.AddOrUpdate(
+            bool written = false;
+            _ = _items.AddOrUpdate(
                 key,
-                static (_, incoming) => incoming,
-                static (_, existing, incoming) => ProjectConversationItemView.ShouldReplace(existing, incoming) ? incoming : existing,
+                (_, incoming) =>
+                {
+                    written = true;
+                    return incoming.WithProjectedAt(null, _clock);
+                },
+                (_, existing, incoming) =>
+                {
+                    if (!ProjectConversationItemView.ShouldReplace(existing, incoming))
+                    {
+                        written = false;
+                        return existing;
+                    }
+
+                    written = true;
+                    return incoming.WithProjectedAt(existing, _clock);
+                },
                 item);
+            if (!written)
+            {
+                continue;
+            }
+
             _ = _itemsByIntake
                 .GetOrAdd(IntakeIndexKeyFor(item.TenantId, item.IntakeId), static _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal))
                 .TryAdd(key, 0);
+            anyWritten = true;
         }
+
+        return anyWritten;
     }
 
-    private void UpsertMaterializedApprovalEvent(ApprovalEventView approval, string approvalKey)
+    private bool UpsertMaterializedApprovalEvent(ApprovalEventView approval, string approvalKey)
     {
         string eventKey = ProjectConversationItemView.KeyFor(approval.TenantId, approval.ProjectId, approval.StableItemId);
         _approvalEvents.AddOrUpdate(
@@ -735,21 +913,49 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         if (!_approvalEvents.TryGetValue(eventKey, out ApprovalEventView? effective) ||
             !Equals(effective, approval))
         {
-            return;
+            return false;
         }
 
         ProjectConversationItemView item = ProjectConversationItemView.FromApprovalEvent(approval);
-        _items.AddOrUpdate(
+        bool written = false;
+        _ = _items.AddOrUpdate(
             eventKey,
-            static (_, incoming) => incoming,
-            static (_, existing, incoming) => ProjectConversationItemView.ShouldReplace(existing, incoming) ? incoming : existing,
+            (_, incoming) =>
+            {
+                written = true;
+                return incoming.WithProjectedAt(null, _clock);
+            },
+            (_, existing, incoming) =>
+            {
+                if (!ProjectConversationItemView.ShouldReplace(existing, incoming))
+                {
+                    written = false;
+                    return existing;
+                }
+
+                ProjectConversationItemView candidate = incoming.WithProjectedAt(existing, _clock);
+                if (Equals(existing, candidate))
+                {
+                    written = false;
+                    return existing;
+                }
+
+                written = true;
+                return candidate;
+            },
             item);
+        if (!written)
+        {
+            return false;
+        }
+
         _ = _approvalItemsByApproval
             .GetOrAdd(approvalKey, static _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal))
             .TryAdd(eventKey, 0);
+        return true;
     }
 
-    private void UpsertMaterializedFailureStateEvent(FailureStateEventView failure)
+    private bool UpsertMaterializedFailureStateEvent(FailureStateEventView failure)
     {
         string eventKey = FailureStateEventView.KeyFor(failure.TenantId, failure.ProjectId, failure.StableItemId);
         _failureEvents.AddOrUpdate(
@@ -760,21 +966,49 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         if (!_failureEvents.TryGetValue(eventKey, out FailureStateEventView? effective) ||
             !Equals(effective, failure))
         {
-            return;
+            return false;
         }
 
         ProjectConversationItemView item = ProjectConversationItemView.FromFailureStateEvent(failure);
-        _items.AddOrUpdate(
+        bool written = false;
+        _ = _items.AddOrUpdate(
             eventKey,
-            static (_, incoming) => incoming,
-            static (_, existing, incoming) => ProjectConversationItemView.ShouldReplace(existing, incoming) ? incoming : existing,
+            (_, incoming) =>
+            {
+                written = true;
+                return incoming.WithProjectedAt(null, _clock);
+            },
+            (_, existing, incoming) =>
+            {
+                if (!ProjectConversationItemView.ShouldReplace(existing, incoming))
+                {
+                    written = false;
+                    return existing;
+                }
+
+                ProjectConversationItemView candidate = incoming.WithProjectedAt(existing, _clock);
+                if (Equals(existing, candidate))
+                {
+                    written = false;
+                    return existing;
+                }
+
+                written = true;
+                return candidate;
+            },
             item);
+        if (!written)
+        {
+            return false;
+        }
+
         _ = _itemsByIntake
             .GetOrAdd(IntakeIndexKeyFor(item.TenantId, item.IntakeId), static _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal))
             .TryAdd(eventKey, 0);
+        return true;
     }
 
-    private void UpsertMaterializedAiOutcomeEvent(AiOutcomeEventView outcome)
+    private bool UpsertMaterializedAiOutcomeEvent(AiOutcomeEventView outcome)
     {
         string eventKey = ProjectConversationItemView.KeyFor(outcome.TenantId, outcome.ProjectId, outcome.StableItemId);
         _aiOutcomeEvents.AddOrUpdate(
@@ -785,19 +1019,45 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         if (!_aiOutcomeEvents.TryGetValue(eventKey, out AiOutcomeEventView? effective) ||
             !Equals(effective, outcome))
         {
-            return;
+            return false;
         }
 
         ProjectConversationItemView item = ProjectConversationItemView.FromAiOutcomeEvent(outcome);
-        _ = _items.TryGetValue(eventKey, out ProjectConversationItemView? existingItem);
-        item = item.WithPreservedStartedSourceVersion(existingItem);
-        _items.AddOrUpdate(
+        bool written = false;
+        _ = _items.AddOrUpdate(
             eventKey,
-            static (_, incoming) => incoming,
-            static (_, existing, incoming) => ProjectConversationItemView.ShouldReplace(existing, incoming) ? incoming : existing,
+            (_, incoming) =>
+            {
+                written = true;
+                return incoming.WithPreservedStartedSourceVersion(null).WithProjectedAt(null, _clock);
+            },
+            (_, existing, incoming) =>
+            {
+                if (!ProjectConversationItemView.ShouldReplace(existing, incoming))
+                {
+                    written = false;
+                    return existing;
+                }
+
+                ProjectConversationItemView candidate = incoming.WithPreservedStartedSourceVersion(existing).WithProjectedAt(existing, _clock);
+                if (Equals(existing, candidate))
+                {
+                    written = false;
+                    return existing;
+                }
+
+                written = true;
+                return candidate;
+            },
             item);
+        if (!written)
+        {
+            return false;
+        }
+
         _ = _itemsByIntake
             .GetOrAdd(IntakeIndexKeyFor(item.TenantId, item.IntakeId), static _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal))
             .TryAdd(eventKey, 0);
+        return true;
     }
 }

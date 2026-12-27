@@ -61,3 +61,21 @@ window.HexalithChatBot.syncAssociationErrors = (focusNote) => {
         }
     }
 };
+
+window.HexalithChatBot.isConversationScrolled = (threshold) => {
+    const limit = typeof threshold === "number" && threshold > 0 ? threshold : 48;
+    const docTop = window.scrollY || document.documentElement.scrollTop || 0;
+    if (docTop > limit) {
+        return true;
+    }
+
+    const scrollports = document.querySelectorAll(
+        '.fluent-layout-item[area="content"], .fc-shell-content, .fluent-layout[global-scrollbar], [role="main"], main');
+    for (const el of scrollports) {
+        if (el && el.scrollTop > limit) {
+            return true;
+        }
+    }
+
+    return false;
+};

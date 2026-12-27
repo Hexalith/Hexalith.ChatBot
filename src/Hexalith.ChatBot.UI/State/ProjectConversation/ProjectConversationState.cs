@@ -33,4 +33,6 @@ public sealed record ProjectConversationState(
     IReadOnlySet<string>? CurrentPageItemIds = null,
     long ProjectScopeVersion = 0,
     string? SubmissionRequestId = null,
-    string? CancellationRequestId = null);
+    string? CancellationRequestId = null,
+    ProjectConversationModel? PendingUpdatesConversation = null,
+    int PendingNewItemCount = 0);

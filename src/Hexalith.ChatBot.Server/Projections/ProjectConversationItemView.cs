@@ -2,6 +2,7 @@ using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Contracts.Queries;
 using Hexalith.ChatBot.Contracts.Commands;
+using Hexalith.ChatBot.Server.Audit;
 using Hexalith.ChatBot.Server.Governance.Conversations;
 
 namespace Hexalith.ChatBot.Server.Projections;
@@ -217,12 +218,32 @@ internal sealed record ProjectConversationItemView(
     public const string CurrentSchemaVersion = "chatbot.project-conversation-item.v1";
     public const string ClassificationKernelVersion = "chatbot.project-conversation-classification.kernel.v1";
 
+    /// <summary>Gets the UTC timestamp when this item version was durably materialized in the projection store.</summary>
+    public DateTimeOffset? ProjectedAtUtc { get; init; }
+
+    public ProjectConversationItemView WithProjectedAt(ProjectConversationItemView? existing, ISystemClock? clock)
+    {
+        if (ProjectedAtUtc is not null)
+        {
+            return this;
+        }
+
+        if (existing is { ProjectedAtUtc: { } preserved } && existing.SourceVersion == SourceVersion)
+        {
+            return this with { ProjectedAtUtc = preserved };
+        }
+
+        return clock is not null
+            ? this with { ProjectedAtUtc = clock.UtcNow.ToUniversalTime() }
+            : this;
+    }
+
     public static string KeyFor(string tenantId, string projectId, string itemId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
         ArgumentException.ThrowIfNullOrWhiteSpace(projectId);
         ArgumentException.ThrowIfNullOrWhiteSpace(itemId);
-        return $"{tenantId}:project-conversation:{projectId}:{itemId}";
+        return $"{ProjectConversationKeySegment.ProjectItemPrefix(tenantId, projectId)}{ProjectConversationKeySegment.EncodeItemId(itemId)}";
     }
 
     public static bool ShouldReplace(ProjectConversationItemView existing, ProjectConversationItemView incoming)

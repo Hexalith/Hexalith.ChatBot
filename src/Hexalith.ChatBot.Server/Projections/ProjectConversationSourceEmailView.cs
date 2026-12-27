@@ -43,7 +43,7 @@ internal sealed record ProjectConversationSourceEmailView(
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
         ArgumentException.ThrowIfNullOrWhiteSpace(intakeId);
-        return $"{tenantId}:project-conversation-source-email:{intakeId}";
+        return $"{ProjectConversationKeySegment.Encode(tenantId)}:project-conversation-source-email:{ProjectConversationKeySegment.Encode(intakeId)}";
     }
 
     public static ProjectConversationSourceEmailView FromIntake(

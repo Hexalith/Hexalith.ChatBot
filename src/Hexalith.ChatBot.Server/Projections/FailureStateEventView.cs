@@ -50,6 +50,6 @@ internal sealed record FailureStateEventView(
         ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
         ArgumentException.ThrowIfNullOrWhiteSpace(projectId);
         ArgumentException.ThrowIfNullOrWhiteSpace(itemId);
-        return $"{tenantId}:project-conversation:{projectId}:{itemId}";
+        return $"{ProjectConversationKeySegment.ProjectItemPrefix(tenantId, projectId)}{ProjectConversationKeySegment.EncodeItemId(itemId)}";
     }
 }

@@ -1,6 +1,7 @@
 @namespace Hexalith.ChatBot.UI.Components.Governed
 @using Hexalith.ChatBot.Contracts.Messages
 @using Hexalith.ChatBot.UI.State.AssociationReview
+@using Microsoft.JSInterop
 @inherits FluxorComponent
 @implements IAsyncDisposable
 @inject IState<ProjectConversationState> State
@@ -56,6 +57,18 @@
                                      StateFamily="ChatBotFeedbackStateFamily.LoadingColdLoad">
                     @UiText[ChatBotUiTextKey.ProjectConversationLoading]
                 </ChatBotStatusBanner>
+                @if (Conversation is null)
+                {
+                    <div class="chatbot-project-conversation__skeleton"
+                         aria-hidden="true"
+                         data-chatbot-stable-id="project-conversation-skeleton">
+                        <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.75rem">
+                            <FluentSkeleton Width="100%" Height="72px" Shimmer="false" Class="chatbot-skeleton" />
+                            <FluentSkeleton Width="100%" Height="96px" Shimmer="false" Class="chatbot-skeleton" />
+                            <FluentSkeleton Width="100%" Height="72px" Shimmer="false" Class="chatbot-skeleton" />
+                        </FluentStack>
+                    </div>
+                }
             }
 
             @* A load failure is not automatically a denial. Collapsing transport failures, 5xx and dependency
@@ -106,9 +119,17 @@
                                      AccessibleLabel="@WorkspaceStateText"
                                      StableId="project-conversation-status"
                                      StateFamily="@FeedbackState"
-                                     LiveRegionPoliteness="ChatBotLiveRegionPoliteness.None">
-                    <code class="chatbot-code">@StatusText</code>
+                                     LiveRegionPoliteness="ChatBotLiveRegionPoliteness.None"
+                                     ShowCatalogAction="false">
+                    <span>@WorkspaceStateText</span> · <code class="chatbot-code">@StatusText</code>
                 </ChatBotStatusBanner>
+
+                @if (ResponsibleOwnerRole is { } ownerRole)
+                {
+                    <p class="chatbot-metadata" data-chatbot-stable-id="project-conversation-owner">
+                        @UiText[ChatBotUiTextKey.ProjectConversationResponsibleOwnerLabel]: <code class="chatbot-code">@ownerRole</code>
+                    </p>
+                }
 
                 @if (conversation.IsBlockedOrStale)
                 {
@@ -116,15 +137,51 @@
                                          UseLocalStateGuidance="true"
                                          ReasonText="@UiText[ChatBotUiTextKey.ProjectConversationBlocked]"
                                          SafeNextAction="@conversation.SafeNextAction"
-                                         StableId="project-conversation-blocked" />
+                                         StableId="project-conversation-blocked"
+                                         OnNextAction="@(CanRefreshConversation(conversation) ? EventCallback.Factory.Create(this, RetryLoad) : default)" />
+                    @if (conversation.Status is "Stale" or "Degraded" &&
+                         !string.Equals(conversation.SafeNextAction, ChatBotMessageNextActions.RetryLater, StringComparison.Ordinal))
+                    {
+                        <FluentButton Type="ButtonType.Button"
+                                      Appearance="ButtonAppearance.Outline"
+                                      Class="chatbot-touch-target-primary"
+                                      Disabled="@State.Value.IsLoading"
+                                      OnClick="@RetryLoad"
+                                      data-chatbot-stable-id="project-conversation-refresh">
+                            @UiText[ChatBotUiTextKey.ProjectConversationRefreshAction]
+                        </FluentButton>
+                    }
                 }
 
-                <ChatBotConversationStream Items="@conversation.Items"
-                                           CurrentPageItemIds="@State.Value.CurrentPageItemIds"
-                                           Title="@UiText[ChatBotUiTextKey.ProjectConversationStream]"
-                                           EmptyText="@UiText[ChatBotUiTextKey.ProjectConversationEmpty]"
-                                           SafeNextAction="@UiText[ChatBotUiTextKey.ProjectConversationEmptySafeNextAction]"
-                                           OnWhyThisProjectRequested="@OpenWhyThisProject" />
+                @if (State.Value.PendingUpdatesConversation is not null && State.Value.PendingNewItemCount > 0)
+                {
+                    <FluentMessageBar Intent="MessageBarIntent.Info"
+                                      AllowDismiss="false"
+                                      role="status"
+                                      aria-live="polite"
+                                      data-chatbot-stable-id="project-conversation-new-updates-banner">
+                        <FluentStack Orientation="Orientation.Horizontal" Wrap="true" HorizontalGap="0.75rem" VerticalAlignment="VerticalAlignment.Center">
+                            <span>@UiText[ChatBotUiTextKey.ProjectConversationNewUpdatesAvailable]</span>
+                            <FluentButton Type="ButtonType.Button"
+                                          Appearance="ButtonAppearance.Outline"
+                                          Class="chatbot-touch-target-primary"
+                                          OnClick="@ApplyPendingUpdates"
+                                          data-chatbot-stable-id="project-conversation-new-updates">
+                                @UiText[ChatBotUiTextKey.ProjectConversationApplyNewUpdates]
+                            </FluentButton>
+                        </FluentStack>
+                    </FluentMessageBar>
+                }
+
+                @if (conversation.Items.Count > 0 || !string.Equals(conversation.Status, "Degraded", StringComparison.Ordinal))
+                {
+                    <ChatBotConversationStream Items="@conversation.Items"
+                                               CurrentPageItemIds="@State.Value.CurrentPageItemIds"
+                                               Title="@UiText[ChatBotUiTextKey.ProjectConversationStream]"
+                                               EmptyText="@UiText[ChatBotUiTextKey.ProjectConversationEmpty]"
+                                               SafeNextAction="@UiText[ChatBotUiTextKey.ProjectConversationEmptySafeNextAction]"
+                                               OnWhyThisProjectRequested="@OpenWhyThisProject" />
+                }
 
                 @if (conversation.HasMore && !string.IsNullOrWhiteSpace(conversation.NextCursor))
                 {
@@ -348,6 +405,14 @@
         }
     }
 
+    private void ApplyPendingUpdates()
+    {
+        if (!string.IsNullOrWhiteSpace(ProjectId) && State.Value.PendingUpdatesConversation is not null)
+        {
+            Dispatcher.Dispatch(new ApplyPendingProjectConversationUpdatesAction(ProjectId));
+        }
+    }
+
     // Story 10.6b reuse transport: the subscriber (constructed per component instance) owns the tenant-scoped
     // project-conversation projection-changed SignalR subscription and fail-open teardown.
     private ProjectConversationStreamingSubscriber? _streamingSubscriber;
@@ -403,8 +468,7 @@
                 long scopeVersion = State.Value.ProjectScopeVersion;
                 await subscriber.EnsureSubscribedAsync(
                     tenant,
-                    () => DispatchStreamingActionAsync(
-                        new ProjectConversationProjectionSignalReceivedAction(project, tenant!) { ScopeVersion = scopeVersion }),
+                    () => DispatchProjectionSignalAsync(project, tenant!, scopeVersion),
                     () => QueueTenantCatchUpAsync(tenant!, reconnected: true),
                     () => QueueTenantCatchUpAsync(tenant!, reconnected: false));
 
@@ -477,6 +541,27 @@
         }
     }
 
+    private async Task DispatchProjectionSignalAsync(string project, string tenant, long scopeVersion)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        bool preserveReadingPosition = State.Value.HistoricalItems is { Count: > 0 };
+        if (!preserveReadingPosition && Services.GetService<IJSRuntime>() is { } jsRuntime)
+        {
+            await InvokeAsync(async () =>
+                preserveReadingPosition = await ChatBotConversationScrollInterop.IsScrolledPastThresholdAsync(jsRuntime));
+        }
+
+        await DispatchStreamingActionAsync(new ProjectConversationProjectionSignalReceivedAction(project, tenant)
+        {
+            ScopeVersion = scopeVersion,
+            PreserveReadingPosition = preserveReadingPosition,
+        });
+    }
+
     private Task DispatchStreamingActionAsync(object action)
         => _disposed ? Task.CompletedTask : InvokeAsync(() =>
         {
@@ -503,6 +588,23 @@
             _associationProjectionSubscription = null;
         }
 
+        ProjectConversationState current = State.Value;
+        if (current.Conversation is not null ||
+            current.IsLoading ||
+            current.IsHistoryLoading ||
+            current.IsWhyPanelLoading ||
+            current.IsSubmitting ||
+            current.IsCancellingAiResponse ||
+            !string.IsNullOrWhiteSpace(current.RequestedProjectId) ||
+            current.HistoricalItems is { Count: > 0 } ||
+            current.PendingUpdatesConversation is not null ||
+            current.WhyPanel is not null ||
+            current.PendingSubmission is not null ||
+            current.ErrorCode is not null)
+        {
+            Dispatcher.Dispatch(new LeaveProjectConversationAction(ProjectId));
+        }
+
         if (_streamingSubscriber is { } subscriber)
         {
             await subscriber.DisposeAsync();
@@ -513,9 +615,19 @@
 
     private string ProjectName => Conversation?.ProjectDisplayName ?? UiText[ChatBotUiTextKey.ProjectConversationAuthorizedProject];
 
-    private string ConversationState => Conversation?.ConversationState ?? UiText[ChatBotUiTextKey.ProjectConversationLoading];
+    private string ConversationState => Conversation?.ConversationState
+        ?? (State.Value.ErrorCode is not null && !State.Value.IsLoading
+            ? (IsUnauthorizedError
+                ? UiText[ChatBotUiTextKey.ProjectWorkspaceStateUnauthorizedRedacted]
+                : UiText[ChatBotUiTextKey.ProjectWorkspaceStateDependencyDegraded])
+            : UiText[ChatBotUiTextKey.ProjectConversationLoading]);
 
-    private string StatusText => Conversation?.Status ?? UiText[ChatBotUiTextKey.ProjectConversationLoading];
+    private string StatusText => Conversation?.Status
+        ?? (State.Value.ErrorCode is not null && !State.Value.IsLoading
+            ? (IsUnauthorizedError
+                ? UiText[ChatBotUiTextKey.ProjectWorkspaceStateUnauthorizedRedacted]
+                : UiText[ChatBotUiTextKey.ProjectWorkspaceStateDependencyDegraded])
+            : UiText[ChatBotUiTextKey.ProjectConversationLoading]);
 
     private IReadOnlyList<ProjectConversationItemModel> AttachmentItems
         => Conversation?.Items.Where(static item => item.IsAttachment).ToArray() ?? [];
@@ -574,7 +686,9 @@
     private string WorkspaceStateText
         => Conversation switch
         {
-            { Status: "Blocked" or "Stale" or "Degraded" } => UiText[ChatBotUiTextKey.ProjectWorkspaceStateDependencyDegraded],
+            { Status: "Stale" } => UiText[ChatBotUiTextKey.ProjectWorkspaceStateStaleProjection],
+            { Status: "Blocked" } => UiText[ChatBotUiTextKey.ProjectWorkspaceStateContextBlocked],
+            { Status: "Degraded" } => UiText[ChatBotUiTextKey.ProjectWorkspaceStateDependencyDegraded],
             { IsEmpty: true } => UiText[ChatBotUiTextKey.ProjectWorkspaceStateEmptyProject],
             // Fail closed on an unrecognized/renamed server status instead of presenting it as a healthy conversation.
             { Status: not "Current" } => UiText[ChatBotUiTextKey.ProjectWorkspaceStateDependencyDegraded],
@@ -582,9 +696,21 @@
             _ => UiText[ChatBotUiTextKey.ProjectWorkspaceStateColdLoad],
         };
 
+    private string? ResponsibleOwnerRole
+        => Conversation?.Items
+            .Select(static item => item.ResponsibleOwnerRole)
+            .FirstOrDefault(static role => !string.IsNullOrWhiteSpace(role));
+
+    private bool CanRefreshConversation(ProjectConversationModel conversation)
+        => !State.Value.IsLoading &&
+            conversation.Status is "Degraded" or "Stale" &&
+            string.Equals(conversation.SafeNextAction, ChatBotMessageNextActions.RetryLater, StringComparison.Ordinal);
+
     private ChatBotFeedbackKind StatusKind
         => Conversation switch
         {
+            null when State.Value.ErrorCode is not null && !State.Value.IsLoading
+                => IsUnauthorizedError ? ChatBotFeedbackKind.Danger : ChatBotFeedbackKind.Warning,
             null => ChatBotFeedbackKind.Info,
             { Status: "Blocked" or "Stale" or "Degraded" } => ChatBotFeedbackKind.Warning,
             { IsEmpty: true } => ChatBotFeedbackKind.Warning,
@@ -680,24 +806,10 @@
             ? conversation.Items.Max(static item => item.SourceVersion)
             : 0;
 
-    private static readonly IReadOnlySet<string> AuthorizationDenialCodes = new HashSet<string>(StringComparer.Ordinal)
-    {
-        "authentication_denied",
-        "tenant_missing",
-        "tenant_mismatch",
-        "authorization_denied",
-        "unauthorized_participant",
-        "threshold_policy_unauthorized",
-        "notification_routing_unauthorized",
-        "escalation_policy_unauthorized",
-        "association_correction_target_unauthorized",
-    };
-
     // Only exact, server-owned authorization reason codes render a denial. Substring matching misclassified transient
     // dependencies such as "authorization-provider-unavailable" as a permanent permission failure.
     private bool IsUnauthorizedError
-        => State.Value.ErrorCode is { } code &&
-            AuthorizationDenialCodes.Contains(code);
+        => ProjectConversationAuthorizationErrors.IsAuthorizationDenial(State.Value.ErrorCode);
 
     private string AuthorizationMessageCatalogCode
         => State.Value.ErrorCode switch

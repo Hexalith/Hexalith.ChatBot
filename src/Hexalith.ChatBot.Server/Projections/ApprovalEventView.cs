@@ -60,7 +60,7 @@ internal sealed record ApprovalEventView(
         ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
         ArgumentException.ThrowIfNullOrWhiteSpace(projectId);
         ArgumentException.ThrowIfNullOrWhiteSpace(approvalId);
-        return $"{tenantId}:project-conversation:{projectId}:approval:{approvalId}";
+        return $"{ProjectConversationKeySegment.ProjectItemPrefix(tenantId, projectId)}approval:{ProjectConversationKeySegment.Encode(approvalId)}";
     }
 
     public ApprovalEventView WithRequestContext(ApprovalEventView request)

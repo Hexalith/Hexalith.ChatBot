@@ -44,6 +44,9 @@ internal sealed class FakeChatBotClient(string? submissionErrorCode = null) : IC
     /// <summary>Overrides the typed operation status read for governed detail scenarios.</summary>
     public Func<string, CancellationToken, Task<OperationStatus>>? OperationStatusRead { get; init; }
 
+    /// <summary>Overrides the typed project-conversation read for S1 live-route scenarios.</summary>
+    public Func<string, string?, int, CancellationToken, Task<ProjectConversationResponse>>? ProjectConversationRead { get; init; }
+
     private static readonly DateTimeOffset At = new(2026, 5, 31, 9, 0, 0, TimeSpan.Zero);
     private const string CorrelationId = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
     private bool _messageSubmitted;
@@ -257,30 +260,33 @@ internal sealed class FakeChatBotClient(string? submissionErrorCode = null) : IC
         string? correlationId = null,
         string? taskId = null,
         CancellationToken cancellationToken = default)
-        => Task.FromResult(new ProjectConversationResponse
-        {
-            ProjectId = projectId,
-            ProjectDisplayName = "Authorized Project",
-            Status = ProjectConversationReadStatus.Current,
-            ConversationState = LifecycleState.Associated,
-
-            // One pending-approval item so the live route actually mounts ChatBotApprovalConversationItem and
-            // ChatBotAiActionPreviewSections. With an empty list the real-render suite asserted "no <dl> in
-            // main" against a surface that was never instantiated, so every approval assertion passed vacuously.
-            Items = cursor is null ? CurrentItems() : [OlderApprovalItem],
-            Page = new ProjectConversationCursorPage
+        => ProjectConversationRead is not null
+            ? ProjectConversationRead(projectId, cursor, pageSize, cancellationToken)
+            : Task.FromResult(new ProjectConversationResponse
             {
-                NextCursor = cursor is null ? "opaque-history-cursor" : null,
-                HasMore = cursor is null,
-                PageSize = pageSize,
-            },
-            SourceProvenance = ProjectConversationResponseSourceProvenance.M365MailboxIntake,
-            RedactionState = ProjectConversationResponseRedactionState.Metadata_only,
-            RetentionClass = ProjectConversationResponseRetentionClass.Collaboration_input,
-            SchemaVersion = ProjectConversationResponseSchemaVersion.Chatbot_projectConversationResponse_v1,
-            CorrelationId = CorrelationId,
-            SafeNextAction = "none",
-        });
+                ProjectId = projectId,
+                ProjectDisplayName = "Authorized Project",
+                TenantContext = "tenant-alpha",
+                Status = ProjectConversationReadStatus.Current,
+                ConversationState = LifecycleState.Associated,
+
+                // One pending-approval item so the live route actually mounts ChatBotApprovalConversationItem and
+                // ChatBotAiActionPreviewSections. With an empty list the real-render suite asserted "no <dl> in
+                // main" against a surface that was never instantiated, so every approval assertion passed vacuously.
+                Items = cursor is null ? CurrentItems() : [OlderApprovalItem],
+                Page = new ProjectConversationCursorPage
+                {
+                    NextCursor = cursor is null ? "opaque-history-cursor" : null,
+                    HasMore = cursor is null,
+                    PageSize = pageSize,
+                },
+                SourceProvenance = ProjectConversationResponseSourceProvenance.M365MailboxIntake,
+                RedactionState = ProjectConversationResponseRedactionState.Metadata_only,
+                RetentionClass = ProjectConversationResponseRetentionClass.Collaboration_input,
+                SchemaVersion = ProjectConversationResponseSchemaVersion.Chatbot_projectConversationResponse_v1,
+                CorrelationId = CorrelationId,
+                SafeNextAction = "none",
+            });
 
     private ICollection<ProjectConversationItem> CurrentItems()
     {

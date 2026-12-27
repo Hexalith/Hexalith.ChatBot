@@ -17,4 +17,20 @@ internal interface IProjectConversationChangePublisher
     /// <param name="tenantId">The tenant whose project-conversation projection changed.</param>
     /// <param name="cancellationToken">A cancellation token.</param>
     Task PublishProjectConversationChangedAsync(string tenantId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Signals a committed conversation-projection change using the bounded FrontComposer
+    /// <c>ProjectionChangedDetail</c> wire contract so subscribed UI clients re-query authoritative server state
+    /// without trusting notification payload content.
+    /// </summary>
+    /// <param name="tenantId">The trusted tenant whose conversation projection changed.</param>
+    /// <param name="sourceVersion">The committed source version of the projected event.</param>
+    /// <param name="correlationId">The correlation identifier of the committed event.</param>
+    /// <param name="cancellationToken">A cancellation token.</param>
+    Task PublishProjectConversationProjectionChangedAsync(
+        string tenantId,
+        long sourceVersion,
+        string correlationId,
+        CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
 }

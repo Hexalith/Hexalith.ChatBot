@@ -10,7 +10,8 @@ namespace Hexalith.ChatBot.Server.Projections;
 
 internal sealed class ReadModelProjectConversationProjectionStore(
     IReadModelStore store,
-    IProjectConversationChangePublisher? changePublisher = null) : IProjectConversationProjectionStore
+    IProjectConversationChangePublisher? changePublisher = null,
+    ISystemClock? clock = null) : IProjectConversationProjectionStore
 {
     private const string ProjectionType = nameof(ReadModelProjectConversationProjectionStore);
     private readonly IProjectConversationChangePublisher _changePublisher =
@@ -112,6 +113,7 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             return;
         }
 
+        item = item.WithProjectedAt(existing, clock);
         ProjectConversationIndex index = await GetIndexAsync(item.TenantId, item.ProjectId, cancellationToken).ConfigureAwait(false);
         string[] itemIds = index.ItemIds.Concat([item.ItemId]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         await UpsertTenantProjectIndexAsync(item.TenantId, item.ProjectId, cancellationToken).ConfigureAwait(false);
@@ -133,6 +135,10 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             await MaterializeParticipantsForAssociationAsync(item, cancellationToken).ConfigureAwait(false);
             await MaterializeAttachmentsForAssociationAsync(item, cancellationToken).ConfigureAwait(false);
         }
+
+        await _changePublisher
+            .PublishProjectConversationProjectionChangedAsync(item.TenantId, item.SourceVersion, item.CorrelationId, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     public async Task<ProjectConversationSourceEmailView?> GetSourceEmailAsync(
@@ -169,6 +175,7 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             .ConfigureAwait(false);
 
         ProjectConversationIntakeIndex intakeIndex = await GetIntakeIndexAsync(source.TenantId, source.IntakeId, cancellationToken).ConfigureAwait(false);
+        bool materialized = false;
         foreach (ProjectConversationItemRef itemRef in intakeIndex.Items)
         {
             string itemKey = ProjectConversationItemView.KeyFor(source.TenantId, itemRef.ProjectId, itemRef.ItemId);
@@ -178,7 +185,15 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             {
                 await SaveAsync(itemKey, item.WithSourceEmail(source), cancellationToken)
                     .ConfigureAwait(false);
+                materialized = true;
             }
+        }
+
+        if (materialized)
+        {
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(source.TenantId, source.SourceVersion, source.CorrelationId, cancellationToken)
+                .ConfigureAwait(false);
         }
     }
 
@@ -205,6 +220,7 @@ internal sealed class ReadModelProjectConversationProjectionStore(
         await SaveAsync(ParticipantIndexKeyFor(participant.TenantId, participant.IntakeId), new ProjectConversationParticipantIndex(participant.TenantId, participant.IntakeId, participantKeys), cancellationToken).ConfigureAwait(false);
 
         ProjectConversationIntakeIndex intakeIndex = await GetIntakeIndexAsync(participant.TenantId, participant.IntakeId, cancellationToken).ConfigureAwait(false);
+        bool materialized = false;
         foreach (ProjectConversationItemRef itemRef in intakeIndex.Items)
         {
             string itemKey = ProjectConversationItemView.KeyFor(participant.TenantId, itemRef.ProjectId, itemRef.ItemId);
@@ -212,8 +228,15 @@ internal sealed class ReadModelProjectConversationProjectionStore(
                 .ConfigureAwait(false);
             if (association is not null && ProjectConversationItemView.IsAssociationContextKind(association.Kind))
             {
-                await UpsertMaterializedParticipantAsync(participant, association, cancellationToken).ConfigureAwait(false);
+                materialized |= await UpsertMaterializedParticipantAsync(participant, association, cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        if (materialized)
+        {
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(participant.TenantId, participant.SourceVersion, participant.CorrelationId, cancellationToken)
+                .ConfigureAwait(false);
         }
     }
 
@@ -237,6 +260,7 @@ internal sealed class ReadModelProjectConversationProjectionStore(
         await SaveAsync(AttachmentIndexKeyFor(attachments.TenantId, attachments.IntakeId), new ProjectConversationAttachmentIndex(attachments.TenantId, attachments.IntakeId, attachmentKeys), cancellationToken).ConfigureAwait(false);
 
         ProjectConversationIntakeIndex intakeIndex = await GetIntakeIndexAsync(attachments.TenantId, attachments.IntakeId, cancellationToken).ConfigureAwait(false);
+        bool materialized = false;
         foreach (ProjectConversationItemRef itemRef in intakeIndex.Items)
         {
             string itemKey = ProjectConversationItemView.KeyFor(attachments.TenantId, itemRef.ProjectId, itemRef.ItemId);
@@ -244,8 +268,15 @@ internal sealed class ReadModelProjectConversationProjectionStore(
                 .ConfigureAwait(false);
             if (association is not null && ProjectConversationItemView.IsAssociationContextKind(association.Kind))
             {
-                await UpsertMaterializedAttachmentsAsync(attachments, association, cancellationToken).ConfigureAwait(false);
+                materialized |= await UpsertMaterializedAttachmentsAsync(attachments, association, cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        if (materialized)
+        {
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(attachments.TenantId, attachments.SourceVersion, attachments.CorrelationId, cancellationToken)
+                .ConfigureAwait(false);
         }
     }
 
@@ -394,6 +425,7 @@ internal sealed class ReadModelProjectConversationProjectionStore(
         if (!changed || updated is null) { return false; }
 
         ProjectConversationIntakeIndex intakeIndex = await GetIntakeIndexAsync(outcome.TenantId, outcome.IntakeId, cancellationToken).ConfigureAwait(false);
+        bool materialized = false;
         foreach (ProjectConversationItemRef itemRef in intakeIndex.Items)
         {
             ProjectConversationItemView? association = await GetAsync<ProjectConversationItemView>(ProjectConversationItemView.KeyFor(outcome.TenantId, itemRef.ProjectId, itemRef.ItemId), cancellationToken).ConfigureAwait(false);
@@ -401,9 +433,17 @@ internal sealed class ReadModelProjectConversationProjectionStore(
                 ProjectConversationItemView.IsAssociationContextKind(association.Kind) &&
                 string.Equals(association.AssociationId, outcome.AssociationId, StringComparison.Ordinal))
             {
-                await UpsertMaterializedAttachmentsAsync(updated, association, cancellationToken).ConfigureAwait(false);
+                materialized |= await UpsertMaterializedAttachmentsAsync(updated, association, cancellationToken).ConfigureAwait(false);
             }
         }
+
+        if (materialized)
+        {
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(outcome.TenantId, outcome.SourceVersion, outcome.CorrelationId, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         return true;
     }
 
@@ -423,6 +463,7 @@ internal sealed class ReadModelProjectConversationProjectionStore(
         if (!changed || updated is null) { return; }
 
         ProjectConversationIntakeIndex intakeIndex = await GetIntakeIndexAsync(outcome.TenantId, outcome.IntakeId, cancellationToken).ConfigureAwait(false);
+        bool materialized = false;
         foreach (ProjectConversationItemRef itemRef in intakeIndex.Items)
         {
             ProjectConversationItemView? association = await GetAsync<ProjectConversationItemView>(ProjectConversationItemView.KeyFor(outcome.TenantId, itemRef.ProjectId, itemRef.ItemId), cancellationToken).ConfigureAwait(false);
@@ -430,8 +471,15 @@ internal sealed class ReadModelProjectConversationProjectionStore(
                 ProjectConversationItemView.IsAssociationContextKind(association.Kind) &&
                 string.Equals(association.AssociationId, outcome.AssociationId, StringComparison.Ordinal))
             {
-                await UpsertMaterializedAttachmentsAsync(updated, association, cancellationToken).ConfigureAwait(false);
+                materialized |= await UpsertMaterializedAttachmentsAsync(updated, association, cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        if (materialized)
+        {
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(outcome.TenantId, outcome.SourceVersion, outcome.CorrelationId, cancellationToken)
+                .ConfigureAwait(false);
         }
     }
 
@@ -488,32 +536,55 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             approval = approval.WithRequestContext(request);
         }
 
-        await UpsertMaterializedApprovalEventAsync(approval, cancellationToken).ConfigureAwait(false);
+        bool written = await UpsertMaterializedApprovalEventAsync(approval, cancellationToken).ConfigureAwait(false);
 
         if (approval.EventKind is ApprovalEventKind.Request && request is not null && Equals(request, approval))
         {
-            await EnrichApprovalEventsWithRequestAsync(request, cancellationToken).ConfigureAwait(false);
+            written |= await EnrichApprovalEventsWithRequestAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (written)
+        {
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(approval.TenantId, approval.SourceVersion, approval.CorrelationId, cancellationToken)
+                .ConfigureAwait(false);
         }
     }
 
     public async Task UpsertFailureStateEventAsync(FailureStateEventView failure, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(failure);
-        await UpsertMaterializedFailureStateEventAsync(failure, cancellationToken).ConfigureAwait(false);
+        bool written = await UpsertMaterializedFailureStateEventAsync(failure, cancellationToken).ConfigureAwait(false);
+        if (written)
+        {
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(failure.TenantId, failure.SourceVersion, failure.CorrelationId, cancellationToken)
+                .ConfigureAwait(false);
+        }
     }
 
     public async Task UpsertAiOutcomeEventAsync(AiOutcomeEventView outcome, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(outcome);
-        await UpsertMaterializedAiOutcomeEventAsync(outcome, cancellationToken).ConfigureAwait(false);
+        bool written = await UpsertMaterializedAiOutcomeEventAsync(outcome, cancellationToken).ConfigureAwait(false);
+        if (!written)
+        {
+            return;
+        }
 
         // SignalR carries only an advisory tenant-scoped nudge. The persisted read model remains authoritative, so
-        // publish only after the progress outcome has been durably written and never put provider content on the
+        // publish only after the outcome has been durably written and never put provider content on the
         // notification path.
         if (!string.IsNullOrWhiteSpace(outcome.AiResponseProgressState))
         {
             await _changePublisher
                 .PublishProjectConversationChangedAsync(outcome.TenantId, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        else
+        {
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(outcome.TenantId, outcome.SourceVersion, outcome.CorrelationId, cancellationToken)
                 .ConfigureAwait(false);
         }
     }
@@ -534,6 +605,7 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             .ConfigureAwait(false);
 
         ProjectConversationIndex index = await GetIndexAsync(record.TenantId, record.ProjectId, cancellationToken).ConfigureAwait(false);
+        bool materialized = false;
         foreach (string itemId in index.ItemIds)
         {
             string itemKey = ProjectConversationItemView.KeyFor(record.TenantId, record.ProjectId, itemId);
@@ -543,7 +615,15 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             {
                 await SaveAsync(itemKey, item with { CapturedTaskIntent = record }, cancellationToken)
                     .ConfigureAwait(false);
+                materialized = true;
             }
+        }
+
+        if (materialized)
+        {
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(record.TenantId, record.SourceVersion, record.CorrelationId, cancellationToken)
+                .ConfigureAwait(false);
         }
     }
 
@@ -630,12 +710,16 @@ internal sealed class ReadModelProjectConversationProjectionStore(
         int pageSize,
         CancellationToken cancellationToken = default)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(pageSize, 100);
         ProjectConversationIndex index = await GetIndexAsync(tenantId, projectId, cancellationToken).ConfigureAwait(false);
         List<ProjectConversationItemView> items = [];
         foreach (string itemId in index.ItemIds)
         {
             ProjectConversationItemView? item = await GetAsync<ProjectConversationItemView>(ProjectConversationItemView.KeyFor(tenantId, projectId, itemId), cancellationToken).ConfigureAwait(false);
-            if (item is not null)
+            if (item is not null &&
+                string.Equals(item.TenantId, tenantId, StringComparison.Ordinal) &&
+                string.Equals(item.ProjectId, projectId, StringComparison.Ordinal))
             {
                 items.Add(item);
             }
@@ -668,7 +752,9 @@ internal sealed class ReadModelProjectConversationProjectionStore(
         foreach (string itemId in index.ItemIds)
         {
             ProjectConversationItemView? item = await GetAsync<ProjectConversationItemView>(ProjectConversationItemView.KeyFor(tenantId, projectId, itemId), cancellationToken).ConfigureAwait(false);
-            if (item is not null)
+            if (item is not null &&
+                string.Equals(item.TenantId, tenantId, StringComparison.Ordinal) &&
+                string.Equals(item.ProjectId, projectId, StringComparison.Ordinal))
             {
                 items.Add(item);
             }
@@ -748,7 +834,7 @@ internal sealed class ReadModelProjectConversationProjectionStore(
         => await GetAsync<ProjectConversationProposalAssociationIndex>(ProposalAssociationIndexKeyFor(tenantId, associationId), cancellationToken).ConfigureAwait(false)
             ?? new ProjectConversationProposalAssociationIndex(tenantId, associationId, []);
 
-    private async Task UpsertMaterializedApprovalEventAsync(
+    private async Task<bool> UpsertMaterializedApprovalEventAsync(
         ApprovalEventView approval,
         CancellationToken cancellationToken)
     {
@@ -757,7 +843,7 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             .ConfigureAwait(false);
         if (existingEvent is not null && existingEvent.SourceVersion > approval.SourceVersion)
         {
-            return;
+            return false;
         }
 
         await SaveAsync(eventKey, approval, cancellationToken)
@@ -769,7 +855,13 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             .ConfigureAwait(false);
         if (existing is not null && !ProjectConversationItemView.ShouldReplace(existing, item))
         {
-            return;
+            return false;
+        }
+
+        item = item.WithProjectedAt(existing, clock);
+        if (existing is not null && Equals(existing, item))
+        {
+            return false;
         }
 
         await SaveAsync(itemKey, item, cancellationToken)
@@ -786,13 +878,15 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             .Order(StringComparer.Ordinal)
             .ToArray();
         await SaveAsync(ApprovalIndexKeyFor(item.TenantId, item.ProjectId, approval.ApprovalId), new ProjectConversationApprovalIndex(item.TenantId, item.ProjectId, approval.ApprovalId, approvalItemIds), cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
-    private async Task EnrichApprovalEventsWithRequestAsync(
+    private async Task<bool> EnrichApprovalEventsWithRequestAsync(
         ApprovalEventView request,
         CancellationToken cancellationToken)
     {
         ProjectConversationApprovalIndex approvalIndex = await GetApprovalIndexAsync(request.TenantId, request.ProjectId, request.ApprovalId, cancellationToken).ConfigureAwait(false);
+        bool enriched = false;
         foreach (string itemId in approvalIndex.ItemIds)
         {
             string eventKey = ApprovalEventStateKeyFor(request.TenantId, request.ProjectId, itemId);
@@ -800,12 +894,14 @@ internal sealed class ReadModelProjectConversationProjectionStore(
                 .ConfigureAwait(false);
             if (existingEvent is not null && existingEvent.EventKind is not ApprovalEventKind.Request)
             {
-                await UpsertMaterializedApprovalEventAsync(existingEvent.WithRequestContext(request), cancellationToken).ConfigureAwait(false);
+                enriched |= await UpsertMaterializedApprovalEventAsync(existingEvent.WithRequestContext(request), cancellationToken).ConfigureAwait(false);
             }
         }
+
+        return enriched;
     }
 
-    private async Task UpsertMaterializedFailureStateEventAsync(
+    private async Task<bool> UpsertMaterializedFailureStateEventAsync(
         FailureStateEventView failure,
         CancellationToken cancellationToken)
     {
@@ -814,7 +910,7 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             .ConfigureAwait(false);
         if (existingEvent is not null && existingEvent.SourceVersion > failure.SourceVersion)
         {
-            return;
+            return false;
         }
 
         await SaveAsync(eventKey, failure, cancellationToken)
@@ -826,7 +922,13 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             .ConfigureAwait(false);
         if (existing is not null && !ProjectConversationItemView.ShouldReplace(existing, item))
         {
-            return;
+            return false;
+        }
+
+        item = item.WithProjectedAt(existing, clock);
+        if (existing is not null && Equals(existing, item))
+        {
+            return false;
         }
 
         await SaveAsync(itemKey, item, cancellationToken)
@@ -835,9 +937,10 @@ internal sealed class ReadModelProjectConversationProjectionStore(
         ProjectConversationIndex index = await GetIndexAsync(item.TenantId, item.ProjectId, cancellationToken).ConfigureAwait(false);
         string[] itemIds = index.ItemIds.Concat([item.ItemId]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         await SaveAsync(IndexKeyFor(item.TenantId, item.ProjectId), new ProjectConversationIndex(item.TenantId, item.ProjectId, itemIds), cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
-    private async Task UpsertMaterializedAiOutcomeEventAsync(
+    private async Task<bool> UpsertMaterializedAiOutcomeEventAsync(
         AiOutcomeEventView outcome,
         CancellationToken cancellationToken)
     {
@@ -846,7 +949,7 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             .ConfigureAwait(false);
         if (existingEvent is not null && existingEvent.SourceVersion > outcome.SourceVersion)
         {
-            return;
+            return false;
         }
 
         await SaveAsync(eventKey, outcome, cancellationToken)
@@ -858,16 +961,22 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             .ConfigureAwait(false);
         if (existing is not null && !ProjectConversationItemView.ShouldReplace(existing, item))
         {
-            return;
+            return false;
         }
 
-        item = item.WithPreservedStartedSourceVersion(existing);
+        item = item.WithPreservedStartedSourceVersion(existing).WithProjectedAt(existing, clock);
+        if (existing is not null && Equals(existing, item))
+        {
+            return false;
+        }
+
         await SaveAsync(itemKey, item, cancellationToken)
             .ConfigureAwait(false);
 
         ProjectConversationIndex index = await GetIndexAsync(item.TenantId, item.ProjectId, cancellationToken).ConfigureAwait(false);
         string[] itemIds = index.ItemIds.Concat([item.ItemId]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         await SaveAsync(IndexKeyFor(item.TenantId, item.ProjectId), new ProjectConversationIndex(item.TenantId, item.ProjectId, itemIds), cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
     private async Task<ProjectConversationIndex> GetIndexAsync(
@@ -970,7 +1079,7 @@ internal sealed class ReadModelProjectConversationProjectionStore(
         }
     }
 
-    private async Task UpsertMaterializedParticipantAsync(
+    private async Task<bool> UpsertMaterializedParticipantAsync(
         ParticipantResolutionView participant,
         ProjectConversationItemView association,
         CancellationToken cancellationToken)
@@ -981,22 +1090,25 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             .ConfigureAwait(false);
         if (existing is not null && !ProjectConversationItemView.ShouldReplace(existing, item))
         {
-            return;
+            return false;
         }
 
+        item = item.WithProjectedAt(existing, clock);
         await SaveAsync(itemKey, item, cancellationToken)
             .ConfigureAwait(false);
 
         ProjectConversationIndex index = await GetIndexAsync(item.TenantId, item.ProjectId, cancellationToken).ConfigureAwait(false);
         string[] itemIds = index.ItemIds.Concat([item.ItemId]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         await SaveAsync(IndexKeyFor(item.TenantId, item.ProjectId), new ProjectConversationIndex(item.TenantId, item.ProjectId, itemIds), cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
-    private async Task UpsertMaterializedAttachmentsAsync(
+    private async Task<bool> UpsertMaterializedAttachmentsAsync(
         ProjectConversationAttachmentSetView attachmentSet,
         ProjectConversationItemView association,
         CancellationToken cancellationToken)
     {
+        bool written = false;
         foreach (ProjectConversationAttachmentReferenceView attachment in attachmentSet.Attachments)
         {
             ProjectConversationItemView item = ProjectConversationItemView.FromAttachment(attachment, association);
@@ -1008,26 +1120,30 @@ internal sealed class ReadModelProjectConversationProjectionStore(
                 continue;
             }
 
+            item = item.WithProjectedAt(existing, clock);
             await SaveAsync(itemKey, item, cancellationToken)
                 .ConfigureAwait(false);
 
             ProjectConversationIndex index = await GetIndexAsync(item.TenantId, item.ProjectId, cancellationToken).ConfigureAwait(false);
             string[] itemIds = index.ItemIds.Concat([item.ItemId]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             await SaveAsync(IndexKeyFor(item.TenantId, item.ProjectId), new ProjectConversationIndex(item.TenantId, item.ProjectId, itemIds), cancellationToken).ConfigureAwait(false);
+            written = true;
         }
+
+        return written;
     }
 
     private static string IndexKeyFor(string tenantId, string projectId)
-        => $"{tenantId}:project-conversation:{projectId}:index";
+        => $"{ProjectConversationKeySegment.ProjectItemPrefix(tenantId, projectId)}index";
 
     private static string TenantIndexKey()
         => "project-conversation:tenants:index";
 
     private static string TenantProjectIndexKeyFor(string tenantId)
-        => $"{tenantId}:project-conversation:projects:index";
+        => $"{ProjectConversationKeySegment.Encode(tenantId)}:project-conversation:projects:index";
 
     private static string IntakeIndexKeyFor(string tenantId, string intakeId)
-        => $"{tenantId}:project-conversation:{intakeId}:items";
+        => $"{ProjectConversationKeySegment.Encode(tenantId)}:project-conversation:{ProjectConversationKeySegment.EncodeIntakeId(intakeId)}:items";
 
     private static bool IsAttachmentStorageAssociationEligible(ProjectConversationItemView item)
         => ProjectConversationItemView.IsAssociationContextKind(item.Kind) &&
@@ -1037,31 +1153,31 @@ internal sealed class ReadModelProjectConversationProjectionStore(
             item.IsCorrectedContextStale is not true;
 
     private static string ParticipantIndexKeyFor(string tenantId, string intakeId)
-        => $"{tenantId}:project-conversation:{intakeId}:participants";
+        => $"{ProjectConversationKeySegment.Encode(tenantId)}:project-conversation:{ProjectConversationKeySegment.EncodeIntakeId(intakeId)}:participants";
 
     private static string AttachmentIndexKeyFor(string tenantId, string intakeId)
-        => $"{tenantId}:project-conversation:{intakeId}:attachments";
+        => $"{ProjectConversationKeySegment.Encode(tenantId)}:project-conversation:{ProjectConversationKeySegment.EncodeIntakeId(intakeId)}:attachments";
 
     private static string ApprovalIndexKeyFor(string tenantId, string projectId, string approvalId)
-        => $"{tenantId}:project-conversation:{projectId}:approval:{approvalId}:items";
+        => $"{ProjectConversationKeySegment.ProjectItemPrefix(tenantId, projectId)}approval:{ProjectConversationKeySegment.Encode(approvalId)}:items";
 
     private static string ApprovalEventStateKeyFor(string tenantId, string projectId, string itemId)
-        => $"{tenantId}:project-conversation:{projectId}:approval-event:{itemId}";
+        => $"{ProjectConversationKeySegment.ProjectItemPrefix(tenantId, projectId)}approval-event:{ProjectConversationKeySegment.Encode(itemId)}";
 
     private static string FailureStateEventStateKeyFor(string tenantId, string projectId, string itemId)
-        => $"{tenantId}:project-conversation:{projectId}:failure-state:{itemId}";
+        => $"{ProjectConversationKeySegment.ProjectItemPrefix(tenantId, projectId)}failure-state:{ProjectConversationKeySegment.Encode(itemId)}";
 
     private static string AiOutcomeEventStateKeyFor(string tenantId, string projectId, string itemId)
-        => $"{tenantId}:project-conversation:{projectId}:ai-outcome:{itemId}";
+        => $"{ProjectConversationKeySegment.ProjectItemPrefix(tenantId, projectId)}ai-outcome:{ProjectConversationKeySegment.Encode(itemId)}";
 
     private static string TaskIntentStateKeyFor(string tenantId, string projectId, string taskIntentId)
-        => $"{tenantId}:project-conversation:{projectId}:task-intent:{taskIntentId}";
+        => ProjectConversationKeySegment.TaskIntentKey(tenantId, projectId, taskIntentId);
 
     private static string ProposalStateKeyFor(string tenantId, string proposalId)
-        => $"{tenantId}:project-conversation:proposal:{proposalId}";
+        => $"{ProjectConversationKeySegment.Encode(tenantId)}:project-conversation:proposal:{ProjectConversationKeySegment.Encode(proposalId)}";
 
     private static string ProposalAssociationIndexKeyFor(string tenantId, string associationId)
-        => $"{tenantId}:project-conversation:association:{associationId}:proposals";
+        => $"{ProjectConversationKeySegment.Encode(tenantId)}:project-conversation:association:{ProjectConversationKeySegment.Encode(associationId)}:proposals";
 
     private static bool ShouldAttachTaskIntent(ProjectConversationItemView item, TaskIntentRecord record)
         => string.Equals(item.TenantId, record.TenantId, StringComparison.Ordinal) &&

@@ -55,11 +55,25 @@ internal sealed class ChatBotMetrics : IChatBotMetrics, IDisposable
     public const string ReviewAge = "chatbot.review.queue.oldest.age";
     public const string ReviewWorkflowDepth = "chatbot.review.queue.workflow.depth";
     public const string ReviewDelay = "chatbot.review.queue.projection.delay";
+    public const string ProjectConversationReadLatencyInstrumentName = "chatbot.project_conversation.read.latency";
+    public const string ProjectConversationProjectionLagInstrumentName = "chatbot.project_conversation.projection.lag";
+
+    private static readonly HashSet<string> AllowedProjectConversationReadStatuses = new(StringComparer.Ordinal)
+    {
+        "current",
+        "empty",
+        "stale",
+        "blocked",
+        "degraded",
+        "denied",
+    };
 
     private readonly Histogram<int> _reviewWorkflowDepth;
     private readonly Histogram<double> _reviewDelay;
     private readonly Histogram<int> _reviewDepth;
     private readonly Histogram<int> _reviewAge;
+    private readonly Histogram<double> _projectConversationReadLatency;
+    private readonly Histogram<double> _projectConversationProjectionLag;
     private readonly Histogram<double> _ingestionLatency;
     private readonly Histogram<double> _associationLatency;
     private readonly Histogram<double> _approvalLatency;
@@ -87,6 +101,8 @@ internal sealed class ChatBotMetrics : IChatBotMetrics, IDisposable
         _reviewAge = _meter.CreateHistogram<int>(ReviewAge, "s");
         _reviewWorkflowDepth = _meter.CreateHistogram<int>(ReviewWorkflowDepth, "{items}", "Disclosed failure and retry bucket depths.");
         _reviewDelay = _meter.CreateHistogram<double>(ReviewDelay, "s", "Elapsed time from a committed event to its first completed projection checkpoint.");
+        _projectConversationReadLatency = _meter.CreateHistogram<double>(ProjectConversationReadLatencyInstrumentName, LatencyUnit, "Project conversation read query latency.");
+        _projectConversationProjectionLag = _meter.CreateHistogram<double>(ProjectConversationProjectionLagInstrumentName, "s", "Observed project conversation projection lag.");
         _ingestionLatency = _meter.CreateHistogram<double>(IngestionLatencyInstrumentName, LatencyUnit, "Mailbox-intake (ingestion) latency.");
         _associationLatency = _meter.CreateHistogram<double>(AssociationLatencyInstrumentName, LatencyUnit, "Association-scoring latency.");
         _approvalLatency = _meter.CreateHistogram<double>(ApprovalLatencyInstrumentName, LatencyUnit, "Approval-decision latency.");
@@ -124,6 +140,36 @@ internal sealed class ChatBotMetrics : IChatBotMetrics, IDisposable
     {
         if (seconds < 0 || !double.IsFinite(seconds) || !TryResolveTenant(tenantId, ChatBotOperationClasses.Workflow, out string tenant)) { return; }
         SafeEmit(ChatBotOperationClasses.Workflow, () => _reviewDelay.Record(seconds, new KeyValuePair<string, object?>(TenantTagName, tenant)));
+    }
+
+    public void RecordProjectConversationReadLatency(string tenantId, double milliseconds, string status)
+    {
+        if (milliseconds < 0 || !double.IsFinite(milliseconds) || !TryResolveTenant(tenantId, ChatBotOperationClasses.Workflow, out string tenant))
+        {
+            return;
+        }
+
+        string safeStatus = AllowedProjectConversationReadStatuses.Contains(status) ? status : "unknown";
+        SafeEmit(
+            ChatBotOperationClasses.Workflow,
+            () => _projectConversationReadLatency.Record(
+                milliseconds,
+                new KeyValuePair<string, object?>(TenantTagName, tenant),
+                new KeyValuePair<string, object?>(StatusTagName, safeStatus)));
+    }
+
+    public void RecordProjectConversationProjectionLag(string tenantId, double seconds)
+    {
+        if (seconds < 0 || !double.IsFinite(seconds) || !TryResolveTenant(tenantId, ChatBotOperationClasses.Workflow, out string tenant))
+        {
+            return;
+        }
+
+        SafeEmit(
+            ChatBotOperationClasses.Workflow,
+            () => _projectConversationProjectionLag.Record(
+                seconds,
+                new KeyValuePair<string, object?>(TenantTagName, tenant)));
     }
 
     public void RecordIngestionLatency(string tenantId, double milliseconds)

@@ -147,6 +147,18 @@ internal sealed class ProjectConversationStreamingSubscriber : IAsyncDisposable
             {
                 connection.RegisterChanged(ProjectConversationChangedClientMethod, signalTenantId =>
                     NotifyTenantChangedAsync(connection, signalTenantId));
+                try
+                {
+                    connection.RegisterDetail(ProjectConversationProjectionChange.DetailMethod, detail =>
+                        string.Equals(detail.ProjectionType, ProjectConversationProjectionChange.ProjectionType, StringComparison.Ordinal)
+                        && detail.GroupScope is null
+                            ? NotifyTenantChangedAsync(connection, detail.TenantId)
+                            : Task.CompletedTask);
+                }
+                catch (NotSupportedException)
+                {
+                    // Legacy signal-only connection double.
+                }
             }
 
             // On reconnect, SignalR drops group memberships AND does not replay signals missed during the disconnect
@@ -264,6 +276,17 @@ internal sealed class ProjectConversationStreamingSubscriber : IAsyncDisposable
                 else
                 {
                     await connection.InvokeAsync(JoinTenantHubMethod, _subscribedTenant).ConfigureAwait(false);
+                    try
+                    {
+                        await connection.InvokeAsync(
+                            JoinProjectionGroupMethod,
+                            ProjectConversationProjectionChange.ProjectionType,
+                            _subscribedTenant).ConfigureAwait(false);
+                    }
+                    catch (Exception)
+                    {
+                        // Best-effort detail-group join: legacy signal-only doubles and no-JWT dev hosts still keep JoinTenant active.
+                    }
                 }
                 return IsCurrentConnection(connection);
             }

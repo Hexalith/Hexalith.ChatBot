@@ -15,7 +15,7 @@ internal sealed record ProjectConversationAttachmentSetView(
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
         ArgumentException.ThrowIfNullOrWhiteSpace(intakeId);
-        return $"{tenantId}:project-conversation-attachments:{intakeId}";
+        return $"{ProjectConversationKeySegment.Encode(tenantId)}:project-conversation-attachments:{ProjectConversationKeySegment.Encode(intakeId)}";
     }
 
     public static ProjectConversationAttachmentSetView FromIntake(

@@ -43,6 +43,7 @@
                       Appearance="ButtonAppearance.Outline"
                       role="button"
                       aria-pressed="@(Mode is ProjectConversationComposerMode.Message ? "true" : "false")"
+                      aria-disabled="@(ControlsDisabled ? "true" : null)"
                       Disabled="@ControlsDisabled"
                       OnClick="@(() => OnModeChanged.InvokeAsync(ProjectConversationComposerMode.Message))">
             @UiText[ChatBotUiTextKey.ProjectConversationComposerMessageMode]
@@ -51,6 +52,7 @@
                       Appearance="ButtonAppearance.Outline"
                       role="button"
                       aria-pressed="@(Mode is ProjectConversationComposerMode.AskAi ? "true" : "false")"
+                      aria-disabled="@(ControlsDisabled ? "true" : null)"
                       Disabled="@ControlsDisabled"
                       OnClick="@(() => OnModeChanged.InvokeAsync(ProjectConversationComposerMode.AskAi))">
             @UiText[ChatBotUiTextKey.ProjectConversationComposerAskAiMode]

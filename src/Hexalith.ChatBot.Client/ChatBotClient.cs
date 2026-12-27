@@ -164,9 +164,16 @@ public sealed partial class ChatBotClient : IChatBotClient
         string? taskId = null,
         CancellationToken cancellationToken = default)
     {
-        if (!SafeProjectIdPattern().IsMatch(projectId))
+        if (string.IsNullOrWhiteSpace(projectId) ||
+            projectId.Contains("..", StringComparison.Ordinal) ||
+            !SafeProjectIdPattern().IsMatch(projectId))
         {
             throw new ArgumentException("Project identifiers must be stable metadata identifiers.", nameof(projectId));
+        }
+
+        if (pageSize is < 1 or > 100)
+        {
+            throw new ArgumentOutOfRangeException(nameof(pageSize), pageSize, "Page size must be between 1 and 100.");
         }
 
         string effectiveCorrelationId = NormalizeCorrelationId(correlationId);

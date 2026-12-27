@@ -49,15 +49,22 @@ public sealed class ProjectConversationStateTests
         ProjectConversationState switching = ProjectConversationReducers.ReduceLoad(
             state,
             new LoadProjectConversationAction("project-beta"));
-        ProjectConversationState failed = ProjectConversationReducers.ReduceFailed(
+        // Transient dependency failures keep the last safe view, while 401/403 authorization denials clear private data.
+        ProjectConversationState transientFailed = ProjectConversationReducers.ReduceFailed(
+            state,
+            new ProjectConversationFailedAction("dependency_degraded"));
+        ProjectConversationState deniedFailed = ProjectConversationReducers.ReduceFailed(
             state,
             new ProjectConversationFailedAction("authorization_denied"));
 
         switching.IsLoading.ShouldBeTrue();
         switching.Conversation.ShouldBeNull();
-        failed.IsLoading.ShouldBeFalse();
-        failed.Conversation.ShouldBe(priorConversation);
-        failed.ErrorCode.ShouldBe("authorization_denied");
+        transientFailed.IsLoading.ShouldBeFalse();
+        transientFailed.Conversation.ShouldBe(priorConversation);
+        transientFailed.ErrorCode.ShouldBe("dependency_degraded");
+        deniedFailed.IsLoading.ShouldBeFalse();
+        deniedFailed.Conversation.ShouldBeNull();
+        deniedFailed.ErrorCode.ShouldBe("authorization_denied");
     }
 
     [Fact]

@@ -32,7 +32,10 @@ public sealed class ProjectConversationEffects(ProjectConversationService servic
                 conversation,
                 action.RequestId,
                 action.ProjectId,
-                action.Cursor));
+                action.Cursor)
+            {
+                PreserveReadingPosition = action.PreserveReadingPosition,
+            });
         }
         catch (OperationCanceledException cancellation) when (!ChatBotUiFailureCatalog.IsTimeout(cancellation))
         {
@@ -237,7 +240,10 @@ public sealed class ProjectConversationEffects(ProjectConversationService servic
             return Task.CompletedTask;
         }
 
-        dispatcher.Dispatch(new LoadProjectConversationAction(conversation.ProjectId));
+        bool preserveReadingPosition = action.PreserveReadingPosition || _state.Value.HistoricalItems is { Count: > 0 };
+        dispatcher.Dispatch(preserveReadingPosition
+            ? new LoadProjectConversationAction(conversation.ProjectId) { PreserveReadingPosition = true }
+            : new LoadProjectConversationAction(conversation.ProjectId));
         return Task.CompletedTask;
     }
 

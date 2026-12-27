@@ -235,7 +235,7 @@ internal static class ChatBotCompatibilityEndpointExtensions
                 CancellationToken cancellationToken) =>
             {
                 ChatBotCorrelationContext correlationContext = httpContext.GetCorrelationContext();
-                if (!AuditMetadata.IsSafeStableIdentifier(projectId))
+                if (!ProjectConversationKeySegment.IsSafeProjectId(projectId))
                 {
                     return CommandGatewayHttpResults.ToHttpResult(ChatBotGatewayResult.Denied(
                         problemDetailsFactory.CreateAuthorizationProblem(
@@ -246,7 +246,7 @@ internal static class ChatBotCompatibilityEndpointExtensions
 
                 return await ExecuteProjectConversationQueryAsync(
                     projectId,
-                    new ProjectConversationQuery(projectId, cursor, Math.Clamp(pageSize ?? 25, 1, 100), correlationContext.TaskId),
+                    new ProjectConversationQuery(projectId, cursor, pageSize ?? 25, correlationContext.TaskId),
                     httpContext,
                     serviceProvider,
                     problemDetailsFactory,

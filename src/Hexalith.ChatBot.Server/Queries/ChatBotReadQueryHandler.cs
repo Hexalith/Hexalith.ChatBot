@@ -40,6 +40,11 @@ internal abstract class ChatBotReadQueryHandler<TRequest>(ChatBotRequestContextR
         {
             using JsonDocument document = JsonDocument.Parse(query.Payload);
             original = document.RootElement.Clone();
+            if (HasDuplicateCaseInsensitiveProperty(original))
+            {
+                return await DenyReadAsync().ConfigureAwait(false);
+            }
+
             request = original.Deserialize<TRequest>(JsonOptions);
         }
         catch (JsonException)
@@ -101,4 +106,34 @@ internal abstract class ChatBotReadQueryHandler<TRequest>(ChatBotRequestContextR
         => QueryResult.FromPayload(JsonSerializer.SerializeToElement(payload, JsonOptions), projectionType);
     /// <summary>Executes only after trusted binding and current owner authorization.</summary>
     protected abstract Task<QueryResult> ExecuteAsync(QueryEnvelope query, TRequest request, ChatBotAuthorityPrincipal principal, CancellationToken cancellationToken);
+
+    private static bool HasDuplicateCaseInsensitiveProperty(JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+                foreach (JsonProperty property in element.EnumerateObject())
+                {
+                    if (!seen.Add(property.Name) || HasDuplicateCaseInsensitiveProperty(property.Value))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            case JsonValueKind.Array:
+                foreach (JsonElement item in element.EnumerateArray())
+                {
+                    if (HasDuplicateCaseInsensitiveProperty(item))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            default:
+                return false;
+        }
+    }
 }

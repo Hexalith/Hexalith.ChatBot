@@ -1366,4 +1366,10 @@
   <data name="OperationDetail_OperationalStateLabel" xml:space="preserve"><value>État opérationnel</value></data>
   <data name="OperationDetail_FailureClassificationLabel" xml:space="preserve"><value>Classification d’échec</value></data>
   <data name="OperationDetail_TerminalityLabel" xml:space="preserve"><value>État terminal</value></data>
+  <data name="ProjectConversation_NewUpdatesAvailable" xml:space="preserve"><value>De nouvelles mises à jour de la conversation sont disponibles.</value></data>
+  <data name="ProjectConversation_ApplyNewUpdates" xml:space="preserve"><value>Afficher les nouvelles mises à jour</value></data>
+  <data name="ProjectConversation_ResponsibleOwnerLabel" xml:space="preserve"><value>Responsable</value></data>
+  <data name="ProjectConversation_RefreshAction" xml:space="preserve"><value>Actualiser la conversation</value></data>
+  <data name="ProjectWorkspace_State_ContextBlocked" xml:space="preserve"><value>Contexte bloqué</value></data>
+  <data name="ProjectWorkspace_State_StaleProjection" xml:space="preserve"><value>Projection obsolète</value></data>
 </root>

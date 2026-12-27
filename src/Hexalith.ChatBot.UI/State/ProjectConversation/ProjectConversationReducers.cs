@@ -1,5 +1,7 @@
 using Fluxor;
 
+using Hexalith.ChatBot.Contracts.Messages;
+
 namespace Hexalith.ChatBot.UI.State.ProjectConversation;
 
 public static class ProjectConversationReducers
@@ -24,9 +26,10 @@ public static class ProjectConversationReducers
             return state with { ErrorCode = "project-conversation-history-without-current" };
         }
 
+        bool preserveReadingPosition = action.PreserveReadingPosition && !action.IsHistory && !switchingProject && state.Conversation is not null;
         return state with
         {
-            IsLoading = action.IsHistory ? state.IsLoading : true,
+            IsLoading = action.IsHistory || preserveReadingPosition ? state.IsLoading : true,
             IsHistoryLoading = action.IsHistory,
             Conversation = switchingProject ? null : state.Conversation,
             ErrorCode = null,
@@ -38,6 +41,8 @@ public static class ProjectConversationReducers
             HistoryLoadRequestId = action.IsHistory ? action.RequestId : null,
             HistoricalItems = switchingProject ? [] : state.HistoricalItems,
             CurrentPageItemIds = switchingProject ? null : state.CurrentPageItemIds,
+            PendingUpdatesConversation = switchingProject ? null : state.PendingUpdatesConversation,
+            PendingNewItemCount = switchingProject ? 0 : state.PendingNewItemCount,
             ComposerValidationErrorCode = null,
             SubmissionErrorCode = null,
             IsSubmitting = switchingProject ? false : state.IsSubmitting,
@@ -87,6 +92,87 @@ public static class ProjectConversationReducers
             };
         }
 
+        if (!isHistory &&
+            action.PreserveReadingPosition &&
+            state.Conversation is { } existingConversation &&
+            string.Equals(existingConversation.ProjectId, requestedProjectId, StringComparison.Ordinal))
+        {
+            Dictionary<string, ProjectConversationItemModel> existingById = existingConversation.Items
+                .GroupBy(static item => item.ItemId, StringComparer.Ordinal)
+                .ToDictionary(static group => group.Key, static group => group.First(), StringComparer.Ordinal);
+            HashSet<string> incomingIds = action.Conversation.Items
+                .Select(static item => item.ItemId)
+                .ToHashSet(StringComparer.Ordinal);
+            IReadOnlySet<string> previousCurrentIds = state.CurrentPageItemIds ?? existingById.Keys.ToHashSet(StringComparer.Ordinal);
+            ProjectConversationItemModel? incomingTail = action.Conversation.HasMore && action.Conversation.Items.Count > 0
+                ? action.Conversation.Items[^1]
+                : null;
+            bool hasRedactedOrRemovedItems = false;
+            foreach (string prevId in previousCurrentIds)
+            {
+                if (incomingIds.Contains(prevId))
+                {
+                    continue;
+                }
+
+                // When page 1 is full (HasMore == true), items strictly older than the incoming page tail merely
+                // rolled over onto page 2; items inside the incoming window or covered by an authoritative stream
+                // were genuinely redacted or removed and must disappear immediately.
+                if (!action.Conversation.HasMore ||
+                    incomingTail is null ||
+                    !existingById.TryGetValue(prevId, out ProjectConversationItemModel? prevItem) ||
+                    CompareDescendingOrder(prevItem, incomingTail) <= 0 ||
+                    IsCoveredByAuthoritativeStream(prevItem, action.Conversation.AuthoritativeCoverage))
+                {
+                    hasRedactedOrRemovedItems = true;
+                    break;
+                }
+            }
+
+            bool hasInPlaceSafetyChange = action.Conversation.Items.Any(incoming =>
+                existingById.TryGetValue(incoming.ItemId, out ProjectConversationItemModel? prior) &&
+                (!string.Equals(incoming.RedactionState, prior.RedactionState, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.LifecycleState, prior.LifecycleState, StringComparison.Ordinal)));
+
+            bool requiresImmediateSafetyUpdate = action.Conversation.IsBlockedOrStale
+                || action.Conversation.IsAllCoveringEmpty
+                || hasRedactedOrRemovedItems
+                || hasInPlaceSafetyChange;
+            if (!requiresImmediateSafetyUpdate)
+            {
+                int newItemCount = action.Conversation.Items.Count(item => !existingById.ContainsKey(item.ItemId));
+                if (newItemCount > 0)
+                {
+                    return state with
+                    {
+                        IsLoading = false,
+                        IsHistoryLoading = false,
+                        ErrorCode = null,
+                        PendingUpdatesConversation = action.Conversation,
+                        PendingNewItemCount = newItemCount,
+                    };
+                }
+
+                bool hasInPlaceUpdate = !string.Equals(action.Conversation.Status, existingConversation.Status, StringComparison.Ordinal)
+                    || action.Conversation.Items.Any(incoming =>
+                        existingById.TryGetValue(incoming.ItemId, out ProjectConversationItemModel? prior) &&
+                        (incoming.SourceVersion != prior.SourceVersion || !Equals(incoming, prior)));
+                if (!hasInPlaceUpdate)
+                {
+                    // No new items and no in-place changes: clear any previously staged pending updates so a staged
+                    // item later redacted/reassigned can never be revealed on click.
+                    return state with
+                    {
+                        IsLoading = false,
+                        IsHistoryLoading = false,
+                        ErrorCode = null,
+                        PendingUpdatesConversation = null,
+                        PendingNewItemCount = 0,
+                    };
+                }
+            }
+        }
+
         ProjectConversationModel mergedConversation;
         IReadOnlyList<ProjectConversationItemModel> historicalItems;
         IReadOnlySet<string> currentPageItemIds;
@@ -96,6 +182,17 @@ public static class ProjectConversationReducers
                 !string.Equals(current.ProjectId, requestedProjectId, StringComparison.Ordinal))
             {
                 return state with { IsHistoryLoading = false, ErrorCode = "project-conversation-load-identity-mismatch" };
+            }
+
+            if (string.Equals(action.Conversation.Status, "Degraded", StringComparison.Ordinal))
+            {
+                // Preserve loaded conversation items and pagination cursor so the contributor can retry loading older
+                // history instead of silently truncating NextCursor/HasMore on a transient backing-store outage.
+                return state with
+                {
+                    IsHistoryLoading = false,
+                    ErrorCode = ChatBotMessageCodes.DependencyDegraded,
+                };
             }
 
             currentPageItemIds = state.CurrentPageItemIds ?? current.Items.Select(static item => item.ItemId).ToHashSet(StringComparer.Ordinal);
@@ -111,10 +208,13 @@ public static class ProjectConversationReducers
         }
         else
         {
+            bool isDegradedEmpty = string.Equals(action.Conversation.Status, "Degraded", StringComparison.Ordinal) &&
+                action.Conversation.Items.Count == 0;
             IReadOnlySet<string> previousCurrentIds = state.CurrentPageItemIds ?? new HashSet<string>(StringComparer.Ordinal);
             // A current-page refresh is authoritative. Anything formerly on that page but now omitted (including a
             // newly redacted item) is purged from accumulated history instead of being resurrected by an older page.
-            historicalItems = action.Conversation.IsAllCoveringEmpty
+            // A degraded empty response also clears dangling history so Page 2 never renders without Page 1.
+            historicalItems = action.Conversation.IsAllCoveringEmpty || isDegradedEmpty
                 ? []
                 : (state.HistoricalItems ?? [])
                     .Where(item => !previousCurrentIds.Contains(item.ItemId))
@@ -156,6 +256,8 @@ public static class ProjectConversationReducers
             Conversation = mergedConversation,
             HistoricalItems = historicalItems,
             CurrentPageItemIds = currentPageItemIds,
+            PendingUpdatesConversation = null,
+            PendingNewItemCount = 0,
             ErrorCode = null,
             IsCancellingAiResponse = trackingResolved ? false : state.IsCancellingAiResponse,
             CancellingResponseId = trackingResolved ? null : state.CancellingResponseId,
@@ -170,6 +272,12 @@ public static class ProjectConversationReducers
                 ? state.CancellingGenerationId
                 : state.VerifiedStopAnnouncementGenerationId,
         };
+    }
+
+    private static int CompareDescendingOrder(ProjectConversationItemModel left, ProjectConversationItemModel right)
+    {
+        int timeCompare = right.OccurredAt.CompareTo(left.OccurredAt);
+        return timeCompare != 0 ? timeCompare : string.CompareOrdinal(right.ItemId, left.ItemId);
     }
 
     private static bool IsCoveredByAuthoritativeStream(
@@ -211,16 +319,96 @@ public static class ProjectConversationReducers
             return state;
         }
 
+        if (ProjectConversationAuthorizationErrors.IsAuthorizationDenial(action.ErrorCode))
+        {
+            // Story 3.1 AC3 / REVIEW.md §5: clear all private conversation evidence, history, pending updates,
+            // Why panel, and submission/cancellation metadata immediately on 401/403 revocation or denial.
+            return state with
+            {
+                IsLoading = false,
+                IsHistoryLoading = false,
+                Conversation = null,
+                HistoricalItems = [],
+                CurrentPageItemIds = null,
+                PendingUpdatesConversation = null,
+                PendingNewItemCount = 0,
+                ErrorCode = action.ErrorCode,
+                CurrentLoadRequestId = null,
+                HistoryLoadRequestId = null,
+                ProjectScopeVersion = checked(state.ProjectScopeVersion + 1),
+                IsSubmitting = false,
+                ComposerValidationErrorCode = null,
+                SubmissionErrorCode = null,
+                PendingSubmission = null,
+                SubmissionRequestId = null,
+                IsWhyPanelLoading = false,
+                WhyPanel = null,
+                WhyPanelProjectId = null,
+                WhyPanelAssociationId = null,
+                WhyPanelErrorCode = null,
+                LastAcceptedAiResponseNudge = null,
+                StreamingErrorCode = action.ErrorCode,
+                StreamingNotice = null,
+                IsCancellingAiResponse = false,
+                CancellingResponseId = null,
+                CancellingGenerationId = null,
+                CancellationRequestId = null,
+                VerifiedStopAnnouncementGenerationId = null,
+            };
+        }
+
         return state with
         {
             IsLoading = isHistory ? state.IsLoading : false,
             IsHistoryLoading = false,
-            // Keep the last safe, same-project view. A transient read failure must not erase the conversation,
-            // composer draft, or the cancellation whose terminal outcome is still being verified.
+            // Keep the last safe, same-project view on transient dependency failures so drafts and in-flight
+            // verification survive temporary outages.
             Conversation = state.Conversation,
             ErrorCode = action.ErrorCode,
             StreamingErrorCode = action.ErrorCode,
             StreamingNotice = null,
+        };
+    }
+
+    [ReducerMethod]
+    public static ProjectConversationState ReduceApplyPendingUpdates(
+        ProjectConversationState state,
+        ApplyPendingProjectConversationUpdatesAction action)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(action);
+        if (state.PendingUpdatesConversation is not { } pending ||
+            !string.Equals(pending.ProjectId, action.ProjectId, StringComparison.Ordinal) ||
+            !string.Equals(state.RequestedProjectId ?? state.Conversation?.ProjectId ?? pending.ProjectId, action.ProjectId, StringComparison.Ordinal))
+        {
+            return state;
+        }
+
+        return ReduceLoaded(
+            state,
+            new ProjectConversationLoadedAction(
+                pending,
+                RequestedProjectId: action.ProjectId));
+    }
+
+    [ReducerMethod]
+    public static ProjectConversationState ReduceLeave(
+        ProjectConversationState state,
+        LeaveProjectConversationAction action)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(action);
+        if (!string.IsNullOrWhiteSpace(action.ProjectId) &&
+            state.RequestedProjectId is { } activeProject &&
+            !string.Equals(activeProject, action.ProjectId, StringComparison.Ordinal))
+        {
+            return state;
+        }
+
+        return new ProjectConversationState(false, null, null)
+        {
+            HistoricalItems = [],
+            ProjectScopeVersion = checked(state.ProjectScopeVersion + 1),
         };
     }
 

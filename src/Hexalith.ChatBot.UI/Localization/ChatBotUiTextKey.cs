@@ -610,6 +610,10 @@ public static class ChatBotUiTextKey
     public const string ProjectConversationLoadOlder = "ProjectConversation_LoadOlder";
     public const string ProjectConversationLoading = "ProjectConversation_Loading";
     public const string ProjectConversationMetadata = "ProjectConversation_Metadata";
+    public const string ProjectConversationNewUpdatesAvailable = "ProjectConversation_NewUpdatesAvailable";
+    public const string ProjectConversationApplyNewUpdates = "ProjectConversation_ApplyNewUpdates";
+    public const string ProjectConversationResponsibleOwnerLabel = "ProjectConversation_ResponsibleOwnerLabel";
+    public const string ProjectConversationRefreshAction = "ProjectConversation_RefreshAction";
     public const string ProjectConversationParticipantItemAccessible = "ProjectConversation_ParticipantItem_Accessible";
     public const string ProjectConversationAttachmentItemAccessible = "ProjectConversation_AttachmentItem_Accessible";
     public const string ProjectConversationComposerAccepted = "ProjectConversation_Composer_Accepted";
@@ -661,10 +665,12 @@ public static class ChatBotUiTextKey
     public const string ProjectWorkspaceSafeGuidanceTitle = "ProjectWorkspace_SafeGuidance_Title";
     public const string ProjectWorkspaceStateActiveConversation = "ProjectWorkspace_State_ActiveConversation";
     public const string ProjectWorkspaceStateColdLoad = "ProjectWorkspace_State_ColdLoad";
+    public const string ProjectWorkspaceStateContextBlocked = "ProjectWorkspace_State_ContextBlocked";
     public const string ProjectWorkspaceStateDependencyDegraded = "ProjectWorkspace_State_DependencyDegraded";
     public const string ProjectWorkspaceStateEmptyProject = "ProjectWorkspace_State_EmptyProject";
     public const string ProjectWorkspaceStateNoProjectSelected = "ProjectWorkspace_State_NoProjectSelected";
     public const string ProjectWorkspaceStateProjectSwitchSuccess = "ProjectWorkspace_State_ProjectSwitchSuccess";
+    public const string ProjectWorkspaceStateStaleProjection = "ProjectWorkspace_State_StaleProjection";
     public const string ProjectWorkspaceStateUnauthorizedRedacted = "ProjectWorkspace_State_UnauthorizedRedacted";
     public const string ProjectWorkspaceTitle = "ProjectWorkspace_Title";
     public const string ProjectWorkspaceUnauthorizedNextAction = "ProjectWorkspace_Unauthorized_NextAction";
@@ -2293,5 +2299,11 @@ public static class ChatBotUiTextKey
         OperationDetailOperationalStateLabel,
         OperationDetailFailureClassificationLabel,
         OperationDetailTerminalityLabel,
+        ProjectConversationNewUpdatesAvailable,
+        ProjectConversationApplyNewUpdates,
+        ProjectConversationResponsibleOwnerLabel,
+        ProjectConversationRefreshAction,
+        ProjectWorkspaceStateContextBlocked,
+        ProjectWorkspaceStateStaleProjection,
     ];
 }

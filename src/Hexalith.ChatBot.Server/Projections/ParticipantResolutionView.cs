@@ -39,6 +39,6 @@ public sealed record ParticipantResolutionView(
         ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
         ArgumentException.ThrowIfNullOrWhiteSpace(resolutionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceParticipantId);
-        return $"{tenantId}:participant-resolution:{resolutionId}:{sourceParticipantId}";
+        return $"{ProjectConversationKeySegment.Encode(tenantId)}:participant-resolution:{ProjectConversationKeySegment.Encode(resolutionId)}:{ProjectConversationKeySegment.Encode(sourceParticipantId)}";
     }
 }

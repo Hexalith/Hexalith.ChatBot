@@ -20,6 +20,13 @@ internal static class ChatBotReadQueryResultMapper
 
     public static IResult ProjectConversationHttpResult(HttpContext httpContext, ProjectConversationResponse response)
     {
+        httpContext.Response.Headers.Vary = "Authorization";
+        if (response.Status == ProjectConversationReadStatus.Degraded)
+        {
+            httpContext.Response.Headers.CacheControl = "private, no-store";
+            return Results.Ok(response);
+        }
+
         string etag = ProjectConversationEtagFor(response);
         httpContext.Response.Headers.ETag = etag;
         httpContext.Response.Headers.CacheControl = "private, no-cache";

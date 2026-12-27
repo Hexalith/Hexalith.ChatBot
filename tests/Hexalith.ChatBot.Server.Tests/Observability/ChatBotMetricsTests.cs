@@ -36,6 +36,8 @@ public sealed class ChatBotMetricsTests
                 ChatBotMetrics.ReviewAge,
                 ChatBotMetrics.ReviewWorkflowDepth,
                 ChatBotMetrics.ReviewDelay,
+                ChatBotMetrics.ProjectConversationReadLatencyInstrumentName,
+                ChatBotMetrics.ProjectConversationProjectionLagInstrumentName,
                 ChatBotMetrics.IngestionLatencyInstrumentName,
                 ChatBotMetrics.AssociationLatencyInstrumentName,
                 ChatBotMetrics.ApprovalLatencyInstrumentName,

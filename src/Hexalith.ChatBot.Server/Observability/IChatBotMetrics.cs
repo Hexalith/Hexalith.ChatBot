@@ -35,4 +35,10 @@ internal interface IChatBotMetrics
 
     /// <summary>Increments a bounded workflow lifecycle counter. Operation-class <c>workflow</c>.</summary>
     void RecordWorkflowLifecycle(string tenantId, string status, string reason);
+
+    /// <summary>Records metadata-only project-conversation read latency in milliseconds with bounded tenant and status tags.</summary>
+    void RecordProjectConversationReadLatency(string tenantId, double milliseconds, string status) { }
+
+    /// <summary>Records metadata-only observed project-conversation projection lag in seconds for the trusted tenant.</summary>
+    void RecordProjectConversationProjectionLag(string tenantId, double seconds) { }
 }
