@@ -1,0 +1,50 @@
+{
+  "story": "3.5",
+  "revision": "e09d8ab56530cb0aa71513ec0264afcaf8052bdf",
+  "baseline_revision": "7b7b2c51e752293954b30a7f8da2e4210a5e4b69",
+  "finished_utc": "2026-12-31T17:24:30.652686+00:00",
+  "configuration": "Release",
+  "host": "LiveChatBotUiHost (Kestrel on loopback)",
+  "browser": "Playwright Chromium",
+  "data": "FakeChatBotClient conversation contract fixtures",
+  "route": "/projects/project-alpha/conversation",
+  "command": "XUNIT_REQUIRE_ZERO_SKIPS=1 run-with-temp tests/Hexalith.ChatBot.UI.E2E.Tests/bin/Release/net11.0/Hexalith.ChatBot.UI.E2E.Tests -maxThreads 4 -class Hexalith.ChatBot.UI.E2E.Tests.Story35WorkflowBrowserTests </dev/null",
+  "test_source": "tests/Hexalith.ChatBot.UI.E2E.Tests/Story35WorkflowBrowserTests.cs",
+  "source_sha256": "51348cf21ad5282711c3736358859947d048ae030e7e057ed705629c90334716",
+  "methods": [
+    "RemovingEachConcernOnlyRemovesItsOwnRenderedEvidence",
+    "DecisionShowsAuthorityAndOrderedHistory",
+    "ApprovalSeparatesReviewFromExecution",
+    "FailureShowsSafeRetryLimitsAndOwnership",
+    "CommandProgressHasIdentityAndAccessibleActions"
+  ],
+  "removed_concerns": [
+    "EmailDerived",
+    "Participant",
+    "Attachment",
+    "SystemDecision",
+    "ApprovalEvent",
+    "FailureState",
+    "AiOutcome"
+  ],
+  "assertions": {
+    "fluent_layout_display": "grid",
+    "page_errors": 0,
+    "console_errors": 0,
+    "axe_violations": 0,
+    "axe_tags": [
+      "wcag2a",
+      "wcag2aa",
+      "wcag21aa",
+      "wcag22aa"
+    ]
+  },
+  "total": 11,
+  "passed": 11,
+  "failed": 0,
+  "skipped": 0,
+  "errors": 0,
+  "not_run": 0,
+  "seconds": 30.287,
+  "exit_code": 0
+}
