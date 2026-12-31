@@ -45,10 +45,11 @@
                     }
                     else
                     {
-                        string chipTriggerId = $"{WhyTriggerId}-{chip.Reference}";
+                        string chipTriggerId = $"{WhyTriggerId}-{chip.Index}";
                         <FluentButton Appearance="ButtonAppearance.Subtle"
                                       Type="ButtonType.Button"
                                       Id="@(OnWhyThisProjectRequested.HasDelegate ? chipTriggerId : null)"
+                                      role="button"
                                       aria-expanded="@(OnWhyThisProjectRequested.HasDelegate ? (IsWhyExpanded ? "true" : "false") : null)"
                                       aria-controls="@(OnWhyThisProjectRequested.HasDelegate && IsWhyExpanded ? WhyPanelId : null)"
                                       Class="chatbot-chip chatbot-chip--evidence"
@@ -109,9 +110,12 @@
         @MetadataLabelValueRow(ChatBotUiTextKey.ApprovalDecisionRationaleStateLabel, UiText.RedactionStateLabel(Item.ApprovalDecisionRationaleRedactionState), Item.ApprovalDecisionRationaleRedactionState)
         @MetadataRow(ChatBotUiTextKey.ApprovalAuditOperationLabel, DisplayAuditOperationId)
         @MetadataRow(ChatBotUiTextKey.ApprovalAuditStatusLabel, Item.ApprovalAuditStatus)
-        @MetadataRow(ChatBotUiTextKey.ApprovalCommandOutcomeStatusLabel, Item.ApprovalCommandOutcomeStatus)
-        @TimestampRow(ChatBotUiTextKey.ApprovalOutcomeAtLabel, Item.ApprovalOutcomeAtUtc)
-        @MetadataRow(ChatBotUiTextKey.ApprovalProjectedOutcomeLabel, Item.ApprovalProjectedOutcomeItemId)
+        @if (Item.ApprovalStatus is "executed" or "failed" or "approved")
+        {
+            @MetadataRow(ChatBotUiTextKey.ApprovalCommandOutcomeStatusLabel, Item.ApprovalCommandOutcomeStatus)
+            @TimestampRow(ChatBotUiTextKey.ApprovalOutcomeAtLabel, Item.ApprovalOutcomeAtUtc)
+            @MetadataRow(ChatBotUiTextKey.ApprovalProjectedOutcomeLabel, Item.ApprovalProjectedOutcomeItemId)
+        }
         @MetadataRow(ChatBotUiTextKey.ApprovalFailureCodeLabel, Item.ApprovalFailureCode)
         @MetadataRow(ChatBotUiTextKey.ApprovalRetryabilityLabel, Item.ApprovalRetryability)
         @MetadataRow(ChatBotUiTextKey.ApprovalSupersedesLabel, Item.SupersedesApprovalId)
@@ -238,7 +242,11 @@
     private string DecisionLiveRegion { get; set; } = "polite";
 
     private bool IsPendingApproval
-        => string.Equals(Item.ApprovalStatus, "pending", StringComparison.OrdinalIgnoreCase);
+        => string.Equals(Item.ApprovalStatus, "pending", StringComparison.OrdinalIgnoreCase) &&
+            Item.SupersededByApprovalId is null &&
+            Item.ReviewHistory?.Any(entry => entry.ReviewedResourceKind == "approval" &&
+                entry.ReviewedResourceId == Item.ApprovalId &&
+                (entry.ActionCode is "decision" or "outcome" || entry.State is not (null or "pending"))) != true;
 
     // Any projected disabled reason blocks approval. The previous three-item deny-list let policy-blocked,
     // duplicate-decision, conflicting-decision, dependency-degraded and awaiting-other-actor through to a
@@ -314,6 +322,7 @@
                     : "expired";
                 bool isExpired = string.Equals(freshness, "expired", StringComparison.OrdinalIgnoreCase);
                 return new ApprovalEvidenceChip(
+                    index,
                     reference,
                     freshness,
                     isExpired,
@@ -507,6 +516,7 @@
         => timestamp.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture);
 
     private sealed record ApprovalEvidenceChip(
+        int Index,
         string Reference,
         string Freshness,
         bool IsExpired,

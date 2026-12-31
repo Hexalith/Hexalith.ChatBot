@@ -18,4 +18,8 @@ internal sealed record AssociationStreamExplanationContext(
     AssociationDecisionSummary? OriginalDecisionSummary,
     string? LatestRationaleText,
     string? LatestRationaleRedactionState,
-    IReadOnlySet<string> LatestRationaleProjectIds);
+    IReadOnlySet<string> LatestRationaleProjectIds)
+{
+    /// <summary>Read-only notes bound to the exact decision and governing Projects.</summary>
+    internal IReadOnlyList<(ProjectConversationReviewHistoryEntry Entry, string[] Projects)> Notes { get; init; } = [];
+}

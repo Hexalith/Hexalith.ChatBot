@@ -72,7 +72,7 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
                 }
 
                 written = true;
-                return incoming.WithProjectedAt(existing, _clock);
+                return incoming.PreserveReviews(existing).WithProjectedAt(existing, _clock);
             },
             item);
         if (!written)
@@ -594,7 +594,7 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
                     }
 
                     materialized = true;
-                    return existing with { CapturedTaskIntent = incoming };
+                    return existing.WithTaskIntent(incoming);
                 },
                 record);
         }
@@ -905,7 +905,7 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
                     }
 
                     written = true;
-                    return incoming.WithProjectedAt(existing, _clock);
+                    return incoming.PreserveReviews(existing).WithProjectedAt(existing, _clock);
                 },
                 item);
             if (!written)

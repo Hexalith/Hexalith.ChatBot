@@ -50,7 +50,9 @@ public sealed class ProjectConversationService(IChatBotClient client)
             response.TenantContext,
             EnumName(response.Status),
             EnumName(response.ConversationState),
-            response.Items.Select(MapItem).ToArray(),
+            response.Items.Where(static item => item.Kind is not (ProjectConversationItemKind.SystemDecision or
+                ProjectConversationItemKind.ApprovalEvent or ProjectConversationItemKind.FailureState or ProjectConversationItemKind.AiOutcome)
+                || item.RedactionState == ProjectConversationItemRedactionState.Metadata_only).Select(MapItem).ToArray(),
             response.Page.NextCursor,
             response.Page.HasMore,
             response.Page.PageSize,
@@ -673,7 +675,16 @@ public sealed class ProjectConversationService(IChatBotClient client)
             entry.CorrelationId,
             entry.OperationId,
             WireToken(entry.RedactionState),
-            entry.ReasonCode);
+            entry.ReasonCode,
+            entry.State,
+            entry.IsTerminal,
+            entry.SafeNextAction,
+            entry.DecisionSlotId,
+            entry.PredecessorId,
+            entry.SuccessorId,
+            entry.PolicyReference,
+            entry.EvidenceReferences?.ToArray(),
+            entry.RedactionState == ProjectConversationReviewHistoryEntryRedactionState.Metadata_only ? entry.Rationale : null);
 
     private static ProjectAssociationOriginalDecisionModel? MapOriginalDecisionSummary(
         Hexalith.ChatBot.Client.Generated.AssociationDecisionSummary? summary)

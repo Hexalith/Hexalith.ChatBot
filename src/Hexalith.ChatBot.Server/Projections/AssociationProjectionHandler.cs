@@ -333,6 +333,7 @@ internal sealed class AssociationProjectionHandler
                     DecisionEnvelopeIds = latestDecision ? [.. existing.DecisionEnvelopeIds ?? [], earlier]
                         : [earlier, .. existing.DecisionEnvelopeIds ?? []],
                     DecisionEnvelopeId = latestDecision ? earlier : existing.DecisionEnvelopeId,
+                    DecisionSlotId = latestDecision ? notification.DecisionSlotId : existing.DecisionSlotId,
                     DecisionEnvelopeRevision = latestDecision ? notification.SourceVersion : existing.DecisionEnvelopeRevision,
                     DecisionEvidenceFingerprint = existing.DecisionEvidenceFingerprint ?? notification.DecisionEvidenceFingerprint,
                 };
@@ -486,6 +487,7 @@ internal sealed class AssociationProjectionHandler
             PropagationGeneration = notification.PropagationGeneration,
             PropagationDeliveryDigest = ProgressDigest(notification),
             CorrectionProgress = notification.CorrectionProgress,
+            DecisionSlotId = notification.DecisionEnvelopeId is null ? priorPropagation?.DecisionSlotId : notification.DecisionSlotId,
             DecisionEnvelopeRevision = notification.DecisionEnvelopeId is null
                 ? existing?.DecisionEnvelopeRevision : notification.SourceVersion,
             CorrectionEvidenceEnabled = startsNewCorrection ? notification.CorrectionEvidenceEnabled : priorPropagation?.CorrectionEvidenceEnabled == true,
@@ -866,7 +868,10 @@ internal sealed class AssociationProjectionHandler
             notification.DecisionEnvelopeId,
             notification.DecisionEvidenceFingerprint,
             notification.ReviewOwnerId,
-            notification.RevisitAt);
+            notification.RevisitAt)
+        {
+            DecisionSlotId = notification.DecisionSlotId,
+        };
 
     private async Task ProjectPriorProjectAsync(
         AssociationCandidateView priorProjectView,

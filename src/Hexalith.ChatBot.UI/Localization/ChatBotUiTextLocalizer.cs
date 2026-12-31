@@ -367,12 +367,16 @@ public sealed class ChatBotUiTextLocalizer(IStringLocalizer<SharedResource> loca
         => Get(actionCode switch
         {
             "classification-projected" => ChatBotUiTextKey.ReviewHistoryActionClassificationProjected,
+            "review-note" => ChatBotUiTextKey.ReviewHistoryNote,
+            "task-transition" => ChatBotUiTextKey.ReviewHistoryTask,
+            "command-accepted" => ChatBotUiTextKey.ReviewHistoryCommand,
             "association-decision" => ChatBotUiTextKey.ReviewHistoryActionAssociationDecision,
             "association-correction" => ChatBotUiTextKey.ReviewHistoryActionAssociationCorrection,
             "approval-event" or "request" or "decision" or "outcome" => ChatBotUiTextKey.ReviewHistoryActionApprovalEvent,
             "ai-outcome" or "proposal" or "denial" or "refusal" or "approval-linked" or "execution-started" or "execution-succeeded" or "execution-failed" or "outcome-recorded" or "corrected-context-invalidated" => ChatBotUiTextKey.ReviewHistoryActionAiOutcome,
             "failure-state" or "failure" or "retry-queued" or "retry-accepted" or "retry-exhausted" or "blocked" or "duplicate-suppressed" or "dependency-degraded" or "projection-retryable" or "terminal-failure" or "reprocess-created" => ChatBotUiTextKey.ReviewHistoryActionFailureState,
             "attachment-reviewed" => ChatBotUiTextKey.ReviewHistoryActionAttachmentReviewed,
+            "attachment-storage" => ChatBotUiTextKey.AttachmentStorageStatusLabel,
             "participant-reviewed" => ChatBotUiTextKey.ReviewHistoryActionParticipantReviewed,
             _ => ChatBotUiTextKey.DecisionUnavailableValue,
         });
@@ -432,6 +436,8 @@ public sealed class ChatBotUiTextLocalizer(IStringLocalizer<SharedResource> loca
             "revision-requested" or "RevisionRequested" => ChatBotUiTextKey.ApprovalStatusRevisionRequested,
             "cancelled" or "Cancelled" => ChatBotUiTextKey.ApprovalStatusCancelled,
             "executed" or "Executed" => ChatBotUiTextKey.ApprovalStatusExecuted,
+            "expired" or "Expired" => ChatBotUiTextKey.ApprovalStatusExpired,
+            "invalidated" or "Invalidated" => ChatBotUiTextKey.ApprovalStatusInvalidated,
             "failed" or "Failed" => ChatBotUiTextKey.ApprovalStatusFailed,
             _ => ChatBotUiTextKey.DecisionUnavailableValue,
         });

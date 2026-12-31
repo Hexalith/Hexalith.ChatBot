@@ -41,6 +41,8 @@ internal static class ApprovalPriorityScorer
         ApprovalStatus.Cancelled,
         ApprovalStatus.Executed,
         ApprovalStatus.Failed,
+        ApprovalStatus.Expired,
+        ApprovalStatus.Invalidated,
     };
 
     /// <summary>Returns <see langword="true"/> only for items that still belong in the prioritized pending queue.</summary>

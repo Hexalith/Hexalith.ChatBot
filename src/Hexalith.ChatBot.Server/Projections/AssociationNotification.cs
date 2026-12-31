@@ -80,4 +80,5 @@ internal sealed record AssociationNotification(
     string? RetryProfileVersion = null,
     bool RescoredOnResume = false,
     double? ActiveHighThreshold = null,
-    IReadOnlyList<AssociationSignalClass>? RequiredEvidenceClasses = null);
+    IReadOnlyList<AssociationSignalClass>? RequiredEvidenceClasses = null,
+    string? DecisionSlotId = null);

@@ -18,6 +18,27 @@
                                     @LabelCodeCodeRow(UiText[ChatBotUiTextKey.ReviewHistoryResourceLabel], entry.ReviewedResourceKind, entry.ReviewedResourceId)
                                     @LabelTextCodeRow(UiText[ChatBotUiTextKey.ReviewHistoryActionLabel], UiText.ReviewHistoryActionLabel(entry.ActionCode), entry.ActionCode)
                                     @DecisionRow(entry)
+                                    @CodeRowIf(UiText[ChatBotUiTextKey.ReviewHistorySlot], entry.DecisionSlotId)
+                                    @CodeRowIf(UiText[ChatBotUiTextKey.StatusSummarySourceStateLabel], entry.State)
+                                    @if (entry.IsTerminal is bool terminal)
+                                    {
+                                        @TextRow(UiText[ChatBotUiTextKey.OperationDetailTerminalityLabel], UiText[terminal ? ChatBotUiTextKey.YesLabel : ChatBotUiTextKey.NoLabel])
+                                    }
+                                    @if (entry.SafeNextAction is { } action)
+                                    {
+                                        @LabelTextCodeRow(UiText[ChatBotUiTextKey.SafeNextActionsLabel], UiText.StatusSummaryNextActionLabel(action), action)
+                                    }
+                                    @CodeRowIf(UiText[ChatBotUiTextKey.OperationDetailPredecessorLabel], entry.PredecessorId)
+                                    @CodeRowIf(UiText[ChatBotUiTextKey.OperationDetailSuccessorLabel], entry.SuccessorId)
+                                    @CodeRowIf(UiText[ChatBotUiTextKey.PolicySnapshotVersionLabel], entry.PolicyReference)
+                                    @foreach (string reference in entry.EvidenceReferences ?? [])
+                                    {
+                                        @CodeRowIf(UiText[ChatBotUiTextKey.EvidenceReferenceSummaryLabel], reference)
+                                    }
+                                    @if (entry.RedactionState == "metadata_only")
+                                    {
+                                        @TextRowIf(UiText[ChatBotUiTextKey.ReviewHistoryNote], entry.Rationale)
+                                    }
                                     @CodeRowIf(UiText[ChatBotUiTextKey.ReviewHistoryActorKindLabel], entry.ActorKind)
                                     @TextRowIf(UiText[ChatBotUiTextKey.ReviewHistoryActorLabel], entry.ActorLabel)
                                     @TimeRow(UiText[ChatBotUiTextKey.ReviewHistoryTimestampLabel], entry.ReviewedAtUtc)
@@ -83,7 +104,7 @@
     </FluentStack>;
 
     private RenderFragment? DecisionRow(ProjectConversationReviewHistoryEntryModel entry)
-        => string.IsNullOrWhiteSpace(entry.DecisionCode)
+        => entry.ReviewedResourceKind == "task-intent" || string.IsNullOrWhiteSpace(entry.DecisionCode)
             ? null
             : LabelTextCodeRow(
                 UiText[ChatBotUiTextKey.ReviewHistoryDecisionLabel],

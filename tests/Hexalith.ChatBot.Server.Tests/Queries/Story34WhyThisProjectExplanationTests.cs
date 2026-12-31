@@ -604,7 +604,8 @@ public sealed class Story34WhyThisProjectExplanationTests
         ProjectionEventDto delivery1 = Delivery(1, typeof(MailboxAssociationCandidatesGenerated).FullName!, generated);
         InMemoryAssociationProjectionStore store = new();
         TrustedAuthorityClock clock = new() { UtcNow = BaseTimeUtc.AddMinutes(2) };
-        AssociationProjectionHandler projectionHandler = new(store, clock);
+        InMemoryProjectConversationProjectionStore conversations = new();
+        AssociationProjectionHandler projectionHandler = new(store, clock, conversations);
         PublishedAssociationEvent pub1 = ChatBotProjectionPayload
             .TryCreatePublishedEvent<PublishedAssociationEvent>(new ProjectionRequest(Tenant, "chatbot", AssociationId, [delivery1]), delivery1)
             .ShouldNotBeNull();
@@ -754,6 +755,37 @@ public sealed class Story34WhyThisProjectExplanationTests
         AssociationRoutingStatus annotatedStatus = JsonSerializer.Deserialize<AssociationRoutingStatus>(annotatedResult.PayloadBytes!, JsonSerializerOptions.Web).ShouldNotBeNull();
         annotatedStatus.PermittedRationaleSummary.ShouldBe("Confirmed by delivery lead from annotated human decision.");
 
+        // The same verified stream supplies the history, without persisting the protected note.
+        ProjectConversationQueryHandler conversationHandler = new(
+            TrustedAuthorityFixture.Resolver(TrustedAuthorityFixture.Principal(actorClass: "human")),
+            TrustedAuthorityFixture.Authorizer(clock, owner), conversations,
+            new Hexalith.ChatBot.Server.Lifecycle.Attachments.DefaultProjectAiContextPackageAssembler(),
+            new EventStore.Client.Queries.QueryCursorCodec(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(), "history"),
+            clock: clock, mailboxSource: new MailboxAssociationSourceReader(source));
+        QueryEnvelope conversationQuery = new(Tenant, "chatbot", ProjectAlpha, conversationHandler.QueryType,
+            JsonSerializer.SerializeToUtf8Bytes(new ProjectConversationQuery(ProjectAlpha, null, 25, null)), CorrelationId, "actor-alpha");
+        var historyResult = await conversationHandler.ExecuteAsync(conversationQuery, token);
+        historyResult.Success.ShouldBeTrue();
+        var conversation = JsonSerializer.Deserialize<ProjectConversationResponse>(historyResult.PayloadBytes!, JsonSerializerOptions.Web).ShouldNotBeNull();
+        var history = conversation.Items.Single(item => item.Kind == ProjectConversationItemKind.SystemDecision).ReviewHistory.ShouldNotBeNull();
+        var recorded = history.Single(entry => entry.ActionCode == "association-decision");
+        recorded.DecisionSlotId.ShouldBe(decisionAudit.DecisionSlotId);
+        recorded.ReviewedResourceId.ShouldBe(AssociationId);
+        recorded.ActorLabel.ShouldBe("reviewer-human");
+        recorded.OperationId.ShouldBe(envelopeId);
+        recorded.DecisionCode.ShouldBe("associate");
+        recorded.ReviewedAtUtc.ShouldBe(confirmed.DecidedAt);
+        history.Single(entry => entry.ActionCode == "review-note").Rationale.ShouldBe(annotated.Rationale);
+        JsonSerializer.Serialize(await conversations.ReadPageAsync(Tenant, ProjectAlpha, null, 25, token)).ShouldNotContain(annotated.Rationale!);
+        owner.Allows = request => request.ResourceId != IntakeId;
+        var limited = await conversationHandler.ExecuteAsync(conversationQuery, token);
+        limited.Success.ShouldBeTrue();
+        string limitedJson = System.Text.Encoding.UTF8.GetString(limited.PayloadBytes!);
+        limitedJson.ShouldNotContain(annotated.Rationale!);
+        limitedJson.ShouldNotContain("reviewer-human");
+        limitedJson.ShouldNotContain(envelopeId);
+        owner.Allows = _ => true;
+
         // Case C: Later correction WITHOUT a rationale must reset and NOT leak the earlier confirmation's rationale.
         MailboxEmailAssociationCorrected laterCorrectionNoNote = new(
             AssociationId, IntakeId, Tenant, "reviewer-human", "human", "mailbox-001", "conv-001", "thread-001",
@@ -776,6 +808,11 @@ public sealed class Story34WhyThisProjectExplanationTests
         await projectionHandler.HandleAsync(AssociationProjectionTranslator.TryCreateNotification(pub4).ShouldNotBeNull(), runSideEffects: false, token);
         source.SetAssociationEvent(AssociationId, delivery1, delivery2, delivery3, delivery4);
 
+        var correctedPage = await conversations.ReadPageAsync(Tenant, ProjectAlpha, null, 25, token);
+        var correctedHistory = ChatBotReadQueryResultMapper.BuildProjectConversationResponse(ProjectAlpha, Tenant, correctedPage, null, CorrelationId, null)
+            .Items.First(item => item.Kind == ProjectConversationItemKind.SystemDecision).ReviewHistory.ShouldNotBeNull();
+        correctedHistory.Single(entry => entry.ActionCode == "association-correction").DecisionSlotId.ShouldBeNull();
+        correctedHistory.Count(entry => entry.ActionCode == "association-decision").ShouldBe(1);
         QueryResult noNoteResult = await humanHandler.ExecuteAsync(
             new QueryEnvelope(
                 Tenant, "chatbot", AssociationId, humanHandler.QueryType,

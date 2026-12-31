@@ -472,7 +472,7 @@ public static class ProjectConversationContractTests
         Sequence(Mapping(schemas, "ApprovalStatus"), "enum").Children
             .OfType<YamlScalarNode>()
             .Select(static node => node.Value.ShouldNotBeNull())
-            .ShouldBe(["pending", "approved", "rejected", "revision-requested", "cancelled", "executed", "failed"], ignoreOrder: false);
+            .ShouldBe(["pending", "approved", "rejected", "revision-requested", "cancelled", "executed", "failed", "expired", "invalidated"], ignoreOrder: false);
         Sequence(Mapping(schemas, "ApprovalDecisionKind"), "enum").Children
             .OfType<YamlScalarNode>()
             .Select(static node => node.Value.ShouldNotBeNull())

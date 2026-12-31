@@ -47,8 +47,23 @@ internal static class ChatBotReadQueryResultMapper
         ProjectAiContextPackage? aiContextPackage,
         bool correctedContextBlocked = false,
         IReadOnlyDictionary<string, EmailSourceContextEnrichment>? emailEnrichments = null,
-        IReadOnlyDictionary<string, ParticipantAttributionEnrichment>? participantEnrichments = null)
+        IReadOnlyDictionary<string, ParticipantAttributionEnrichment>? participantEnrichments = null,
+        IReadOnlyDictionary<string, IReadOnlyList<ProjectConversationReviewHistoryEntry>>? annotations = null,
+        bool auditDetail = false)
     {
+        bool InScope(ProjectConversationItemView row) => row.TenantId == tenantId && row.ProjectId == projectId &&
+            (row.Kind is ProjectConversationItemKind.EmailDerived or ProjectConversationItemKind.Participant or ProjectConversationItemKind.Attachment ||
+             // Legacy status placeholders have no operation or catalog entry. Preserve the generic card only.
+             row is { Kind: ProjectConversationItemKind.FailureState, RedactionState: "metadata_only",
+                 OperationId: null, MessageCatalogCode: null, FailureStateKind: null } ||
+             ConversationWorkflowHistory.Visible(row));
+
+        page = page with
+        {
+            Items = page.Items.Where(InScope).ToArray(),
+            AuthoritativeItems = page.AuthoritativeItems?.Where(InScope).ToArray(),
+            LatestItem = page.LatestItem is { } last && InScope(last) ? last : null,
+        };
         ProjectConversationReadStatus status = ProjectConversationReadStatus.Empty;
         LifecycleState state = LifecycleState.Proposed;
         string? safeNextAction = "none";
@@ -77,7 +92,7 @@ internal static class ChatBotReadQueryResultMapper
                     };
             safeNextAction = correctingItem?.SafeNextAction
                 ?? staleItem?.SafeNextAction
-                ?? latest.SafeNextAction
+                ?? ConversationWorkflowHistory.ForRead(latest, auditDetail).SafeNextAction
                 ?? (status == ProjectConversationReadStatus.Current ? "none" : "wait-for-propagation");
         }
         else if (correctedContextBlocked)
@@ -96,10 +111,22 @@ internal static class ChatBotReadQueryResultMapper
             .Where(item => ProjectConversationItemView.IsSourceEmailEnrichableKind(item.Kind) &&
                 priorCorrections.Contains((item.AssociationId, item.SourceVersion)))
             .Select(item => (item.AssociationId, item.IntakeId)).ToHashSet();
+        ProjectConversationItemView Project(ProjectConversationItemView item)
+            => ConversationWorkflowHistory.ForRead(item.ForProjectRead(priorCorrections, priorEmails), auditDetail);
+
+        var subjects = page.Items.Select(ConversationWorkflowHistory.Subject).ToHashSet();
+        var histories = authoritative
+            .Where(item => subjects.Contains(ConversationWorkflowHistory.Subject(item)) &&
+                ConversationWorkflowHistory.Visible(item) && item.Kind != ProjectConversationItemKind.Participant)
+            .Select(Project)
+            .GroupBy(ConversationWorkflowHistory.Subject)
+            .ToDictionary(group => group.Key, group => ConversationWorkflowHistory.ForSubject(group,
+                group.Key.Family == "association" ? annotations?.GetValueOrDefault(group.Key.Id) : null));
+
         var visible = page.Items
             .Select(item =>
             {
-                ProjectConversationItemView projected = item.ForProjectRead(priorCorrections, priorEmails);
+                ProjectConversationItemView projected = Project(item);
                 if (!correctedContextBlocked &&
                     projected.LifecycleState is not (LifecycleState.Correcting or LifecycleState.CorrectionDelayed) &&
                     projected.IsCorrectedContextStale != true)
@@ -132,6 +159,7 @@ internal static class ChatBotReadQueryResultMapper
             state,
             visible.Select(item => ToContractItem(
                 item,
+                histories.GetValueOrDefault(ConversationWorkflowHistory.Subject(item)),
                 emailEnrichments is not null && emailEnrichments.TryGetValue(item.ItemId, out EmailSourceContextEnrichment? enrichment)
                     ? enrichment
                     : null,
@@ -509,6 +537,7 @@ internal static class ChatBotReadQueryResultMapper
 
     private static ProjectConversationItem ToContractItem(
         ProjectConversationItemView item,
+        IReadOnlyList<ProjectConversationReviewHistoryEntry>? history,
         EmailSourceContextEnrichment? emailEnrichment = null,
         ParticipantAttributionEnrichment? participantEnrichment = null)
     {
@@ -792,7 +821,8 @@ internal static class ChatBotReadQueryResultMapper
             effectiveItem.BuildClassification(),
             effectiveItem.BuildDetectedIntent(),
             effectiveItem.BuildAiSummaryProvenance(),
-            effectiveItem.BuildReviewHistory(),
+            ConversationWorkflowHistory.Visible(effectiveItem)
+                ? history ?? effectiveItem.BuildReviewHistory() : [],
             effectiveItem.Authenticity,
             effectiveItem.DelegatedSender,
             effectiveItem.ExternalSender)

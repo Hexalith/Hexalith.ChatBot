@@ -4198,6 +4198,12 @@ namespace Hexalith.ChatBot.Client.Generated
         [System.Runtime.Serialization.EnumMember(Value = @"failed")]
         Failed = 6,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"expired")]
+        Expired = 7,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"invalidated")]
+        Invalidated = 8,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -5657,6 +5663,33 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [Newtonsoft.Json.JsonProperty("reasonCode", Required = Newtonsoft.Json.Required.Always)]
         public string ReasonCode { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("state", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? State { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("isTerminal", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? IsTerminal { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("safeNextAction", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? SafeNextAction { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("decisionSlotId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? DecisionSlotId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("predecessorId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? PredecessorId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("successorId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? SuccessorId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("policyReference", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? PolicyReference { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("evidenceReferences", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.ICollection<string>? EvidenceReferences { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("rationale", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? Rationale { get; set; } = default!;
 
     }
 

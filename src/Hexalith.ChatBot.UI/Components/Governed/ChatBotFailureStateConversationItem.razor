@@ -64,7 +64,11 @@
         @MetadataRow(ChatBotUiTextKey.FailureSupersedesWorkflowLabel, Item.SupersedesWorkflowInstanceId)
         @MetadataRow(ChatBotUiTextKey.FailureSupersededByWorkflowLabel, Item.SupersededByWorkflowInstanceId)
         @MetadataRow(ChatBotUiTextKey.FailureRetryOperationLabel, IsGenericDenial ? null : Item.RetryOperationId)
-        @MetadataRow(ChatBotUiTextKey.FailureRetryableLabel, RetryableText)
+        @MetadataRow(ChatBotUiTextKey.ResponsibleOwnerRoleLabel, IsGenericDenial ? null : Item.ResponsibleOwnerRole ?? Item.EscalationTargetRole)
+        @MetadataRow(ChatBotUiTextKey.OperationDetailTerminalityLabel, IsGenericDenial ? null :
+            IsTerminal ? UiText[ChatBotUiTextKey.FailureStatusTerminal] : UiText[ChatBotUiTextKey.NoLabel])
+        @MetadataRow(Item.MaxRetryCount is null ? ChatBotUiTextKey.FailureRetryableLabel :
+            ChatBotUiTextKey.AssociationReviewRecoveryRetryEligibilityLabel, RetryableText)
         @MetadataRow(ChatBotUiTextKey.FailureRetryCountLabel, RetryCountText)
         @TimestampRow(ChatBotUiTextKey.FailureNextRetryAtLabel, IsGenericDenial || IsTerminalFailure ? null : Item.NextRetryAtUtc)
         @TimestampRow(ChatBotUiTextKey.FailureLastRetryAtLabel, IsGenericDenial ? null : Item.LastRetryAtUtc)
@@ -84,11 +88,11 @@
         <strong>@UiText[ChatBotUiTextKey.FailureReasonLabel]</strong> @UiText.FailureCatalogReason(CatalogEntry.Code)
     </p>
     <p class="chatbot-failure-conversation-item__reason" tabindex="0">
-        <strong>@UiText[ChatBotUiTextKey.FailureNextActionLabel]</strong> @UiText.FailureNextActionLabel(CatalogEntry.NextAction)
+        <strong>@UiText[ChatBotUiTextKey.FailureNextActionLabel]</strong> @UiText.FailureNextActionLabel(GuidanceAction)
     </p>
-    @if (CatalogEntry.NextAction is not ChatBotMessageNextActions.None)
+    @if (GuidanceAction is not ChatBotMessageNextActions.None)
     {
-        <ChatBotGovernedAction Label="@UiText.FailureNextActionLabel(CatalogEntry.NextAction)"
+        <ChatBotGovernedAction Label="@UiText.FailureNextActionLabel(GuidanceAction)"
                                  StableId="@($"{Item.ItemId}{ScopeSuffix}-safe-action")"
                                  CriticalAction="false"
                                  State="@(OnNextAction.HasDelegate && ActionPermitted ? ChatBotGovernedActionState.Enabled : ChatBotGovernedActionState.DisabledWithReason)"
@@ -191,8 +195,8 @@
         {
             _announcementPending = false;
             _announcementText = $"{AccessibleLabel} {UiText.FailureCatalogReason(CatalogEntry.Code)} " +
-                $"{UiText[ChatBotUiTextKey.FailureNextActionLabel]} {UiText.FailureNextActionLabel(CatalogEntry.NextAction)}" +
-                (CatalogEntry.NextAction != ChatBotMessageNextActions.None && (!OnNextAction.HasDelegate || !ActionPermitted)
+                $"{UiText[ChatBotUiTextKey.FailureNextActionLabel]} {UiText.FailureNextActionLabel(GuidanceAction)}" +
+                (GuidanceAction != ChatBotMessageNextActions.None && (!OnNextAction.HasDelegate || !ActionPermitted)
                     ? $" {UiText[ChatBotUiTextKey.WhyUnavailable]} {UiText.FailureBlockedReasonLabel(ActionPermitted ? CatalogEntry.DisabledActionReason : ChatBotDisabledActionReasons.StateNotPermitted)}"
                     : string.Empty);
             StateHasChanged();
@@ -205,10 +209,17 @@
 
     private string AriaLive => _announce ? (IsTerminal ? "assertive" : "polite") : "off";
 
+    // Keep unavailable catalog actions explainable, but never direct a user to retry past the ceiling.
+    private bool RetryExhausted => Item.MaxRetryCount is { } ceiling && Item.RetryCount >= ceiling;
+
+    private string GuidanceAction
+        => RetryExhausted && CatalogEntry.NextAction == ChatBotMessageNextActions.RetryLater
+            ? ChatBotMessageNextActions.None : CatalogEntry.NextAction;
+
     private bool ActionPermitted
         => CatalogEntry.Code == ChatBotMessageCodes.GenericDenial ||
             (Item.SafeNextAction == CatalogEntry.NextAction && Item.ClientAction == CatalogEntry.NextAction &&
-                (CatalogEntry.NextAction != ChatBotMessageNextActions.RetryLater || (Item.Retryable is true && !IsTerminal)));
+                (CatalogEntry.NextAction != ChatBotMessageNextActions.RetryLater || (Item.Retryable is true && !IsTerminal && (Item.MaxRetryCount is null || Item.RetryCount < Item.MaxRetryCount))));
 
     private string ResolvedSafeNextAction
         => ActionPermitted ? CatalogEntry.NextAction : ChatBotMessageNextActions.None;
@@ -222,7 +233,7 @@
     private string? RetryableText
         => IsGenericDenial ? UiText[ChatBotUiTextKey.NoLabel]
             : Item.Retryable is null ? null
-                : OnNextAction.HasDelegate && ResolvedSafeNextAction == ChatBotMessageNextActions.RetryLater
+                : (Item.MaxRetryCount is not null || OnNextAction.HasDelegate) && ResolvedSafeNextAction == ChatBotMessageNextActions.RetryLater
                     ? UiText[ChatBotUiTextKey.YesLabel] : UiText[ChatBotUiTextKey.NoLabel];
 
     private string? RetryCountText

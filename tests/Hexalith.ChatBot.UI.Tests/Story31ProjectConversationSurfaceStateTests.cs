@@ -109,6 +109,28 @@ public sealed class Story31ProjectConversationSurfaceStateTests
     }
 
     [Fact]
+    public void RevokedReviewCannotRemainVisibleWhileReadingHistory()
+    {
+        ProjectConversationReviewHistoryEntryModel note = new("association", "association", "review-note", null,
+            "human", "actor", DateTimeOffset.UnixEpoch, "ui", "corr", "op", "metadata_only", "approved", Rationale: "protected");
+        var current = Item("item-002", 2) with { ReviewHistory = [note] };
+        var older = Item("item-001", 1) with { ReviewHistory = [note] };
+        ProjectConversationState state = new(false, Conversation("project-alpha", [current, older]), null)
+        {
+            RequestedProjectId = "project-alpha",
+            CurrentPageItemIds = new HashSet<string>(["item-002"], StringComparer.Ordinal),
+            HistoricalItems = [older],
+        };
+        LoadProjectConversationAction refresh = new("project-alpha") { RequestId = "refresh", PreserveReadingPosition = true };
+        var response = Conversation("project-alpha", [Item("item-003", 3), current with { ReviewHistory = [] }]);
+        var next = ProjectConversationReducers.ReduceLoaded(ProjectConversationReducers.ReduceLoad(state, refresh),
+            new ProjectConversationLoadedAction(response, refresh.RequestId, "project-alpha") { PreserveReadingPosition = true });
+        next.PendingNewItemCount.ShouldBe(0);
+        next.Conversation!.Items.SelectMany(item => item.ReviewHistory ?? []).ShouldBeEmpty();
+        next.HistoricalItems!.SelectMany(item => item.ReviewHistory ?? []).ShouldBeEmpty();
+    }
+
+    [Fact]
     public void BackgroundRefreshWhileReadingHistoryShouldStageNewUpdatesWithoutMutatingVisibleItemsUntilApplied()
     {
         ProjectConversationItemModel currentItem = Item("item-002", 2);

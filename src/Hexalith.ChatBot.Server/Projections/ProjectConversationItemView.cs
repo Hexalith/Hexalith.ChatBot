@@ -245,6 +245,58 @@ internal sealed record ProjectConversationItemView(
     /// <summary>Gets the immutable surface, worker, or mailbox origin token for this item.</summary>
     public string? ParticipantOrigin { get; init; }
 
+    /// <summary>Safe reason supplied by the attachment projection.</summary>
+    public string? AttachmentReasonCode { get; init; }
+
+    /// <summary>Committed decision slot, unchanged by later propagation events.</summary>
+    public string? DecisionSlotId { get; init; }
+
+    /// <summary>Bounded disposition code, never the protected free-text rationale.</summary>
+    public string? DecisionReasonCode { get; init; }
+
+    /// <summary>Committed decision identity used to bind authorized annotations on read.</summary>
+    public string? DecisionEnvelopeId { get; init; }
+
+    /// <summary>Immutable transitions retained when a current-state row is replaced.</summary>
+    public IReadOnlyList<ProjectConversationReviewHistoryEntry>? PreviousReviews { get; init; }
+
+    /// <summary>Preserves the preceding metadata when a task changes on a stable conversation row.</summary>
+    internal ProjectConversationItemView WithTaskIntent(TaskIntentRecord incoming)
+    {
+        if (CapturedTaskIntent is not { } previous || previous.SourceVersion == incoming.SourceVersion &&
+            previous.TaskIntentId == incoming.TaskIntentId && previous.State == incoming.State && previous.TransitionId == incoming.TransitionId)
+        {
+            return this with { CapturedTaskIntent = incoming };
+        }
+
+        return this with
+        {
+            PreviousReviews = [.. PreviousReviews ?? [], .. ConversationWorkflowHistory.TaskEntry(previous)],
+            CapturedTaskIntent = incoming,
+        };
+    }
+
+    /// <summary>Retain metadata across updates to the same attachment and source row.</summary>
+    internal ProjectConversationItemView PreserveReviews(ProjectConversationItemView? existing)
+    {
+        if (existing is null || existing.Kind != Kind || existing.IntakeId != IntakeId ||
+            existing.AssociationId != AssociationId || existing.ProjectId != ProjectId || existing.TenantId != TenantId)
+        {
+            return this;
+        }
+
+        var history = existing.PreviousReviews;
+        if (Kind == ProjectConversationItemKind.Attachment && existing.RedactionState == "metadata_only" &&
+            existing.AttachmentRedactionState == "metadata_only" && existing.SourceProviderAttachmentId == SourceProviderAttachmentId &&
+            (existing.SourceVersion != SourceVersion || existing.AttachmentScanStatus != AttachmentScanStatus ||
+             existing.AttachmentStorageStatus != AttachmentStorageStatus || existing.AttachmentRetryState != AttachmentRetryState))
+        {
+            history = [.. history ?? [], .. (existing with { AuditOperationId = null }).BuildReviewHistory()];
+        }
+
+        return this with { PreviousReviews = history, CapturedTaskIntent = CapturedTaskIntent ?? existing.CapturedTaskIntent };
+    }
+
     /// <summary>Determines whether two item views are equivalent apart from projection materialization time.</summary>
     public bool IsEquivalentTo(ProjectConversationItemView other)
     {
@@ -495,7 +547,7 @@ internal sealed record ProjectConversationItemView(
             _ => null,
         };
 
-        return entry is null ? [] : [entry];
+        return entry is null ? [] : [ConversationWorkflowHistory.Describe(this, entry)];
     }
 
     private ProjectConversationItemStatusFacet BuildAssociationFacet()
@@ -510,16 +562,16 @@ internal sealed record ProjectConversationItemView(
                 ["associationId"] = AssociationId,
             });
 
+    private ProjectConversationAttachmentStatus? AttachmentState
+        => AttachmentScanStatus is not (null or ProjectConversationAttachmentStatus.Pending or ProjectConversationAttachmentStatus.Captured)
+            ? AttachmentScanStatus
+            : AttachmentStorageStatus is not (null or ProjectConversationAttachmentStatus.Captured)
+                ? AttachmentStorageStatus
+                : AttachmentScanStatus ?? AttachmentStorageStatus ?? AttachmentCaptureStatus;
+
     private ProjectConversationItemStatusFacet BuildAttachmentFacet()
     {
-        string? state = AttachmentScanStatus is not null
-            ? WireToken(AttachmentScanStatus.Value)
-            : AttachmentStorageStatus is not null
-                ? WireToken(AttachmentStorageStatus.Value)
-                : AttachmentCaptureStatus is not null
-                    ? WireToken(AttachmentCaptureStatus.Value)
-                    : null;
-
+        string? state = AttachmentState is { } status ? WireToken(status) : null;
         return new ProjectConversationItemStatusFacet(
             "attachment",
             state is null ? ChatBotHealthStatus.Unknown : HealthFromAttachmentState(state),
@@ -561,7 +613,7 @@ internal sealed record ProjectConversationItemView(
                 ("taskIntentId", CapturedTaskIntent.TaskIntentId),
                 ("proposalId", CapturedTaskIntent.ConvertedProposalId),
                 ("predecessorTaskIntentId", CapturedTaskIntent.DuplicatePredecessorTaskIntentId)),
-            OperationId: CapturedTaskIntent.AuditOperationId,
+            OperationId: CapturedTaskIntent.AuditOperationId ?? CapturedTaskIntent.TransitionId,
             AuditStatus: CapturedTaskIntent.AuditOperationId is null ? null : "recorded",
             CorrelationId: CapturedTaskIntent.CorrelationId,
             TerminalReasonCode: terminal ? CapturedTaskIntent.ReasonCode : null);
@@ -590,14 +642,23 @@ internal sealed record ProjectConversationItemView(
     {
         string? operationId = FirstNonBlank(OperationId, AiOperationId, ApprovalAuditOperationId, AuditOperationId);
         string? completionStatus = FirstNonBlank(ApprovalCommandOutcomeStatus, AiExecutionStatus, FailureStatus is null ? null : WireToken(FailureStatus.Value));
-        string sourceState = FirstNonBlank(completionStatus, LifecycleState is LifecycleState.Proposed ? "accepted-projection-pending" : null) ?? "not-applicable";
+        string sourceState = IsCorrectedContextStale == true ? "stale"
+            : SourceProvenance == "ui-composer" ? "accepted-projection-pending"
+            : LifecycleState == LifecycleState.Proposed || ConversationWorkflowHistory.IsAcceptance(completionStatus)
+                ? "accepted-projection-pending"
+                : completionStatus ?? (operationId is null ? "not-applicable" : "waiting");
+        if (sourceState is "accepted-projection-pending" or "stale")
+        {
+            completionStatus = sourceState;
+        }
 
         return new ProjectConversationItemStatusFacet(
             "command",
             operationId is null ? ChatBotHealthStatus.Unknown : HealthFromCommandState(sourceState),
             sourceState,
-            operationId is null ? "status_command_not_applicable" : "operation_projection_pending",
-            ResolvedSafeNextAction(),
+            operationId is null ? "status_command_not_applicable" : sourceState == "accepted-projection-pending"
+                ? "operation_projection_pending" : "status_command_available",
+            sourceState == "accepted-projection-pending" ? "wait-for-projection" : ResolvedSafeNextAction(),
             SafeMetadataIds: SafeIds(("operationId", operationId), ("taskId", TaskId)),
             NotApplicable: operationId is null,
             OperationId: operationId,
@@ -753,9 +814,9 @@ internal sealed record ProjectConversationItemView(
             reviewedAt.Value,
             SurfaceOrigin,
             CorrelationId,
-            WorkflowInstanceId,
+            OperationId ?? WorkflowInstanceId,
             SafeRedactionState(),
-            CorrectionKind is null ? "association_decision_recorded" : "association_correction_recorded");
+            DecisionReasonCode ?? (CorrectionKind is null ? "association_decision_recorded" : "association_correction_recorded"));
     }
 
     private ProjectConversationReviewHistoryEntry BuildApprovalReviewEntry()
@@ -768,7 +829,12 @@ internal sealed record ProjectConversationItemView(
                 : WireToken(ApprovalDecisionKind.Value),
             ApprovalDecisionActorType ?? ApprovalRequesterActorType,
             ApprovalDecisionActorId ?? ApprovalRequesterId,
-            ApprovalDecidedAtUtc ?? ApprovalOutcomeAtUtc ?? ApprovalRequestedAtUtc ?? OccurredAt,
+            ApprovalEventKind switch
+            {
+                Contracts.Enums.ApprovalEventKind.Outcome => ApprovalOutcomeAtUtc ?? OccurredAt,
+                Contracts.Enums.ApprovalEventKind.Decision => ApprovalDecidedAtUtc ?? OccurredAt,
+                _ => ApprovalRequestedAtUtc ?? OccurredAt,
+            },
             SurfaceOrigin,
             CorrelationId,
             ApprovalAuditOperationId,
@@ -801,28 +867,25 @@ internal sealed record ProjectConversationItemView(
             OccurredAt,
             SurfaceOrigin,
             CorrelationId,
-            AuditOperationId,
+            OperationId,
             SafeRedactionState(),
-            FailureReasonCode ?? MessageCatalogCode ?? "failure_state_recorded");
+            MessageCatalogCode ?? "failure_state_recorded");
 
     private ProjectConversationReviewHistoryEntry BuildAttachmentReviewEntry()
         => new(
             "attachment",
             SourceProviderAttachmentId ?? AttachmentFileId ?? AttachmentFolderId ?? ItemId,
-            "attachment-reviewed",
-            AttachmentScanStatus is null
-                ? AttachmentStorageStatus is null
-                    ? AttachmentCaptureStatus is null ? null : WireToken(AttachmentCaptureStatus.Value)
-                    : WireToken(AttachmentStorageStatus.Value)
-                : WireToken(AttachmentScanStatus.Value),
+            AttachmentState == AttachmentStorageStatus ? "attachment-storage" : "attachment-reviewed",
+            AttachmentState is { } status ? WireToken(status) : null,
             WireToken(ActorKind),
             ActorLabel,
-            OccurredAt,
+            ProjectedAtUtc ?? OccurredAt,
             SurfaceOrigin,
             CorrelationId,
             AuditOperationId,
             SafeRedactionState(),
-            "attachment_metadata_reviewed");
+            ConversationWorkflowHistory.SafeToken(AttachmentReasonCode) ??
+                (AttachmentState is { } result ? $"attachment_{WireToken(result)}" : "attachment_metadata_reviewed"));
 
     private ProjectConversationReviewHistoryEntry BuildParticipantReviewEntry()
         => new(
@@ -906,7 +969,9 @@ internal sealed record ProjectConversationItemView(
 
         if (string.Equals(state, WireToken(Hexalith.ChatBot.Contracts.Enums.ApprovalStatus.Failed), StringComparison.Ordinal) ||
             string.Equals(state, WireToken(Hexalith.ChatBot.Contracts.Enums.ApprovalStatus.Rejected), StringComparison.Ordinal) ||
-            string.Equals(state, WireToken(Hexalith.ChatBot.Contracts.Enums.ApprovalStatus.Cancelled), StringComparison.Ordinal))
+            state == WireToken(Contracts.Enums.ApprovalStatus.Expired) ||
+            state == WireToken(Contracts.Enums.ApprovalStatus.Invalidated) ||
+            state == WireToken(Contracts.Enums.ApprovalStatus.Cancelled))
         {
             return ChatBotHealthStatus.Failed;
         }
@@ -925,7 +990,8 @@ internal sealed record ProjectConversationItemView(
         {
             "completed" or "executed" => ChatBotHealthStatus.Healthy,
             "failed" or "terminal" => ChatBotHealthStatus.Failed,
-            "accepted-projection-pending" or "retryable" => ChatBotHealthStatus.Degraded,
+            _ when state == WireToken(RecoveryFailureClassificationState.Pending) => ChatBotHealthStatus.Degraded,
+            "accepted-projection-pending" or "waiting" or "partial" or "stale" or "blocked" or "retryable" => ChatBotHealthStatus.Degraded,
             _ => ChatBotHealthStatus.Unknown,
         };
 
@@ -970,7 +1036,7 @@ internal sealed record ProjectConversationItemView(
     private static string? FirstNonBlank(params string?[] values)
         => values.FirstOrDefault(static value => !string.IsNullOrWhiteSpace(value));
 
-    private static string WireToken<TEnum>(TEnum value)
+    internal static string WireToken<TEnum>(TEnum value)
         where TEnum : struct, Enum
     {
         string? name = Enum.GetName(value);
@@ -1063,6 +1129,9 @@ internal sealed record ProjectConversationItemView(
             return null;
         }
 
+        // A legacy correction can retain the previous disposition for later annotations.
+        // Its conversation entry must identify the correction, never borrow the earlier slot.
+        bool legacyCorrection = view.CorrectionKind is not null && view.DecisionSlotId is null;
         string? decisionLabel = view.CorrectionKind?.ToString() ?? view.DecisionKind?.ToString();
         DateTimeOffset occurredAt = view.CorrectedAt ?? view.DecidedAt ?? view.DetectedAt;
 
@@ -1111,7 +1180,7 @@ internal sealed record ProjectConversationItemView(
             CorrectedProjectId: view.CorrectedProjectId,
             PredecessorAssociationId: view.PredecessorAssociationId,
             SupersedesAssociationId: view.SupersedesAssociationId,
-            SupersededByAssociationId: view.SupersededByAssociationId,
+            SupersededByAssociationId: view.SupersededByAssociationId ?? view.SuccessorAssociationId,
             CorrectionRationaleRedactionState: view.CorrectionRationaleRedactionState,
             CorrectionActorId: view.CorrectionActorId,
             CorrectionActorType: view.CorrectionActorType,
@@ -1130,10 +1199,14 @@ internal sealed record ProjectConversationItemView(
             PropagationStatus: view.PropagationStatus,
             IsCorrectedContextStale: view.IsCorrectedContextStale || view.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed,
             ResponsibleOwnerRole: view.ResponsibleOwnerRole,
+            OperationId: legacyCorrection ? view.CorrectionId : view.DecisionEnvelopeId ?? view.OperationId,
             Authenticity: source?.Authenticity,
             DelegatedSender: source?.DelegatedSender,
             ExternalSender: source?.ExternalSender)
         {
+            DecisionSlotId = view.DecisionSlotId,
+            DecisionEnvelopeId = legacyCorrection ? null : view.DecisionEnvelopeId,
+            DecisionReasonCode = ConversationWorkflowHistory.SafeToken(view.RoutingReason),
             SourceEmailVersion = source?.SourceVersion,
             SourceCapturedAtUtc = source?.CapturedAtUtc,
             SourceContentMediaType = source?.ContentProvenance?.ContentMediaType,
@@ -1298,7 +1371,10 @@ internal sealed record ProjectConversationItemView(
             DownstreamImpactStatus: association.DownstreamImpactStatus,
             PropagationStatus: association.PropagationStatus,
             PriorProjectId: association.PriorProjectId,
-            IsCorrectedContextStale: correctionBlocked && !completedDestination);
+            IsCorrectedContextStale: correctionBlocked && !completedDestination)
+        {
+            AttachmentReasonCode = ownerMatches ? ConversationWorkflowHistory.SafeToken(attachment.ReasonCode) : null,
+        };
     }
 
     public static ProjectConversationItemView FromApprovalEvent(ApprovalEventView approval)
@@ -1505,6 +1581,7 @@ internal sealed record ProjectConversationItemView(
             DuplicateSuppressionId: failure.DuplicateSuppressionId,
             DependencyName: failure.DependencyName,
             DegradedUntilUtc: failure.DegradedUntilUtc,
+            ResponsibleOwnerRole: failure.EscalationTargetRole ?? "operations",
             EscalationTargetRole: failure.EscalationTargetRole,
             ReprocessCreatedWorkflowInstanceId: failure.ReprocessCreatedWorkflowInstanceId);
     }

@@ -82,6 +82,9 @@ public sealed record AssociationCandidateView(
     /// <summary>Revision of the latest linked disposition, independent of later corrections and notes.</summary>
     public long? DecisionEnvelopeRevision { get; init; }
 
+    /// <summary>The committed slot, independent of later annotation and propagation revisions.</summary>
+    public string? DecisionSlotId { get; init; }
+
     /// <summary>Revision that produced the current Project items. Annotations only advance SourceVersion.</summary>
     public long? ProjectSourceVersion { get; init; }
 

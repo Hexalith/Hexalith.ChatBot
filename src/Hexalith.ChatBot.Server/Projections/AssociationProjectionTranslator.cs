@@ -275,7 +275,8 @@ internal static class AssociationProjectionTranslator
             ActiveHighThreshold: published.ActiveHighThreshold ?? published.Thresholds?.THigh,
             RequiredEvidenceClasses: audit?.RequiredEvidence is { Count: > 0 } requiredAudit
                 ? requiredAudit
-                : published.RequiredEvidenceClasses);
+                : published.RequiredEvidenceClasses,
+            DecisionSlotId: decision?.DecisionSlotId);
     }
 
     private static bool ValidCorrection(PublishedAssociationEvent published, AssociationDecisionAudit? decision)

@@ -114,7 +114,7 @@ internal sealed class ReadModelProjectConversationProjectionStore(
         }
 
         bool itemUnchanged = existing is not null && existing.IsEquivalentTo(item);
-        item = item.WithProjectedAt(existing, clock);
+        item = item.PreserveReviews(existing).WithProjectedAt(existing, clock);
         ProjectConversationIndex index = await GetIndexAsync(item.TenantId, item.ProjectId, cancellationToken).ConfigureAwait(false);
         bool inProjectIndex = index.ItemIds.Contains(item.ItemId, StringComparer.Ordinal);
         ProjectConversationIntakeIndex intakeIndex = await GetIntakeIndexAsync(item.TenantId, item.IntakeId, cancellationToken).ConfigureAwait(false);
@@ -644,7 +644,7 @@ internal sealed class ReadModelProjectConversationProjectionStore(
                 .ConfigureAwait(false);
             if (item is not null && ShouldAttachTaskIntent(item, record))
             {
-                await SaveAsync(itemKey, item with { CapturedTaskIntent = record }, cancellationToken)
+                await SaveAsync(itemKey, item.WithTaskIntent(record), cancellationToken)
                     .ConfigureAwait(false);
                 materialized = true;
             }
@@ -1164,7 +1164,7 @@ internal sealed class ReadModelProjectConversationProjectionStore(
                 continue;
             }
 
-            item = item.WithProjectedAt(existing, clock);
+            item = item.PreserveReviews(existing).WithProjectedAt(existing, clock);
             await SaveAsync(itemKey, item, cancellationToken)
                 .ConfigureAwait(false);
 

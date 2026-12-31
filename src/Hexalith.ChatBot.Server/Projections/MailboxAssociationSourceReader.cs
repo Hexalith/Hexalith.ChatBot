@@ -219,8 +219,32 @@ internal sealed class MailboxAssociationSourceReader(
         return state;
     }
 
-    private static AssociationStreamExplanationContext? ExtractExplanationContext(AuthoritativeEventStream stream)
+    private static AssociationStreamExplanationContext? ExtractExplanationContext(AuthoritativeEventStream stream, string intakeId)
     {
+        List<(ProjectConversationReviewHistoryEntry Entry, string[] Projects)> notes = [];
+        Dictionary<string, string[]> targets = new(StringComparer.Ordinal);
+
+        void RecordNote(string association, string envelope, AssociationDecisionAudit? audit, string? text,
+            string? posture, DateTimeOffset at, string actor, string correlation)
+        {
+            if (audit is not { ActorType: "human", Origin: "ui" } || audit.ActorId != actor ||
+                audit.CorrelationId != correlation || !targets.TryGetValue(envelope, out var projects) ||
+                ConversationWorkflowHistory.SafeToken(actor) is null || at == default)
+            {
+                return;
+            }
+
+            string? rationale = posture == "metadata_only" && AssociationNotePolicy.TryNormalize(text, out string? normalized) &&
+                !string.IsNullOrWhiteSpace(normalized) && !normalized.Contains('@') ? normalized : null;
+            notes.Add((new("association", association, "review-note", null, audit.ActorType, actor,
+                at.ToUniversalTime(), audit.Origin, correlation, audit.EnvelopeId,
+                rationale is null ? "redacted" : "metadata_only", "annotation_recorded")
+            {
+                State = "recorded", IsTerminal = true, SafeNextAction = "view-history", PredecessorId = envelope,
+                DecisionSlotId = audit.DecisionSlotId, Rationale = rationale,
+            }, projects));
+        }
+
         double? activeHighThreshold = null;
         IReadOnlyList<Contracts.Enums.AssociationSignalClass>? requiredEvidence = null;
         AssociationDecisionSummary? firstCommittedDecision = null;
@@ -318,6 +342,17 @@ internal sealed class MailboxAssociationSourceReader(
                         latestRationaleRedactionState = null;
                         latestRationaleProjects = new HashSet<string>(StringComparer.Ordinal);
 
+                        if (latestDecisionEnvelopeId is not null && latestDecisionProjects.Count == 1)
+                        {
+                            targets[latestDecisionEnvelopeId] = [confirmed.ProjectId];
+                            if (confirmed.DecisionNote is not null)
+                            {
+                                RecordNote(confirmed.AssociationId, latestDecisionEnvelopeId, confirmed.DecisionAudit,
+                                    confirmed.DecisionNote, confirmed.DecisionNoteRedactionState, confirmed.DecidedAt,
+                                    confirmed.ActorId, confirmed.CorrelationId);
+                            }
+                        }
+
                         if (AssociationNotePolicy.TryNormalize(confirmed.DecisionNote, out string? normalized) &&
                             !string.IsNullOrWhiteSpace(normalized))
                         {
@@ -349,6 +384,17 @@ internal sealed class MailboxAssociationSourceReader(
                         latestRationaleRedactionState = null;
                         latestRationaleProjects = new HashSet<string>(StringComparer.Ordinal);
 
+                        if (latestDecisionEnvelopeId is not null && latestDecisionProjects.Count == 2)
+                        {
+                            targets[latestDecisionEnvelopeId] = [corrected.PriorProjectId, corrected.CorrectedProjectId];
+                            if (corrected.CorrectionRationale is not null)
+                            {
+                                RecordNote(corrected.AssociationId, latestDecisionEnvelopeId, corrected.DecisionAudit,
+                                    corrected.CorrectionRationale, corrected.CorrectionRationaleRedactionState, corrected.CorrectedAt,
+                                    corrected.ActorId, corrected.CorrelationId);
+                            }
+                        }
+
                         if (AssociationNotePolicy.TryNormalize(corrected.CorrectionRationale, out string? normalized) &&
                             !string.IsNullOrWhiteSpace(normalized))
                         {
@@ -360,7 +406,17 @@ internal sealed class MailboxAssociationSourceReader(
                 }
                 else if (type == typeof(MailboxAssociationAnnotated).FullName)
                 {
-                    if (TryRead<MailboxAssociationAnnotated>() is { } annotated &&
+                    var annotated = TryRead<MailboxAssociationAnnotated>();
+                    if (annotated is { EnvelopeId: not null, RedactionState: "metadata_only" } &&
+                        annotated.TenantId == stream.Identity.TenantId && annotated.AssociationId == stream.Identity.AggregateId &&
+                        annotated.IntakeId == intakeId && annotated.SourceVersion == item.SequenceNumber &&
+                        annotated.DecisionAudit?.NoteReference == annotated.NoteReference)
+                    {
+                        RecordNote(annotated.AssociationId, annotated.EnvelopeId, annotated.DecisionAudit,
+                            annotated.Rationale, annotated.RedactionState, annotated.AnnotatedAt, annotated.ActorId, annotated.CorrelationId);
+                    }
+
+                    if (annotated is not null &&
                         !string.IsNullOrWhiteSpace(latestDecisionEnvelopeId) &&
                         string.Equals(annotated.EnvelopeId, latestDecisionEnvelopeId, StringComparison.Ordinal) &&
                         AssociationNotePolicy.TryNormalize(annotated.Rationale, out string? normalized) &&
@@ -395,7 +451,10 @@ internal sealed class MailboxAssociationSourceReader(
             committedDecisionCount > 1 ? firstCommittedDecision : null,
             latestRationaleText,
             latestRationaleRedactionState,
-            latestRationaleProjects);
+            latestRationaleProjects)
+        {
+            Notes = notes,
+        };
     }
 
     private static AssociationCorrectionHistoryEntry PreviousCorrection(Operations.GovernedOperationState state,
@@ -568,7 +627,7 @@ internal sealed class MailboxAssociationSourceReader(
             : (AssociationRoutingScopeLookupStatus.Scope, new AssociationRoutingScope(intakeId, projects, stream.Head, currentProjectId)
             {
                 CorrectionCount = correctionCount,
-                ExplanationContext = ExtractExplanationContext(stream),
+                ExplanationContext = ExtractExplanationContext(stream, intakeId),
             });
 
         bool Add(string? project)

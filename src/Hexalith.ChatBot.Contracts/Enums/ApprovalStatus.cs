@@ -28,4 +28,10 @@ public enum ApprovalStatus
 
     [EnumMember(Value = "failed")]
     Failed,
+
+    [EnumMember(Value = "expired")]
+    Expired,
+
+    [EnumMember(Value = "invalidated")]
+    Invalidated,
 }

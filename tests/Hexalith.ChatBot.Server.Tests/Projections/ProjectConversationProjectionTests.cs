@@ -2053,7 +2053,8 @@ public sealed class ProjectConversationProjectionTests
             DetectedAt,
             CorrelationId);
 
-    private static ProjectConversationItemView Item(string itemId, long sourceVersion, DateTimeOffset occurredAt)
+    /// <summary>Reusable, tenant-scoped conversation row for projection tests.</summary>
+    internal static ProjectConversationItemView Item(string itemId, long sourceVersion, DateTimeOffset occurredAt)
         => new(
             Tenant,
             "project-001",
@@ -2085,7 +2086,8 @@ public sealed class ProjectConversationProjectionTests
             sourceVersion,
             CorrelationId);
 
-    private static TaskIntentRecord TaskIntentRecord(long sourceVersion)
+    /// <summary>Metadata-only task capture matching the conversation fixture.</summary>
+    internal static TaskIntentRecord TaskIntentRecord(long sourceVersion)
         => new(
             "task-intent:abc",
             Tenant,

@@ -1483,4 +1483,10 @@
   <data name="WhyProject_Announcement_RefreshedTemplate" xml:space="preserve"><value>Why this project explanation refreshed. Evidence freshness: {0}.</value></data>
   <data name="WhyProject_Announcement_ExpiredOnceTemplate" xml:space="preserve"><value>Evidence expired for association {0}. Dependent decisions are disabled with evidence-expired until refreshed.</value></data>
   <data name="WhyProject_Announcement_FollowedLinkTemplate" xml:space="preserve"><value>Opened linked association explanation {0}.</value></data>
+  <data name="Approval_Status_Expired" xml:space="preserve"><value>Expired</value></data>
+  <data name="Approval_Status_Invalidated" xml:space="preserve"><value>Invalidated</value></data>
+  <data name="ReviewHistory_Slot" xml:space="preserve"><value>Decision slot</value></data>
+  <data name="ReviewHistory_Note" xml:space="preserve"><value>Review note</value></data>
+  <data name="ReviewHistory_Task" xml:space="preserve"><value>Task intent reviewed</value></data>
+  <data name="ReviewHistory_Command" xml:space="preserve"><value>Command accepted</value></data>
 </root>

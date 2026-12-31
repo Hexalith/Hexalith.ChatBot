@@ -34,7 +34,8 @@ internal sealed class ProjectConversationQueryHandler(
     IChatBotMetrics? metrics = null,
     EventStoreDomainDiagnostics? diagnostics = null,
     IMailboxMessageContentSource? messageContentSource = null,
-    IParticipantDisplayDirectory? participantDisplayDirectory = null)
+    IParticipantDisplayDirectory? participantDisplayDirectory = null,
+    MailboxAssociationSourceReader? mailboxSource = null)
     : ChatBotReadQueryHandler<ProjectConversationQuery>(requestContextResolver, requestAuthorizer, attempts)
 {
     private const string ReadActivityName = "chatbot.project_conversation.read";
@@ -97,6 +98,21 @@ internal sealed class ProjectConversationQueryHandler(
             }
 
             RequireCurrentAuthority(principal);
+            var (annotations, denied) = await ReadAnnotationsAsync(query.TenantId, request.ProjectId, page, principal,
+                correctedContextBlocked, cancellationToken).ConfigureAwait(false);
+            RequireCurrentAuthority(principal);
+            if (denied.Count > 0)
+            {
+                bool Permitted(ProjectConversationItemView row) => !denied.Contains((row.AssociationId, row.IntakeId));
+                page = page with
+                {
+                    Items = page.Items.Where(Permitted).ToArray(),
+                    AuthoritativeItems = page.AuthoritativeItems?.Where(Permitted).ToArray(),
+                    LatestItem = page.LatestItem is { } latestRow && Permitted(latestRow) ? latestRow : null,
+                };
+                aiContextPackageItems = aiContextPackageItems.Where(Permitted).ToArray();
+            }
+
             ProjectAiContextPackage aiContextPackage = await aiContextPackageAssembler
                 .AssembleAsync(
                     new ProjectAiContextPackageAssemblyRequest(
@@ -140,7 +156,9 @@ internal sealed class ProjectConversationQueryHandler(
                 aiContextPackage,
                 correctedContextBlocked,
                 emailEnrichments,
-                participantEnrichments);
+                participantEnrichments,
+                annotations,
+                principal.HasAdminScope("compliance"));
 
             double? lagSeconds = page.LatestItem is { ProjectedAtUtc: { } projectedAtUtc } latest
                 ? Math.Max(0, (projectedAtUtc.ToUniversalTime() - latest.OccurredAt.ToUniversalTime()).TotalSeconds)
@@ -173,6 +191,75 @@ internal sealed class ProjectConversationQueryHandler(
             RecordTelemetry(query.TenantId, startedAt, "degraded", lagSeconds: null, activity);
             return Payload(degraded, "chatbot.project-conversation-response.v1");
         }
+    }
+
+    private async Task<(Dictionary<string, IReadOnlyList<ProjectConversationReviewHistoryEntry>> Notes,
+        HashSet<(string Association, string Intake)> Denied)> ReadAnnotationsAsync(
+        string tenantId, string projectId, ProjectConversationPage page, ChatBotAuthorityPrincipal principal,
+        bool blocked, CancellationToken cancellationToken)
+    {
+        Dictionary<string, IReadOnlyList<ProjectConversationReviewHistoryEntry>> result = new(StringComparer.Ordinal);
+        HashSet<(string Association, string Intake)> denied = [];
+        if (mailboxSource is null || principal.Context.IsMachine || principal.Context.ActorClass != "human")
+        {
+            return (result, denied);
+        }
+
+        var requested = page.Items.Where(row => ConversationWorkflowHistory.Visible(row) &&
+            ConversationWorkflowHistory.Subject(row).Family == "association").Select(row => row.AssociationId).ToHashSet();
+        var decisions = (page.AuthoritativeItems ?? page.Items).Where(row => row.TenantId == tenantId &&
+            row.ProjectId == projectId && requested.Contains(row.AssociationId) && row.SourceProvenance != "ui-composer" &&
+            row.Kind == ProjectConversationItemKind.SystemDecision && ConversationWorkflowHistory.Visible(row));
+        foreach (var row in decisions.DistinctBy(row => (row.AssociationId, row.IntakeId)))
+        {
+            RequireCurrentAuthority(principal);
+            var association = await RequestAuthorizer.AuthorizeAsync(principal.Context,
+                ChatBotReadQueryTypes.AssociationRoutingStatus, true,
+                new AssociationRoutingStatusQuery(row.AssociationId, null, row.IntakeId, projectId), cancellationToken).ConfigureAwait(false);
+            if (association.Principal is not { } exactAssociation)
+            {
+                denied.Add((row.AssociationId, row.IntakeId));
+                continue;
+            }
+
+            principal.RetainValidatedPrincipal(exactAssociation);
+            RequireCurrentAuthority(principal);
+            var intake = await RequestAuthorizer.AuthorizeAsync(principal.Context, ChatBotReadQueryTypes.MailboxAssociationContext,
+                true, new MailboxAssociationContextQuery(row.IntakeId), cancellationToken).ConfigureAwait(false);
+            if (intake.Principal is not { } exactIntake)
+            {
+                denied.Add((row.AssociationId, row.IntakeId));
+                continue;
+            }
+
+            principal.RetainValidatedPrincipal(exactIntake);
+            RequireCurrentAuthority(principal);
+            if (blocked)
+            {
+                continue;
+            }
+
+            var scope = await mailboxSource.ReadRoutingScopeAsync(tenantId, row.AssociationId, cancellationToken).ConfigureAwait(false);
+            if (scope?.IntakeId != row.IntakeId || scope?.ExplanationContext is not { Notes.Count: > 0 } explanation)
+            {
+                continue;
+            }
+
+            List<ProjectConversationReviewHistoryEntry> permitted = [];
+            foreach (var (entry, projects) in explanation.Notes)
+            {
+                if (projects.Contains(projectId, StringComparer.Ordinal) &&
+                    await RequestAuthorizer.HasProjectAuthoritiesAsync(principal.Context, projects,
+                        ChatBotReadQueryTypes.AssociationRoutingStatus, cancellationToken, principal).ConfigureAwait(false))
+                {
+                    permitted.Add(entry);
+                }
+            }
+
+            result[row.AssociationId] = permitted;
+        }
+
+        return (result, denied);
     }
 
     private void RecordTelemetry(

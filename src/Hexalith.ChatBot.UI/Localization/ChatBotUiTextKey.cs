@@ -84,6 +84,12 @@ public static class ChatBotUiTextKey
     public const string ApprovalStatusApproved = "Approval_Status_Approved";
     public const string ApprovalStatusCancelled = "Approval_Status_Cancelled";
     public const string ApprovalStatusExecuted = "Approval_Status_Executed";
+    public const string ApprovalStatusExpired = "Approval_Status_Expired";
+    public const string ApprovalStatusInvalidated = "Approval_Status_Invalidated";
+    public const string ReviewHistorySlot = "ReviewHistory_Slot";
+    public const string ReviewHistoryNote = "ReviewHistory_Note";
+    public const string ReviewHistoryTask = "ReviewHistory_Task";
+    public const string ReviewHistoryCommand = "ReviewHistory_Command";
     public const string ApprovalStatusFailed = "Approval_Status_Failed";
     public const string ApprovalStatusLabel = "Approval_Status_Label";
     public const string ApprovalStatusPending = "Approval_Status_Pending";
@@ -1452,6 +1458,12 @@ public static class ChatBotUiTextKey
         ApprovalStatusApproved,
         ApprovalStatusCancelled,
         ApprovalStatusExecuted,
+        ApprovalStatusExpired,
+        ApprovalStatusInvalidated,
+        ReviewHistorySlot,
+        ReviewHistoryNote,
+        ReviewHistoryTask,
+        ReviewHistoryCommand,
         ApprovalStatusFailed,
         ApprovalStatusLabel,
         ApprovalStatusPending,

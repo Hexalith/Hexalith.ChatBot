@@ -66,7 +66,8 @@ internal sealed record ApprovalEventView(
     public ApprovalEventView WithRequestContext(ApprovalEventView request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (!string.Equals(TenantId, request.TenantId, StringComparison.Ordinal) ||
+        if (request.RedactionState != "metadata_only" ||
+            !string.Equals(TenantId, request.TenantId, StringComparison.Ordinal) ||
             !string.Equals(ProjectId, request.ProjectId, StringComparison.Ordinal) ||
             !string.Equals(ApprovalId, request.ApprovalId, StringComparison.Ordinal))
         {

@@ -92,6 +92,13 @@ public static class ProjectConversationReducers
             };
         }
 
+        // A refresh can revoke detail without changing the enclosing item's version.
+        // Never stage a withdrawal or retain a copy from another page.
+        var refreshed = action.Conversation.Items.ToLookup(item => item.ItemId, StringComparer.Ordinal);
+        bool lostReviewDetail = state.Conversation?.Items.Any(prior =>
+            prior.ReviewHistory is { Count: > 0 } history &&
+            (refreshed[prior.ItemId].Any(incoming => !SameHistory(history, incoming.ReviewHistory)) ||
+             !isHistory && !refreshed.Contains(prior.ItemId) && history.Any(entry => entry.Rationale is not null))) == true;
         if (!isHistory &&
             action.PreserveReadingPosition &&
             state.Conversation is { } existingConversation &&
@@ -149,6 +156,7 @@ public static class ProjectConversationReducers
             bool requiresImmediateSafetyUpdate = action.Conversation.IsBlockedOrStale
                 || action.Conversation.IsAllCoveringEmpty
                 || hasRedactedOrRemovedItems
+                || lostReviewDetail
                 || hasInPlaceSafetyChange;
             if (!requiresImmediateSafetyUpdate)
             {
@@ -229,6 +237,7 @@ public static class ProjectConversationReducers
             historicalItems = action.Conversation.IsAllCoveringEmpty || isDegradedEmpty
                 ? []
                 : (state.HistoricalItems ?? [])
+                    .Where(item => !lostReviewDetail || item.ReviewHistory is not { Count: > 0 })
                     .Where(item => !previousCurrentIds.Contains(item.ItemId))
                     .Where(item => !IsCoveredByAuthoritativeStream(item, action.Conversation.AuthoritativeCoverage))
                     .ToArray();
@@ -285,6 +294,14 @@ public static class ProjectConversationReducers
                 : state.VerifiedStopAnnouncementGenerationId,
         };
     }
+
+    private static bool SameHistory(
+        IReadOnlyList<ProjectConversationReviewHistoryEntryModel> previous,
+        IReadOnlyList<ProjectConversationReviewHistoryEntryModel>? incoming)
+        => incoming is not null && previous.Count == incoming.Count &&
+            previous.Zip(incoming).All(pair =>
+                pair.First == pair.Second with { EvidenceReferences = pair.First.EvidenceReferences } &&
+                (pair.First.EvidenceReferences ?? []).SequenceEqual(pair.Second.EvidenceReferences ?? [], StringComparer.Ordinal));
 
     private static int CompareDescendingOrder(ProjectConversationItemModel left, ProjectConversationItemModel right)
     {
