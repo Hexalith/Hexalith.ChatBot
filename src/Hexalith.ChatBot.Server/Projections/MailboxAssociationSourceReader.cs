@@ -1,5 +1,6 @@
 using System.Text.Json;
 
+using Hexalith.ChatBot.Contracts.Commands;
 using Hexalith.ChatBot.Contracts.Queries;
 using Hexalith.ChatBot.Server.Association;
 using Hexalith.EventStore.Client.Streams;
@@ -218,6 +219,185 @@ internal sealed class MailboxAssociationSourceReader(
         return state;
     }
 
+    private static AssociationStreamExplanationContext? ExtractExplanationContext(AuthoritativeEventStream stream)
+    {
+        double? activeHighThreshold = null;
+        IReadOnlyList<Contracts.Enums.AssociationSignalClass>? requiredEvidence = null;
+        AssociationDecisionSummary? firstCommittedDecision = null;
+        int committedDecisionCount = 0;
+        string? latestDecisionEnvelopeId = null;
+        HashSet<string> latestDecisionProjects = new(StringComparer.Ordinal);
+        string? latestRationaleText = null;
+        string? latestRationaleRedactionState = null;
+        HashSet<string> latestRationaleProjects = new(StringComparer.Ordinal);
+
+        try
+        {
+            foreach (StreamReadEvent item in stream.Events)
+            {
+                if (item.SerializationFormat != "json" || item.Payload.Length is 0 or > 1_048_576)
+                {
+                    continue;
+                }
+
+                string type = item.EventTypeName.Split(',', 2)[0];
+                using JsonDocument document = JsonDocument.Parse(item.Payload);
+                T? TryRead<T>()
+                {
+                    try { return document.RootElement.Deserialize<T>(JsonSerializerOptions.Web); }
+                    catch (JsonException) { return default; }
+                }
+
+                if (type == typeof(MailboxAssociationCandidatesGenerated).FullName)
+                {
+                    if (TryRead<MailboxAssociationCandidatesGenerated>() is { } generated)
+                    {
+                        activeHighThreshold ??= generated.Thresholds?.THigh;
+                        if (generated.RoutingAudit?.RequiredEvidence is { Count: > 0 } required)
+                        {
+                            requiredEvidence = required;
+                        }
+                    }
+                }
+                else if (type == typeof(MailboxEmailAssociatedToProject).FullName)
+                {
+                    if (TryRead<MailboxEmailAssociatedToProject>() is { } associated)
+                    {
+                        activeHighThreshold = associated.ActiveHighThreshold ?? activeHighThreshold;
+                        if (associated.RoutingAudit?.RequiredEvidence is { Count: > 0 } required)
+                        {
+                            requiredEvidence = required;
+                        }
+
+                        committedDecisionCount++;
+                        firstCommittedDecision ??= new AssociationDecisionSummary(
+                            Contracts.Enums.AssociationScoringOutcome.AutoAssociated,
+                            associated.ThresholdBand,
+                            associated.ConfidenceScore,
+                            associated.ThresholdPolicyVersion ?? string.Empty,
+                            associated.DerivationKernelVersion ?? string.Empty,
+                            associated.DecidedAt != default ? associated.DecidedAt : associated.DetectedAt,
+                            string.IsNullOrWhiteSpace(associated.RedactionState) ? "metadata_only" : associated.RedactionState,
+                            associated.ReasonCodes is { Count: > 0 } reasons ? reasons : [Contracts.Enums.AssociationReasonCode.RequiredEvidencePresent],
+                            Contracts.Enums.AssociationDecisionKind.Associate,
+                            associated.ActorId,
+                            associated.ActorType,
+                            associated.RoutingAudit?.OperationId,
+                            associated.ProjectId);
+                    }
+                }
+                else if (type == typeof(MailboxEmailAssociationConfirmed).FullName)
+                {
+                    if (TryRead<MailboxEmailAssociationConfirmed>() is { } confirmed)
+                    {
+                        committedDecisionCount++;
+                        firstCommittedDecision ??= new AssociationDecisionSummary(
+                            Contracts.Enums.AssociationScoringOutcome.CandidatesGenerated,
+                            confirmed.ThresholdBand,
+                            confirmed.ConfidenceScore,
+                            confirmed.ThresholdPolicyVersion ?? string.Empty,
+                            confirmed.DerivationKernelVersion ?? string.Empty,
+                            confirmed.DecidedAt != default ? confirmed.DecidedAt : confirmed.DetectedAt,
+                            string.IsNullOrWhiteSpace(confirmed.RedactionState) ? "metadata_only" : confirmed.RedactionState,
+                            confirmed.ReasonCodes is { Count: > 0 } reasons ? reasons : [Contracts.Enums.AssociationReasonCode.RequiredEvidencePresent],
+                            confirmed.DecisionKind,
+                            confirmed.ActorId,
+                            confirmed.ActorType,
+                            confirmed.DecisionAudit?.EnvelopeId,
+                            confirmed.ProjectId);
+
+                        // Reset rationale state on each new decision so earlier rationales never leak forward.
+                        latestDecisionEnvelopeId = confirmed.DecisionAudit?.EnvelopeId;
+                        latestDecisionProjects = new HashSet<string>(StringComparer.Ordinal);
+                        if (!string.IsNullOrWhiteSpace(confirmed.ProjectId))
+                        {
+                            latestDecisionProjects.Add(confirmed.ProjectId);
+                        }
+
+                        latestRationaleText = null;
+                        latestRationaleRedactionState = null;
+                        latestRationaleProjects = new HashSet<string>(StringComparer.Ordinal);
+
+                        if (AssociationNotePolicy.TryNormalize(confirmed.DecisionNote, out string? normalized) &&
+                            !string.IsNullOrWhiteSpace(normalized))
+                        {
+                            latestRationaleText = normalized;
+                            latestRationaleRedactionState = confirmed.DecisionNoteRedactionState;
+                            latestRationaleProjects = new HashSet<string>(latestDecisionProjects, StringComparer.Ordinal);
+                        }
+                    }
+                }
+                else if (type == typeof(MailboxEmailAssociationCorrected).FullName)
+                {
+                    if (TryRead<MailboxEmailAssociationCorrected>() is { } corrected)
+                    {
+                        committedDecisionCount++;
+                        // Reset rationale state on each new correction so earlier rationales never leak forward.
+                        latestDecisionEnvelopeId = corrected.DecisionAudit?.EnvelopeId;
+                        latestDecisionProjects = new HashSet<string>(StringComparer.Ordinal);
+                        if (!string.IsNullOrWhiteSpace(corrected.PriorProjectId))
+                        {
+                            latestDecisionProjects.Add(corrected.PriorProjectId);
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(corrected.CorrectedProjectId))
+                        {
+                            latestDecisionProjects.Add(corrected.CorrectedProjectId);
+                        }
+
+                        latestRationaleText = null;
+                        latestRationaleRedactionState = null;
+                        latestRationaleProjects = new HashSet<string>(StringComparer.Ordinal);
+
+                        if (AssociationNotePolicy.TryNormalize(corrected.CorrectionRationale, out string? normalized) &&
+                            !string.IsNullOrWhiteSpace(normalized))
+                        {
+                            latestRationaleText = normalized;
+                            latestRationaleRedactionState = corrected.CorrectionRationaleRedactionState;
+                            latestRationaleProjects = new HashSet<string>(latestDecisionProjects, StringComparer.Ordinal);
+                        }
+                    }
+                }
+                else if (type == typeof(MailboxAssociationAnnotated).FullName)
+                {
+                    if (TryRead<MailboxAssociationAnnotated>() is { } annotated &&
+                        !string.IsNullOrWhiteSpace(latestDecisionEnvelopeId) &&
+                        string.Equals(annotated.EnvelopeId, latestDecisionEnvelopeId, StringComparison.Ordinal) &&
+                        AssociationNotePolicy.TryNormalize(annotated.Rationale, out string? normalized) &&
+                        !string.IsNullOrWhiteSpace(normalized))
+                    {
+                        latestRationaleText = normalized;
+                        latestRationaleRedactionState = annotated.RedactionState;
+                        latestRationaleProjects = new HashSet<string>(latestDecisionProjects, StringComparer.Ordinal);
+                    }
+                }
+                else if (type == typeof(MailboxEmailAssociationResumed).FullName)
+                {
+                    if (TryRead<MailboxEmailAssociationResumed>() is { } resumed)
+                    {
+                        activeHighThreshold = resumed.RescoredThresholds?.THigh ?? activeHighThreshold;
+                        if (resumed.RescoredRequiredEvidence is { Count: > 0 } required)
+                        {
+                            requiredEvidence = required;
+                        }
+                    }
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
+        return new AssociationStreamExplanationContext(
+            activeHighThreshold,
+            requiredEvidence,
+            committedDecisionCount > 1 ? firstCommittedDecision : null,
+            latestRationaleText,
+            latestRationaleRedactionState,
+            latestRationaleProjects);
+    }
+
     private static AssociationCorrectionHistoryEntry PreviousCorrection(Operations.GovernedOperationState state,
         CorrectionImpactManifest plan, long incidentRevision, DateTimeOffset completed)
     {
@@ -388,6 +568,7 @@ internal sealed class MailboxAssociationSourceReader(
             : (AssociationRoutingScopeLookupStatus.Scope, new AssociationRoutingScope(intakeId, projects, stream.Head, currentProjectId)
             {
                 CorrectionCount = correctionCount,
+                ExplanationContext = ExtractExplanationContext(stream),
             });
 
         bool Add(string? project)

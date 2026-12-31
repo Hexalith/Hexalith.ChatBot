@@ -126,6 +126,9 @@
                         <ChatBotEvidenceChip State="ChatBotEvidenceState.Available"
                                              Text="@UiText[ChatBotUiTextKey.WhyProjectOpenAction]"
                                              StableId="@($"why-{Item.AssociationId}{ScopeSuffix}")"
+                                             ActivationId="@WhyTriggerId"
+                                             IsExpanded="@IsWhyExpanded"
+                                             PanelId="@WhyPanelId"
                                              CanOpenEvidence="true"
                                              OnActivate="@OpenWhyThisProjectAsync" />
                     </div>
@@ -169,6 +172,18 @@
 
     [Parameter]
     public EventCallback<ProjectConversationItemModel> OnWhyThisProjectRequested { get; set; }
+
+    /// <summary>Optional callback notifying the workspace of the exact trigger element ID for focus return.</summary>
+    [Parameter]
+    public EventCallback<string> OnWhyThisProjectTriggerCaptured { get; set; }
+
+    /// <summary>Association ID currently open in the Why-this-project panel, when any.</summary>
+    [Parameter]
+    public string? ActiveWhyAssociationId { get; set; }
+
+    /// <summary>Element ID of the open Why-this-project panel for <c>aria-controls</c>.</summary>
+    [Parameter]
+    public string? WhyPanelId { get; set; }
 
     /// <summary>
     /// Optional scope discriminator for element ids and stable ids. Repeated conversation streams render the same
@@ -342,8 +357,21 @@
     private static string FormatDisplayUtc(DateTimeOffset timestamp)
         => timestamp.ToUniversalTime().ToString("u", System.Globalization.CultureInfo.InvariantCulture);
 
+    private string WhyTriggerId => $"why-trigger-{Item.ItemId}{ScopeSuffix}";
+
+    private bool IsWhyExpanded
+        => !string.IsNullOrWhiteSpace(ActiveWhyAssociationId) &&
+            string.Equals(ActiveWhyAssociationId, Item.AssociationId, StringComparison.Ordinal);
+
     private async Task OpenWhyThisProjectAsync()
-        => await OnWhyThisProjectRequested.InvokeAsync(Item).ConfigureAwait(true);
+    {
+        if (OnWhyThisProjectTriggerCaptured.HasDelegate)
+        {
+            await OnWhyThisProjectTriggerCaptured.InvokeAsync(WhyTriggerId).ConfigureAwait(true);
+        }
+
+        await OnWhyThisProjectRequested.InvokeAsync(Item).ConfigureAwait(true);
+    }
 
     // Structured Fluent key-value rows: genuine opaque tokens (ids, versions, enum codes) keep
     // <code class="chatbot-code">; primary human-readable data uses FluentText and timestamps use plain <time>.

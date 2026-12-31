@@ -347,6 +347,14 @@ paths:
           description: Optional mailbox message intake identifier for authorized revision-zero Received review before an association stream exists.
           schema:
             $ref: "#/components/schemas/MailboxMessageIntakeId"
+        - name: projectId
+          in: query
+          required: false
+          description: Optional authorized Project scope for Project-scoped "Why this project" explanation reads.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
         - $ref: "#/components/parameters/CorrelationId"
         - $ref: "#/components/parameters/TaskId"
       responses:
@@ -9207,6 +9215,8 @@ components:
           type: string
           enum:
             - metadata_only
+            - redacted
+            - unavailable
         correctedProjectId:
           type: string
           minLength: 1
@@ -9248,6 +9258,8 @@ components:
           type: string
           enum:
             - metadata_only
+            - redacted
+            - unavailable
         downstreamImpactStatus:
           type: string
           minLength: 1
@@ -9334,6 +9346,96 @@ components:
           $ref: "#/components/schemas/PriorCommandOutcome"
         rescoredOnResume:
           type: boolean
+        candidateVisibilityRule:
+          type: string
+          enum:
+            - authorized-candidates-only
+            - current-project-only
+            - redacted-scope
+        activeHighThreshold:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+        requiredEvidenceClasses:
+          type: array
+          items:
+            $ref: "#/components/schemas/AssociationSignalClass"
+        evidenceConflictFree:
+          type: boolean
+        explanationAiInferenceUsed:
+          type: boolean
+        correctionInfluenceParticipated:
+          type: boolean
+        aiContextBlocked:
+          type: boolean
+        originalDecisionSummary:
+          $ref: "#/components/schemas/AssociationDecisionSummary"
+        permittedRationaleSummary:
+          type: string
+          minLength: 1
+          maxLength: 1024
+    AssociationDecisionSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - outcome
+        - thresholdBand
+        - confidenceScore
+        - thresholdPolicyVersion
+        - kernelVersion
+        - decidedAt
+        - redactionState
+        - reasonCodes
+      properties:
+        outcome:
+          $ref: "#/components/schemas/AssociationScoringOutcome"
+        thresholdBand:
+          $ref: "#/components/schemas/AssociationThresholdBand"
+        confidenceScore:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+        thresholdPolicyVersion:
+          type: string
+          minLength: 1
+          maxLength: 160
+        kernelVersion:
+          type: string
+          minLength: 1
+          maxLength: 120
+        decidedAt:
+          type: string
+          format: date-time
+        redactionState:
+          type: string
+          enum:
+            - metadata_only
+            - redacted
+            - unavailable
+        reasonCodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/AssociationReasonCode"
+        decisionKind:
+          $ref: "#/components/schemas/AssociationDecisionKind"
+        actorId:
+          type: string
+          minLength: 1
+          maxLength: 256
+        actorType:
+          type: string
+          minLength: 1
+          maxLength: 80
+        decisionEnvelopeId:
+          type: string
+          minLength: 1
+          maxLength: 256
+        projectId:
+          type: string
+          minLength: 1
+          maxLength: 256
     AssociationDecisionKind:
       type: string
       enum:

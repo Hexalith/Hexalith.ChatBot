@@ -1,144 +1,356 @@
 @namespace Hexalith.ChatBot.UI.Components.Governed
 @using Hexalith.ChatBot.Contracts.Identities
+@using Hexalith.ChatBot.UI.Services
+@using Microsoft.AspNetCore.Components.Web
 @inject ChatBotCultureFormatter Formatter
 @inject ChatBotUiTextLocalizer UiText
+@inject IServiceProvider Services
 
-<aside class="chatbot-why-project-panel"
+<aside id="@PanelElementId"
+       class="chatbot-why-project-panel"
        role="complementary"
-       aria-labelledby="@TitleId"
-       aria-label="@UiText[ChatBotUiTextKey.WhyProjectPanelAccessible]"
-       data-chatbot-why-project-panel="metadata-only">
+       aria-label="@UiText.Get(ChatBotUiTextKey.WhyProjectPanelAccessible, Projection.AssociationId)"
+       data-chatbot-why-project-panel="metadata-only"
+       data-chatbot-why-candidate-visibility="@Projection.CandidateVisibilityRuleToken"
+       data-chatbot-why-ai-inference="@(Panel.ExplanationAiInferenceUsed == true ? "true" : "false")"
+       data-chatbot-why-correction-influence="@(Projection.ParticipatingLearnedSignals.Count > 0 ? "true" : "false")"
+       @onkeydown="HandleKeyDownAsync">
     <FluentCard Class="chatbot-why-project-panel__surface">
-    <header class="chatbot-why-project-panel__header">
-        <h2 id="@TitleId" class="chatbot-section-title">@UiText[ChatBotUiTextKey.WhyProjectPanelTitle]</h2>
-        <FluentButton Type="ButtonType.Button"
-                      Appearance="ButtonAppearance.Subtle"
-                      aria-label="@UiText[ChatBotUiTextKey.WhyProjectCloseAction]"
-                      OnClick="CloseAsync">
-            @* A multiplication sign, hidden from assistive tech: the accessible name comes from aria-label.
-               The previous literal lowercase "x" was read out as the letter. No icon package is referenced by
-               this project, so a glyph is the dependency-free equivalent. *@
-            <span aria-hidden="true">&#215;</span>
-        </FluentButton>
-    </header>
-
-    @if (Panel.MailboxAssociationContext is { } contextStatus)
-    {
-        <ChatBotMailboxAssociationStatus ContextStatus="@contextStatus"
-                                         StableId="why-project-mailbox-context"
-                                         OnRetry="@OnRetry" />
-    }
-
-    @if (!Panel.IsMailboxContextBlocked)
-    {
-    <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem" Class="chatbot-why-project-panel__metadata">
-        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.OperationLabel], Panel.AssociationId)
-        @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.WhyProjectSignalClassLabel], PrimarySignalClassLabel)
-        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectMatchedValueLabel], PrimaryDisplayToken)
-        @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.ConfidenceLabel], Formatter.FormatConfidence(Panel.ConfidenceScore))
-        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.ThresholdBandLabel], Panel.ThresholdBand)
-        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.PolicySnapshotVersionLabel], Panel.ThresholdPolicyVersion)
-        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectKernelVersionLabel], Panel.KernelVersion)
-        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.DecisionActorLabel], Panel.DecisionActorId)
-        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.DecisionActorTypeLabel], Panel.DecisionActorType)
-        @TimeRowIf(UiText[ChatBotUiTextKey.DecidedAtLabel], Panel.DecisionTimestamp)
-        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.SourceProvenanceLabel], Panel.SourceProvenance)
-        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.SourceVersionLabel], Panel.SourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture))
-        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.CorrelationIdLabel], Panel.CorrelationId)
-        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.RedactionStateLabel], Panel.RedactionState)
-        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.SchemaVersionLabel], Panel.SchemaVersion)
-        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.SafeNextActionsLabel], Panel.SafeNextAction)
-    </FluentStack>
-
-    @if (Panel.IsCorrectedContextStale || !string.IsNullOrWhiteSpace(Panel.PropagationStatus))
-    {
-        <p class="chatbot-why-project-panel__state">
-            <strong>@UiText[ChatBotUiTextKey.WhyProjectCorrectedContextLabel]</strong>
-            @CorrectedContextText
-        </p>
-    }
-
-    @if (!string.IsNullOrWhiteSpace(Panel.SupersededByAssociationId))
-    {
-        <FluentButton Type="ButtonType.Button"
-                      Appearance="ButtonAppearance.Outline"
-                      data-chatbot-correction-link="@($"association:{Panel.SupersededByAssociationId}")"
-                      OnClick="OpenSupersedingCorrectionAsync">
-            @UiText.Get(ChatBotUiTextKey.WhyProjectSupersedingCorrectionTemplate, Panel.SupersedingCorrectionId ?? Panel.SupersededByAssociationId)
-        </FluentButton>
-    }
-    else if (Panel.CorrectionPanelAvailable && Panel.MailboxAssociationContext is not null &&
-             !string.IsNullOrWhiteSpace(Panel.SupersedingCorrectionId) &&
-             AssociationWorkflowId.TryParse(Panel.AssociationId, out var association) && association.Value == Panel.AssociationId)
-    {
-        <FluentAnchorButton Appearance="ButtonAppearance.Outline" Class="chatbot-touch-target-primary"
-                            Href="@($"/association-review/{association.Value}")">
-            @UiText[ChatBotUiTextKey.WhyProjectViewCorrectionProgress]
-        </FluentAnchorButton>
-    }
-
-    <section class="chatbot-why-project-panel__evidence"
-             aria-labelledby="@EvidenceTitleId">
-        <h3 id="@EvidenceTitleId" class="chatbot-section-title">@UiText[ChatBotUiTextKey.WhyProjectEvidenceTitle]</h3>
-        @if (Panel.Evidence.Count == 0)
-        {
-            <p class="chatbot-why-project-panel__state">@UiText[ChatBotUiTextKey.WhyProjectEvidenceUnavailable]</p>
-        }
-        else
-        {
-            <ol class="chatbot-why-project-panel__evidence-list">
-                @foreach (ProjectAssociationWhyEvidenceModel evidence in Panel.Evidence)
+        <header class="chatbot-why-project-panel__header">
+            <h2 id="@TitleId" tabindex="-1" class="chatbot-section-title">@UiText[ChatBotUiTextKey.WhyProjectPanelTitle]</h2>
+            <FluentStack Orientation="Orientation.Horizontal" VerticalAlignment="VerticalAlignment.Center" HorizontalGap="0.25rem">
+                @if (OnRetry.HasDelegate)
                 {
-                    <li class="chatbot-why-project-panel__evidence-row"
-                        data-chatbot-evidence-visibility="@evidence.VisibilityState">
-                        <div class="chatbot-why-project-panel__evidence-header">
-                            <ChatBotEvidenceChip State="@EvidenceState(evidence)"
-                                                 Text="@EvidenceLabel(evidence)" />
-                            <span class="chatbot-metadata">@evidence.FreshnessState</span>
-                        </div>
-                        <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem" Class="chatbot-why-project-panel__evidence-metadata">
-                            @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.WhyProjectSignalClassLabel], SignalClassText(evidence.SignalClass))
-                            @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectMatchedValueLabel], evidence.DisplayToken)
-                            @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectEvidenceReferenceLabel], evidence.Reference)
-                            @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectEvidenceFingerprintLabel], evidence.Fingerprint)
-                            @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectEvidenceFreshnessLabel], evidence.FreshnessState)
-                            @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.RedactionStateLabel], evidence.RedactionState)
-                            @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.WhyProjectConfidenceContributionLabel], ContributionText(evidence))
-                        </FluentStack>
-                        @if (EvidenceState(evidence) is not ChatBotEvidenceState.Available)
-                        {
-                            <p class="chatbot-why-project-panel__state">@UiText[ChatBotUiTextKey.WhyProjectEvidenceRedactedExplanation]</p>
-                        }
-                    </li>
+                    <FluentButton Type="ButtonType.Button"
+                                  Appearance="ButtonAppearance.Subtle"
+                                  data-chatbot-why-refresh="true"
+                                  aria-label="@UiText[ChatBotUiTextKey.WhyProjectRefreshAction]"
+                                  OnClick="RefreshAsync">
+                        @UiText[ChatBotUiTextKey.WhyProjectRefreshAction]
+                    </FluentButton>
                 }
-            </ol>
-        }
-        @if (Panel.LearnedSignalEvaluations.Count > 0)
+                <FluentButton Type="ButtonType.Button"
+                              Appearance="ButtonAppearance.Subtle"
+                              data-chatbot-why-close="true"
+                              aria-label="@UiText[ChatBotUiTextKey.WhyProjectCloseAction]"
+                              OnClick="CloseAsync">
+                    @* A multiplication sign, hidden from assistive tech: the accessible name comes from aria-label.
+                       The previous literal lowercase "x" was read out as the letter. No icon package is referenced by
+                       this project, so a glyph is the dependency-free equivalent. *@
+                    <span aria-hidden="true">&#215;</span>
+                </FluentButton>
+            </FluentStack>
+        </header>
+
+        @if (Panel.MailboxAssociationContext is { } contextStatus)
         {
-            <div class="chatbot-why-project-panel__learned-signals"
-                 data-chatbot-learned-signals="metadata-only">
-                <FluentText Weight="TextWeight.Semibold">@UiText[ChatBotUiTextKey.WhyProjectLearnedSignalsTitle]</FluentText>
-                <ol class="chatbot-why-project-panel__evidence-list">
-                    @foreach (AssociationLearnedSignalModel learned in Panel.LearnedSignalEvaluations)
-                    {
-                        <li class="chatbot-why-project-panel__evidence-row"
-                            data-chatbot-learned-signal-reason="@learned.ReasonCode">
-                            <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
-                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalReasonLabel], learned.ReasonCode)
-                                @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.WhyProjectConfidenceContributionLabel], learned.AppliedContribution.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture))
-                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalDatasetLabel], learned.DatasetVersion)
-                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.AssociationReviewCorrectionSuccessor], learned.SourceCorrectionId)
-                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalFeatureLabel], learned.FeatureKind)
-                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalCalibrationLabel], learned.CalibrationRunReference)
-                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.RedactionStateLabel], learned.RedactionState)
-                            </FluentStack>
-                        </li>
-                    }
-                </ol>
-            </div>
+            <ChatBotMailboxAssociationStatus ContextStatus="@contextStatus"
+                                             StableId="why-project-mailbox-context"
+                                             OnRetry="@OnRetry" />
         }
-    </section>
-    }
+
+        @if (!Panel.IsMailboxContextBlocked)
+        {
+            @if (Panel.HasExpiredEvidence)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Warning"
+                                  AllowDismiss="false"
+                                  Class="chatbot-why-project-panel__expired-callout"
+                                  data-chatbot-why-evidence-expired="true">
+                    <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.5rem">
+                        <FluentText>@UiText[ChatBotUiTextKey.WhyProjectEvidenceExpiredEffect]</FluentText>
+                        <FluentStack Orientation="Orientation.Horizontal" Wrap="true" HorizontalGap="0.5rem">
+                            @if (OnRetry.HasDelegate)
+                            {
+                                <FluentButton Type="ButtonType.Button"
+                                              Appearance="ButtonAppearance.Outline"
+                                              data-chatbot-why-expired-refresh="true"
+                                              OnClick="RefreshAsync">
+                                    @UiText[ChatBotUiTextKey.WhyProjectRefreshAction]
+                                </FluentButton>
+                            }
+                            @if (AssociationWorkflowId.TryParse(Panel.AssociationId, out var expiredAssoc) && expiredAssoc.Value == Panel.AssociationId)
+                            {
+                                <FluentAnchorButton Appearance="ButtonAppearance.Outline"
+                                                    Class="chatbot-touch-target-primary"
+                                                    Href="@($"/association-review/{expiredAssoc.Value}")">
+                                    @UiText[Panel.CorrectionPanelAvailable ? ChatBotUiTextKey.WhyProjectViewCorrectionProgress : ChatBotUiTextKey.WhyProjectOpenReviewAction]
+                                </FluentAnchorButton>
+                            }
+                        </FluentStack>
+                    </FluentStack>
+                </FluentMessageBar>
+            }
+
+            <FluentAccordion ExpandMode="AccordionExpandMode.Multi" Block="true">
+                <FluentAccordionItem Header="@UiText[ChatBotUiTextKey.WhyProjectAuthoritativeSectionTitle]"
+                                     HeadingLevel="3"
+                                     Expanded="true">
+                    <section class="chatbot-why-project-panel__evidence"
+                             aria-labelledby="@EvidenceTitleId"
+                             data-chatbot-why-evidence-channel="authoritative">
+                        <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.5rem">
+                            <FluentStack Orientation="Orientation.Horizontal" VerticalAlignment="VerticalAlignment.Center" HorizontalGap="0.5rem">
+                                <FluentBadge Appearance="BadgeAppearance.Filled" Color="BadgeColor.Informative">
+                                    @UiText[ChatBotUiTextKey.WhyProjectAuthoritativeChannelBadge]
+                                </FluentBadge>
+                                <span id="@EvidenceTitleId" class="chatbot-section-title">@UiText[ChatBotUiTextKey.WhyProjectEvidenceTitle]</span>
+                            </FluentStack>
+
+                            <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.SourceProvenanceLabel], Panel.SourceProvenance)
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.SourceVersionLabel], Panel.SourceVersion.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.SourceMailboxLabel], ChatBotWhyProjectOffSurfaceProjection.SanitizeSafeToken(Panel.SourceMailboxId))
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.ConversationContext], ChatBotWhyProjectOffSurfaceProjection.SanitizeSafeToken(Panel.SourceConversationId))
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.SourceThreadLabel], ChatBotWhyProjectOffSurfaceProjection.SanitizeSafeToken(Panel.SourceThreadId))
+                            </FluentStack>
+
+                            @if (Panel.Evidence.Count == 0)
+                            {
+                                <p class="chatbot-why-project-panel__state">@UiText[ChatBotUiTextKey.WhyProjectEvidenceUnavailable]</p>
+                            }
+                            else
+                            {
+                                <ol class="chatbot-why-project-panel__evidence-list">
+                                    @for (int index = 0; index < Panel.Evidence.Count; index++)
+                                    {
+                                        ProjectAssociationWhyEvidenceModel evidence = Panel.Evidence[index];
+                                        ChatBotEvidenceState evidenceState = EvidenceState(evidence);
+                                        string normalizedFreshness = ChatBotWhyProjectOffSurfaceProjection.NormalizeFreshness(evidence.FreshnessState);
+                                        <li class="chatbot-why-project-panel__evidence-row"
+                                            data-chatbot-evidence-visibility="@evidence.VisibilityState"
+                                            data-chatbot-evidence-freshness-state="@normalizedFreshness">
+                                            <div class="chatbot-why-project-panel__evidence-header">
+                                                <ChatBotEvidenceChip State="@evidenceState"
+                                                                     Text="@EvidenceLabel(evidence)"
+                                                                     StableId="@($"why-evidence-{Panel.AssociationId}-{index}")"
+                                                                     FreshnessState="@normalizedFreshness"
+                                                                     ObservedAtUtc="@evidence.ObservedAtUtc"
+                                                                     ShowFreshnessIndicator="true"
+                                                                     OffSurfaceAffordance="@Projection.BuildEvidenceContract(evidence, UiText, Formatter, ChatBotOffSurfaceAffordanceKind.EvidenceCopy)" />
+                                            </div>
+                                            <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem" Class="chatbot-why-project-panel__evidence-metadata">
+                                                @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.WhyProjectSignalClassLabel], SignalClassText(evidence.SignalClass))
+                                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectMatchedValueLabel], ChatBotWhyProjectOffSurfaceProjection.SafeEvidenceDisplayToken(evidence, UiText))
+                                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectEvidenceReferenceLabel], ChatBotWhyProjectOffSurfaceProjection.SafeEvidenceReference(evidence, UiText))
+                                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectEvidenceFingerprintLabel], ChatBotWhyProjectOffSurfaceProjection.SafeEvidenceFingerprint(evidence))
+                                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.RedactionStateLabel], evidence.RedactionState)
+                                                @NullableTimeRowIf(UiText[ChatBotUiTextKey.WhyProjectEvidenceObservedAtLabel], evidence.ObservedAtUtc)
+                                                @NullableTimeRowIf(UiText[ChatBotUiTextKey.WhyProjectEvidenceExpiresAtLabel], evidence.ExpiresAtUtc)
+                                                @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.WhyProjectConfidenceContributionLabel], ContributionText(evidence))
+                                            </FluentStack>
+                                            @if (evidenceState is not ChatBotEvidenceState.Available)
+                                            {
+                                                <p class="chatbot-why-project-panel__state">@UiText[ChatBotUiTextKey.WhyProjectEvidenceRedactedExplanation]</p>
+                                            }
+                                        </li>
+                                    }
+                                </ol>
+                            }
+                        </FluentStack>
+                    </section>
+                </FluentAccordionItem>
+
+                <FluentAccordionItem Header="@UiText[ChatBotUiTextKey.WhyProjectDerivedSectionTitle]"
+                                     HeadingLevel="3"
+                                     Expanded="true">
+                    <section class="chatbot-why-project-panel__derived"
+                             aria-label="@UiText[ChatBotUiTextKey.WhyProjectDerivedSectionTitle]"
+                             data-chatbot-why-explanation-channel="derived">
+                        <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.5rem">
+                            <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Subtle">
+                                @UiText[ChatBotUiTextKey.WhyProjectDerivedChannelBadge]
+                            </FluentBadge>
+
+                            @if (IsAutomaticAssociation)
+                            {
+                                <FluentMessageBar Intent="MessageBarIntent.Info"
+                                                  AllowDismiss="false"
+                                                  data-chatbot-why-auto-deterministic="true">
+                                    <FluentText>@UiText[ChatBotUiTextKey.WhyProjectDeterministicNoAiNotice]</FluentText>
+                                </FluentMessageBar>
+                            }
+
+                            <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem" Class="chatbot-why-project-panel__metadata">
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.OperationLabel], Panel.AssociationId)
+                                @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.WhyProjectSignalClassLabel], PrimarySignalClassLabel)
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectMatchedValueLabel], PrimaryDisplayToken)
+                                @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.ConfidenceLabel], Formatter.FormatConfidence(Panel.ConfidenceScore))
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.ThresholdBandLabel], Panel.ThresholdBand)
+                                @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.WhyProjectDispositionLabel], DispositionText)
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectReasonLabel], ReasonText)
+                                @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.WhyProjectCandidateVisibilityRuleLabel], CandidateVisibilityRuleText)
+                                @if (Panel.ActiveHighThreshold is { } activeTHigh)
+                                {
+                                    @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.WhyProjectActiveHighThresholdLabel], Formatter.FormatConfidence(activeTHigh))
+                                }
+                                @if (Panel.RequiredEvidenceClasses.Count > 0)
+                                {
+                                    @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.WhyProjectRequiredEvidenceLabel], RequiredEvidenceClassesText)
+                                }
+                                @if (Panel.EvidenceConflictFree is { } conflictFree)
+                                {
+                                    @ChatBotMetadataRendering.TextRowIf(
+                                        UiText[ChatBotUiTextKey.WhyProjectConflictPostureLabel],
+                                        UiText[conflictFree ? ChatBotUiTextKey.WhyProjectConflictFreeValue : ChatBotUiTextKey.WhyProjectConflictDetectedValue])
+                                }
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.PolicySnapshotVersionLabel], Panel.ThresholdPolicyVersion)
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectKernelVersionLabel], Panel.KernelVersion)
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.DecisionActorLabel], Projection.SafeDecisionActorId)
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.DecisionActorTypeLabel], Panel.DecisionActorType)
+                                @TimeRowIf(UiText[ChatBotUiTextKey.DecidedAtLabel], Panel.DecisionTimestamp)
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.CorrelationIdLabel], Panel.CorrelationId)
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.RedactionStateLabel], Panel.RedactionState)
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.SchemaVersionLabel], Panel.SchemaVersion)
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.SafeNextActionsLabel], Panel.SafeNextAction)
+                            </FluentStack>
+
+                            @if (Projection.ParticipatingLearnedSignals.Count > 0)
+                            {
+                                <div class="chatbot-why-project-panel__learned-signals"
+                                     data-chatbot-learned-signals="metadata-only">
+                                    <FluentText Weight="TextWeight.Semibold">@UiText[ChatBotUiTextKey.WhyProjectLearnedSignalsTitle]</FluentText>
+                                    <ol class="chatbot-why-project-panel__evidence-list">
+                                        @foreach (AssociationLearnedSignalModel learned in Projection.ParticipatingLearnedSignals)
+                                        {
+                                            <li class="chatbot-why-project-panel__evidence-row"
+                                                data-chatbot-learned-signal-reason="@learned.ReasonCode">
+                                                <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
+                                                    @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalReasonLabel], learned.ReasonCode)
+                                                    @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.WhyProjectConfidenceContributionLabel], learned.AppliedContribution.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture))
+                                                    @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalDatasetLabel], learned.DatasetVersion)
+                                                    @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.AssociationReviewCorrectionSuccessor], learned.SourceCorrectionId)
+                                                    @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalFeatureLabel], learned.FeatureKind)
+                                                    @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectLearnedSignalCalibrationLabel], learned.CalibrationRunReference)
+                                                    @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.RedactionStateLabel], learned.RedactionState)
+                                                </FluentStack>
+                                            </li>
+                                        }
+                                    </ol>
+                                </div>
+                            }
+                        </FluentStack>
+                    </section>
+                </FluentAccordionItem>
+
+                @if (HasLineageOrCorrectionSection)
+                {
+                    <FluentAccordionItem Header="@UiText[ChatBotUiTextKey.WhyProjectLineageSectionTitle]"
+                                         HeadingLevel="3"
+                                         Expanded="true">
+                        <section class="chatbot-why-project-panel__lineage"
+                                 aria-label="@UiText[ChatBotUiTextKey.WhyProjectLineageSectionTitle]"
+                                 data-chatbot-why-lineage-channel="derived">
+                            <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.75rem">
+                                @if (Panel.IsAiContextBlocked)
+                                {
+                                    <FluentMessageBar Intent="MessageBarIntent.Warning"
+                                                      AllowDismiss="false"
+                                                      data-chatbot-why-ai-context-blocked="true">
+                                        <FluentText>@UiText[ChatBotUiTextKey.WhyProjectAiContextBlockedNotice]</FluentText>
+                                    </FluentMessageBar>
+                                }
+
+                                @if (Panel.IsCorrectedContextStale || !string.IsNullOrWhiteSpace(Panel.PropagationStatus) || Panel.RequiredStoreKeys.Count > 0)
+                                {
+                                    <p class="chatbot-why-project-panel__state">
+                                        <strong>@UiText[ChatBotUiTextKey.WhyProjectCorrectedContextLabel]</strong>
+                                        @CorrectedContextText
+                                    </p>
+                                    <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
+                                        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectPropagationAcknowledgedLabel], AcknowledgedPropagationText)
+                                        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectPropagationRemainingLabel], RemainingPropagationText)
+                                        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectPropagationFailedLabel], FailedPropagationText)
+                                    </FluentStack>
+                                }
+
+                                @if (!string.IsNullOrWhiteSpace(Panel.CorrectionKind) || !string.IsNullOrWhiteSpace(Projection.SafeCorrectionActorId) || Panel.CorrectedAt is not null)
+                                {
+                                    <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
+                                        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.CorrectionKindLabel], Panel.CorrectionKind)
+                                        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.DecisionActorLabel], Projection.SafeCorrectionActorId)
+                                        @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.DecisionActorTypeLabel], Panel.CorrectionActorType)
+                                        @NullableTimeRowIf(UiText[ChatBotUiTextKey.DecidedAtLabel], Panel.CorrectedAt)
+                                    </FluentStack>
+                                }
+
+                                @if (Projection.SafePermittedRationale is { } permittedRationale)
+                                {
+                                    <div data-chatbot-why-permitted-rationale="true">
+                                        @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.WhyProjectPermittedRationaleLabel], permittedRationale)
+                                    </div>
+                                }
+                                else if (!string.IsNullOrWhiteSpace(Panel.DecisionNoteRedactionState) || !string.IsNullOrWhiteSpace(Panel.CorrectionRationaleRedactionState))
+                                {
+                                    <p class="chatbot-why-project-panel__state" data-chatbot-why-rationale-redacted="true">
+                                        @UiText[ChatBotUiTextKey.WhyProjectRationaleRedactedNotice]
+                                    </p>
+                                }
+
+                                <FluentStack Orientation="Orientation.Horizontal" Wrap="true" HorizontalGap="0.5rem">
+                                    @if (PredecessorLinkId is { } predecessorId)
+                                    {
+                                        <FluentButton Type="ButtonType.Button"
+                                                      Appearance="ButtonAppearance.Outline"
+                                                      data-chatbot-correction-link="@($"association:{predecessorId}")"
+                                                      OnClick="OpenPredecessorAssociationAsync">
+                                            @UiText.Get(ChatBotUiTextKey.WhyProjectPredecessorLinkTemplate, predecessorId)
+                                        </FluentButton>
+                                    }
+
+                                    @if (SuccessorLinkId is { } successorId)
+                                    {
+                                        <FluentButton Type="ButtonType.Button"
+                                                      Appearance="ButtonAppearance.Outline"
+                                                      data-chatbot-correction-link="@($"association:{successorId}")"
+                                                      OnClick="OpenSupersedingCorrectionAsync">
+                                            @UiText.Get(
+                                                !string.IsNullOrWhiteSpace(Panel.SupersededByAssociationId)
+                                                    ? ChatBotUiTextKey.WhyProjectSupersedingCorrectionTemplate
+                                                    : ChatBotUiTextKey.WhyProjectSuccessorLinkTemplate,
+                                                Panel.SupersedingCorrectionId ?? successorId)
+                                        </FluentButton>
+                                    }
+
+                                    @if (Panel.CorrectionPanelAvailable && Panel.MailboxAssociationContext is not null &&
+                                         !string.IsNullOrWhiteSpace(Panel.SupersedingCorrectionId) &&
+                                         AssociationWorkflowId.TryParse(Panel.AssociationId, out var association) && association.Value == Panel.AssociationId)
+                                    {
+                                        <FluentAnchorButton Appearance="ButtonAppearance.Outline" Class="chatbot-touch-target-primary"
+                                                            Href="@($"/association-review/{association.Value}")">
+                                            @UiText[ChatBotUiTextKey.WhyProjectViewCorrectionProgress]
+                                        </FluentAnchorButton>
+                                    }
+                                </FluentStack>
+
+                                @if (Panel.OriginalDecisionSummary is { } original)
+                                {
+                                    <FluentCard data-chatbot-why-original-decision="immutable">
+                                        <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
+                                            <FluentText Weight="TextWeight.Semibold">@UiText[ChatBotUiTextKey.WhyProjectOriginalDecisionTitle]</FluentText>
+                                            @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.WhyProjectDispositionLabel], OriginalDispositionText(original))
+                                            @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.ConfidenceLabel], Formatter.FormatConfidence(original.ConfidenceScore))
+                                            @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.ThresholdBandLabel], original.ThresholdBand)
+                                            @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.PolicySnapshotVersionLabel], original.ThresholdPolicyVersion)
+                                            @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.WhyProjectKernelVersionLabel], original.KernelVersion)
+                                            @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.DecisionActorLabel], ChatBotWhyProjectOffSurfaceProjection.SanitizeSafeToken(original.ActorId))
+                                            @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.DecisionActorTypeLabel], original.ActorType)
+                                            @TimeRowIf(UiText[ChatBotUiTextKey.DecidedAtLabel], original.DecidedAt)
+                                            @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.RedactionStateLabel], original.RedactionState)
+                                        </FluentStack>
+                                    </FluentCard>
+                                }
+                            </FluentStack>
+                        </section>
+                    </FluentAccordionItem>
+                }
+
+                @if (Panel.CorrectionProgress is { } progress)
+                {
+                    <ChatBotCorrectionProgress Progress="@progress" HeadingLevel="3" />
+                }
+            </FluentAccordion>
+        }
     </FluentCard>
 </aside>
 
@@ -146,19 +358,46 @@
     [Parameter]
     public ProjectAssociationWhyPanelModel Panel { get; set; } = default!;
 
-    private string TitleId => $"chatbot-why-project-panel-{Panel.AssociationId}-title";
-
-    private string EvidenceTitleId => $"chatbot-why-project-panel-{Panel.AssociationId}-evidence-title";
-
     [Parameter]
     public EventCallback OnClose { get; set; }
 
-    /// <summary>Re-queries the panel status when the typed response permits retry.</summary>
+    /// <summary>Re-queries the panel status when the typed response permits retry or refresh.</summary>
     [Parameter]
     public EventCallback OnRetry { get; set; }
 
     [Parameter]
     public EventCallback<string> OnOpenAssociation { get; set; }
+
+    /// <summary>When <see langword="true"/>, moves keyboard focus into the panel heading when opened or navigated.</summary>
+    [Parameter]
+    public bool FocusHeadingOnOpen { get; set; }
+
+    private ChatBotWhyProjectOffSurfaceProjection? _cachedProjection;
+    private string? _lastFocusedAssociationId;
+
+    private string PanelElementId => $"chatbot-why-project-panel-{Panel.AssociationId}";
+
+    private string TitleId => $"chatbot-why-project-panel-{Panel.AssociationId}-title";
+
+    private string EvidenceTitleId => $"chatbot-why-project-panel-{Panel.AssociationId}-evidence-title";
+
+    private ChatBotWhyProjectOffSurfaceProjection Projection
+        => _cachedProjection ??= ChatBotWhyProjectOffSurfaceProjection.Create(Panel, UiText, Formatter);
+
+    protected override void OnParametersSet()
+    {
+        _cachedProjection = ChatBotWhyProjectOffSurfaceProjection.Create(Panel, UiText, Formatter);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (FocusHeadingOnOpen &&
+            !string.Equals(_lastFocusedAssociationId, Panel.AssociationId, StringComparison.Ordinal))
+        {
+            _lastFocusedAssociationId = Panel.AssociationId;
+            await ChatBotFocusInterop.FocusElementByIdAsync(Services, TitleId).ConfigureAwait(true);
+        }
+    }
 
     // The summary rows describe the first *visible* evidence entry. Taking Evidence.First() regardless of
     // visibility surfaced a redacted matched value in the panel header metadata.
@@ -169,7 +408,139 @@
         => SignalClassText(PrimaryVisibleEvidence?.SignalClass);
 
     private string PrimaryDisplayToken
-        => PrimaryVisibleEvidence?.DisplayToken ?? UiText[ChatBotUiTextKey.DecisionUnavailableValue];
+        => PrimaryVisibleEvidence is null
+            ? UiText[ChatBotUiTextKey.DecisionUnavailableValue]
+            : ChatBotWhyProjectOffSurfaceProjection.SafeEvidenceDisplayToken(PrimaryVisibleEvidence, UiText);
+
+    private bool IsAutomaticAssociation
+        => (string.Equals(Panel.Outcome, "auto-associated", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(Panel.Outcome, "AutoAssociated", StringComparison.OrdinalIgnoreCase)) &&
+            Panel.ExplanationAiInferenceUsed != true;
+
+    private string DispositionText
+    {
+        get
+        {
+            string lifecycle = UiText.AssociationLifecycleStateLabel(Panel.LifecycleState);
+            string outcome = string.IsNullOrWhiteSpace(Panel.Outcome) ? string.Empty : $" · {Panel.Outcome}";
+            string decisionKind = string.IsNullOrWhiteSpace(Panel.DecisionKind)
+                ? string.Empty
+                : $" · {UiText.DecisionKindLabel(Panel.DecisionKind)}";
+            return $"{lifecycle}{outcome}{decisionKind}";
+        }
+    }
+
+    private string ReasonText
+    {
+        get
+        {
+            List<string> parts = [];
+            foreach (string code in Panel.ReasonCodes)
+            {
+                string safe = ChatBotWhyProjectOffSurfaceProjection.SanitizeSafeToken(code);
+                if (safe.Length > 0)
+                {
+                    parts.Add(safe);
+                }
+            }
+
+            string routingReason = ChatBotWhyProjectOffSurfaceProjection.SanitizeSafeToken(Panel.RoutingReason);
+            if (routingReason.Length > 0 && !parts.Contains(routingReason, StringComparer.Ordinal))
+            {
+                parts.Add(routingReason);
+            }
+
+            return string.Join(", ", parts);
+        }
+    }
+
+    private string CandidateVisibilityRuleText
+        => $"{UiText.CandidateVisibilityRuleLabel(Projection.CandidateVisibilityRuleToken)} ({Projection.CandidateVisibilityRuleToken})";
+
+    private string RequiredEvidenceClassesText
+        => string.Join(", ", Panel.RequiredEvidenceClasses.Select(SignalClassText));
+
+    private string? PredecessorLinkId
+    {
+        get
+        {
+            string candidate = ChatBotWhyProjectOffSurfaceProjection.SanitizeSafeToken(
+                Panel.PredecessorAssociationId ?? Panel.SupersedesAssociationId);
+            return candidate.Length > 0 && !string.Equals(candidate, Panel.AssociationId, StringComparison.Ordinal)
+                ? candidate
+                : null;
+        }
+    }
+
+    private string? SuccessorLinkId
+    {
+        get
+        {
+            string candidate = ChatBotWhyProjectOffSurfaceProjection.SanitizeSafeToken(
+                Panel.SupersededByAssociationId ?? Panel.SuccessorAssociationId);
+            return candidate.Length > 0 && !string.Equals(candidate, Panel.AssociationId, StringComparison.Ordinal)
+                ? candidate
+                : null;
+        }
+    }
+
+    private bool HasLineageOrCorrectionSection
+        => Panel.IsAiContextBlocked ||
+            Panel.IsCorrectedContextStale ||
+            !string.IsNullOrWhiteSpace(Panel.PropagationStatus) ||
+            Panel.RequiredStoreKeys.Count > 0 ||
+            Panel.OriginalDecisionSummary is not null ||
+            Projection.SafePermittedRationale is not null ||
+            !string.IsNullOrWhiteSpace(Panel.DecisionNoteRedactionState) ||
+            !string.IsNullOrWhiteSpace(Panel.CorrectionRationaleRedactionState) ||
+            PredecessorLinkId is not null ||
+            SuccessorLinkId is not null ||
+            Panel.CorrectionPanelAvailable ||
+            Panel.CorrectionProgress is not null;
+
+    private string AcknowledgedPropagationText
+    {
+        get
+        {
+            if (Panel.CompletedStoreKeys.Count > 0)
+            {
+                string count = Panel.PropagationProgressDenominator is > 0
+                    ? $"{Panel.CompletedStoreKeys.Count}/{Panel.PropagationProgressDenominator.Value}: "
+                    : string.Empty;
+                return count + string.Join(", ", Panel.CompletedStoreKeys);
+            }
+
+            if (Panel.PropagationProgressNumerator is { } num && Panel.PropagationProgressDenominator is { } den and > 0)
+            {
+                return $"{num}/{den}";
+            }
+
+            return string.Empty;
+        }
+    }
+
+    private string RemainingPropagationText
+    {
+        get
+        {
+            if (Panel.RequiredStoreKeys.Count > 0)
+            {
+                HashSet<string> completed = new(Panel.CompletedStoreKeys, StringComparer.Ordinal);
+                string[] remaining = Panel.RequiredStoreKeys.Where(key => !completed.Contains(key)).ToArray();
+                return remaining.Length > 0 ? string.Join(", ", remaining) : "0";
+            }
+
+            if (Panel.PropagationProgressNumerator is { } num && Panel.PropagationProgressDenominator is { } den and > 0)
+            {
+                return Math.Max(0, den - num).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+
+            return string.Empty;
+        }
+    }
+
+    private string FailedPropagationText
+        => Panel.FailedStoreKeys.Count > 0 ? string.Join(", ", Panel.FailedStoreKeys) : string.Empty;
 
     private string CorrectedContextText
         => UiText.Get(
@@ -178,48 +549,73 @@
             Panel.DownstreamImpactStatus ?? UiText[ChatBotUiTextKey.DecisionUnavailableValue],
             Panel.SafeNextAction);
 
+    private string OriginalDispositionText(ProjectAssociationOriginalDecisionModel original)
+    {
+        string decisionKind = string.IsNullOrWhiteSpace(original.DecisionKind)
+            ? string.Empty
+            : $" · {UiText.DecisionKindLabel(original.DecisionKind)}";
+        return $"{original.Outcome}{decisionKind}";
+    }
+
     private static ChatBotEvidenceState EvidenceState(ProjectAssociationWhyEvidenceModel evidence)
-        // Case-insensitive: the ordinal-exact arms let a "Redacted" visibility render as Available with no
-        // redaction explanation.
-        => evidence.VisibilityState switch
-        {
-            _ when string.Equals(evidence.VisibilityState, "redacted", StringComparison.OrdinalIgnoreCase) => ChatBotEvidenceState.Redacted,
-            _ when string.Equals(evidence.VisibilityState, "unavailable", StringComparison.OrdinalIgnoreCase) => ChatBotEvidenceState.Unavailable,
-            _ when string.Equals(evidence.RedactionState, "redacted", StringComparison.OrdinalIgnoreCase) => ChatBotEvidenceState.Redacted,
-            _ when string.Equals(evidence.RedactionState, "unavailable", StringComparison.OrdinalIgnoreCase) => ChatBotEvidenceState.Unavailable,
-            _ => ChatBotEvidenceState.Available,
-        };
+        => ChatBotWhyProjectOffSurfaceProjection.ResolveEvidenceState(evidence);
 
     private static string ContributionText(ProjectAssociationWhyEvidenceModel evidence)
-        => evidence.ConfidenceContribution?.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+        => EvidenceState(evidence) is ChatBotEvidenceState.Available
+            ? evidence.ConfidenceContribution?.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty
+            : string.Empty;
 
     private string EvidenceLabel(ProjectAssociationWhyEvidenceModel evidence)
-        => string.IsNullOrWhiteSpace(evidence.SignalClass)
-            ? evidence.Kind
-            : $"{UiText.AssociationSignalClassLabel(evidence.SignalClass)}: {evidence.DisplayToken}";
+    {
+        string display = ChatBotWhyProjectOffSurfaceProjection.SafeEvidenceDisplayToken(evidence, UiText);
+        return string.IsNullOrWhiteSpace(evidence.SignalClass)
+            ? (EvidenceState(evidence) is ChatBotEvidenceState.Available ? evidence.Kind : display)
+            : $"{UiText.AssociationSignalClassLabel(evidence.SignalClass)}: {display}";
+    }
 
     private string SignalClassText(string? signalClass)
         => string.IsNullOrWhiteSpace(signalClass)
             ? UiText[ChatBotUiTextKey.DecisionUnavailableValue]
             : $"{UiText.AssociationSignalClassLabel(signalClass)} ({signalClass})";
 
-    // Story 13.4: the former <dl> why-project metadata dumps render as
-    // structured Fluent key-value blocks. Opaque tokens (association/actor/correlation ids, threshold band,
-    // policy/kernel/schema/source versions, fingerprints, evidence references/freshness, raw enum tokens, the
-    // safe-next-action token) keep <code class="chatbot-code">; the localized signal-class label and the
-    // formatted confidence / confidence-contribution metrics render as plain FluentText, and the decided-at
-    // timestamp drops the monospace while keeping its machine datetime (AC3). Blank rows render nothing.
-
     private RenderFragment? TimeRowIf(string label, DateTimeOffset value)
         => value == default ? null : ChatBotMetadataRendering.TimeRow(label, value, Formatter.FormatDateTime(value));
+
+    private RenderFragment? NullableTimeRowIf(string label, DateTimeOffset? value)
+        => value is { } timestamp && timestamp != default
+            ? ChatBotMetadataRendering.TimeRow(label, timestamp, Formatter.FormatDateTime(timestamp))
+            : null;
+
+    private async Task HandleKeyDownAsync(KeyboardEventArgs args)
+    {
+        if (string.Equals(args.Key, "Escape", StringComparison.Ordinal))
+        {
+            await CloseAsync().ConfigureAwait(true);
+        }
+    }
 
     private async Task CloseAsync()
         => await OnClose.InvokeAsync().ConfigureAwait(true);
 
+    private async Task RefreshAsync()
+    {
+        if (OnRetry.HasDelegate)
+        {
+            await OnRetry.InvokeAsync().ConfigureAwait(true);
+        }
+    }
+
+    private async Task OpenPredecessorAssociationAsync()
+    {
+        if (PredecessorLinkId is { } associationId)
+        {
+            await OnOpenAssociation.InvokeAsync(associationId).ConfigureAwait(true);
+        }
+    }
+
     private async Task OpenSupersedingCorrectionAsync()
     {
-        string? associationId = Panel.SupersededByAssociationId;
-        if (!string.IsNullOrWhiteSpace(associationId))
+        if (SuccessorLinkId is { } associationId)
         {
             await OnOpenAssociation.InvokeAsync(associationId).ConfigureAwait(true);
         }

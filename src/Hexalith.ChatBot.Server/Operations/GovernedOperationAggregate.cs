@@ -3306,6 +3306,7 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
                         command.Exclusions)
                     {
                         LearnedSignalEvaluations = result.LearnedSignalEvaluations,
+                        ActiveHighThreshold = command.ThresholdPolicy.THigh,
                     },
                 }),
             AssociationScoringOutcome.FailedClosed =>

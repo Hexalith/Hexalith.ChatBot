@@ -3,7 +3,7 @@
 @inject ChatBotUiTextLocalizer UiText
 @inject ChatBotCultureFormatter Formatter
 
-<FluentAccordionItem Header="@UiText[ChatBotUiTextKey.CorrectionOwnerProgress]" HeadingLevel="2" Expanded="true">
+<FluentAccordionItem Header="@UiText[ChatBotUiTextKey.CorrectionOwnerProgress]" HeadingLevel="@HeadingLevel" Expanded="true">
     <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.75rem" role="list"
                  aria-label="@UiText[ChatBotUiTextKey.CorrectionOwnerProgress]">
         @foreach (AssociationCorrectionItem item in Progress.Items)
@@ -33,7 +33,7 @@
         }
     </FluentStack>
 </FluentAccordionItem>
-<FluentAccordionItem Header="@UiText[ChatBotUiTextKey.CorrectionHistory]" HeadingLevel="2" Expanded="true">
+<FluentAccordionItem Header="@UiText[ChatBotUiTextKey.CorrectionHistory]" HeadingLevel="@HeadingLevel" Expanded="true">
     <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem" data-chatbot-correction-history="true">
         @AssociationReviewRendering.CodeRow(UiText[ChatBotUiTextKey.AssociationReviewCorrectionRevision], ChatBotCultureFormatter.FormatInvariantIdentifier(Progress.SourceVersion))
         @ChatBotMetadataRendering.TimeRow(UiText[ChatBotUiTextKey.PropagationStartedAtLabel], Progress.StartedAtUtc, Formatter.FormatDateTime(Progress.StartedAtUtc))
@@ -56,6 +56,10 @@
     /// <summary>Frozen items, owner responses and past escalations from a current routing read.</summary>
     [Parameter, EditorRequired]
     public AssociationCorrectionProgress Progress { get; set; } = default!;
+
+    /// <summary>Heading level applied to the sibling correction progress accordion items (default 2).</summary>
+    [Parameter]
+    public int HeadingLevel { get; set; } = 2;
 
     private string Owner(string owner) => owner == "ChatBot" ? owner : UiText[owner switch
     {

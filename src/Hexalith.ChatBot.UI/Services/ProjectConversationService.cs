@@ -5,6 +5,7 @@ using System.Text;
 
 using Hexalith.ChatBot.Client;
 using Hexalith.ChatBot.Client.Generated;
+using Hexalith.ChatBot.UI.State.AssociationReview;
 using Hexalith.ChatBot.UI.State.ProjectConversation;
 using DecideAiActionApprovalCommand = Hexalith.ChatBot.Contracts.Commands.DecideAiActionApproval;
 using CancelAiResponseGenerationCommand = Hexalith.ChatBot.Contracts.Commands.CancelAiResponseGeneration;
@@ -78,7 +79,7 @@ public sealed class ProjectConversationService(IChatBotClient client)
         CancellationToken cancellationToken = default)
     {
         AssociationRoutingStatus status = await _client
-            .GetAssociationRoutingStatusAsync(associationId, cancellationToken: cancellationToken)
+            .GetProjectAssociationExplanationAsync(projectId, associationId, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
         // Confirmation clears the comparison set. Only the current candidate's retained
@@ -93,6 +94,13 @@ public sealed class ProjectConversationService(IChatBotClient client)
                     .Select(input => input?.LearnedProvenance)
                     .OfType<AssociationLearnedSignalProvenance>()
                     .Where(signal => signal.TargetProjectId == current);
+        }
+
+        IReadOnlyList<AssociationLearnedSignalModel> mappedLearned = AssociationReviewService.MapLearnedSignals(learned);
+        bool? correctionInfluenceParticipated = status.CorrectionInfluenceParticipated;
+        if (correctionInfluenceParticipated == false)
+        {
+            mappedLearned = [];
         }
 
         return new ProjectAssociationWhyPanelModel(
@@ -132,7 +140,34 @@ public sealed class ProjectConversationService(IChatBotClient client)
             string.IsNullOrWhiteSpace(status.SafeNextAction) ? "none" : status.SafeNextAction)
         {
             MailboxAssociationContext = MailboxAssociationReviewStatus.FromRouting(status),
-            LearnedSignalEvaluations = AssociationReviewService.MapLearnedSignals(learned),
+            LearnedSignalEvaluations = mappedLearned,
+            DecisionKind = WireToken(status.DecisionKind),
+            RoutingReason = status.RoutingReason,
+            CandidateVisibilityRule = WireToken(status.CandidateVisibilityRule),
+            ActiveHighThreshold = status.ActiveHighThreshold,
+            RequiredEvidenceClasses = status.RequiredEvidenceClasses?.Select(WireToken).ToArray() ?? [],
+            EvidenceConflictFree = status.EvidenceConflictFree,
+            ExplanationAiInferenceUsed = status.ExplanationAiInferenceUsed,
+            CorrectionInfluenceParticipated = correctionInfluenceParticipated,
+            AiContextBlocked = status.AiContextBlocked,
+            OriginalDecisionSummary = MapOriginalDecisionSummary(status.OriginalDecisionSummary),
+            PermittedRationaleSummary = status.PermittedRationaleSummary,
+            DecisionNoteRedactionState = WireToken(status.DecisionNoteRedactionState),
+            CorrectionRationaleRedactionState = WireToken(status.CorrectionRationaleRedactionState),
+            DecisionEnvelopeId = status.DecisionEnvelopeId,
+            SuccessorAssociationId = status.SuccessorAssociationId ?? status.SupersededByAssociationId,
+            CorrectionKind = WireToken(status.CorrectionKind),
+            CorrectionActorId = status.CorrectionActorId,
+            CorrectionActorType = status.CorrectionActorType,
+            CorrectedAt = status.CorrectedAt,
+            RequiredStoreKeys = status.RequiredStoreKeys?.ToArray() ?? [],
+            CompletedStoreKeys = status.CompletedStoreKeys?.ToArray() ?? [],
+            FailedStoreKeys = status.FailedStoreKeys?.ToArray() ?? [],
+            PropagationProgressNumerator = status.PropagationProgressNumerator,
+            PropagationProgressDenominator = status.PropagationProgressDenominator,
+            DisabledActionReasonCodes = status.DisabledActionReasonCodes?.ToArray() ?? [],
+            CorrectionProgress = AssociationReviewService.MapCorrectionProgress(status),
+            CorrectionHistory = AssociationReviewService.MapCorrectionHistory(status),
         };
     }
 
@@ -640,6 +675,25 @@ public sealed class ProjectConversationService(IChatBotClient client)
             WireToken(entry.RedactionState),
             entry.ReasonCode);
 
+    private static ProjectAssociationOriginalDecisionModel? MapOriginalDecisionSummary(
+        Hexalith.ChatBot.Client.Generated.AssociationDecisionSummary? summary)
+        => summary is null
+            ? null
+            : new ProjectAssociationOriginalDecisionModel(
+                WireToken(summary.Outcome),
+                WireToken(summary.ThresholdBand),
+                summary.ConfidenceScore,
+                summary.ThresholdPolicyVersion,
+                summary.KernelVersion,
+                summary.DecidedAt,
+                WireToken(summary.RedactionState),
+                summary.ReasonCodes?.Select(WireToken).ToArray() ?? [],
+                WireToken(summary.DecisionKind),
+                summary.ActorId,
+                summary.ActorType,
+                summary.DecisionEnvelopeId,
+                summary.ProjectId);
+
     private static ProjectAssociationWhyEvidenceModel MapWhyEvidence(Hexalith.ChatBot.Client.Generated.AssociationEvidenceReference evidence)
         => new(
             evidence.EvidenceKind,
@@ -650,7 +704,12 @@ public sealed class ProjectConversationService(IChatBotClient client)
             WireToken(evidence.VisibilityState) ?? "available",
             WireToken(evidence.RedactionState) ?? "metadata_only",
             WireToken(evidence.FreshnessState) ?? "fresh",
-            evidence.ConfidenceContribution);
+            evidence.ConfidenceContribution)
+        {
+            ObservedAtUtc = evidence.ObservedAt,
+            ExpiresAtUtc = evidence.ExpiresAt,
+            RetentionClass = evidence.RetentionClass,
+        };
 
     private static string? WireToken<TEnum>(TEnum? value)
         where TEnum : struct, Enum

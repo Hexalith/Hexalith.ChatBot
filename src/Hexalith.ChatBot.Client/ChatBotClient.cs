@@ -108,6 +108,33 @@ public sealed partial class ChatBotClient : IChatBotClient
         string? taskId = null,
         string? intakeId = null,
         CancellationToken cancellationToken = default)
+        => GetAssociationRoutingStatusCoreAsync(associationId, correlationId, taskId, intakeId, projectId: null, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<AssociationRoutingStatus> GetProjectAssociationExplanationAsync(
+        string projectId,
+        string associationId,
+        string? correlationId = null,
+        string? taskId = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(projectId) ||
+            projectId.Contains("..", StringComparison.Ordinal) ||
+            !SafeProjectIdPattern().IsMatch(projectId))
+        {
+            throw new ArgumentException("Project identifiers must be stable metadata identifiers.", nameof(projectId));
+        }
+
+        return GetAssociationRoutingStatusCoreAsync(associationId, correlationId, taskId, intakeId: null, projectId, cancellationToken);
+    }
+
+    private Task<AssociationRoutingStatus> GetAssociationRoutingStatusCoreAsync(
+        string associationId,
+        string? correlationId,
+        string? taskId,
+        string? intakeId,
+        string? projectId,
+        CancellationToken cancellationToken)
     {
         if (!AssociationWorkflowId.TryParse(associationId, out AssociationWorkflowId parsedAssociationId))
         {
@@ -131,6 +158,7 @@ public sealed partial class ChatBotClient : IChatBotClient
         return _transportClient.GetAssociationRoutingStatusAsync(
             parsedAssociationId.Value,
             effectiveIntakeId,
+            projectId,
             effectiveCorrelationId,
             effectiveTaskId,
             cancellationToken);

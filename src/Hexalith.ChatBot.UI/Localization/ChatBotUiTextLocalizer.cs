@@ -405,6 +405,15 @@ public sealed class ChatBotUiTextLocalizer(IStringLocalizer<SharedResource> loca
             _ => ChatBotUiTextKey.DecisionUnavailableValue,
         });
 
+    /// <summary>Resolves a localized candidate-visibility rule description from the canonical wire token.</summary>
+    public string CandidateVisibilityRuleLabel(string? ruleToken)
+        => Get(ruleToken switch
+        {
+            "current-project-only" or "CurrentProjectOnly" => ChatBotUiTextKey.WhyProjectCandidateVisibilityCurrentProjectOnly,
+            "redacted-scope" or "RedactedScope" => ChatBotUiTextKey.WhyProjectCandidateVisibilityRedactedScope,
+            _ => ChatBotUiTextKey.WhyProjectCandidateVisibilityAuthorizedOnly,
+        });
+
     public string ApprovalEventKindLabel(string? kind)
         => Get(kind switch
         {

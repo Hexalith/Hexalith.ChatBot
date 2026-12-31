@@ -97,4 +97,7 @@ internal sealed record PublishedAssociationEvent(
     [property: JsonPropertyName("predecessorDecisionEnvelopeId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PredecessorDecisionEnvelopeId = null,
     [property: JsonPropertyName("predecessorDecisionSlotId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PredecessorDecisionSlotId = null,
     [property: JsonPropertyName("reason"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReprocessReason = null,
-    [property: JsonPropertyName("captureDigest"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CaptureDigest = null);
+    [property: JsonPropertyName("captureDigest"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CaptureDigest = null,
+    [property: JsonPropertyName("thresholds"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AssociationThresholdPolicySnapshot? Thresholds = null,
+    [property: JsonPropertyName("activeHighThreshold"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? ActiveHighThreshold = null,
+    [property: JsonPropertyName("requiredEvidenceClasses"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AssociationSignalClass>? RequiredEvidenceClasses = null);

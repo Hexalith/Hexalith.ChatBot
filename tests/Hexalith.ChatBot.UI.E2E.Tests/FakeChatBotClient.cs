@@ -23,6 +23,9 @@ internal sealed class FakeChatBotClient(string? submissionErrorCode = null) : IC
     /// <summary>Gets an optional callback for adjusting the typed association result at read time.</summary>
     public Action<AssociationRoutingStatus>? ConfigureAssociationRead { get; init; }
 
+    /// <summary>Optional override for project-scoped "Why this project" explanation reads.</summary>
+    public Func<string, string, CancellationToken, Task<AssociationRoutingStatus>>? ProjectAssociationExplanationRead { get; init; }
+
     /// <summary>Gets an optional complete audit response for metadata-boundary render tests.</summary>
     public OperationAuditHistory? AuditHistoryOverride { get; init; }
 
@@ -153,6 +156,16 @@ internal sealed class FakeChatBotClient(string? submissionErrorCode = null) : IC
             AcceptedAt = At,
             LastUpdatedAt = At,
         });
+
+    public Task<AssociationRoutingStatus> GetProjectAssociationExplanationAsync(
+        string projectId,
+        string associationId,
+        string? correlationId = null,
+        string? taskId = null,
+        CancellationToken cancellationToken = default)
+        => ProjectAssociationExplanationRead is not null
+            ? ProjectAssociationExplanationRead(projectId, associationId, cancellationToken)
+            : GetAssociationRoutingStatusAsync(associationId, correlationId, taskId, intakeId: null, cancellationToken);
 
     public Task<OperationAuditHistory> GetOperationAuditHistoryAsync(
         string operationId,

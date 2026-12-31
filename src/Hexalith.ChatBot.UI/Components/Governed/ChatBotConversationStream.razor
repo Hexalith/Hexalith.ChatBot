@@ -34,12 +34,18 @@
                             {
                                 <ChatBotDecisionConversationItem Item="@item"
                                                                  IdScope="@ItemIdScope"
+                                                                 ActiveWhyAssociationId="@ActiveWhyAssociationId"
+                                                                 WhyPanelId="@WhyPanelId"
+                                                                 OnWhyThisProjectTriggerCaptured="@OnWhyThisProjectTriggerCaptured"
                                                                  OnWhyThisProjectRequested="@OnWhyThisProjectRequested" />
                             }
                             else if (item.IsApprovalEvent)
                             {
                                 <ChatBotApprovalConversationItem Item="@item"
                                                                  IdScope="@ItemIdScope"
+                                                                 ActiveWhyAssociationId="@ActiveWhyAssociationId"
+                                                                 WhyPanelId="@WhyPanelId"
+                                                                 OnWhyThisProjectTriggerCaptured="@OnWhyThisProjectTriggerCaptured"
                                                                  OnWhyThisProjectRequested="@OnWhyThisProjectRequested" />
                             }
                             else if (item.IsFailureState)
@@ -56,6 +62,9 @@
                             {
                                 <ChatBotEmailConversationItem Item="@item"
                                                               IdScope="@ItemIdScope"
+                                                              ActiveWhyAssociationId="@ActiveWhyAssociationId"
+                                                              WhyPanelId="@WhyPanelId"
+                                                              OnWhyThisProjectTriggerCaptured="@OnWhyThisProjectTriggerCaptured"
                                                               OnWhyThisProjectRequested="@OnWhyThisProjectRequested" />
                             }
                         </li>
@@ -85,6 +94,18 @@
 
     [Parameter]
     public EventCallback<ProjectConversationItemModel> OnWhyThisProjectRequested { get; set; }
+
+    /// <summary>Optional callback capturing the trigger element ID for Why-this-project focus return.</summary>
+    [Parameter]
+    public EventCallback<string> OnWhyThisProjectTriggerCaptured { get; set; }
+
+    /// <summary>Association ID currently open in the Why-this-project panel, when any.</summary>
+    [Parameter]
+    public string? ActiveWhyAssociationId { get; set; }
+
+    /// <summary>Element ID of the open Why-this-project panel for <c>aria-controls</c>.</summary>
+    [Parameter]
+    public string? WhyPanelId { get; set; }
 
     /// <summary>
     /// Optional scope for the element ids every item builds from its item or association identity. It defaults to

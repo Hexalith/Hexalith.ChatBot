@@ -180,6 +180,9 @@
                                                Title="@UiText[ChatBotUiTextKey.ProjectConversationStream]"
                                                EmptyText="@UiText[ChatBotUiTextKey.ProjectConversationEmpty]"
                                                SafeNextAction="@UiText[ChatBotUiTextKey.ProjectConversationEmptySafeNextAction]"
+                                               ActiveWhyAssociationId="@State.Value.WhyPanel?.AssociationId"
+                                               WhyPanelId="@ActiveWhyPanelId"
+                                               OnWhyThisProjectTriggerCaptured="@CaptureWhyTriggerId"
                                                OnWhyThisProjectRequested="@OpenWhyThisProject" />
                 }
 
@@ -259,6 +262,12 @@
         </FcPageLayout>
     </MainContent>
     <ComplementaryPanel>
+        <div class="chatbot-visually-hidden"
+             role="status"
+             aria-live="polite"
+             aria-atomic="true"
+             data-chatbot-why-project-announcement="true">@_whyAnnouncement</div>
+
         @if (State.Value.IsWhyPanelLoading)
         {
             <ChatBotStatusBanner Kind="ChatBotFeedbackKind.Info"
@@ -284,9 +293,10 @@
         @if (State.Value.WhyPanel is { } whyPanel)
         {
             <ChatBotWhyProjectPanel Panel="@whyPanel"
+                                    FocusHeadingOnOpen="true"
                                     OnClose="@CloseWhyThisProject"
-                                    OnRetry="@(() => OpenWhyThisProjectByAssociation(whyPanel.AssociationId))"
-                                    OnOpenAssociation="@OpenWhyThisProjectByAssociation" />
+                                    OnRetry="@(() => RefreshWhyThisProject(whyPanel.AssociationId))"
+                                    OnOpenAssociation="@FollowWhyCorrectionLink" />
         }
 
         @if (Conversation is { } conversation)
@@ -371,6 +381,18 @@
 
     private string? _requestedProjectId;
     private bool _switchedProject;
+    private string? _lastWhyTriggerElementId;
+    private bool _pendingWhyFocusReturn;
+    private string? _whyAnnouncement;
+    private string? _lastAnnouncedWhySignature;
+    private string? _announcedExpiredAssociationId;
+    private bool _whyPendingRefreshAnnouncement;
+    private bool _whyPendingLinkAnnouncement;
+
+    private string? ActiveWhyPanelId
+        => State.Value.WhyPanel is { } panel
+            ? $"chatbot-why-project-panel-{panel.AssociationId}"
+            : null;
 
     // Dispatch a load once per project id. The previous guard re-fired on every parameter set while a load was in
     // flight or had failed (Conversation stays null in both cases), re-issuing the same failing request. It also
@@ -386,6 +408,7 @@
 
         _switchedProject = _requestedProjectId is not null;
         _requestedProjectId = ProjectId;
+        ResetWhyPanelLocalState();
         Dispatcher.Dispatch(new LoadProjectConversationAction(ProjectId));
     }
 
@@ -437,6 +460,13 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         await base.OnAfterRenderAsync(firstRender);
+        UpdateWhyAnnouncementFromState();
+        if (_pendingWhyFocusReturn && State.Value.WhyPanel is null && !State.Value.IsWhyPanelLoading)
+        {
+            _pendingWhyFocusReturn = false;
+            await ChatBotFocusInterop.FocusElementByIdAsync(Services, _lastWhyTriggerElementId).ConfigureAwait(true);
+        }
+
         if (firstRender && Services.GetService<MailboxAssociationProjectionSubscription>() is { } subscription)
         {
             _associationProjectionSubscription = subscription;
@@ -757,24 +787,173 @@
                     ? "loading"
                     : null;
 
+    private void CaptureWhyTriggerId(string triggerElementId)
+    {
+        if (!string.IsNullOrWhiteSpace(triggerElementId))
+        {
+            _lastWhyTriggerElementId = triggerElementId;
+        }
+    }
+
     private void OpenWhyThisProject(ProjectConversationItemModel item)
     {
         if (!string.IsNullOrWhiteSpace(item.ProjectId) && !string.IsNullOrWhiteSpace(item.AssociationId))
         {
+            _whyPendingRefreshAnnouncement = false;
+            _whyPendingLinkAnnouncement = false;
+            _lastAnnouncedWhySignature = null;
             Dispatcher.Dispatch(new OpenProjectAssociationWhyPanelAction(item.ProjectId, item.AssociationId));
         }
     }
 
-    private void OpenWhyThisProjectByAssociation(string associationId)
+    private void RefreshWhyThisProject(string associationId)
     {
         if (!string.IsNullOrWhiteSpace(ProjectId) && !string.IsNullOrWhiteSpace(associationId))
         {
+            _whyPendingRefreshAnnouncement = true;
+            _whyPendingLinkAnnouncement = false;
+            _lastAnnouncedWhySignature = null;
+            Dispatcher.Dispatch(new OpenProjectAssociationWhyPanelAction(ProjectId, associationId));
+        }
+    }
+
+    private void FollowWhyCorrectionLink(string associationId)
+    {
+        if (!string.IsNullOrWhiteSpace(ProjectId) && !string.IsNullOrWhiteSpace(associationId))
+        {
+            _whyPendingRefreshAnnouncement = false;
+            _whyPendingLinkAnnouncement = true;
+            _lastAnnouncedWhySignature = null;
             Dispatcher.Dispatch(new OpenProjectAssociationWhyPanelAction(ProjectId, associationId));
         }
     }
 
     private void CloseWhyThisProject()
-        => Dispatcher.Dispatch(new CloseProjectAssociationWhyPanelAction());
+    {
+        _pendingWhyFocusReturn = true;
+        _whyPendingRefreshAnnouncement = false;
+        _whyPendingLinkAnnouncement = false;
+        _lastAnnouncedWhySignature = null;
+        _announcedExpiredAssociationId = null;
+        _whyAnnouncement = UiText[ChatBotUiTextKey.WhyProjectAnnouncementClosed];
+        Dispatcher.Dispatch(new CloseProjectAssociationWhyPanelAction());
+    }
+
+    private void ResetWhyPanelLocalState()
+    {
+        _lastWhyTriggerElementId = null;
+        _pendingWhyFocusReturn = false;
+        _whyAnnouncement = null;
+        _lastAnnouncedWhySignature = null;
+        _announcedExpiredAssociationId = null;
+        _whyPendingRefreshAnnouncement = false;
+        _whyPendingLinkAnnouncement = false;
+    }
+
+    private void UpdateWhyAnnouncementFromState()
+    {
+        if (State.Value.WhyPanel is not { } panel)
+        {
+            // Clear stale announcements on 401/403 revocation or failed load while preserving an explicit close announcement.
+            if (!State.Value.IsWhyPanelLoading &&
+                !_pendingWhyFocusReturn &&
+                (_whyAnnouncement is not null &&
+                 !string.Equals(_whyAnnouncement, UiText[ChatBotUiTextKey.WhyProjectAnnouncementClosed], StringComparison.Ordinal)))
+            {
+                _whyAnnouncement = null;
+                _lastAnnouncedWhySignature = null;
+                _announcedExpiredAssociationId = null;
+                StateHasChanged();
+            }
+
+            return;
+        }
+
+        if (State.Value.IsWhyPanelLoading)
+        {
+            return;
+        }
+
+        // Never inspect or announce hidden evidence when the mailbox context is blocked or degraded.
+        if (panel.IsMailboxContextBlocked)
+        {
+            string blockedSignature = $"{panel.AssociationId}:blocked";
+            if (!string.Equals(_lastAnnouncedWhySignature, blockedSignature, StringComparison.Ordinal))
+            {
+                _lastAnnouncedWhySignature = blockedSignature;
+                _whyPendingRefreshAnnouncement = false;
+                _whyPendingLinkAnnouncement = false;
+                string blockedAnnouncement = UiText[ChatBotUiTextKey.WhyProjectUnavailable];
+                if (!string.Equals(_whyAnnouncement, blockedAnnouncement, StringComparison.Ordinal))
+                {
+                    _whyAnnouncement = blockedAnnouncement;
+                    StateHasChanged();
+                }
+            }
+
+            return;
+        }
+
+        string worstFreshness = ResolveWorstFreshness(panel.Evidence);
+        string signature = $"{panel.AssociationId}:{panel.SourceVersion}:{worstFreshness}:{panel.HasExpiredEvidence}";
+        if (string.Equals(_lastAnnouncedWhySignature, signature, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastAnnouncedWhySignature = signature;
+        string announcement;
+        if (panel.HasExpiredEvidence && !string.Equals(_announcedExpiredAssociationId, panel.AssociationId, StringComparison.Ordinal))
+        {
+            _announcedExpiredAssociationId = panel.AssociationId;
+            announcement = UiText.Get(ChatBotUiTextKey.WhyProjectAnnouncementExpiredOnceTemplate, panel.AssociationId);
+        }
+        else if (_whyPendingLinkAnnouncement)
+        {
+            announcement = UiText.Get(ChatBotUiTextKey.WhyProjectAnnouncementFollowedLinkTemplate, panel.AssociationId);
+        }
+        else if (_whyPendingRefreshAnnouncement)
+        {
+            announcement = UiText.Get(ChatBotUiTextKey.WhyProjectAnnouncementRefreshedTemplate, UiText.EvidenceFreshnessLabel(worstFreshness));
+        }
+        else
+        {
+            announcement = UiText.Get(ChatBotUiTextKey.WhyProjectAnnouncementOpenedTemplate, panel.AssociationId);
+        }
+
+        _whyPendingRefreshAnnouncement = false;
+        _whyPendingLinkAnnouncement = false;
+        if (!string.Equals(_whyAnnouncement, announcement, StringComparison.Ordinal))
+        {
+            _whyAnnouncement = announcement;
+            StateHasChanged();
+        }
+    }
+
+    private static string ResolveWorstFreshness(IReadOnlyList<ProjectAssociationWhyEvidenceModel> evidence)
+    {
+        if (evidence.Count == 0)
+        {
+            return "stale";
+        }
+
+        bool hasStale = false;
+        foreach (ProjectAssociationWhyEvidenceModel item in evidence)
+        {
+            string normalized = ChatBotWhyProjectOffSurfaceProjection.NormalizeFreshness(item.FreshnessState);
+            if (string.Equals(normalized, "expired", StringComparison.Ordinal))
+            {
+                return "expired";
+            }
+
+            if (string.Equals(normalized, "stale", StringComparison.Ordinal))
+            {
+                hasStale = true;
+            }
+        }
+
+        return hasStale ? "stale" : "fresh";
+    }
 
     private void SetComposerMode(ProjectConversationComposerMode mode)
         => Dispatcher.Dispatch(new SetProjectConversationComposerModeAction(mode));

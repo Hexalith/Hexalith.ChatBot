@@ -160,4 +160,40 @@ public sealed record AssociationRoutingStatus(
     /// <summary>Indicates that the immutable source was rescored against current candidates on resume after snapshot drift.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? RescoredOnResume { get; init; }
+
+    /// <summary>Rule governing which candidates are visible in this explanation (<c>authorized-candidates-only</c>, <c>current-project-only</c>, or <c>redacted-scope</c>).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CandidateVisibilityRule { get; init; }
+
+    /// <summary>Active auto-association high threshold (<c>T_high</c>) from the versioned policy snapshot used at scoring time.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? ActiveHighThreshold { get; init; }
+
+    /// <summary>Deterministic signal classes required by policy for automatic association.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<AssociationSignalClass>? RequiredEvidenceClasses { get; init; }
+
+    /// <summary>Whether scoring established absence of conflicting deterministic evidence.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? EvidenceConflictFree { get; init; }
+
+    /// <summary>Whether AI model inference participated in this association decision (<see langword="false"/> for deterministic associations).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ExplanationAiInferenceUsed { get; init; }
+
+    /// <summary>Whether a versioned correction-derived policy signal actually participated in scoring this association.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CorrectionInfluenceParticipated { get; init; }
+
+    /// <summary>Whether AI context remains blocked for the affected Project(s) while correction propagation is in progress or delayed.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AiContextBlocked { get; init; }
+
+    /// <summary>Immutable original decision summary preserved without overwrite when superseded by human confirmation or correction.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AssociationDecisionSummary? OriginalDecisionSummary { get; init; }
+
+    /// <summary>Authorized, post-redaction rationale summary for human decisions or corrections; never persisted in metadata-only read models.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PermittedRationaleSummary { get; init; }
 }

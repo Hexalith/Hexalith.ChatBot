@@ -219,7 +219,10 @@ body {
 .chatbot-failure-conversation-item__reason,
 .chatbot-ai-outcome-conversation-item__reason,
 .chatbot-why-project-panel__evidence-row,
-.chatbot-why-project-panel__state {
+.chatbot-why-project-panel__state,
+.chatbot-why-project-panel__derived,
+.chatbot-why-project-panel__lineage,
+.chatbot-why-project-panel__expired-callout {
     margin: 0;
     overflow-wrap: anywhere;
 }
@@ -418,6 +421,9 @@ body {
     .chatbot-why-project-panel,
     .chatbot-why-project-panel__evidence-row,
     .chatbot-why-project-panel__state,
+    .chatbot-why-project-panel__derived,
+    .chatbot-why-project-panel__lineage,
+    .chatbot-why-project-panel__expired-callout,
     .chatbot-conversation-status-summary,
     .chatbot-conversation-status-summary__reason,
     .chatbot-conversation-classification,

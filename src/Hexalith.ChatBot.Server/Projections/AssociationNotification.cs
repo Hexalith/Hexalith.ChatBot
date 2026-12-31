@@ -78,4 +78,6 @@ internal sealed record AssociationNotification(
     string? FailureReasonCode = null,
     int? AttemptCount = null,
     string? RetryProfileVersion = null,
-    bool RescoredOnResume = false);
+    bool RescoredOnResume = false,
+    double? ActiveHighThreshold = null,
+    IReadOnlyList<AssociationSignalClass>? RequiredEvidenceClasses = null);

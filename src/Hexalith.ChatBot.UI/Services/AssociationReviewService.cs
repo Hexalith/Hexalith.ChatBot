@@ -131,7 +131,7 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
 
     // Keep an immutable copy of the authorized read. Legacy store keys and correction actor data never
     // stand in for owner outcomes. A degraded mailbox context cannot carry correction details.
-    private static Queries.AssociationCorrectionProgress? MapCorrectionProgress(AssociationRoutingStatus status)
+    internal static Queries.AssociationCorrectionProgress? MapCorrectionProgress(AssociationRoutingStatus status)
     {
         if (status.MailboxAssociationContext?.State != Client.Generated.MailboxAssociationContextState.Current ||
             status.LifecycleState is not (Client.Generated.LifecycleState.Correcting or
@@ -143,8 +143,54 @@ public sealed class AssociationReviewService(IChatBotClient client, ChatBotUiTex
 
         // NSwag enforces required fields but not the identifier patterns. Refuse the entire read
         // instead of rendering a raw owner resource or silently dropping an obligation.
-        if (!ChatBotIdentity.IsValidUlid(status.OperationId) || !ChatBotIdentity.IsValidUlid(status.CorrelationId) ||
-            progress.Items.Count == 0 || progress.Items.Any(item => item is null || !OpaqueId(item.ItemId)) ||
+        if (!ChatBotIdentity.IsValidUlid(status.OperationId) || !ChatBotIdentity.IsValidUlid(status.CorrelationId))
+        {
+            throw new InvalidDataException("Invalid correction progress reference.");
+        }
+
+        return MapCorrectionProgressRecord(progress);
+    }
+
+    internal static IReadOnlyList<Queries.AssociationCorrectionHistoryEntry> MapCorrectionHistory(
+        AssociationRoutingStatus status)
+    {
+        if (status.MailboxAssociationContext?.State != Client.Generated.MailboxAssociationContextState.Current ||
+            status.CorrectionHistory is not { Count: > 0 } history)
+        {
+            return [];
+        }
+
+        List<Queries.AssociationCorrectionHistoryEntry> mapped = [];
+        foreach (Client.Generated.AssociationCorrectionHistoryEntry entry in history)
+        {
+            if (entry is null || entry.Progress is null)
+            {
+                continue;
+            }
+
+            if (!ChatBotIdentity.IsValidUlid(entry.OperationId) || !ChatBotIdentity.IsValidUlid(entry.CorrelationId))
+            {
+                throw new InvalidDataException("Invalid correction history reference.");
+            }
+
+            mapped.Add(new Queries.AssociationCorrectionHistoryEntry(
+                entry.AssociationId,
+                entry.CorrectionId,
+                entry.PriorProjectId,
+                entry.CorrectedProjectId,
+                entry.OperationId,
+                entry.CorrelationId,
+                entry.EstimatedCompletionAtUtc,
+                MapCorrectionProgressRecord(entry.Progress)));
+        }
+
+        return mapped;
+    }
+
+    private static Queries.AssociationCorrectionProgress MapCorrectionProgressRecord(
+        Client.Generated.AssociationCorrectionProgress progress)
+    {
+        if (progress.Items.Count == 0 || progress.Items.Any(item => item is null || !OpaqueId(item.ItemId)) ||
             progress.Incidents.Any(incident => incident is null || !OpaqueId(incident.IncidentId)))
         {
             throw new InvalidDataException("Invalid correction progress reference.");

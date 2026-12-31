@@ -1235,17 +1235,19 @@ public static class ClientGenerationTests
             });
         }
 
-        public Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? intakeId, string? x_Correlation_Id, string? x_Hexalith_Task_Id)
-            => GetAssociationRoutingStatusAsync(associationId, intakeId, x_Correlation_Id, x_Hexalith_Task_Id, CancellationToken.None);
+        public Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? intakeId, string? projectId, string? x_Correlation_Id, string? x_Hexalith_Task_Id)
+            => GetAssociationRoutingStatusAsync(associationId, intakeId, projectId, x_Correlation_Id, x_Hexalith_Task_Id, CancellationToken.None);
 
         public Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(
             string associationId,
             string? intakeId,
+            string? projectId,
             string? x_Correlation_Id,
             string? x_Hexalith_Task_Id,
             CancellationToken cancellationToken)
         {
             LastAssociationId = associationId;
+            LastProjectId = projectId;
             LastCorrelationId = x_Correlation_Id;
             LastTaskId = x_Hexalith_Task_Id;
 

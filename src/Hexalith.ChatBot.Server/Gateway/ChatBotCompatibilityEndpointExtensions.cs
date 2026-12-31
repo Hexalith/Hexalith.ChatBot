@@ -196,6 +196,7 @@ internal static class ChatBotCompatibilityEndpointExtensions
             async (
                 string associationId,
                 string? intakeId,
+                string? projectId,
                 HttpContext httpContext,
                 IServiceProvider serviceProvider,
                 IChatBotProblemDetailsFactory problemDetailsFactory,
@@ -205,7 +206,8 @@ internal static class ChatBotCompatibilityEndpointExtensions
                 if (!AssociationWorkflowId.TryParse(associationId, out AssociationWorkflowId parsedAssociationId) ||
                     (intakeId is not null && (!MailboxMessageIntakeId.TryParse(intakeId, out MailboxMessageIntakeId parsedIntakeId) ||
                         !string.Equals(parsedIntakeId.Value, intakeId, StringComparison.Ordinal) ||
-                        string.Equals(parsedIntakeId.Value, parsedAssociationId.Value, StringComparison.Ordinal))))
+                        string.Equals(parsedIntakeId.Value, parsedAssociationId.Value, StringComparison.Ordinal))) ||
+                    (projectId is not null && !ProjectConversationKeySegment.IsSafeProjectId(projectId)))
                 {
                     return CommandGatewayHttpResults.ToHttpResult(ChatBotGatewayResult.Denied(
                         problemDetailsFactory.CreateAuthorizationProblem(
@@ -217,7 +219,7 @@ internal static class ChatBotCompatibilityEndpointExtensions
                 return await ExecuteReadQueryAsync(
                     parsedAssociationId.Value,
                     ChatBotReadQueryTypes.AssociationRoutingStatus,
-                    new AssociationRoutingStatusQuery(associationId, correlationContext.TaskId, intakeId),
+                    new AssociationRoutingStatusQuery(associationId, correlationContext.TaskId, intakeId, projectId),
                     httpContext,
                     serviceProvider,
                     problemDetailsFactory,

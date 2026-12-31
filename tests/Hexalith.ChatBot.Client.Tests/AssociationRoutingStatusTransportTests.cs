@@ -27,6 +27,7 @@ public sealed class AssociationRoutingStatusTransportTests
         AssociationRoutingStatus status = await client.GetAssociationRoutingStatusAsync(
             AssociationId,
             null,
+            null,
             CorrelationId,
             TaskId,
             TestContext.Current.CancellationToken);
@@ -68,7 +69,7 @@ public sealed class AssociationRoutingStatusTransportTests
         var client = NewClient(new CapturingHandler(HttpStatusCode.OK, body.ToJsonString()));
 
         var status = await client.GetAssociationRoutingStatusAsync(
-            AssociationId, null, CorrelationId, TaskId, TestContext.Current.CancellationToken);
+            AssociationId, null, null, CorrelationId, TaskId, TestContext.Current.CancellationToken);
 
         status.CurrentProjectId.ShouldBe("project-001");
         status.PriorProjectId.ShouldBeNull();
@@ -96,7 +97,7 @@ public sealed class AssociationRoutingStatusTransportTests
         var client = NewClient(new CapturingHandler(HttpStatusCode.OK, body.ToJsonString()));
 
         var status = await client.GetAssociationRoutingStatusAsync(
-            AssociationId, null, CorrelationId, TaskId, TestContext.Current.CancellationToken);
+            AssociationId, null, null, CorrelationId, TaskId, TestContext.Current.CancellationToken);
 
         status.CorrectionProgress.ShouldNotBeNull().Items.Single().State.ShouldBe("outstanding");
         var previous = status.CorrectionHistory.ShouldNotBeNull();
@@ -129,7 +130,7 @@ public sealed class AssociationRoutingStatusTransportTests
         var client = NewClient(new CapturingHandler(HttpStatusCode.OK, body.ToJsonString()));
 
         var status = await client.GetAssociationRoutingStatusAsync(
-            AssociationId, null, CorrelationId, TaskId, TestContext.Current.CancellationToken);
+            AssociationId, null, null, CorrelationId, TaskId, TestContext.Current.CancellationToken);
 
         status.LifecycleState.ShouldBe(LifecycleState.Deferred);
         status.CanResume.ShouldBe(true);
@@ -184,7 +185,7 @@ public sealed class AssociationRoutingStatusTransportTests
         GeneratedClient client = NewClient(new CapturingHandler(httpStatus, ProblemBody(expectedStatus, expectedCategory, expectedClientAction)));
 
         HexalithChatBotApiException<ProblemDetails> exception = await Should.ThrowAsync<HexalithChatBotApiException<ProblemDetails>>(
-            () => client.GetAssociationRoutingStatusAsync(AssociationId, null, CorrelationId, TaskId, TestContext.Current.CancellationToken));
+            () => client.GetAssociationRoutingStatusAsync(AssociationId, null, null, CorrelationId, TaskId, TestContext.Current.CancellationToken));
 
         exception.StatusCode.ShouldBe(expectedStatus);
         exception.Result.Status.ShouldBe(expectedStatus);

@@ -32,8 +32,19 @@ public sealed class WhyProjectCorrectionProgressBrowserTests
         ILocator panel = page.Locator(Panel);
         ILocator progress = panel.GetByText(action, new() { Exact = true });
         await Assertions.Expect(progress).ToBeVisibleAsync().ConfigureAwait(true);
-        await panel.Locator("header fluent-button").FocusAsync().ConfigureAwait(true);
-        await page.Keyboard.PressAsync("Tab").ConfigureAwait(true);
+        await panel.Locator("[data-chatbot-why-close='true']").FocusAsync().ConfigureAwait(true);
+        bool reachedProgress = false;
+        for (int tab = 0; tab < 8; tab++)
+        {
+            await page.Keyboard.PressAsync("Tab").ConfigureAwait(true);
+            if (await progress.EvaluateAsync<bool>("el => el === document.activeElement || el.contains(document.activeElement)").ConfigureAwait(true))
+            {
+                reachedProgress = true;
+                break;
+            }
+        }
+
+        reachedProgress.ShouldBeTrue("View correction progress link should be reachable by keyboard Tab from the Why panel header.");
         await Assertions.Expect(progress).ToBeFocusedAsync().ConfigureAwait(true);
         int reads = client.AssociationReadCount;
         await page.Keyboard.PressAsync("Enter").ConfigureAwait(true);
@@ -62,8 +73,8 @@ public sealed class WhyProjectCorrectionProgressBrowserTests
         IPage page = await OpenPanelAsync(context, fixture.BaseUri, "en").ConfigureAwait(true);
         ILocator panel = page.Locator(Panel);
         await Assertions.Expect(panel.Locator("[href], [role=link], [data-chatbot-correction-link]")).ToHaveCountAsync(0).ConfigureAwait(true);
-        await Assertions.Expect(panel.Locator("fluent-button")).ToHaveCountAsync(1).ConfigureAwait(true);
-        await panel.Locator("header fluent-button").PressAsync("Enter").ConfigureAwait(true);
+        await panel.Locator("[data-chatbot-why-close='true']").FocusAsync().ConfigureAwait(true);
+        await panel.Locator("[data-chatbot-why-close='true']").PressAsync("Enter").ConfigureAwait(true);
         await Assertions.Expect(panel).ToHaveCountAsync(0).ConfigureAwait(true);
         page.Url.ShouldBe(fixture.BaseUri + Conversation);
         client.AssociationReadCount.ShouldBe(1);

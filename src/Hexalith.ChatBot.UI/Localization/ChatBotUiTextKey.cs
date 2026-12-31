@@ -986,6 +986,42 @@ public static class ChatBotUiTextKey
     public const string WhyProjectViewCorrectionProgress = "WhyProject_ViewCorrectionProgress";
     public const string WhyProjectSupersedingCorrectionTemplate = "WhyProject_SupersedingCorrection_Template";
     public const string WhyProjectUnavailable = "WhyProject_Unavailable";
+    public const string WhyProjectAuthoritativeSectionTitle = "WhyProject_AuthoritativeSection_Title";
+    public const string WhyProjectAuthoritativeChannelBadge = "WhyProject_AuthoritativeChannel_Badge";
+    public const string WhyProjectDerivedSectionTitle = "WhyProject_DerivedSection_Title";
+    public const string WhyProjectDerivedChannelBadge = "WhyProject_DerivedChannel_Badge";
+    public const string WhyProjectLineageSectionTitle = "WhyProject_LineageSection_Title";
+    public const string WhyProjectDispositionLabel = "WhyProject_Disposition_Label";
+    public const string WhyProjectReasonLabel = "WhyProject_Reason_Label";
+    public const string WhyProjectCandidateVisibilityRuleLabel = "WhyProject_CandidateVisibilityRule_Label";
+    public const string WhyProjectCandidateVisibilityAuthorizedOnly = "WhyProject_CandidateVisibility_AuthorizedOnly";
+    public const string WhyProjectCandidateVisibilityCurrentProjectOnly = "WhyProject_CandidateVisibility_CurrentProjectOnly";
+    public const string WhyProjectCandidateVisibilityRedactedScope = "WhyProject_CandidateVisibility_RedactedScope";
+    public const string WhyProjectActiveHighThresholdLabel = "WhyProject_ActiveHighThreshold_Label";
+    public const string WhyProjectRequiredEvidenceLabel = "WhyProject_RequiredEvidence_Label";
+    public const string WhyProjectConflictPostureLabel = "WhyProject_ConflictPosture_Label";
+    public const string WhyProjectConflictFreeValue = "WhyProject_ConflictFree_Value";
+    public const string WhyProjectConflictDetectedValue = "WhyProject_ConflictDetected_Value";
+    public const string WhyProjectDeterministicNoAiNotice = "WhyProject_DeterministicNoAi_Notice";
+    public const string WhyProjectEvidenceObservedAtLabel = "WhyProject_EvidenceObservedAt_Label";
+    public const string WhyProjectEvidenceExpiresAtLabel = "WhyProject_EvidenceExpiresAt_Label";
+    public const string WhyProjectEvidenceExpiredEffect = "WhyProject_EvidenceExpired_Effect";
+    public const string WhyProjectRefreshAction = "WhyProject_Refresh_Action";
+    public const string WhyProjectOpenReviewAction = "WhyProject_OpenReview_Action";
+    public const string WhyProjectOriginalDecisionTitle = "WhyProject_OriginalDecision_Title";
+    public const string WhyProjectPermittedRationaleLabel = "WhyProject_PermittedRationale_Label";
+    public const string WhyProjectRationaleRedactedNotice = "WhyProject_RationaleRedacted_Notice";
+    public const string WhyProjectPredecessorLinkTemplate = "WhyProject_PredecessorLink_Template";
+    public const string WhyProjectSuccessorLinkTemplate = "WhyProject_SuccessorLink_Template";
+    public const string WhyProjectPropagationAcknowledgedLabel = "WhyProject_PropagationAcknowledged_Label";
+    public const string WhyProjectPropagationRemainingLabel = "WhyProject_PropagationRemaining_Label";
+    public const string WhyProjectPropagationFailedLabel = "WhyProject_PropagationFailed_Label";
+    public const string WhyProjectAiContextBlockedNotice = "WhyProject_AiContextBlocked_Notice";
+    public const string WhyProjectAnnouncementOpenedTemplate = "WhyProject_Announcement_OpenedTemplate";
+    public const string WhyProjectAnnouncementClosed = "WhyProject_Announcement_Closed";
+    public const string WhyProjectAnnouncementRefreshedTemplate = "WhyProject_Announcement_RefreshedTemplate";
+    public const string WhyProjectAnnouncementExpiredOnceTemplate = "WhyProject_Announcement_ExpiredOnceTemplate";
+    public const string WhyProjectAnnouncementFollowedLinkTemplate = "WhyProject_Announcement_FollowedLinkTemplate";
 
     public const string ClassificationAccessible = "Classification_Accessible";
     public const string ClassificationKindInformational = "Classification_Kind_Informational";
@@ -2530,5 +2566,41 @@ public static class ChatBotUiTextKey
         ParticipantOffSurfaceDisabledReason,
         ParticipantOffSurfaceEscalationGuidance,
         ParticipantExplanationDisclosedTemplate,
+        WhyProjectAuthoritativeSectionTitle,
+        WhyProjectAuthoritativeChannelBadge,
+        WhyProjectDerivedSectionTitle,
+        WhyProjectDerivedChannelBadge,
+        WhyProjectLineageSectionTitle,
+        WhyProjectDispositionLabel,
+        WhyProjectReasonLabel,
+        WhyProjectCandidateVisibilityRuleLabel,
+        WhyProjectCandidateVisibilityAuthorizedOnly,
+        WhyProjectCandidateVisibilityCurrentProjectOnly,
+        WhyProjectCandidateVisibilityRedactedScope,
+        WhyProjectActiveHighThresholdLabel,
+        WhyProjectRequiredEvidenceLabel,
+        WhyProjectConflictPostureLabel,
+        WhyProjectConflictFreeValue,
+        WhyProjectConflictDetectedValue,
+        WhyProjectDeterministicNoAiNotice,
+        WhyProjectEvidenceObservedAtLabel,
+        WhyProjectEvidenceExpiresAtLabel,
+        WhyProjectEvidenceExpiredEffect,
+        WhyProjectRefreshAction,
+        WhyProjectOpenReviewAction,
+        WhyProjectOriginalDecisionTitle,
+        WhyProjectPermittedRationaleLabel,
+        WhyProjectRationaleRedactedNotice,
+        WhyProjectPredecessorLinkTemplate,
+        WhyProjectSuccessorLinkTemplate,
+        WhyProjectPropagationAcknowledgedLabel,
+        WhyProjectPropagationRemainingLabel,
+        WhyProjectPropagationFailedLabel,
+        WhyProjectAiContextBlockedNotice,
+        WhyProjectAnnouncementOpenedTemplate,
+        WhyProjectAnnouncementClosed,
+        WhyProjectAnnouncementRefreshedTemplate,
+        WhyProjectAnnouncementExpiredOnceTemplate,
+        WhyProjectAnnouncementFollowedLinkTemplate,
     ];
 }

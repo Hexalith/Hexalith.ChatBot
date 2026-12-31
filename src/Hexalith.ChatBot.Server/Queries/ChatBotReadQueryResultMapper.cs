@@ -212,6 +212,9 @@ internal static class ChatBotReadQueryResultMapper
             "chatbot.task-intent-review.v1");
 
     public static AssociationRoutingStatus BuildAssociationRoutingStatus(AssociationCandidateView view, string requestCorrelationId)
+        => BuildAssociationRoutingStatus(view, requestCorrelationId, nowUtc: null);
+
+    public static AssociationRoutingStatus BuildAssociationRoutingStatus(AssociationCandidateView view, string requestCorrelationId, DateTimeOffset? nowUtc)
     {
         (string? owner, string? action) = view.LifecycleState switch
         {
@@ -227,8 +230,34 @@ internal static class ChatBotReadQueryResultMapper
         {
             action = committedAction;
         }
-        string[] disabledReasons = BuildAssociationDisabledReasons(view);
+
+        IReadOnlyList<AssociationReasonCode> reasonCodes = BuildAssociationReasonCodes(view);
+        IReadOnlyList<AssociationEvidenceReference> evidenceRefs = BuildAssociationEvidenceRefs(view, nowUtc);
+        string[] disabledReasons = BuildAssociationDisabledReasons(view, evidenceRefs);
         string[] nextActions = BuildAssociationNextActionCodes(view);
+        bool hasParticipatingLearnedSignal = view.LearnedSignalEvaluations is { Count: > 0 } &&
+            view.LearnedSignalEvaluations.Any(IsParticipatingLearnedSignal);
+        bool hasConflict = reasonCodes.Contains(AssociationReasonCode.ConflictingDeterministicEvidence) ||
+            reasonCodes.Contains(AssociationReasonCode.CorrectionLearnedSignalDeterministicConflict) ||
+            view.Exclusions.Any(static exclusion => exclusion.State == AssociationExclusionState.Conflict);
+        double? activeHighThreshold = view.ActiveHighThreshold ??
+            (string.Equals(view.ThresholdPolicyVersion, AssociationThresholdPolicySnapshot.DefaultM0.PolicyVersion, StringComparison.Ordinal)
+                ? AssociationThresholdPolicySnapshot.DefaultM0High
+                : null);
+        IReadOnlyList<AssociationSignalClass>? requiredEvidenceClasses = view.RequiredEvidenceClasses is { Count: > 0 }
+            ? view.RequiredEvidenceClasses
+            : view.Outcome == AssociationScoringOutcome.AutoAssociated && reasonCodes.Contains(AssociationReasonCode.RequiredEvidencePresent)
+                ? view.Candidates
+                    .SelectMany(static candidate => candidate.ConfidenceInputs)
+                    .Select(static input => input.SignalClass)
+                    .Where(static signal => signal is AssociationSignalClass.ExplicitProjectIdentifier or AssociationSignalClass.MailboxRoutingRule or AssociationSignalClass.ConversationThreadIdentifier)
+                    .Distinct()
+                    .ToArray()
+                : null;
+        if (requiredEvidenceClasses is { Count: 0 })
+        {
+            requiredEvidenceClasses = null;
+        }
 
         return new AssociationRoutingStatus(
             view.AssociationId,
@@ -240,11 +269,11 @@ internal static class ChatBotReadQueryResultMapper
             view.Outcome,
             view.ThresholdBand,
             view.ConfidenceScore,
-            BuildAssociationReasonCodes(view),
+            reasonCodes,
             view.LifecycleState is LifecycleState.Rejected or LifecycleState.Deferred ? [] : view.Candidates,
             view.Exclusions,
             view.ThresholdPolicyVersion,
-            BuildAssociationEvidenceRefs(view),
+            evidenceRefs,
             view.DerivationKernelVersion,
             view.DetectedAt,
             view.SourceProvenance,
@@ -320,8 +349,24 @@ internal static class ChatBotReadQueryResultMapper
                 : null,
             PriorOutcome = BuildAssociationPriorOutcome(view, requestCorrelationId),
             RescoredOnResume = view.RescoredOnResume ? true : null,
+            CandidateVisibilityRule = view.CanProject && view.Candidates.Count <= 1
+                ? "current-project-only"
+                : "authorized-candidates-only",
+            ActiveHighThreshold = activeHighThreshold,
+            RequiredEvidenceClasses = requiredEvidenceClasses,
+            EvidenceConflictFree = !hasConflict,
+            ExplanationAiInferenceUsed = false,
+            CorrectionInfluenceParticipated = hasParticipatingLearnedSignal,
+            AiContextBlocked = view.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed || view.IsCorrectedContextStale,
+            OriginalDecisionSummary = view.OriginalDecisionSummary,
         };
     }
+
+    internal static bool IsParticipatingLearnedSignal(AssociationLearnedSignalProvenance signal)
+        => signal is not null &&
+            signal.AppliedContribution > 0.0 &&
+            signal.ReasonCode == AssociationReasonCode.CorrectionLearnedSignalApplied &&
+            !string.Equals(signal.RedactionState, "redacted", StringComparison.OrdinalIgnoreCase);
 
     private static OperationPriorOutcome? BuildAssociationPriorOutcome(AssociationCandidateView view, string requestCorrelationId)
     {
@@ -912,7 +957,9 @@ internal static class ChatBotReadQueryResultMapper
             .ToArray();
     }
 
-    private static IReadOnlyList<AssociationEvidenceReference> BuildAssociationEvidenceRefs(AssociationCandidateView view)
+    private static IReadOnlyList<AssociationEvidenceReference> BuildAssociationEvidenceRefs(
+        AssociationCandidateView view,
+        DateTimeOffset? nowUtc = null)
     {
         Dictionary<string, AssociationConfidenceInput> confidenceByReference = view.Candidates
             .SelectMany(static candidate => candidate.ConfidenceInputs)
@@ -921,7 +968,7 @@ internal static class ChatBotReadQueryResultMapper
 
         AssociationEvidenceReference[] candidateRefs = view.Candidates
             .SelectMany(static candidate => candidate.EvidenceRefs)
-            .Select(reference => EnrichAssociationEvidence(reference, confidenceByReference))
+            .Select(reference => EnrichAssociationEvidence(reference, confidenceByReference, view.DetectedAt, nowUtc))
             .ToArray();
         AssociationEvidenceReference[] exclusionRefs = view.Exclusions
             .Select(static exclusion => new AssociationEvidenceReference(
@@ -942,16 +989,34 @@ internal static class ChatBotReadQueryResultMapper
 
     private static AssociationEvidenceReference EnrichAssociationEvidence(
         AssociationEvidenceReference reference,
-        IReadOnlyDictionary<string, AssociationConfidenceInput> confidenceByReference)
+        IReadOnlyDictionary<string, AssociationConfidenceInput> confidenceByReference,
+        DateTimeOffset detectedAt,
+        DateTimeOffset? nowUtc)
     {
+        string visibility = reference.VisibilityState ?? "available";
+        string redaction = reference.RedactionState ?? "metadata_only";
+        string freshness = reference.FreshnessState ?? "fresh";
+        if (nowUtc is { } now && reference.ExpiresAtUtc is { } expiresAt && expiresAt <= now)
+        {
+            freshness = "expired";
+        }
+
+        DateTimeOffset? observedAt = reference.ObservedAtUtc ??
+            (!string.Equals(visibility, "redacted", StringComparison.OrdinalIgnoreCase) &&
+             !string.Equals(redaction, "redacted", StringComparison.OrdinalIgnoreCase) &&
+             detectedAt != default
+                ? detectedAt
+                : null);
+
         if (!confidenceByReference.TryGetValue(reference.EvidenceReference, out AssociationConfidenceInput? input))
         {
             return reference with
             {
                 MatchedValueDisplayToken = reference.MatchedValueDisplayToken ?? SafeEvidenceDisplayToken(reference.EvidenceReference),
-                VisibilityState = reference.VisibilityState ?? "available",
-                RedactionState = reference.RedactionState ?? "metadata_only",
-                FreshnessState = reference.FreshnessState ?? "fresh",
+                VisibilityState = visibility,
+                RedactionState = redaction,
+                FreshnessState = freshness,
+                ObservedAtUtc = observedAt,
             };
         }
 
@@ -959,10 +1024,11 @@ internal static class ChatBotReadQueryResultMapper
         {
             SignalClass = reference.SignalClass ?? SignalClassWireValue(input.SignalClass),
             MatchedValueDisplayToken = reference.MatchedValueDisplayToken ?? SafeEvidenceDisplayToken(reference.EvidenceReference),
-            VisibilityState = reference.VisibilityState ?? "available",
-            RedactionState = reference.RedactionState ?? "metadata_only",
-            FreshnessState = reference.FreshnessState ?? "fresh",
+            VisibilityState = visibility,
+            RedactionState = redaction,
+            FreshnessState = freshness,
             ConfidenceContribution = reference.ConfidenceContribution ?? input.Weight,
+            ObservedAtUtc = observedAt,
         };
     }
 
@@ -988,9 +1054,16 @@ internal static class ChatBotReadQueryResultMapper
             _ => signalClass.ToString(),
         };
 
-    private static string[] BuildAssociationDisabledReasons(AssociationCandidateView view)
+    private static string[] BuildAssociationDisabledReasons(
+        AssociationCandidateView view,
+        IReadOnlyList<AssociationEvidenceReference> evidenceRefs)
     {
         List<string> reasons = [];
+
+        if (evidenceRefs.Any(static evidence => string.Equals(evidence.FreshnessState, "expired", StringComparison.OrdinalIgnoreCase)))
+        {
+            reasons.Add("evidence-expired");
+        }
 
         if (view.Candidates.Count == 0 && !view.CanProject)
         {

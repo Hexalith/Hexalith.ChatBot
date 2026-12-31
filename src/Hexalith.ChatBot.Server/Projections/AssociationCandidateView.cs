@@ -123,6 +123,18 @@ public sealed record AssociationCandidateView(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool RescoredOnResume { get; init; }
 
+    /// <summary>Active auto-association high threshold (<c>T_high</c>) from the versioned policy snapshot used at scoring time.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? ActiveHighThreshold { get; init; }
+
+    /// <summary>Deterministic signal classes required by policy for automatic association.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<AssociationSignalClass>? RequiredEvidenceClasses { get; init; }
+
+    /// <summary>Immutable original decision summary preserved when a later confirmation or correction supersedes it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Contracts.Queries.AssociationDecisionSummary? OriginalDecisionSummary { get; init; }
+
     /// <summary>Checks immutable source metadata before carrying evidence between revisions.</summary>
     internal bool IsCompatibleSource(string tenantId, string associationId, string intakeId,
         string mailboxId, string conversationId, string? threadId, string retention, string redaction, string? capture)

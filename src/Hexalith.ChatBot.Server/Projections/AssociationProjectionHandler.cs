@@ -240,6 +240,8 @@ internal sealed class AssociationProjectionHandler
             ExternalSender = existing.ExternalSender,
             StrictnessPolicy = existing.StrictnessPolicy,
             RoutingReason = existing.RoutingReason,
+            ActiveHighThreshold = existing.ActiveHighThreshold,
+            RequiredEvidenceClasses = existing.RequiredEvidenceClasses,
         });
         return enriched is not null && existing.CorrectionProgress is { } progress
             ? progress.Advance(existing, published, enriched)
@@ -495,6 +497,11 @@ internal sealed class AssociationProjectionHandler
             AttemptCount = notification.AttemptCount ?? (notification.LifecycleState == LifecycleState.Failed ? existing?.AttemptCount : null),
             RetryProfileVersion = notification.RetryProfileVersion ?? (notification.LifecycleState == LifecycleState.Failed ? existing?.RetryProfileVersion : null),
             RescoredOnResume = notification.RescoredOnResume,
+            ActiveHighThreshold = notification.ActiveHighThreshold ?? existing?.ActiveHighThreshold,
+            RequiredEvidenceClasses = notification.RequiredEvidenceClasses is { Count: > 0 }
+                ? notification.RequiredEvidenceClasses
+                : existing?.RequiredEvidenceClasses,
+            OriginalDecisionSummary = ResolveOriginalDecisionSummary(existing, notification, startsNewCorrection),
         };
         if (!view.CanProject)
         {
@@ -526,6 +533,47 @@ internal sealed class AssociationProjectionHandler
         await ProjectConversationAsync(view, runSideEffects, cancellationToken).ConfigureAwait(false);
         await ReconcileCompletionAsync(view, cancellationToken).ConfigureAwait(false);
         return ProjectionOutcome.Applied;
+    }
+
+    private static Contracts.Queries.AssociationDecisionSummary? ResolveOriginalDecisionSummary(
+        AssociationCandidateView? existing,
+        AssociationNotification notification,
+        bool startsNewCorrection)
+    {
+        if (existing is null)
+        {
+            return null;
+        }
+
+        if (existing.OriginalDecisionSummary is not null)
+        {
+            return existing.OriginalDecisionSummary;
+        }
+
+        bool isLaterDecisionOrCorrection = startsNewCorrection ||
+            (notification.DecisionKind is not null &&
+             existing.CanProject &&
+             (!string.Equals(existing.DecisionEnvelopeId, notification.DecisionEnvelopeId, StringComparison.Ordinal) ||
+              existing.SourceVersion < notification.SourceVersion));
+        if (!isLaterDecisionOrCorrection || !existing.CanProject)
+        {
+            return null;
+        }
+
+        return new Contracts.Queries.AssociationDecisionSummary(
+            existing.Outcome,
+            existing.ThresholdBand,
+            existing.ConfidenceScore,
+            existing.ThresholdPolicyVersion,
+            existing.DerivationKernelVersion,
+            existing.DecidedAt ?? existing.CorrectedAt ?? existing.DetectedAt,
+            existing.RedactionState,
+            existing.ReasonCodes is { Count: > 0 } reasons ? reasons : [AssociationReasonCode.NoAuthorizedCandidate],
+            existing.DecisionKind,
+            existing.DecisionActorId,
+            existing.DecisionActorType,
+            existing.DecisionEnvelopeId,
+            existing.ProjectId);
     }
 
     private async Task ReconcileCompletionAsync(AssociationCandidateView view, CancellationToken token)

@@ -166,6 +166,7 @@ public sealed class ConversationAccessibilityRenderingTests
                     $"chatbot-evidence-item:attachment-{scope}-attachment-evidence-reason",
                     $"attachment-item:attachment-{scope}-unavailable-reason",
                     $"chatbot-evidence-item:attachment-{scope}-attachment-evidence-chip-reason",
+                    $"why-trigger-item:decision-{scope}",
                     $"chatbot-evidence-item:approval-{scope}-reason",
                     $"chatbot-approval-item:approval-{scope}-approve-reason",
                     $"item:failure-{scope}-failure-announcement",
@@ -173,6 +174,7 @@ public sealed class ConversationAccessibilityRenderingTests
                     $"email-description-item:email-{scope}",
                     $"email-evidence-toggle-item:email-{scope}",
                     $"email-evidence-region-item:email-{scope}",
+                    $"why-trigger-item:email-{scope}",
                 ]);
             }
 

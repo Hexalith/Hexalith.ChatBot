@@ -271,7 +271,11 @@ internal static class AssociationProjectionTranslator
             FailureReasonCode: decisionFailed ? published.FailureReasonCode : null,
             AttemptCount: decisionFailed ? published.AttemptCount : null,
             RetryProfileVersion: decisionFailed ? published.RetryProfileVersion : null,
-            RescoredOnResume: published.RescoredOnResume);
+            RescoredOnResume: published.RescoredOnResume,
+            ActiveHighThreshold: published.ActiveHighThreshold ?? published.Thresholds?.THigh,
+            RequiredEvidenceClasses: audit?.RequiredEvidence is { Count: > 0 } requiredAudit
+                ? requiredAudit
+                : published.RequiredEvidenceClasses);
     }
 
     private static bool ValidCorrection(PublishedAssociationEvent published, AssociationDecisionAudit? decision)

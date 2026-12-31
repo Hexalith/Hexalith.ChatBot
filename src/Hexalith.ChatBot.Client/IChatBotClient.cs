@@ -41,6 +41,15 @@ public interface IChatBotClient
         string? intakeId = null,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Reads metadata-only association explanation scoped to an authorized Project for "Why this project".</summary>
+    Task<AssociationRoutingStatus> GetProjectAssociationExplanationAsync(
+        string projectId,
+        string associationId,
+        string? correlationId = null,
+        string? taskId = null,
+        CancellationToken cancellationToken = default)
+        => GetAssociationRoutingStatusAsync(associationId, correlationId, taskId, intakeId: null, cancellationToken);
+
     /// <summary>Reads the metadata-only tenant summary for a review queue family.</summary>
     Task<TenantReviewQueueSummary> GetTenantReviewQueueSummaryAsync(
         ReviewQueueFamily family,

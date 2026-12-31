@@ -17,9 +17,12 @@
                 <ChatBotEvidenceChip State="@EvidenceState"
                                      Text="@EvidenceSummary"
                                      StableId="@($"{Item.ItemId}{ScopeSuffix}")"
+                                     ActivationId="@(CanOpenEvidence ? WhyTriggerId : null)"
+                                     IsExpanded="@(CanOpenEvidence ? IsWhyExpanded : null)"
+                                     PanelId="@WhyPanelId"
                                      CanOpenEvidence="@CanOpenEvidence"
                                      UnavailableReason="@EvidenceUnavailableReason"
-                                     OnActivate="@OpenWhyThisProjectAsync" />
+                                     OnActivate="@(() => OpenWhyThisProjectAsync(WhyTriggerId))" />
                 @if (RiskActionClass is ChatBotRiskActionClass known)
                 {
                     <ChatBotRiskChip RiskClass="@known"
@@ -42,12 +45,16 @@
                     }
                     else
                     {
+                        string chipTriggerId = $"{WhyTriggerId}-{chip.Reference}";
                         <FluentButton Appearance="ButtonAppearance.Subtle"
                                       Type="ButtonType.Button"
+                                      Id="@(OnWhyThisProjectRequested.HasDelegate ? chipTriggerId : null)"
+                                      aria-expanded="@(OnWhyThisProjectRequested.HasDelegate ? (IsWhyExpanded ? "true" : "false") : null)"
+                                      aria-controls="@(OnWhyThisProjectRequested.HasDelegate && IsWhyExpanded ? WhyPanelId : null)"
                                       Class="chatbot-chip chatbot-chip--evidence"
                                       data-chatbot-approval-evidence-freshness="@chip.Freshness"
                                       aria-label="@chip.AccessibleLabel"
-                                      OnClick="OpenWhyThisProjectAsync">
+                                      OnClick="@(() => OpenWhyThisProjectAsync(chipTriggerId))">
                             <FluentText As="TextTag.Span" Class="chatbot-chip__label">@chip.Reference</FluentText>
                             <FluentText As="TextTag.Span" Class="chatbot-chip__status">@UiText.ApprovalEvidenceFreshnessLabel(chip.Freshness)</FluentText>
                         </FluentButton>
@@ -193,6 +200,18 @@
     /// <summary>Raised when the reviewer asks to open the supporting evidence for this approval.</summary>
     [Parameter]
     public EventCallback<ProjectConversationItemModel> OnWhyThisProjectRequested { get; set; }
+
+    /// <summary>Optional callback notifying the workspace of the exact trigger element ID for focus return.</summary>
+    [Parameter]
+    public EventCallback<string> OnWhyThisProjectTriggerCaptured { get; set; }
+
+    /// <summary>Association ID currently open in the Why-this-project panel, when any.</summary>
+    [Parameter]
+    public string? ActiveWhyAssociationId { get; set; }
+
+    /// <summary>Element ID of the open Why-this-project panel for <c>aria-controls</c>.</summary>
+    [Parameter]
+    public string? WhyPanelId { get; set; }
 
     /// <summary>
     /// Optional scope discriminator for element ids and stable ids. Repeated conversation streams render the same
@@ -364,8 +383,21 @@
         return Task.CompletedTask;
     }
 
-    private async Task OpenWhyThisProjectAsync()
-        => await OnWhyThisProjectRequested.InvokeAsync(Item).ConfigureAwait(true);
+    private string WhyTriggerId => $"why-trigger-{Item.ItemId}{ScopeSuffix}";
+
+    private bool IsWhyExpanded
+        => !string.IsNullOrWhiteSpace(ActiveWhyAssociationId) &&
+            string.Equals(ActiveWhyAssociationId, Item.AssociationId, StringComparison.Ordinal);
+
+    private async Task OpenWhyThisProjectAsync(string triggerId)
+    {
+        if (OnWhyThisProjectTriggerCaptured.HasDelegate)
+        {
+            await OnWhyThisProjectTriggerCaptured.InvokeAsync(triggerId).ConfigureAwait(true);
+        }
+
+        await OnWhyThisProjectRequested.InvokeAsync(Item).ConfigureAwait(true);
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {

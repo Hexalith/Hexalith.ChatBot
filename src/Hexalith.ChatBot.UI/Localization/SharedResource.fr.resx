@@ -1447,4 +1447,40 @@
   <data name="Participant_OffSurface_DisabledReason" xml:space="preserve"><value>Les détails restreints du participant ne peuvent pas être copiés, exportés ni lus à voix haute.</value></data>
   <data name="Participant_OffSurface_EscalationGuidance" xml:space="preserve"><value>Demandez une revue autorisée du participant ou actualisez avant de vous fier à son identité.</value></data>
   <data name="Participant_Explanation_DisclosedTemplate" xml:space="preserve"><value>Explication de l’autorité du participant : {0}</value></data>
+  <data name="WhyProject_AuthoritativeSection_Title" xml:space="preserve"><value>Preuves sources faisant autorité</value></data>
+  <data name="WhyProject_AuthoritativeChannel_Badge" xml:space="preserve"><value>Preuve faisant autorité</value></data>
+  <data name="WhyProject_DerivedSection_Title" xml:space="preserve"><value>Explication dérivée de la décision et de la politique</value></data>
+  <data name="WhyProject_DerivedChannel_Badge" xml:space="preserve"><value>Explication dérivée</value></data>
+  <data name="WhyProject_LineageSection_Title" xml:space="preserve"><value>Historique des décisions, justification et progression de la correction</value></data>
+  <data name="WhyProject_Disposition_Label" xml:space="preserve"><value>Disposition</value></data>
+  <data name="WhyProject_Reason_Label" xml:space="preserve"><value>Raison</value></data>
+  <data name="WhyProject_CandidateVisibilityRule_Label" xml:space="preserve"><value>Règle de visibilité des candidats</value></data>
+  <data name="WhyProject_CandidateVisibility_AuthorizedOnly" xml:space="preserve"><value>Candidats autorisés uniquement</value></data>
+  <data name="WhyProject_CandidateVisibility_CurrentProjectOnly" xml:space="preserve"><value>Projet autorisé courant uniquement</value></data>
+  <data name="WhyProject_CandidateVisibility_RedactedScope" xml:space="preserve"><value>Périmètre d’autorisation expurgé</value></data>
+  <data name="WhyProject_ActiveHighThreshold_Label" xml:space="preserve"><value>Seuil actif T_high</value></data>
+  <data name="WhyProject_RequiredEvidence_Label" xml:space="preserve"><value>Preuves déterministes requises</value></data>
+  <data name="WhyProject_ConflictPosture_Label" xml:space="preserve"><value>Vérification de conflit déterministe</value></data>
+  <data name="WhyProject_ConflictFree_Value" xml:space="preserve"><value>Aucune preuve déterministe contradictoire</value></data>
+  <data name="WhyProject_ConflictDetected_Value" xml:space="preserve"><value>Preuve déterministe contradictoire détectée</value></data>
+  <data name="WhyProject_DeterministicNoAi_Notice" xml:space="preserve"><value>L’association automatique a utilisé uniquement des règles de politique déterministes et des signaux vérifiés ; aucune inférence IA n’a participé.</value></data>
+  <data name="WhyProject_EvidenceObservedAt_Label" xml:space="preserve"><value>Preuve observée à</value></data>
+  <data name="WhyProject_EvidenceExpiresAt_Label" xml:space="preserve"><value>Preuve expire à</value></data>
+  <data name="WhyProject_EvidenceExpired_Effect" xml:space="preserve"><value>Preuve expirée (evidence-expired) : les décisions d’association et de correction dépendantes sont désactivées jusqu’à actualisation ou révision.</value></data>
+  <data name="WhyProject_Refresh_Action" xml:space="preserve"><value>Actualiser l’explication</value></data>
+  <data name="WhyProject_OpenReview_Action" xml:space="preserve"><value>Ouvrir la révision d’association</value></data>
+  <data name="WhyProject_OriginalDecision_Title" xml:space="preserve"><value>Décision initiale préservée</value></data>
+  <data name="WhyProject_PermittedRationale_Label" xml:space="preserve"><value>Justification autorisée</value></data>
+  <data name="WhyProject_RationaleRedacted_Notice" xml:space="preserve"><value>La justification de la décision est expurgée ou limitée aux métadonnées pour votre accès actuel.</value></data>
+  <data name="WhyProject_PredecessorLink_Template" xml:space="preserve"><value>Ouvrir la décision précédente {0}</value></data>
+  <data name="WhyProject_SuccessorLink_Template" xml:space="preserve"><value>Ouvrir la décision suivante {0}</value></data>
+  <data name="WhyProject_PropagationAcknowledged_Label" xml:space="preserve"><value>Propagation acquittée</value></data>
+  <data name="WhyProject_PropagationRemaining_Label" xml:space="preserve"><value>Propagation restante</value></data>
+  <data name="WhyProject_PropagationFailed_Label" xml:space="preserve"><value>Éléments de propagation en échec</value></data>
+  <data name="WhyProject_AiContextBlocked_Notice" xml:space="preserve"><value>Le contexte IA reste bloqué pour le contexte Projet concerné jusqu’à l’achèvement de tous les éléments de propagation de la correction.</value></data>
+  <data name="WhyProject_Announcement_OpenedTemplate" xml:space="preserve"><value>Explication pourquoi ce projet ouverte pour l’association {0}.</value></data>
+  <data name="WhyProject_Announcement_Closed" xml:space="preserve"><value>Explication pourquoi ce projet fermée.</value></data>
+  <data name="WhyProject_Announcement_RefreshedTemplate" xml:space="preserve"><value>Explication pourquoi ce projet actualisée. Fraîcheur de la preuve : {0}.</value></data>
+  <data name="WhyProject_Announcement_ExpiredOnceTemplate" xml:space="preserve"><value>Preuve expirée pour l’association {0}. Les décisions dépendantes sont désactivées avec evidence-expired jusqu’à actualisation.</value></data>
+  <data name="WhyProject_Announcement_FollowedLinkTemplate" xml:space="preserve"><value>Explication de l’association liée {0} ouverte.</value></data>
 </root>

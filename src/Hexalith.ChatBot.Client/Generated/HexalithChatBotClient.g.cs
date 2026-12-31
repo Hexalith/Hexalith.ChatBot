@@ -222,11 +222,12 @@ namespace Hexalith.ChatBot.Client.Generated
         /// </remarks>
         /// <param name="associationId">Opaque association workflow identifier.</param>
         /// <param name="intakeId">Optional mailbox message intake identifier for authorized revision-zero Received review before an association stream exists.</param>
+        /// <param name="projectId">Optional authorized Project scope for Project-scoped "Why this project" explanation reads.</param>
         /// <param name="x_Correlation_Id">Opaque caller-supplied or client-generated correlation identifier.</param>
         /// <param name="x_Hexalith_Task_Id">Opaque caller-supplied task identifier for long-running operation tracking.</param>
         /// <returns>Metadata-only association routing status.</returns>
         /// <exception cref="HexalithChatBotApiException">A server side error occurred.</exception>
-        System.Threading.Tasks.Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? intakeId, string? x_Correlation_Id, string? x_Hexalith_Task_Id);
+        System.Threading.Tasks.Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? intakeId, string? projectId, string? x_Correlation_Id, string? x_Hexalith_Task_Id);
 
         /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
         /// <summary>
@@ -237,11 +238,12 @@ namespace Hexalith.ChatBot.Client.Generated
         /// </remarks>
         /// <param name="associationId">Opaque association workflow identifier.</param>
         /// <param name="intakeId">Optional mailbox message intake identifier for authorized revision-zero Received review before an association stream exists.</param>
+        /// <param name="projectId">Optional authorized Project scope for Project-scoped "Why this project" explanation reads.</param>
         /// <param name="x_Correlation_Id">Opaque caller-supplied or client-generated correlation identifier.</param>
         /// <param name="x_Hexalith_Task_Id">Opaque caller-supplied task identifier for long-running operation tracking.</param>
         /// <returns>Metadata-only association routing status.</returns>
         /// <exception cref="HexalithChatBotApiException">A server side error occurred.</exception>
-        System.Threading.Tasks.Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? intakeId, string? x_Correlation_Id, string? x_Hexalith_Task_Id, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? intakeId, string? projectId, string? x_Correlation_Id, string? x_Hexalith_Task_Id, System.Threading.CancellationToken cancellationToken);
 
         /// <summary>
         /// Read metadata-only project conversation context.
@@ -1394,13 +1396,14 @@ namespace Hexalith.ChatBot.Client.Generated
         /// </remarks>
         /// <param name="associationId">Opaque association workflow identifier.</param>
         /// <param name="intakeId">Optional mailbox message intake identifier for authorized revision-zero Received review before an association stream exists.</param>
+        /// <param name="projectId">Optional authorized Project scope for Project-scoped "Why this project" explanation reads.</param>
         /// <param name="x_Correlation_Id">Opaque caller-supplied or client-generated correlation identifier.</param>
         /// <param name="x_Hexalith_Task_Id">Opaque caller-supplied task identifier for long-running operation tracking.</param>
         /// <returns>Metadata-only association routing status.</returns>
         /// <exception cref="HexalithChatBotApiException">A server side error occurred.</exception>
-        public virtual System.Threading.Tasks.Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? intakeId, string? x_Correlation_Id, string? x_Hexalith_Task_Id)
+        public virtual System.Threading.Tasks.Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? intakeId, string? projectId, string? x_Correlation_Id, string? x_Hexalith_Task_Id)
         {
-            return GetAssociationRoutingStatusAsync(associationId, intakeId, x_Correlation_Id, x_Hexalith_Task_Id, System.Threading.CancellationToken.None);
+            return GetAssociationRoutingStatusAsync(associationId, intakeId, projectId, x_Correlation_Id, x_Hexalith_Task_Id, System.Threading.CancellationToken.None);
         }
 
         /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
@@ -1412,11 +1415,12 @@ namespace Hexalith.ChatBot.Client.Generated
         /// </remarks>
         /// <param name="associationId">Opaque association workflow identifier.</param>
         /// <param name="intakeId">Optional mailbox message intake identifier for authorized revision-zero Received review before an association stream exists.</param>
+        /// <param name="projectId">Optional authorized Project scope for Project-scoped "Why this project" explanation reads.</param>
         /// <param name="x_Correlation_Id">Opaque caller-supplied or client-generated correlation identifier.</param>
         /// <param name="x_Hexalith_Task_Id">Opaque caller-supplied task identifier for long-running operation tracking.</param>
         /// <returns>Metadata-only association routing status.</returns>
         /// <exception cref="HexalithChatBotApiException">A server side error occurred.</exception>
-        public virtual async System.Threading.Tasks.Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? intakeId, string? x_Correlation_Id, string? x_Hexalith_Task_Id, System.Threading.CancellationToken cancellationToken)
+        public virtual async System.Threading.Tasks.Task<AssociationRoutingStatus> GetAssociationRoutingStatusAsync(string associationId, string? intakeId, string? projectId, string? x_Correlation_Id, string? x_Hexalith_Task_Id, System.Threading.CancellationToken cancellationToken)
         {
             if (associationId == null)
                 throw new System.ArgumentNullException("associationId");
@@ -1446,6 +1450,10 @@ namespace Hexalith.ChatBot.Client.Generated
                     if (intakeId != null)
                     {
                         urlBuilder_.Append(System.Uri.EscapeDataString("intakeId")).Append('=').Append(System.Uri.EscapeDataString(ConvertToString(intakeId, System.Globalization.CultureInfo.InvariantCulture))).Append('&');
+                    }
+                    if (projectId != null)
+                    {
+                        urlBuilder_.Append(System.Uri.EscapeDataString("projectId")).Append('=').Append(System.Uri.EscapeDataString(ConvertToString(projectId, System.Globalization.CultureInfo.InvariantCulture))).Append('&');
                     }
                     urlBuilder_.Length--;
 
@@ -10622,6 +10630,83 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("rescoredOnResume", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool? RescoredOnResume { get; set; } = default!;
 
+        [Newtonsoft.Json.JsonProperty("candidateVisibilityRule", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public AssociationRoutingStatusCandidateVisibilityRule? CandidateVisibilityRule { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("activeHighThreshold", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public double? ActiveHighThreshold { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("requiredEvidenceClasses", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore, ItemConverterType = typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public System.Collections.Generic.ICollection<AssociationSignalClass>? RequiredEvidenceClasses { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("evidenceConflictFree", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? EvidenceConflictFree { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("explanationAiInferenceUsed", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? ExplanationAiInferenceUsed { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("correctionInfluenceParticipated", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? CorrectionInfluenceParticipated { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("aiContextBlocked", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? AiContextBlocked { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("originalDecisionSummary", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public AssociationDecisionSummary? OriginalDecisionSummary { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("permittedRationaleSummary", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? PermittedRationaleSummary { get; set; } = default!;
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class AssociationDecisionSummary
+    {
+
+        [Newtonsoft.Json.JsonProperty("outcome", Required = Newtonsoft.Json.Required.Always)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public AssociationScoringOutcome Outcome { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("thresholdBand", Required = Newtonsoft.Json.Required.Always)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public AssociationThresholdBand ThresholdBand { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("confidenceScore", Required = Newtonsoft.Json.Required.Always)]
+        public double ConfidenceScore { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("thresholdPolicyVersion", Required = Newtonsoft.Json.Required.Always)]
+        public string ThresholdPolicyVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("kernelVersion", Required = Newtonsoft.Json.Required.Always)]
+        public string KernelVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("decidedAt", Required = Newtonsoft.Json.Required.Always)]
+        public System.DateTimeOffset DecidedAt { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("redactionState", Required = Newtonsoft.Json.Required.Always)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public AssociationDecisionSummaryRedactionState RedactionState { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("reasonCodes", Required = Newtonsoft.Json.Required.Always, ItemConverterType = typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public System.Collections.Generic.ICollection<AssociationReasonCode> ReasonCodes { get; set; } = new System.Collections.Generic.List<AssociationReasonCode>();
+
+        [Newtonsoft.Json.JsonProperty("decisionKind", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public AssociationDecisionKind? DecisionKind { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("actorId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? ActorId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("actorType", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? ActorType { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("decisionEnvelopeId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? DecisionEnvelopeId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("projectId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? ProjectId { get; set; } = default!;
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -13589,6 +13674,12 @@ namespace Hexalith.ChatBot.Client.Generated
         [System.Runtime.Serialization.EnumMember(Value = @"metadata_only")]
         Metadata_only = 0,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"redacted")]
+        Redacted = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"unavailable")]
+        Unavailable = 2,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -13597,6 +13688,42 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [System.Runtime.Serialization.EnumMember(Value = @"metadata_only")]
         Metadata_only = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"redacted")]
+        Redacted = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"unavailable")]
+        Unavailable = 2,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum AssociationRoutingStatusCandidateVisibilityRule
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"authorized-candidates-only")]
+        AuthorizedCandidatesOnly = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"current-project-only")]
+        CurrentProjectOnly = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"redacted-scope")]
+        RedactedScope = 2,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum AssociationDecisionSummaryRedactionState
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"metadata_only")]
+        Metadata_only = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"redacted")]
+        Redacted = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"unavailable")]
+        Unavailable = 2,
 
     }
 
