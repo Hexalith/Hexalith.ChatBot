@@ -51,6 +51,9 @@ internal static class ConversationWorkflowHistory
             ApprovalDisabledReason = restrictedEvidence ? "evidence-unavailable" : row.ApprovalDisabledReason,
             CapturedTaskIntent = row.CapturedTaskIntent is { RedactionState: "metadata_only" } task
                 ? auditDetail ? task : task with { AuditOperationId = null } : null,
+            IntentMarker = row.IntentMarker is { } marker
+                ? SanitizeIntentMarkerForRead(row.RedactionState, marker)
+                : null,
             PreviousReviews = row.CapturedTaskIntent is { RedactionState: not "metadata_only" }
                 ? null : row.PreviousReviews,
             ApprovalCommandOutcomeStatus = linked ? SafeToken(row.ApprovalCommandOutcomeStatus) : null,
@@ -233,6 +236,53 @@ internal static class ConversationWorkflowHistory
             EvidenceReferences = References(row.EvidenceReferenceSummary ?? row.ApprovalEvidenceReferences ?? row.AiAuthorizedContextReferences),
         };
     }
+
+    private static TaskIntentMarkerView SanitizeIntentMarkerForRead(string rowRedactionState, TaskIntentMarkerView marker)
+    {
+        if (IsRestrictedIntentRedaction(rowRedactionState) ||
+            IsRestrictedIntentRedaction(marker.RedactionState) ||
+            marker.EvaluationState == TaskIntentEvaluationState.Redacted)
+        {
+            return marker with
+            {
+                Category = null,
+                EvaluationState = TaskIntentEvaluationState.Redacted,
+                ConfidenceScore = 0.0,
+                EvidenceOffsets = [],
+                RedactionState = "redacted",
+                ReasonCode = Governance.IntentDetection.TaskIntentDetectorReasonCodes.RedactedSource,
+                SafeGuidanceCode = Governance.IntentDetection.TaskIntentSafeGuidanceCodes.RedactedSourceRestricted,
+            };
+        }
+
+        if (!string.Equals(rowRedactionState, "metadata_only", StringComparison.Ordinal) ||
+            !string.Equals(marker.RedactionState, "metadata_only", StringComparison.Ordinal))
+        {
+            bool wasClassified = marker.EvaluationState == TaskIntentEvaluationState.Classified;
+            return marker with
+            {
+                Category = null,
+                EvaluationState = wasClassified ? TaskIntentEvaluationState.DetectorUnavailable : marker.EvaluationState,
+                ConfidenceScore = 0.0,
+                EvidenceOffsets = [],
+                RedactionState = "unavailable",
+                ReasonCode = wasClassified
+                    ? Governance.IntentDetection.TaskIntentDetectorReasonCodes.DetectorUnavailable
+                    : marker.ReasonCode,
+                SafeGuidanceCode = wasClassified
+                    ? Governance.IntentDetection.TaskIntentSafeGuidanceCodes.ManualReviewWhileDetectorUnavailable
+                    : marker.SafeGuidanceCode,
+            };
+        }
+
+        return marker.StripExcerptTokens();
+    }
+
+    private static bool IsRestrictedIntentRedaction(string? state)
+        => string.Equals(state, "redacted", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(state, "unauthorized", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(state, "audit_only", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(state, "audit-only", StringComparison.OrdinalIgnoreCase);
 
     private static string[]? References(IEnumerable<string>? values)
         => values?.Select(SafeToken).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();

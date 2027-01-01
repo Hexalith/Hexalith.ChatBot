@@ -3704,6 +3704,59 @@ components:
         - request-action
         - request-decision
         - inform-only
+    TaskIntentCategory:
+      type: string
+      enum:
+        - informational
+        - request-information
+        - request-action
+        - request-decision
+    TaskIntentEvaluationState:
+      type: string
+      enum:
+        - classified
+        - indeterminate
+        - low-confidence
+        - conflicting-evidence
+        - source-version-mismatch
+        - malformed-offsets
+        - detector-failure
+        - detector-unavailable
+        - provider-unavailable
+        - redacted
+    ProjectConversationIntentEvidence:
+      type: object
+      additionalProperties: false
+      required:
+        - evidenceReference
+        - startOffset
+        - endOffset
+        - redactionState
+      properties:
+        evidenceReference:
+          type: string
+          minLength: 1
+          maxLength: 256
+        startOffset:
+          type: integer
+          format: int32
+          minimum: 0
+        endOffset:
+          type: integer
+          format: int32
+          minimum: 1
+        redactionState:
+          type: string
+          enum:
+            - permitted
+            - metadata_only
+            - redacted
+            - unavailable
+        excerpt:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: Validated substring sliced from authorized immutable source text; omitted when redacted or metadata-only.
     ProjectConversationItemClassification:
       type: object
       additionalProperties: false
@@ -3746,6 +3799,53 @@ components:
             - metadata_only
             - redacted
             - unavailable
+        intentCategory:
+          $ref: "#/components/schemas/TaskIntentCategory"
+        evaluationState:
+          $ref: "#/components/schemas/TaskIntentEvaluationState"
+        detectorVersion:
+          type: string
+          minLength: 1
+          maxLength: 160
+        detectorArtifactId:
+          type: string
+          minLength: 1
+          maxLength: 160
+        evaluatedAtUtc:
+          type: string
+          format: date-time
+        sourceMessageId:
+          type: string
+          minLength: 1
+          maxLength: 256
+        sourceMessageVersion:
+          type: integer
+          format: int64
+          minimum: 1
+        evidenceVersion:
+          type: integer
+          format: int64
+          minimum: 1
+        sourceProvenance:
+          type: string
+          minLength: 1
+          maxLength: 120
+        retentionClass:
+          type: string
+          minLength: 1
+          maxLength: 120
+        correlationId:
+          type: string
+          minLength: 1
+          maxLength: 256
+        evidenceOffsets:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectConversationIntentEvidence"
+        safeGuidanceCode:
+          type: string
+          minLength: 1
+          maxLength: 160
     ProjectConversationDetectedIntent:
       type: object
       additionalProperties: false

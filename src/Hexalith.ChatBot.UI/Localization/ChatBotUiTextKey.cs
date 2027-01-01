@@ -1032,6 +1032,49 @@ public static class ChatBotUiTextKey
     public const string ClassificationAccessible = "Classification_Accessible";
     public const string ClassificationKindInformational = "Classification_Kind_Informational";
     public const string ClassificationKindActionable = "Classification_Kind_Actionable";
+    public const string ClassificationKindIndeterminate = "Classification_Kind_Indeterminate";
+    public const string ClassificationKindFailure = "Classification_Kind_Failure";
+    public const string ClassificationKindRedacted = "Classification_Kind_Redacted";
+    public const string ClassificationNonAuthorityNotice = "Classification_NonAuthority_Notice";
+    public const string ClassificationReviewEvidenceAction = "Classification_ReviewEvidence_Action";
+    public const string ClassificationIntentCategoryLabel = "Classification_IntentCategory_Label";
+    public const string ClassificationEvaluationStateLabel = "Classification_EvaluationState_Label";
+    public const string ClassificationDetectorVersionLabel = "Classification_DetectorVersion_Label";
+    public const string ClassificationDetectorArtifactLabel = "Classification_DetectorArtifact_Label";
+    public const string ClassificationEvaluatedAtLabel = "Classification_EvaluatedAt_Label";
+    public const string ClassificationSourceIdentityLabel = "Classification_SourceIdentity_Label";
+    public const string ClassificationSourceVersionLabel = "Classification_SourceVersion_Label";
+    public const string ClassificationEvidenceVersionLabel = "Classification_EvidenceVersion_Label";
+    public const string ClassificationSafeGuidanceLabel = "Classification_SafeGuidance_Label";
+    public const string ClassificationEvalStateClassified = "Classification_EvalState_Classified";
+    public const string ClassificationEvalStateIndeterminate = "Classification_EvalState_Indeterminate";
+    public const string ClassificationEvalStateLowConfidence = "Classification_EvalState_LowConfidence";
+    public const string ClassificationEvalStateConflictingEvidence = "Classification_EvalState_ConflictingEvidence";
+    public const string ClassificationEvalStateSourceVersionMismatch = "Classification_EvalState_SourceVersionMismatch";
+    public const string ClassificationEvalStateMalformedOffsets = "Classification_EvalState_MalformedOffsets";
+    public const string ClassificationEvalStateDetectorFailure = "Classification_EvalState_DetectorFailure";
+    public const string ClassificationEvalStateDetectorUnavailable = "Classification_EvalState_DetectorUnavailable";
+    public const string ClassificationEvalStateProviderUnavailable = "Classification_EvalState_ProviderUnavailable";
+    public const string ClassificationEvalStateRedacted = "Classification_EvalState_Redacted";
+    public const string IntentGuidanceInformationalOnly = "IntentGuidance_InformationalOnly";
+    public const string IntentGuidanceActionableGovernedReview = "IntentGuidance_ActionableGovernedReview";
+    public const string IntentGuidanceIndeterminateManualReview = "IntentGuidance_IndeterminateManualReview";
+    public const string IntentGuidanceRefreshAndInspectSource = "IntentGuidance_RefreshAndInspectSource";
+    public const string IntentGuidanceManualReviewDetectorUnavailable = "IntentGuidance_ManualReviewDetectorUnavailable";
+    public const string IntentGuidanceRedactedRestricted = "IntentGuidance_RedactedRestricted";
+    public const string IntentGuidanceUntrustedInstructionContained = "IntentGuidance_UntrustedInstructionContained";
+    public const string IntentEvidencePanelTitle = "IntentEvidence_Panel_Title";
+    public const string IntentEvidencePanelAccessible = "IntentEvidence_Panel_Accessible";
+    public const string IntentEvidencePanelCloseAction = "IntentEvidence_Panel_CloseAction";
+    public const string IntentEvidenceReadOnlyNotice = "IntentEvidence_ReadOnly_Notice";
+    public const string IntentEvidenceAuthoritativeSectionTitle = "IntentEvidence_AuthoritativeSection_Title";
+    public const string IntentEvidenceDerivedSectionTitle = "IntentEvidence_DerivedSection_Title";
+    public const string IntentEvidenceOffsetsHeading = "IntentEvidence_Offsets_Heading";
+    public const string IntentEvidenceNoOffsets = "IntentEvidence_NoOffsets";
+    public const string IntentEvidenceRedactedSourceNotice = "IntentEvidence_RedactedSource_Notice";
+    public const string IntentEvidenceNonAiAvailableNotice = "IntentEvidence_NonAiAvailable_Notice";
+    public const string IntentEvidenceAnnouncementOpenedTemplate = "IntentEvidence_Announcement_OpenedTemplate";
+    public const string IntentEvidenceAnnouncementClosed = "IntentEvidence_Announcement_Closed";
     public const string ClassificationKernelVersionLabel = "Classification_KernelVersion_Label";
     public const string ClassificationMessageCodeLabel = "Classification_MessageCode_Label";
     public const string ClassificationEvidenceLabel = "Classification_Evidence_Label";
@@ -2177,6 +2220,49 @@ public static class ChatBotUiTextKey
         ClassificationAccessible,
         ClassificationKindInformational,
         ClassificationKindActionable,
+        ClassificationKindIndeterminate,
+        ClassificationKindFailure,
+        ClassificationKindRedacted,
+        ClassificationNonAuthorityNotice,
+        ClassificationReviewEvidenceAction,
+        ClassificationIntentCategoryLabel,
+        ClassificationEvaluationStateLabel,
+        ClassificationDetectorVersionLabel,
+        ClassificationDetectorArtifactLabel,
+        ClassificationEvaluatedAtLabel,
+        ClassificationSourceIdentityLabel,
+        ClassificationSourceVersionLabel,
+        ClassificationEvidenceVersionLabel,
+        ClassificationSafeGuidanceLabel,
+        ClassificationEvalStateClassified,
+        ClassificationEvalStateIndeterminate,
+        ClassificationEvalStateLowConfidence,
+        ClassificationEvalStateConflictingEvidence,
+        ClassificationEvalStateSourceVersionMismatch,
+        ClassificationEvalStateMalformedOffsets,
+        ClassificationEvalStateDetectorFailure,
+        ClassificationEvalStateDetectorUnavailable,
+        ClassificationEvalStateProviderUnavailable,
+        ClassificationEvalStateRedacted,
+        IntentGuidanceInformationalOnly,
+        IntentGuidanceActionableGovernedReview,
+        IntentGuidanceIndeterminateManualReview,
+        IntentGuidanceRefreshAndInspectSource,
+        IntentGuidanceManualReviewDetectorUnavailable,
+        IntentGuidanceRedactedRestricted,
+        IntentGuidanceUntrustedInstructionContained,
+        IntentEvidencePanelTitle,
+        IntentEvidencePanelAccessible,
+        IntentEvidencePanelCloseAction,
+        IntentEvidenceReadOnlyNotice,
+        IntentEvidenceAuthoritativeSectionTitle,
+        IntentEvidenceDerivedSectionTitle,
+        IntentEvidenceOffsetsHeading,
+        IntentEvidenceNoOffsets,
+        IntentEvidenceRedactedSourceNotice,
+        IntentEvidenceNonAiAvailableNotice,
+        IntentEvidenceAnnouncementOpenedTemplate,
+        IntentEvidenceAnnouncementClosed,
         ClassificationKernelVersionLabel,
         ClassificationMessageCodeLabel,
         ClassificationEvidenceLabel,

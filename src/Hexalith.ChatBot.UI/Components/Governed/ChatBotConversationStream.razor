@@ -65,7 +65,11 @@
                                                               ActiveWhyAssociationId="@ActiveWhyAssociationId"
                                                               WhyPanelId="@WhyPanelId"
                                                               OnWhyThisProjectTriggerCaptured="@OnWhyThisProjectTriggerCaptured"
-                                                              OnWhyThisProjectRequested="@OnWhyThisProjectRequested" />
+                                                              OnWhyThisProjectRequested="@OnWhyThisProjectRequested"
+                                                              ActiveIntentReviewItemId="@ActiveIntentReviewItemId"
+                                                              IntentReviewPanelId="@IntentReviewPanelId"
+                                                              OnIntentReviewTriggerCaptured="@OnIntentReviewTriggerCaptured"
+                                                              OnIntentReviewRequested="@OnIntentReviewRequested" />
                             }
                         </li>
                     }
@@ -106,6 +110,22 @@
     /// <summary>Element ID of the open Why-this-project panel for <c>aria-controls</c>.</summary>
     [Parameter]
     public string? WhyPanelId { get; set; }
+
+    /// <summary>Optional callback requesting read-only intent evidence review for a classified item.</summary>
+    [Parameter]
+    public EventCallback<ProjectConversationItemModel> OnIntentReviewRequested { get; set; }
+
+    /// <summary>Optional callback capturing the trigger element ID for intent evidence review focus return.</summary>
+    [Parameter]
+    public EventCallback<string> OnIntentReviewTriggerCaptured { get; set; }
+
+    /// <summary>Item ID currently open in the read-only intent evidence review panel.</summary>
+    [Parameter]
+    public string? ActiveIntentReviewItemId { get; set; }
+
+    /// <summary>Element ID of the open read-only intent evidence review panel for <c>aria-controls</c>.</summary>
+    [Parameter]
+    public string? IntentReviewPanelId { get; set; }
 
     /// <summary>
     /// Optional scope for the element ids every item builds from its item or association identity. It defaults to

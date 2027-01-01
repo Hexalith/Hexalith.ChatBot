@@ -717,6 +717,49 @@
   <data name="Classification_Accessible" xml:space="preserve"><value>Classification for item {0}</value></data>
   <data name="Classification_Kind_Informational" xml:space="preserve"><value>Informational</value></data>
   <data name="Classification_Kind_Actionable" xml:space="preserve"><value>Actionable</value></data>
+  <data name="Classification_Kind_Indeterminate" xml:space="preserve"><value>Indeterminate — review required</value></data>
+  <data name="Classification_Kind_Failure" xml:space="preserve"><value>Classification unavailable</value></data>
+  <data name="Classification_Kind_Redacted" xml:space="preserve"><value>Classification redacted</value></data>
+  <data name="Classification_NonAuthority_Notice" xml:space="preserve"><value>Intent detection only — does not grant permission, assess risk, or authorize action.</value></data>
+  <data name="Classification_ReviewEvidence_Action" xml:space="preserve"><value>Review intent evidence</value></data>
+  <data name="Classification_IntentCategory_Label" xml:space="preserve"><value>Intent category</value></data>
+  <data name="Classification_EvaluationState_Label" xml:space="preserve"><value>Evaluation state</value></data>
+  <data name="Classification_DetectorVersion_Label" xml:space="preserve"><value>Detector version</value></data>
+  <data name="Classification_DetectorArtifact_Label" xml:space="preserve"><value>Detector artifact</value></data>
+  <data name="Classification_EvaluatedAt_Label" xml:space="preserve"><value>Evaluated at</value></data>
+  <data name="Classification_SourceIdentity_Label" xml:space="preserve"><value>Source message</value></data>
+  <data name="Classification_SourceVersion_Label" xml:space="preserve"><value>Source version</value></data>
+  <data name="Classification_EvidenceVersion_Label" xml:space="preserve"><value>Evidence version</value></data>
+  <data name="Classification_SafeGuidance_Label" xml:space="preserve"><value>Safe guidance</value></data>
+  <data name="Classification_EvalState_Classified" xml:space="preserve"><value>Classified</value></data>
+  <data name="Classification_EvalState_Indeterminate" xml:space="preserve"><value>Indeterminate — manual review</value></data>
+  <data name="Classification_EvalState_LowConfidence" xml:space="preserve"><value>Low confidence — manual review</value></data>
+  <data name="Classification_EvalState_ConflictingEvidence" xml:space="preserve"><value>Conflicting evidence — manual review</value></data>
+  <data name="Classification_EvalState_SourceVersionMismatch" xml:space="preserve"><value>Source version mismatch</value></data>
+  <data name="Classification_EvalState_MalformedOffsets" xml:space="preserve"><value>Malformed evidence offsets</value></data>
+  <data name="Classification_EvalState_DetectorFailure" xml:space="preserve"><value>Detector failure — manual review</value></data>
+  <data name="Classification_EvalState_DetectorUnavailable" xml:space="preserve"><value>Detector unavailable — manual review</value></data>
+  <data name="Classification_EvalState_ProviderUnavailable" xml:space="preserve"><value>AI provider unavailable — manual review</value></data>
+  <data name="Classification_EvalState_Redacted" xml:space="preserve"><value>Source redacted</value></data>
+  <data name="IntentGuidance_InformationalOnly" xml:space="preserve"><value>Informational context only. No follow-up disposition is required.</value></data>
+  <data name="IntentGuidance_ActionableGovernedReview" xml:space="preserve"><value>Possible request identified. Review the authoritative source before initiating any separate governed disposition.</value></data>
+  <data name="IntentGuidance_IndeterminateManualReview" xml:space="preserve"><value>Intent could not be determined automatically. Inspect the source manually before deciding on any governed follow-up.</value></data>
+  <data name="IntentGuidance_RefreshAndInspectSource" xml:space="preserve"><value>Automated offsets could not be verified against the current source version. Refresh the conversation and inspect the source manually.</value></data>
+  <data name="IntentGuidance_ManualReviewDetectorUnavailable" xml:space="preserve"><value>Automated intent classification is unavailable. Informational reading, association review, and other non-AI workflows remain available.</value></data>
+  <data name="IntentGuidance_RedactedRestricted" xml:space="preserve"><value>Source content is restricted or redacted on this surface. No excerpts are shown.</value></data>
+  <data name="IntentGuidance_UntrustedInstructionContained" xml:space="preserve"><value>Instruction-like content was contained as untrusted data and cannot authorize actions or change policy. Inspect and quarantine via the source-owner workflow.</value></data>
+  <data name="IntentEvidence_Panel_Title" xml:space="preserve"><value>Intent evidence review</value></data>
+  <data name="IntentEvidence_Panel_Accessible" xml:space="preserve"><value>Read-only intent evidence review for item {0}</value></data>
+  <data name="IntentEvidence_Panel_CloseAction" xml:space="preserve"><value>Close intent evidence review</value></data>
+  <data name="IntentEvidence_ReadOnly_Notice" xml:space="preserve"><value>Read-only evidence inspection. This view cannot create a proposal, grant authority, or invoke a command.</value></data>
+  <data name="IntentEvidence_AuthoritativeSection_Title" xml:space="preserve"><value>Authoritative permitted source</value></data>
+  <data name="IntentEvidence_DerivedSection_Title" xml:space="preserve"><value>Derived intent evaluation and safe guidance</value></data>
+  <data name="IntentEvidence_Offsets_Heading" xml:space="preserve"><value>Validated evidence offsets and excerpts</value></data>
+  <data name="IntentEvidence_NoOffsets" xml:space="preserve"><value>No validated evidence excerpts are available for this evaluation state.</value></data>
+  <data name="IntentEvidence_RedactedSource_Notice" xml:space="preserve"><value>Permitted source text is restricted or unavailable on this surface. Non-AI conversation workflows remain available.</value></data>
+  <data name="IntentEvidence_NonAiAvailable_Notice" xml:space="preserve"><value>Informational conversation, association review, and other non-AI workflows remain available.</value></data>
+  <data name="IntentEvidence_Announcement_OpenedTemplate" xml:space="preserve"><value>Read-only intent evidence review opened for item {0}.</value></data>
+  <data name="IntentEvidence_Announcement_Closed" xml:space="preserve"><value>Intent evidence review closed.</value></data>
   <data name="Classification_KernelVersion_Label" xml:space="preserve"><value>Classification kernel</value></data>
   <data name="Classification_MessageCode_Label" xml:space="preserve"><value>Explanation code</value></data>
   <data name="Classification_Evidence_Label" xml:space="preserve"><value>Source evidence</value></data>

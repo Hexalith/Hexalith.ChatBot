@@ -607,6 +607,50 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
         }
     }
 
+    public async Task UpsertTaskIntentMarkerAsync(TaskIntentMarkerView marker, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(marker);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (!marker.IsWellFormed())
+        {
+            return;
+        }
+
+        TaskIntentMarkerView sanitized = marker.StripExcerptTokens();
+        bool materialized = false;
+        string prefix = ProjectConversationKeySegment.ProjectItemPrefix(sanitized.TenantId, sanitized.ProjectId);
+        foreach (string itemKey in _items.Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal)).ToArray())
+        {
+            _items.AddOrUpdate(
+                itemKey,
+                static (_, _) => throw new InvalidOperationException("Cannot materialize task intent marker for a missing conversation item."),
+                (_, existing, incoming) =>
+                {
+                    if (!ShouldAttachIntentMarker(existing, incoming))
+                    {
+                        return existing;
+                    }
+
+                    ProjectConversationItemView updated = existing.WithIntentMarker(incoming);
+                    if (!ReferenceEquals(updated, existing))
+                    {
+                        materialized = true;
+                    }
+
+                    return updated;
+                },
+                sanitized);
+        }
+
+        if (materialized)
+        {
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(sanitized.TenantId, sanitized.SourceVersion, sanitized.CorrelationId, cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
+
     public Task UpsertAiActionProposalAsync(
         string tenantId,
         AiActionProposalRecord proposal,
@@ -814,6 +858,16 @@ internal sealed class InMemoryProjectConversationProjectionStore : IProjectConve
                 string.Equals(item.SourceProviderMessageId, record.SourceMessageId, StringComparison.Ordinal) ||
                 string.Equals(item.AssociationId, record.SourceMessageId, StringComparison.Ordinal)) &&
             (item.CapturedTaskIntent is null || ShouldReplaceTaskIntent(item.CapturedTaskIntent, record));
+
+    private static bool ShouldAttachIntentMarker(ProjectConversationItemView item, TaskIntentMarkerView marker)
+        => item.Kind == ProjectConversationItemKind.EmailDerived &&
+            string.Equals(item.TenantId, marker.TenantId, StringComparison.Ordinal) &&
+            string.Equals(item.ProjectId, marker.ProjectId, StringComparison.Ordinal) &&
+            (string.Equals(item.ItemId, marker.SourceMessageId, StringComparison.Ordinal) ||
+                string.Equals(item.SourceProviderMessageId, marker.SourceMessageId, StringComparison.Ordinal) ||
+                string.Equals(item.IntakeId, marker.SourceMessageId, StringComparison.Ordinal) ||
+                string.Equals(item.AssociationId, marker.SourceMessageId, StringComparison.Ordinal)) &&
+            (item.IntentMarker is null || ProjectConversationItemView.ShouldReplaceIntentMarker(item.IntentMarker, marker));
 
     private static bool ShouldReplaceTaskIntent(TaskIntentRecord existing, TaskIntentRecord incoming)
         => incoming.SourceVersion > existing.SourceVersion ||

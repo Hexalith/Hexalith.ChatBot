@@ -260,6 +260,37 @@ internal sealed record ProjectConversationItemView(
     /// <summary>Immutable transitions retained when a current-state row is replaced.</summary>
     public IReadOnlyList<ProjectConversationReviewHistoryEntry>? PreviousReviews { get; init; }
 
+    /// <summary>Metadata-only intent classification marker projected from TaskIntentDetector.</summary>
+    public TaskIntentMarkerView? IntentMarker { get; init; }
+
+    /// <summary>Attaches or replaces a metadata-only intent marker monotonically without mutating other state.</summary>
+    internal ProjectConversationItemView WithIntentMarker(TaskIntentMarkerView incoming)
+    {
+        ArgumentNullException.ThrowIfNull(incoming);
+        TaskIntentMarkerView sanitized = incoming.StripExcerptTokens();
+        if (IntentMarker is { } existing && !ShouldReplaceIntentMarker(existing, sanitized))
+        {
+            return this;
+        }
+
+        return this with { IntentMarker = sanitized };
+    }
+
+    /// <summary>Determines whether <paramref name="incoming"/> should replace <paramref name="existing"/> monotonically.</summary>
+    internal static bool ShouldReplaceIntentMarker(TaskIntentMarkerView existing, TaskIntentMarkerView incoming)
+    {
+        if (existing.IsEquivalentTo(incoming))
+        {
+            return false;
+        }
+
+        return incoming.SourceVersion > existing.SourceVersion ||
+            (incoming.SourceVersion == existing.SourceVersion &&
+             (incoming.EvidenceVersion > existing.EvidenceVersion ||
+              (incoming.EvidenceVersion == existing.EvidenceVersion &&
+               incoming.EvaluatedAtUtc >= existing.EvaluatedAtUtc)));
+    }
+
     /// <summary>Preserves the preceding metadata when a task changes on a stable conversation row.</summary>
     internal ProjectConversationItemView WithTaskIntent(TaskIntentRecord incoming)
     {
@@ -294,7 +325,12 @@ internal sealed record ProjectConversationItemView(
             history = [.. history ?? [], .. (existing with { AuditOperationId = null }).BuildReviewHistory()];
         }
 
-        return this with { PreviousReviews = history, CapturedTaskIntent = CapturedTaskIntent ?? existing.CapturedTaskIntent };
+        return this with
+        {
+            PreviousReviews = history,
+            CapturedTaskIntent = CapturedTaskIntent ?? existing.CapturedTaskIntent,
+            IntentMarker = IntentMarker ?? existing.IntentMarker,
+        };
     }
 
     /// <summary>Determines whether two item views are equivalent apart from projection materialization time.</summary>
@@ -420,6 +456,97 @@ internal sealed record ProjectConversationItemView(
 
     public ProjectConversationItemClassification BuildClassification()
     {
+        if (IntentMarker is { } marker)
+        {
+            bool isRestricted = IsRestrictedMarkerRedaction(marker.RedactionState) ||
+                IsRestrictedMarkerRedaction(RedactionState) ||
+                marker.EvaluationState == TaskIntentEvaluationState.Redacted;
+            bool isStaleContext = IsCorrectedContextStale == true ||
+                LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed;
+            bool isExplicitFailure = marker.EvaluationState is TaskIntentEvaluationState.DetectorUnavailable
+                or TaskIntentEvaluationState.ProviderUnavailable
+                or TaskIntentEvaluationState.DetectorFailure
+                or TaskIntentEvaluationState.SourceVersionMismatch
+                or TaskIntentEvaluationState.MalformedOffsets;
+            bool hasInvalidOffsets = !isRestricted &&
+                !isExplicitFailure &&
+                !Governance.IntentDetection.TaskIntentOffsetValidator.AreOffsetsStructurallyValid(marker.EvaluationState, marker.EvidenceOffsets);
+
+            TaskIntentEvaluationState effectiveState = isRestricted
+                ? TaskIntentEvaluationState.Redacted
+                : hasInvalidOffsets
+                    ? TaskIntentEvaluationState.MalformedOffsets
+                    : !isExplicitFailure && isStaleContext
+                        ? TaskIntentEvaluationState.SourceVersionMismatch
+                        : marker.EvaluationState;
+            bool isFailureOrStale = effectiveState is TaskIntentEvaluationState.DetectorUnavailable
+                or TaskIntentEvaluationState.ProviderUnavailable
+                or TaskIntentEvaluationState.DetectorFailure
+                or TaskIntentEvaluationState.SourceVersionMismatch
+                or TaskIntentEvaluationState.MalformedOffsets;
+            TaskIntentCategory? effectiveCategory = effectiveState == TaskIntentEvaluationState.Classified ? marker.Category : null;
+            bool actionable = effectiveCategory is TaskIntentCategory.RequestInformation
+                or TaskIntentCategory.RequestAction
+                or TaskIntentCategory.RequestDecision;
+            string effectiveRedaction = isRestricted
+                ? "redacted"
+                : isFailureOrStale
+                    ? "unavailable"
+                    : SafeMarkerRedaction(marker.RedactionState);
+            string effectiveReasonCode = isRestricted
+                ? Governance.IntentDetection.TaskIntentDetectorReasonCodes.RedactedSource
+                : hasInvalidOffsets
+                    ? Governance.IntentDetection.TaskIntentDetectorReasonCodes.MalformedOffsets
+                    : !isExplicitFailure && isStaleContext
+                        ? Governance.IntentDetection.TaskIntentDetectorReasonCodes.SourceVersionMismatch
+                        : marker.ReasonCode;
+            string effectiveGuidanceCode = isRestricted
+                ? Governance.IntentDetection.TaskIntentSafeGuidanceCodes.RedactedSourceRestricted
+                : hasInvalidOffsets || (!isExplicitFailure && isStaleContext)
+                    ? Governance.IntentDetection.TaskIntentSafeGuidanceCodes.RefreshAndInspectSource
+                    : marker.SafeGuidanceCode;
+            ProjectConversationIntentEvidence[]? metadataOffsets = isRestricted || isFailureOrStale || marker.EvidenceOffsets.Count == 0
+                ? null
+                : marker.EvidenceOffsets
+                    .Select(static offset => new ProjectConversationIntentEvidence(
+                        offset.EvidenceReference,
+                        offset.StartOffset!.Value,
+                        offset.EndOffset!.Value,
+                        "metadata_only"))
+                    .ToArray();
+            string[] evidenceIds = isRestricted || isFailureOrStale
+                ? []
+                : marker.EvidenceOffsets
+                    .Select(static offset => offset.EvidenceReference)
+                    .Where(static reference => !string.IsNullOrWhiteSpace(reference))
+                    .Distinct(StringComparer.Ordinal)
+                    .Order(StringComparer.Ordinal)
+                    .ToArray();
+
+            return new ProjectConversationItemClassification(
+                actionable ? ProjectConversationClassificationKind.Actionable : ProjectConversationClassificationKind.Informational,
+                marker.DetectorVersion,
+                isRestricted || isFailureOrStale ? 0.0 : marker.ConfidenceScore,
+                effectiveReasonCode,
+                evidenceIds,
+                effectiveRedaction)
+            {
+                IntentCategory = effectiveCategory,
+                EvaluationState = effectiveState,
+                DetectorVersion = marker.DetectorVersion,
+                DetectorArtifactId = marker.DetectorArtifactId,
+                EvaluatedAtUtc = marker.EvaluatedAtUtc,
+                SourceMessageId = isRestricted ? null : marker.SourceMessageId,
+                SourceMessageVersion = marker.SourceVersion,
+                EvidenceVersion = marker.EvidenceVersion,
+                SourceProvenance = marker.SourceProvenance,
+                RetentionClass = marker.RetentionClass,
+                CorrelationId = marker.CorrelationId,
+                EvidenceOffsets = metadataOffsets is { Length: > 0 } ? metadataOffsets : null,
+                SafeGuidanceCode = effectiveGuidanceCode,
+            };
+        }
+
         ProjectConversationClassificationKind kind = IsActionable() ? ProjectConversationClassificationKind.Actionable : ProjectConversationClassificationKind.Informational;
         return new ProjectConversationItemClassification(
             kind,
@@ -450,6 +577,41 @@ internal sealed record ProjectConversationItemView(
                 CapturedTaskIntent.RedactionState);
         }
 
+        if (IntentMarker is { } marker)
+        {
+            if (IsRestrictedMarkerRedaction(marker.RedactionState) ||
+                IsRestrictedMarkerRedaction(RedactionState) ||
+                IsCorrectedContextStale == true ||
+                LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed ||
+                marker.EvaluationState != TaskIntentEvaluationState.Classified ||
+                marker.Category is null or TaskIntentCategory.Informational ||
+                !Governance.IntentDetection.TaskIntentOffsetValidator.AreOffsetsStructurallyValid(marker.EvaluationState, marker.EvidenceOffsets))
+            {
+                return null;
+            }
+
+            ProjectConversationDetectedActionKind markerActionKind = marker.Category.Value switch
+            {
+                TaskIntentCategory.RequestDecision => ProjectConversationDetectedActionKind.RequestDecision,
+                TaskIntentCategory.RequestInformation => ProjectConversationDetectedActionKind.RequestInformation,
+                TaskIntentCategory.RequestAction => ProjectConversationDetectedActionKind.RequestAction,
+                _ => ProjectConversationDetectedActionKind.InformOnly,
+            };
+            string[] evidenceIds = marker.EvidenceOffsets
+                .Select(static offset => offset.EvidenceReference)
+                .Where(static reference => !string.IsNullOrWhiteSpace(reference))
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal)
+                .ToArray();
+            return new ProjectConversationDetectedIntent(
+                $"intent:{WireToken(markerActionKind)}",
+                markerActionKind,
+                evidenceIds,
+                "review-intent-evidence",
+                marker.ReasonCode,
+                SafeMarkerRedaction(marker.RedactionState));
+        }
+
         if (!IsActionable())
         {
             return null;
@@ -471,6 +633,20 @@ internal sealed record ProjectConversationItemView(
             $"detected_intent_{WireToken(actionKind).Replace("-", "_", StringComparison.Ordinal)}",
             SafeRedactionState());
     }
+
+    private static bool IsRestrictedMarkerRedaction(string? state)
+        => string.Equals(state, "redacted", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(state, "unauthorized", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(state, "audit_only", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(state, "audit-only", StringComparison.OrdinalIgnoreCase);
+
+    private static string SafeMarkerRedaction(string? state)
+        => state switch
+        {
+            "metadata_only" => "metadata_only",
+            "redacted" or "audit_only" or "audit-only" or "unauthorized" => "redacted",
+            _ => "unavailable",
+        };
 
     public ProjectConversationAiSummaryProvenance? BuildAiSummaryProvenance()
     {

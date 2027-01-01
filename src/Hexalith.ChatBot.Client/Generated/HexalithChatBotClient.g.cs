@@ -5523,6 +5523,85 @@ namespace Hexalith.ChatBot.Client.Generated
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum TaskIntentCategory
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"informational")]
+        Informational = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"request-information")]
+        RequestInformation = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"request-action")]
+        RequestAction = 2,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"request-decision")]
+        RequestDecision = 3,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum TaskIntentEvaluationState
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"classified")]
+        Classified = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"indeterminate")]
+        Indeterminate = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"low-confidence")]
+        LowConfidence = 2,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"conflicting-evidence")]
+        ConflictingEvidence = 3,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"source-version-mismatch")]
+        SourceVersionMismatch = 4,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"malformed-offsets")]
+        MalformedOffsets = 5,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"detector-failure")]
+        DetectorFailure = 6,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"detector-unavailable")]
+        DetectorUnavailable = 7,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"provider-unavailable")]
+        ProviderUnavailable = 8,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"redacted")]
+        Redacted = 9,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ProjectConversationIntentEvidence
+    {
+
+        [Newtonsoft.Json.JsonProperty("evidenceReference", Required = Newtonsoft.Json.Required.Always)]
+        public string EvidenceReference { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("startOffset", Required = Newtonsoft.Json.Required.Always)]
+        public int StartOffset { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("endOffset", Required = Newtonsoft.Json.Required.Always)]
+        public int EndOffset { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("redactionState", Required = Newtonsoft.Json.Required.Always)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public ProjectConversationIntentEvidenceRedactionState RedactionState { get; set; } = default!;
+
+        /// <summary>
+        /// Validated substring sliced from authorized immutable source text; omitted when redacted or metadata-only.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("excerpt", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? Excerpt { get; set; } = default!;
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
     public partial class ProjectConversationItemClassification
     {
 
@@ -5554,6 +5633,47 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("redactionState", Required = Newtonsoft.Json.Required.Always)]
         [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
         public ProjectConversationItemClassificationRedactionState RedactionState { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("intentCategory", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public TaskIntentCategory? IntentCategory { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("evaluationState", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public TaskIntentEvaluationState? EvaluationState { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("detectorVersion", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? DetectorVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("detectorArtifactId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? DetectorArtifactId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("evaluatedAtUtc", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTimeOffset? EvaluatedAtUtc { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceMessageId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? SourceMessageId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceMessageVersion", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public long? SourceMessageVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("evidenceVersion", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public long? EvidenceVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("sourceProvenance", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? SourceProvenance { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("retentionClass", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? RetentionClass { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("correlationId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? CorrelationId { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("evidenceOffsets", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.ICollection<ProjectConversationIntentEvidence>? EvidenceOffsets { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("safeGuidanceCode", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? SafeGuidanceCode { get; set; } = default!;
 
     }
 
@@ -12665,6 +12785,24 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [System.Runtime.Serialization.EnumMember(Value = @"unavailable")]
         Unavailable = 2,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum ProjectConversationIntentEvidenceRedactionState
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"permitted")]
+        Permitted = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"metadata_only")]
+        Metadata_only = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"redacted")]
+        Redacted = 2,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"unavailable")]
+        Unavailable = 3,
 
     }
 

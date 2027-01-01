@@ -49,7 +49,8 @@ internal static class ChatBotReadQueryResultMapper
         IReadOnlyDictionary<string, EmailSourceContextEnrichment>? emailEnrichments = null,
         IReadOnlyDictionary<string, ParticipantAttributionEnrichment>? participantEnrichments = null,
         IReadOnlyDictionary<string, IReadOnlyList<ProjectConversationReviewHistoryEntry>>? annotations = null,
-        bool auditDetail = false)
+        bool auditDetail = false,
+        IReadOnlyDictionary<string, TaskIntentClassificationEnrichment>? intentEnrichments = null)
     {
         bool InScope(ProjectConversationItemView row) => row.TenantId == tenantId && row.ProjectId == projectId &&
             (row.Kind is ProjectConversationItemKind.EmailDerived or ProjectConversationItemKind.Participant or ProjectConversationItemKind.Attachment ||
@@ -165,6 +166,9 @@ internal static class ChatBotReadQueryResultMapper
                     : null,
                 participantEnrichments is not null && participantEnrichments.TryGetValue(item.ItemId, out ParticipantAttributionEnrichment? participantEnrichment)
                     ? participantEnrichment
+                    : null,
+                intentEnrichments is not null && intentEnrichments.TryGetValue(item.ItemId, out TaskIntentClassificationEnrichment? intentEnrichment)
+                    ? intentEnrichment
                     : null)).ToArray(),
             new ProjectConversationCursorPage(nextCursor, page.HasMore, page.PageSize)
             {
@@ -539,7 +543,8 @@ internal static class ChatBotReadQueryResultMapper
         ProjectConversationItemView item,
         IReadOnlyList<ProjectConversationReviewHistoryEntry>? history,
         EmailSourceContextEnrichment? emailEnrichment = null,
-        ParticipantAttributionEnrichment? participantEnrichment = null)
+        ParticipantAttributionEnrichment? participantEnrichment = null,
+        TaskIntentClassificationEnrichment? intentEnrichment = null)
     {
         bool isEmailStaleByProjection = item.Kind == ProjectConversationItemKind.EmailDerived &&
             (item.IsCorrectedContextStale == true || item.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed);
@@ -551,6 +556,23 @@ internal static class ChatBotReadQueryResultMapper
                 SourceEvidenceFreshness.Stale,
                 emailEnrichment.ObservedAtUtc,
                 ContentMediaType: emailEnrichment.ContentMediaType);
+        }
+
+        if (isEmailStaleByProjection &&
+            intentEnrichment is not null &&
+            intentEnrichment.EvaluationState != TaskIntentEvaluationState.Redacted)
+        {
+            intentEnrichment = intentEnrichment with
+            {
+                Category = null,
+                EvaluationState = TaskIntentEvaluationState.SourceVersionMismatch,
+                ConfidenceScore = 0.0,
+                RedactionState = "unavailable",
+                MessageCode = Governance.IntentDetection.TaskIntentDetectorReasonCodes.SourceVersionMismatch,
+                SafeGuidanceCode = Governance.IntentDetection.TaskIntentSafeGuidanceCodes.RefreshAndInspectSource,
+                EvidenceOffsets = null,
+                SuppressDetectedIntent = true,
+            };
         }
 
         bool isParticipantStaleByProjection = item.Kind == ProjectConversationItemKind.Participant &&
@@ -818,8 +840,8 @@ internal static class ChatBotReadQueryResultMapper
             effectiveItem.SupersededByAiOutcomeId,
             effectiveItem.BuildAiResponseProgress(),
             effectiveItem.BuildStatusSummary(),
-            effectiveItem.BuildClassification(),
-            effectiveItem.BuildDetectedIntent(),
+            BuildContractClassification(effectiveItem, intentEnrichment, suppressEmailSensitiveMetadata),
+            BuildContractDetectedIntent(effectiveItem, intentEnrichment, suppressEmailSensitiveMetadata),
             effectiveItem.BuildAiSummaryProvenance(),
             ConversationWorkflowHistory.Visible(effectiveItem)
                 ? history ?? effectiveItem.BuildReviewHistory() : [],
@@ -854,6 +876,115 @@ internal static class ChatBotReadQueryResultMapper
             ParticipantAuthorityUnavailableReason = participantAuthorityUnavailableReason,
             ParticipantFieldRedactions = participantEnrichment?.FieldRedactions,
         };
+    }
+
+    private static ProjectConversationItemClassification BuildContractClassification(
+        ProjectConversationItemView item,
+        TaskIntentClassificationEnrichment? enrichment,
+        bool suppressEmailSensitiveMetadata)
+    {
+        if (enrichment is null)
+        {
+            return item.BuildClassification();
+        }
+
+        bool isRestricted = suppressEmailSensitiveMetadata || enrichment.EvaluationState == TaskIntentEvaluationState.Redacted;
+        TaskIntentEvaluationState state = isRestricted ? TaskIntentEvaluationState.Redacted : enrichment.EvaluationState;
+        TaskIntentCategory? category = state == TaskIntentEvaluationState.Classified ? enrichment.Category : null;
+        bool isActionable = category is TaskIntentCategory.RequestInformation
+            or TaskIntentCategory.RequestAction
+            or TaskIntentCategory.RequestDecision;
+        string[] evidenceIds = isRestricted || enrichment.EvidenceOffsets is null
+            ? []
+            : enrichment.EvidenceOffsets
+                .Select(static offset => offset.EvidenceReference)
+                .Where(static reference => !string.IsNullOrWhiteSpace(reference))
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal)
+                .ToArray();
+
+        return new ProjectConversationItemClassification(
+            isActionable ? ProjectConversationClassificationKind.Actionable : ProjectConversationClassificationKind.Informational,
+            enrichment.DetectorVersion,
+            isRestricted ? 0.0 : enrichment.ConfidenceScore,
+            enrichment.MessageCode,
+            evidenceIds,
+            isRestricted ? "redacted" : enrichment.RedactionState)
+        {
+            IntentCategory = category,
+            EvaluationState = state,
+            DetectorVersion = enrichment.DetectorVersion,
+            DetectorArtifactId = enrichment.DetectorArtifactId,
+            EvaluatedAtUtc = enrichment.EvaluatedAtUtc,
+            SourceMessageId = isRestricted ? null : enrichment.SourceMessageId,
+            SourceMessageVersion = enrichment.SourceMessageVersion,
+            EvidenceVersion = enrichment.EvidenceVersion,
+            SourceProvenance = enrichment.SourceProvenance,
+            RetentionClass = enrichment.RetentionClass,
+            CorrelationId = enrichment.CorrelationId,
+            EvidenceOffsets = isRestricted ? null : enrichment.EvidenceOffsets,
+            SafeGuidanceCode = isRestricted
+                ? Governance.IntentDetection.TaskIntentSafeGuidanceCodes.RedactedSourceRestricted
+                : enrichment.SafeGuidanceCode,
+        };
+    }
+
+    private static ProjectConversationDetectedIntent? BuildContractDetectedIntent(
+        ProjectConversationItemView item,
+        TaskIntentClassificationEnrichment? enrichment,
+        bool suppressEmailSensitiveMetadata)
+    {
+        if (enrichment is null)
+        {
+            return item.BuildDetectedIntent();
+        }
+
+        if (suppressEmailSensitiveMetadata || enrichment.EvaluationState == TaskIntentEvaluationState.Redacted)
+        {
+            return null;
+        }
+
+        if (item.CapturedTaskIntent is not null)
+        {
+            return item.BuildDetectedIntent();
+        }
+
+        if (enrichment.SuppressDetectedIntent ||
+            enrichment.EvaluationState != TaskIntentEvaluationState.Classified ||
+            enrichment.Category is null or TaskIntentCategory.Informational)
+        {
+            return null;
+        }
+
+        ProjectConversationDetectedActionKind actionKind = enrichment.Category.Value switch
+        {
+            TaskIntentCategory.RequestDecision => ProjectConversationDetectedActionKind.RequestDecision,
+            TaskIntentCategory.RequestInformation => ProjectConversationDetectedActionKind.RequestInformation,
+            TaskIntentCategory.RequestAction => ProjectConversationDetectedActionKind.RequestAction,
+            _ => ProjectConversationDetectedActionKind.InformOnly,
+        };
+        string[] evidenceIds = enrichment.EvidenceOffsets is null
+            ? []
+            : enrichment.EvidenceOffsets
+                .Select(static offset => offset.EvidenceReference)
+                .Where(static reference => !string.IsNullOrWhiteSpace(reference))
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal)
+                .ToArray();
+        string actionToken = actionKind switch
+        {
+            ProjectConversationDetectedActionKind.RequestDecision => "request-decision",
+            ProjectConversationDetectedActionKind.RequestInformation => "request-information",
+            ProjectConversationDetectedActionKind.RequestAction => "request-action",
+            _ => "inform-only",
+        };
+        return new ProjectConversationDetectedIntent(
+            $"intent:{actionToken}",
+            actionKind,
+            evidenceIds,
+            "review-intent-evidence",
+            enrichment.MessageCode,
+            enrichment.RedactionState);
     }
 
     private static string? ResolveAttributionOrigin(ProjectConversationItemView item)

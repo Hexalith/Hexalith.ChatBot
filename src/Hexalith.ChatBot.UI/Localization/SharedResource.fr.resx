@@ -717,6 +717,49 @@
   <data name="Classification_Accessible" xml:space="preserve"><value>Classification pour l'élément {0}</value></data>
   <data name="Classification_Kind_Informational" xml:space="preserve"><value>Informatif</value></data>
   <data name="Classification_Kind_Actionable" xml:space="preserve"><value>Action requise</value></data>
+  <data name="Classification_Kind_Indeterminate" xml:space="preserve"><value>Indéterminé — revue requise</value></data>
+  <data name="Classification_Kind_Failure" xml:space="preserve"><value>Classification indisponible</value></data>
+  <data name="Classification_Kind_Redacted" xml:space="preserve"><value>Classification masquée</value></data>
+  <data name="Classification_NonAuthority_Notice" xml:space="preserve"><value>Détection d’intention uniquement — n’accorde aucune autorisation, n’évalue aucun risque et n’autorise aucune action.</value></data>
+  <data name="Classification_ReviewEvidence_Action" xml:space="preserve"><value>Examiner les preuves d’intention</value></data>
+  <data name="Classification_IntentCategory_Label" xml:space="preserve"><value>Catégorie d’intention</value></data>
+  <data name="Classification_EvaluationState_Label" xml:space="preserve"><value>État d’évaluation</value></data>
+  <data name="Classification_DetectorVersion_Label" xml:space="preserve"><value>Version du détecteur</value></data>
+  <data name="Classification_DetectorArtifact_Label" xml:space="preserve"><value>Artefact du détecteur</value></data>
+  <data name="Classification_EvaluatedAt_Label" xml:space="preserve"><value>Évalué le</value></data>
+  <data name="Classification_SourceIdentity_Label" xml:space="preserve"><value>Message source</value></data>
+  <data name="Classification_SourceVersion_Label" xml:space="preserve"><value>Version de la source</value></data>
+  <data name="Classification_EvidenceVersion_Label" xml:space="preserve"><value>Version des preuves</value></data>
+  <data name="Classification_SafeGuidance_Label" xml:space="preserve"><value>Orientation sûre</value></data>
+  <data name="Classification_EvalState_Classified" xml:space="preserve"><value>Classifié</value></data>
+  <data name="Classification_EvalState_Indeterminate" xml:space="preserve"><value>Indéterminé — revue manuelle</value></data>
+  <data name="Classification_EvalState_LowConfidence" xml:space="preserve"><value>Confiance faible — revue manuelle</value></data>
+  <data name="Classification_EvalState_ConflictingEvidence" xml:space="preserve"><value>Preuves contradictoires — revue manuelle</value></data>
+  <data name="Classification_EvalState_SourceVersionMismatch" xml:space="preserve"><value>Décalage de version de source</value></data>
+  <data name="Classification_EvalState_MalformedOffsets" xml:space="preserve"><value>Positions de preuve invalides</value></data>
+  <data name="Classification_EvalState_DetectorFailure" xml:space="preserve"><value>Erreur du détecteur — revue manuelle</value></data>
+  <data name="Classification_EvalState_DetectorUnavailable" xml:space="preserve"><value>Détecteur indisponible — revue manuelle</value></data>
+  <data name="Classification_EvalState_ProviderUnavailable" xml:space="preserve"><value>Fournisseur IA indisponible — revue manuelle</value></data>
+  <data name="Classification_EvalState_Redacted" xml:space="preserve"><value>Source masquée</value></data>
+  <data name="IntentGuidance_InformationalOnly" xml:space="preserve"><value>Contexte informatif uniquement. Aucune décision de suivi n’est requise.</value></data>
+  <data name="IntentGuidance_ActionableGovernedReview" xml:space="preserve"><value>Demande possible identifiée. Examinez la source faisant autorité avant d’engager une décision gouvernée distincte.</value></data>
+  <data name="IntentGuidance_IndeterminateManualReview" xml:space="preserve"><value>L’intention n’a pas pu être déterminée automatiquement. Inspectez la source manuellement avant toute suite gouvernée.</value></data>
+  <data name="IntentGuidance_RefreshAndInspectSource" xml:space="preserve"><value>Les positions automatiques n’ont pas pu être vérifiées sur la version actuelle de la source. Actualisez la conversation et inspectez la source manuellement.</value></data>
+  <data name="IntentGuidance_ManualReviewDetectorUnavailable" xml:space="preserve"><value>La classification automatique d’intention est indisponible. La lecture informative, la revue d’association et les autres flux sans IA restent disponibles.</value></data>
+  <data name="IntentGuidance_RedactedRestricted" xml:space="preserve"><value>Le contenu source est restreint ou masqué sur cette surface. Aucun extrait n’est affiché.</value></data>
+  <data name="IntentGuidance_UntrustedInstructionContained" xml:space="preserve"><value>Un contenu ressemblant à une instruction a été confiné comme donnée non fiable et ne peut autoriser d’action ni modifier la stratégie. Inspectez et mettez en quarantaine via le flux propriétaire.</value></data>
+  <data name="IntentEvidence_Panel_Title" xml:space="preserve"><value>Revue des preuves d’intention</value></data>
+  <data name="IntentEvidence_Panel_Accessible" xml:space="preserve"><value>Revue en lecture seule des preuves d’intention pour l’élément {0}</value></data>
+  <data name="IntentEvidence_Panel_CloseAction" xml:space="preserve"><value>Fermer la revue des preuves d’intention</value></data>
+  <data name="IntentEvidence_ReadOnly_Notice" xml:space="preserve"><value>Inspection des preuves en lecture seule. Cette vue ne peut ni créer de proposition, ni accorder d’autorité, ni lancer de commande.</value></data>
+  <data name="IntentEvidence_AuthoritativeSection_Title" xml:space="preserve"><value>Source autorisée faisant autorité</value></data>
+  <data name="IntentEvidence_DerivedSection_Title" xml:space="preserve"><value>Évaluation d’intention dérivée et orientation sûre</value></data>
+  <data name="IntentEvidence_Offsets_Heading" xml:space="preserve"><value>Positions et extraits de preuves validés</value></data>
+  <data name="IntentEvidence_NoOffsets" xml:space="preserve"><value>Aucun extrait de preuve validé n’est disponible pour cet état d’évaluation.</value></data>
+  <data name="IntentEvidence_RedactedSource_Notice" xml:space="preserve"><value>Le texte source autorisé est restreint ou indisponible sur cette surface. Les flux de conversation sans IA restent disponibles.</value></data>
+  <data name="IntentEvidence_NonAiAvailable_Notice" xml:space="preserve"><value>La conversation informative, la revue d’association et les autres flux sans IA restent disponibles.</value></data>
+  <data name="IntentEvidence_Announcement_OpenedTemplate" xml:space="preserve"><value>Revue des preuves d’intention en lecture seule ouverte pour l’élément {0}.</value></data>
+  <data name="IntentEvidence_Announcement_Closed" xml:space="preserve"><value>Revue des preuves d’intention fermée.</value></data>
   <data name="Classification_KernelVersion_Label" xml:space="preserve"><value>Noyau de classification</value></data>
   <data name="Classification_MessageCode_Label" xml:space="preserve"><value>Code d'explication</value></data>
   <data name="Classification_Evidence_Label" xml:space="preserve"><value>Preuve source</value></data>

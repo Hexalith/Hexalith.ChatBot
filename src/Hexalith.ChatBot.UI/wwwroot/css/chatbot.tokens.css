@@ -46,6 +46,7 @@ body {
 .chatbot-ai-outcome-conversation-item__header,
 .chatbot-why-project-panel__header,
 .chatbot-why-project-panel__evidence-header,
+.chatbot-intent-evidence-panel__header,
 .chatbot-association-candidate__body,
 .chatbot-association-candidate__evidence,
 .chatbot-association-evidence-grid {
@@ -87,6 +88,10 @@ body {
 .chatbot-why-project-panel__evidence-list,
 .chatbot-why-project-panel__evidence-row,
 .chatbot-why-project-panel__state,
+.chatbot-intent-evidence-panel,
+.chatbot-intent-evidence-panel__offsets,
+.chatbot-intent-evidence-panel__offset-row,
+.chatbot-intent-evidence-panel__redacted,
 .chatbot-conversation-status-summary,
 .chatbot-conversation-status-summary__list,
 .chatbot-conversation-status-summary__facet,
@@ -182,10 +187,23 @@ body {
 .chatbot-conversation-stream__list,
 .chatbot-conversation-status-summary__list,
 .chatbot-conversation-status-summary__safe-ids,
-.chatbot-why-project-panel__evidence-list {
+.chatbot-why-project-panel__evidence-list,
+.chatbot-intent-evidence-panel__offsets {
     list-style: none;
     margin: 0;
     padding: 0;
+}
+
+.chatbot-intent-evidence-panel__source-body {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding: 0.5rem;
+}
+
+.chatbot-intent-evidence-highlight {
+    background-color: var(--colorStatusWarningBackground1);
+    outline: 1px solid var(--colorStatusWarningBorder1);
+    padding-inline: 0.125rem;
 }
 
 .chatbot-project-recents,
@@ -222,7 +240,9 @@ body {
 .chatbot-why-project-panel__state,
 .chatbot-why-project-panel__derived,
 .chatbot-why-project-panel__lineage,
-.chatbot-why-project-panel__expired-callout {
+.chatbot-why-project-panel__expired-callout,
+.chatbot-intent-evidence-panel__redacted,
+.chatbot-intent-evidence-panel__excerpt {
     margin: 0;
     overflow-wrap: anywhere;
 }
@@ -301,6 +321,11 @@ body {
 .chatbot-why-project-panel__evidence-row:focus-visible,
 .chatbot-why-project-panel__state:focus,
 .chatbot-why-project-panel__state:focus-visible,
+.chatbot-intent-evidence-panel:focus-within,
+.chatbot-intent-evidence-panel__source-body:focus,
+.chatbot-intent-evidence-panel__source-body:focus-visible,
+.chatbot-intent-evidence-panel__redacted:focus,
+.chatbot-intent-evidence-panel__redacted:focus-visible,
 .chatbot-conversation-status-summary:focus-within,
 .chatbot-conversation-status-summary__reason:focus,
 .chatbot-conversation-status-summary__reason:focus-visible,
@@ -424,6 +449,11 @@ body {
     .chatbot-why-project-panel__derived,
     .chatbot-why-project-panel__lineage,
     .chatbot-why-project-panel__expired-callout,
+    .chatbot-intent-evidence-panel,
+    .chatbot-intent-evidence-panel__offset-row,
+    .chatbot-intent-evidence-panel__source-body,
+    .chatbot-intent-evidence-panel__redacted,
+    .chatbot-intent-evidence-highlight,
     .chatbot-conversation-status-summary,
     .chatbot-conversation-status-summary__reason,
     .chatbot-conversation-classification,
@@ -472,6 +502,11 @@ body {
     .chatbot-why-project-panel__evidence-row:focus-visible,
     .chatbot-why-project-panel__state:focus,
     .chatbot-why-project-panel__state:focus-visible,
+    .chatbot-intent-evidence-panel:focus-within,
+    .chatbot-intent-evidence-panel__source-body:focus,
+    .chatbot-intent-evidence-panel__source-body:focus-visible,
+    .chatbot-intent-evidence-panel__redacted:focus,
+    .chatbot-intent-evidence-panel__redacted:focus-visible,
     .chatbot-conversation-status-summary:focus-within,
     .chatbot-conversation-status-summary__reason:focus,
     .chatbot-conversation-status-summary__reason:focus-visible,
@@ -508,5 +543,10 @@ body {
     .chatbot-ai-action-preview__section:focus-visible {
         outline: 2px solid Highlight;
         outline-offset: 2px;
+    }
+
+    .chatbot-intent-evidence-highlight {
+        background-color: Mark;
+        outline: 2px solid Highlight;
     }
 }

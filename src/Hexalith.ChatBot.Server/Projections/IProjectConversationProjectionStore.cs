@@ -67,6 +67,13 @@ internal interface IProjectConversationProjectionStore
         TaskIntentRecord record,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Projects a metadata-only task-intent classification marker onto matching conversation items with zero command or Project side effects.
+    /// </summary>
+    Task UpsertTaskIntentMarkerAsync(
+        TaskIntentMarkerView marker,
+        CancellationToken cancellationToken = default) => Task.CompletedTask;
+
     Task UpsertProjectConversationMessageAsync(
         ProjectConversationMessageAppended message,
         CancellationToken cancellationToken = default);

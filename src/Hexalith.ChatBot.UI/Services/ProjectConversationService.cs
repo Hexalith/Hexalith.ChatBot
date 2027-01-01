@@ -630,15 +630,59 @@ public sealed class ProjectConversationService(IChatBotClient client)
             };
 
     private static ProjectConversationItemClassificationModel? MapClassification(ProjectConversationItemClassification? classification)
-        => classification is null
-            ? null
-            : new ProjectConversationItemClassificationModel(
-                WireToken(classification.Kind),
-                classification.KernelVersion,
-                classification.ConfidenceScore,
-                classification.MessageCode,
-                classification.SourceEvidenceIds?.ToArray() ?? [],
-                WireToken(classification.RedactionState));
+    {
+        if (classification is null)
+        {
+            return null;
+        }
+
+        string redactionState = WireToken(classification.RedactionState);
+        string? evaluationState = classification.EvaluationState is { } state ? WireToken(state) : null;
+        bool suppressExcerpts = string.Equals(redactionState, "redacted", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(redactionState, "unavailable", StringComparison.OrdinalIgnoreCase) ||
+            evaluationState is "redacted" or "source-version-mismatch" or "malformed-offsets" or "detector-failure" or "detector-unavailable" or "provider-unavailable";
+        ProjectConversationIntentEvidenceModel[] offsets = suppressExcerpts || classification.EvidenceOffsets is null
+            ? []
+            : classification.EvidenceOffsets
+                .Where(static offset => offset is not null && offset.StartOffset >= 0 && offset.EndOffset > offset.StartOffset)
+                .Select(static offset =>
+                {
+                    string offsetRedaction = WireToken(offset.RedactionState);
+                    bool excerptAllowed = string.Equals(offsetRedaction, "permitted", StringComparison.OrdinalIgnoreCase);
+                    return new ProjectConversationIntentEvidenceModel(
+                        offset.EvidenceReference,
+                        offset.StartOffset,
+                        offset.EndOffset,
+                        offsetRedaction,
+                        excerptAllowed ? offset.Excerpt : null);
+                })
+                .ToArray();
+
+        return new ProjectConversationItemClassificationModel(
+            WireToken(classification.Kind),
+            classification.KernelVersion,
+            classification.ConfidenceScore,
+            classification.MessageCode,
+            suppressExcerpts ? [] : classification.SourceEvidenceIds?.ToArray() ?? [],
+            redactionState)
+        {
+            IntentCategory = classification.IntentCategory is { } category ? WireToken(category) : null,
+            EvaluationState = evaluationState,
+            DetectorVersion = classification.DetectorVersion,
+            DetectorArtifactId = classification.DetectorArtifactId,
+            EvaluatedAtUtc = classification.EvaluatedAtUtc,
+            SourceMessageId = string.Equals(redactionState, "redacted", StringComparison.OrdinalIgnoreCase) || evaluationState == "redacted"
+                ? null
+                : classification.SourceMessageId,
+            SourceMessageVersion = classification.SourceMessageVersion,
+            EvidenceVersion = classification.EvidenceVersion,
+            SourceProvenance = classification.SourceProvenance,
+            RetentionClass = classification.RetentionClass,
+            CorrelationId = classification.CorrelationId,
+            EvidenceOffsets = offsets,
+            SafeGuidanceCode = classification.SafeGuidanceCode,
+        };
+    }
 
     private static ProjectConversationDetectedIntentModel? MapDetectedIntent(ProjectConversationDetectedIntent? intent)
         => intent is null

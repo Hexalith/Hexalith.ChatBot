@@ -183,7 +183,11 @@
                                                ActiveWhyAssociationId="@State.Value.WhyPanel?.AssociationId"
                                                WhyPanelId="@ActiveWhyPanelId"
                                                OnWhyThisProjectTriggerCaptured="@CaptureWhyTriggerId"
-                                               OnWhyThisProjectRequested="@OpenWhyThisProject" />
+                                               OnWhyThisProjectRequested="@OpenWhyThisProject"
+                                               ActiveIntentReviewItemId="@ActiveIntentReviewItem?.ItemId"
+                                               IntentReviewPanelId="@ActiveIntentReviewPanelId"
+                                               OnIntentReviewTriggerCaptured="@CaptureIntentReviewTriggerId"
+                                               OnIntentReviewRequested="@OpenIntentEvidenceReview" />
                 }
 
                 @if (conversation.HasMore && !string.IsNullOrWhiteSpace(conversation.NextCursor))
@@ -267,6 +271,19 @@
              aria-live="polite"
              aria-atomic="true"
              data-chatbot-why-project-announcement="true">@_whyAnnouncement</div>
+
+        <div class="chatbot-visually-hidden"
+             role="status"
+             aria-live="polite"
+             aria-atomic="true"
+             data-chatbot-intent-review-announcement="true">@_intentReviewAnnouncement</div>
+
+        @if (ActiveIntentReviewItem is { } intentReviewItem)
+        {
+            <ChatBotIntentEvidenceReviewPanel Item="@intentReviewItem"
+                                              FocusHeadingOnOpen="true"
+                                              OnClose="@CloseIntentEvidenceReview" />
+        }
 
         @if (State.Value.IsWhyPanelLoading)
         {
@@ -388,10 +405,26 @@
     private string? _announcedExpiredAssociationId;
     private bool _whyPendingRefreshAnnouncement;
     private bool _whyPendingLinkAnnouncement;
+    private string? _activeIntentReviewItemId;
+    private string? _lastIntentReviewTriggerId;
+    private bool _pendingIntentReviewFocusReturn;
+    private string? _intentReviewAnnouncement;
 
     private string? ActiveWhyPanelId
         => State.Value.WhyPanel is { } panel
             ? $"chatbot-why-project-panel-{panel.AssociationId}"
+            : null;
+
+    private ProjectConversationItemModel? ActiveIntentReviewItem
+        => string.IsNullOrWhiteSpace(_activeIntentReviewItemId) ||
+           State.Value.ErrorCode is not null ||
+           Conversation is null
+            ? null
+            : Conversation.Items.FirstOrDefault(item => string.Equals(item.ItemId, _activeIntentReviewItemId, StringComparison.Ordinal));
+
+    private string? ActiveIntentReviewPanelId
+        => ActiveIntentReviewItem is { } item
+            ? $"chatbot-intent-evidence-panel-{item.ItemId}"
             : null;
 
     // Dispatch a load once per project id. The previous guard re-fired on every parameter set while a load was in
@@ -409,6 +442,7 @@
         _switchedProject = _requestedProjectId is not null;
         _requestedProjectId = ProjectId;
         ResetWhyPanelLocalState();
+        ResetIntentReviewLocalState();
         Dispatcher.Dispatch(new LoadProjectConversationAction(ProjectId));
     }
 
@@ -465,6 +499,28 @@
         {
             _pendingWhyFocusReturn = false;
             await ChatBotFocusInterop.FocusElementByIdAsync(Services, _lastWhyTriggerElementId).ConfigureAwait(true);
+        }
+
+        if (State.Value.ErrorCode is not null)
+        {
+            if (HasIntentReviewLocalState)
+            {
+                ResetIntentReviewLocalState();
+                StateHasChanged();
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(_activeIntentReviewItemId) &&
+                 ActiveIntentReviewItem is null &&
+                 !State.Value.IsLoading)
+        {
+            _activeIntentReviewItemId = null;
+            _intentReviewAnnouncement = null;
+            StateHasChanged();
+        }
+        else if (_pendingIntentReviewFocusReturn && ActiveIntentReviewItem is null)
+        {
+            _pendingIntentReviewFocusReturn = false;
+            await ChatBotFocusInterop.FocusElementByIdAsync(Services, _lastIntentReviewTriggerId).ConfigureAwait(true);
         }
 
         if (firstRender && Services.GetService<MailboxAssociationProjectionSubscription>() is { } subscription)
@@ -612,6 +668,8 @@
         }
 
         _disposed = true;
+        ResetWhyPanelLocalState();
+        ResetIntentReviewLocalState();
         if (_associationProjectionSubscription is { } associationSubscription)
         {
             associationSubscription.RefreshRequested -= OnAssociationProjectionRefreshAsync;
@@ -848,6 +906,53 @@
         _announcedExpiredAssociationId = null;
         _whyPendingRefreshAnnouncement = false;
         _whyPendingLinkAnnouncement = false;
+    }
+
+    private void CaptureIntentReviewTriggerId(string triggerElementId)
+    {
+        if (!string.IsNullOrWhiteSpace(triggerElementId))
+        {
+            _lastIntentReviewTriggerId = triggerElementId;
+        }
+    }
+
+    private bool HasIntentReviewLocalState
+        => _activeIntentReviewItemId is not null ||
+            _lastIntentReviewTriggerId is not null ||
+            _pendingIntentReviewFocusReturn ||
+            _intentReviewAnnouncement is not null;
+
+    private void OpenIntentEvidenceReview(ProjectConversationItemModel item)
+    {
+        if (State.Value.ErrorCode is not null || string.IsNullOrWhiteSpace(item.ItemId))
+        {
+            return;
+        }
+
+        if (string.Equals(_activeIntentReviewItemId, item.ItemId, StringComparison.Ordinal))
+        {
+            CloseIntentEvidenceReview();
+            return;
+        }
+
+        _pendingIntentReviewFocusReturn = false;
+        _activeIntentReviewItemId = item.ItemId;
+        _intentReviewAnnouncement = UiText.Get(ChatBotUiTextKey.IntentEvidenceAnnouncementOpenedTemplate, item.ItemId);
+    }
+
+    private void CloseIntentEvidenceReview()
+    {
+        _activeIntentReviewItemId = null;
+        _pendingIntentReviewFocusReturn = true;
+        _intentReviewAnnouncement = UiText[ChatBotUiTextKey.IntentEvidenceAnnouncementClosed];
+    }
+
+    private void ResetIntentReviewLocalState()
+    {
+        _activeIntentReviewItemId = null;
+        _lastIntentReviewTriggerId = null;
+        _pendingIntentReviewFocusReturn = false;
+        _intentReviewAnnouncement = null;
     }
 
     private void UpdateWhyAnnouncementFromState()

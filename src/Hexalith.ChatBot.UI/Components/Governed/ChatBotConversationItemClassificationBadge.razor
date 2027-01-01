@@ -6,28 +6,45 @@
 {
     <section class="chatbot-conversation-classification"
              aria-label="@UiText.Get(ChatBotUiTextKey.ClassificationAccessible, ItemId)"
-             data-chatbot-classification="@Classification.Kind">
+             data-chatbot-classification="@Classification.Kind"
+             data-chatbot-classification-posture="@BadgePosture"
+             data-chatbot-classification-state="@EffectiveEvaluationState"
+             data-chatbot-intent-category="@(EffectiveIntentCategory ?? "none")">
         <FluentCard Class="chatbot-conversation-classification__surface">
             <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.5rem">
                 <FluentStack Orientation="Orientation.Horizontal"
                              VerticalAlignment="VerticalAlignment.Center"
+                             Wrap="true"
                              HorizontalGap="0.5rem"
                              Class="chatbot-conversation-classification__badge">
-                    <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Subtle" aria-hidden="true">@BadgeIcon</FluentBadge>
-                    <FluentText As="TextTag.Span">@UiText.ClassificationKindLabel(Classification.Kind)</FluentText>
-                    <code class="chatbot-code">@Classification.Kind</code>
+                    <FluentBadge Appearance="BadgeAppearance.Tint" Color="@BadgeColor" aria-hidden="true">@BadgeIcon</FluentBadge>
+                    <FluentText As="TextTag.Span" Weight="TextWeight.Semibold">@PrimaryPostureText</FluentText>
+                    <code class="chatbot-code">@PrimaryPostureCode</code>
+                    @if (SpecificRequestKind is { } requestKind)
+                    {
+                        <FluentBadge Appearance="BadgeAppearance.Outline" Color="BadgeColor.Warning">
+                            @UiText.DetectedActionKindLabel(requestKind)
+                        </FluentBadge>
+                        <code class="chatbot-code">@requestKind</code>
+                    }
                 </FluentStack>
+
                 <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem" Class="chatbot-conversation-classification__metadata">
-                    @CodeRow(UiText[ChatBotUiTextKey.ClassificationKernelVersionLabel], Classification.KernelVersion)
-                    @TextRow(UiText[ChatBotUiTextKey.ConfidenceLabel], Formatter.FormatConfidence(Classification.ConfidenceScore))
+                    @LabelTextCodeRow(UiText[ChatBotUiTextKey.ClassificationEvaluationStateLabel], UiText.TaskIntentEvaluationStateLabel(EffectiveEvaluationState), EffectiveEvaluationState)
+                    @CodeRow(UiText[ChatBotUiTextKey.ClassificationKernelVersionLabel], EffectiveDetectorVersion)
+                    @if (ShowConfidence)
+                    {
+                        @TextRow(UiText[ChatBotUiTextKey.ConfidenceLabel], Formatter.FormatConfidence(Classification.ConfidenceScore))
+                    }
                     @CodeRow(UiText[ChatBotUiTextKey.ClassificationMessageCodeLabel], Classification.MessageCode)
-                    @if (Classification.SourceEvidenceIds.Count > 0)
+                    @if (Classification.SourceEvidenceIds.Count > 0 && !IsRedactedState)
                     {
                         @CodeRow(UiText[ChatBotUiTextKey.ClassificationEvidenceLabel], string.Join(", ", Classification.SourceEvidenceIds))
                     }
                     @LabelTextCodeRow(UiText[ChatBotUiTextKey.RedactionStateLabel], UiText.RedactionStateLabel(Classification.RedactionState), Classification.RedactionState)
                 </FluentStack>
-                @if (DetectedIntent is not null)
+
+                @if (DetectedIntent is not null && !IsRedactedState && BadgePosture is "actionable")
                 {
                     <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem" Class="chatbot-conversation-classification__intent">
                         @TextRow(UiText[ChatBotUiTextKey.DetectedIntentSummaryLabel], DetectedIntent.Summary)
@@ -41,6 +58,31 @@
                         @LabelTextCodeRow(UiText[ChatBotUiTextKey.RedactionStateLabel], UiText.RedactionStateLabel(DetectedIntent.RedactionState), DetectedIntent.RedactionState)
                     </FluentStack>
                 }
+
+                <FluentText As="TextTag.Paragraph"
+                            Class="chatbot-metadata"
+                            data-chatbot-classification-non-authority="true">
+                    @UiText[ChatBotUiTextKey.ClassificationNonAuthorityNotice]
+                </FluentText>
+
+                @if (OnReviewEvidenceRequested.HasDelegate)
+                {
+                    <div class="chatbot-conversation-classification__actions">
+                        <FluentButton Type="ButtonType.Button"
+                                      Appearance="ButtonAppearance.Outline"
+                                      Id="@ReviewTriggerId"
+                                      role="button"
+                                      Class="chatbot-touch-target-dense-secondary"
+                                      aria-expanded="@(IsReviewExpanded ? "true" : "false")"
+                                      aria-controls="@(IsReviewExpanded ? ReviewPanelId : null)"
+                                      data-chatbot-intent-review-trigger="true"
+                                      data-chatbot-stable-id="@($"intent-evidence-trigger-{ItemId}{ScopeSuffix}")"
+                                      OnClick="RequestReviewAsync">
+                            @UiText[ChatBotUiTextKey.ClassificationReviewEvidenceAction]
+                        </FluentButton>
+                    </div>
+                }
+
                 @if (ShouldExplainUnavailable)
                 {
                     <p class="chatbot-conversation-classification__reason" tabindex="0">
@@ -62,21 +104,165 @@
     [Parameter]
     public ProjectConversationDetectedIntentModel? DetectedIntent { get; set; }
 
+    /// <summary>Optional ID scope preventing duplicate element IDs across repeated conversation streams.</summary>
+    [Parameter]
+    public string? IdScope { get; set; }
+
+    /// <summary>Item ID currently open in the read-only intent evidence review panel.</summary>
+    [Parameter]
+    public string? ActiveReviewItemId { get; set; }
+
+    /// <summary>DOM element ID of the open read-only intent evidence review panel.</summary>
+    [Parameter]
+    public string? ReviewPanelId { get; set; }
+
+    /// <summary>Captures the exact trigger element ID so focus returns on panel close.</summary>
+    [Parameter]
+    public EventCallback<string> OnReviewTriggerCaptured { get; set; }
+
+    /// <summary>Requests opening the read-only intent evidence review panel for this item.</summary>
+    [Parameter]
+    public EventCallback OnReviewEvidenceRequested { get; set; }
+
+    private string ScopeSuffix => string.IsNullOrWhiteSpace(IdScope) ? string.Empty : $"-{IdScope}";
+
+    private string ReviewTriggerId => $"intent-review-trigger-{ItemId}{ScopeSuffix}";
+
+    private bool IsReviewExpanded
+        => !string.IsNullOrWhiteSpace(ActiveReviewItemId) &&
+            string.Equals(ActiveReviewItemId, ItemId, StringComparison.Ordinal);
+
+    private bool IsRedactedState
+        => string.Equals(Classification?.EvaluationState, "redacted", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(Classification?.RedactionState, "redacted", StringComparison.OrdinalIgnoreCase);
+
+    private string EffectiveEvaluationState
+    {
+        get
+        {
+            if (IsRedactedState)
+            {
+                return "redacted";
+            }
+
+            if (!string.IsNullOrWhiteSpace(Classification?.EvaluationState))
+            {
+                return Classification!.EvaluationState!;
+            }
+
+            if (string.Equals(Classification?.RedactionState, "unavailable", StringComparison.OrdinalIgnoreCase))
+            {
+                return "detector-unavailable";
+            }
+
+            return "classified";
+        }
+    }
+
+    private string? EffectiveIntentCategory
+    {
+        get
+        {
+            if (!string.Equals(EffectiveEvaluationState, "classified", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            if (!string.IsNullOrWhiteSpace(Classification?.IntentCategory))
+            {
+                return Classification!.IntentCategory;
+            }
+
+            if (string.Equals(Classification?.Kind, "actionable", StringComparison.OrdinalIgnoreCase))
+            {
+                return DetectedIntent?.ActionKind switch
+                {
+                    "request-information" or "RequestInformation" => "request-information",
+                    "request-action" or "RequestAction" => "request-action",
+                    "request-decision" or "RequestDecision" => "request-decision",
+                    _ => null,
+                };
+            }
+
+            return "informational";
+        }
+    }
+
+    private string? SpecificRequestKind
+        => EffectiveIntentCategory is "request-information" or "request-action" or "request-decision"
+            ? EffectiveIntentCategory
+            : null;
+
+    private string BadgePosture
+        => EffectiveEvaluationState switch
+        {
+            "redacted" => "redacted",
+            "indeterminate" or "low-confidence" or "conflicting-evidence" => "indeterminate",
+            "source-version-mismatch" or "malformed-offsets" or "detector-failure" or "detector-unavailable" or "provider-unavailable" => "failure",
+            _ when SpecificRequestKind is not null => "actionable",
+            _ when string.Equals(Classification?.Kind, "actionable", StringComparison.OrdinalIgnoreCase) => "actionable",
+            _ => "informational",
+        };
+
     private string BadgeIcon
-        => string.Equals(Classification?.Kind, "actionable", StringComparison.OrdinalIgnoreCase) ? "!" : "i";
+        => BadgePosture switch
+        {
+            "actionable" => "!",
+            "indeterminate" => "?",
+            "failure" => "×",
+            "redacted" => "—",
+            _ => "i",
+        };
+
+    private BadgeColor BadgeColor
+        => BadgePosture switch
+        {
+            "actionable" or "indeterminate" => BadgeColor.Warning,
+            "failure" => BadgeColor.Danger,
+            _ => BadgeColor.Subtle,
+        };
+
+    private string PrimaryPostureText
+        => BadgePosture is "informational" or "actionable"
+            ? UiText.ClassificationKindLabel(BadgePosture)
+            : UiText.IntentPostureLabel(BadgePosture);
+
+    private string PrimaryPostureCode
+        => BadgePosture is "informational" or "actionable"
+            ? BadgePosture
+            : EffectiveEvaluationState;
+
+    private string EffectiveDetectorVersion
+        => !string.IsNullOrWhiteSpace(Classification?.DetectorVersion)
+            ? Classification!.DetectorVersion!
+            : Classification?.KernelVersion ?? "unavailable";
+
+    private bool ShowConfidence
+        => BadgePosture is not ("redacted" or "failure");
 
     private bool ShouldExplainUnavailable
-        => IsUnavailableState(Classification?.RedactionState) || IsUnavailableState(DetectedIntent?.RedactionState);
+        => IsUnavailableState(Classification?.RedactionState) ||
+            IsUnavailableState(DetectedIntent?.RedactionState) ||
+            BadgePosture is "redacted" or "failure";
 
     private static bool IsUnavailableState(string? state)
         => string.Equals(state, "redacted", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(state, "unavailable", StringComparison.OrdinalIgnoreCase);
 
-    // Story 13.4: the former <dl> classification + intent dumps render as
-    // structured Fluent key-value blocks. Opaque tokens (kernel version, message code, evidence ids, safe
-    // next-action token) keep <code class="chatbot-code">; the localized kind/action-kind/redaction labels
-    // pair a plain FluentText label with the raw <code> token, the formatted confidence and the intent
-    // summary render as plain FluentText (AC3).
+    private async Task RequestReviewAsync()
+    {
+        if (OnReviewTriggerCaptured.HasDelegate)
+        {
+            await OnReviewTriggerCaptured.InvokeAsync(ReviewTriggerId).ConfigureAwait(true);
+        }
+
+        if (OnReviewEvidenceRequested.HasDelegate)
+        {
+            await OnReviewEvidenceRequested.InvokeAsync().ConfigureAwait(true);
+        }
+    }
+
+    // Story 13.4: structured Fluent key-value rows without raw definition lists.
     private static RenderFragment CodeRow(string label, string? value) =>@<FluentStack Orientation="Orientation.Horizontal" HorizontalGap="0.5rem" VerticalAlignment="VerticalAlignment.Center">
         <FluentText Weight="TextWeight.Semibold">@label</FluentText>
         <code class="chatbot-code">@value</code>

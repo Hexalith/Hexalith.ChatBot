@@ -658,6 +658,43 @@ internal sealed class ReadModelProjectConversationProjectionStore(
         }
     }
 
+    public async Task UpsertTaskIntentMarkerAsync(TaskIntentMarkerView marker, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(marker);
+        if (!marker.IsWellFormed())
+        {
+            return;
+        }
+
+        TaskIntentMarkerView sanitized = marker.StripExcerptTokens();
+        ProjectConversationIndex index = await GetIndexAsync(sanitized.TenantId, sanitized.ProjectId, cancellationToken).ConfigureAwait(false);
+        bool materialized = false;
+        foreach (string itemId in index.ItemIds)
+        {
+            string itemKey = ProjectConversationItemView.KeyFor(sanitized.TenantId, sanitized.ProjectId, itemId);
+            ProjectConversationItemView? item = await GetAsync<ProjectConversationItemView>(itemKey, cancellationToken)
+                .ConfigureAwait(false);
+            if (item is not null && ShouldAttachIntentMarker(item, sanitized))
+            {
+                ProjectConversationItemView updated = item.WithIntentMarker(sanitized);
+                if (!ReferenceEquals(updated, item))
+                {
+                    await SaveAsync(itemKey, updated, cancellationToken)
+                        .ConfigureAwait(false);
+                    materialized = true;
+                }
+            }
+        }
+
+        if (materialized)
+        {
+            await UpsertTenantProjectIndexAsync(sanitized.TenantId, sanitized.ProjectId, cancellationToken).ConfigureAwait(false);
+            await _changePublisher
+                .PublishProjectConversationProjectionChangedAsync(sanitized.TenantId, sanitized.SourceVersion, sanitized.CorrelationId, cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
+
     public async Task UpsertAiActionProposalAsync(
         string tenantId,
         AiActionProposalRecord proposal,
@@ -1230,6 +1267,16 @@ internal sealed class ReadModelProjectConversationProjectionStore(
                 string.Equals(item.SourceProviderMessageId, record.SourceMessageId, StringComparison.Ordinal) ||
                 string.Equals(item.AssociationId, record.SourceMessageId, StringComparison.Ordinal)) &&
             (item.CapturedTaskIntent is null || ShouldReplaceTaskIntent(item.CapturedTaskIntent, record));
+
+    private static bool ShouldAttachIntentMarker(ProjectConversationItemView item, TaskIntentMarkerView marker)
+        => item.Kind == ProjectConversationItemKind.EmailDerived &&
+            string.Equals(item.TenantId, marker.TenantId, StringComparison.Ordinal) &&
+            string.Equals(item.ProjectId, marker.ProjectId, StringComparison.Ordinal) &&
+            (string.Equals(item.ItemId, marker.SourceMessageId, StringComparison.Ordinal) ||
+                string.Equals(item.SourceProviderMessageId, marker.SourceMessageId, StringComparison.Ordinal) ||
+                string.Equals(item.IntakeId, marker.SourceMessageId, StringComparison.Ordinal) ||
+                string.Equals(item.AssociationId, marker.SourceMessageId, StringComparison.Ordinal)) &&
+            (item.IntentMarker is null || ProjectConversationItemView.ShouldReplaceIntentMarker(item.IntentMarker, marker));
 
     private static bool ShouldReplaceTaskIntent(TaskIntentRecord existing, TaskIntentRecord incoming)
         => incoming.SourceVersion > existing.SourceVersion ||

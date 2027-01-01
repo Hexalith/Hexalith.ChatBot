@@ -77,8 +77,13 @@
             <ChatBotConversationItemStatusSummary ItemId="@Item.ItemId"
                                                   Summary="@Item.StatusSummary" />
             <ChatBotConversationItemClassificationBadge ItemId="@Item.ItemId"
+                                                        IdScope="@IdScope"
                                                         Classification="@Item.Classification"
-                                                        DetectedIntent="@Item.DetectedIntent" />
+                                                        DetectedIntent="@Item.DetectedIntent"
+                                                        ActiveReviewItemId="@ActiveIntentReviewItemId"
+                                                        ReviewPanelId="@IntentReviewPanelId"
+                                                        OnReviewTriggerCaptured="@OnIntentReviewTriggerCaptured"
+                                                        OnReviewEvidenceRequested="@(OnIntentReviewRequested.HasDelegate ? EventCallback.Factory.Create(this, OpenIntentEvidenceReviewAsync) : default)" />
 
             <div class="chatbot-email-conversation-item__evidence-control">
                 <FluentButton Type="ButtonType.Button"
@@ -184,6 +189,22 @@
     /// <summary>Element ID of the open Why-this-project panel for <c>aria-controls</c>.</summary>
     [Parameter]
     public string? WhyPanelId { get; set; }
+
+    /// <summary>Optional callback notifying the workspace of the read-only intent review trigger element ID.</summary>
+    [Parameter]
+    public EventCallback<string> OnIntentReviewTriggerCaptured { get; set; }
+
+    /// <summary>Optional callback requesting read-only intent evidence review for this item.</summary>
+    [Parameter]
+    public EventCallback<ProjectConversationItemModel> OnIntentReviewRequested { get; set; }
+
+    /// <summary>Item ID currently open in the read-only intent evidence review panel.</summary>
+    [Parameter]
+    public string? ActiveIntentReviewItemId { get; set; }
+
+    /// <summary>Element ID of the open read-only intent evidence review panel for <c>aria-controls</c>.</summary>
+    [Parameter]
+    public string? IntentReviewPanelId { get; set; }
 
     /// <summary>
     /// Optional scope discriminator for element ids and stable ids. Repeated conversation streams render the same
@@ -372,6 +393,11 @@
 
         await OnWhyThisProjectRequested.InvokeAsync(Item).ConfigureAwait(true);
     }
+
+    private Task OpenIntentEvidenceReviewAsync()
+        => OnIntentReviewRequested.HasDelegate
+            ? OnIntentReviewRequested.InvokeAsync(Item)
+            : Task.CompletedTask;
 
     // Structured Fluent key-value rows: genuine opaque tokens (ids, versions, enum codes) keep
     // <code class="chatbot-code">; primary human-readable data uses FluentText and timestamps use plain <time>.

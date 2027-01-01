@@ -1,0 +1,267 @@
+@namespace Hexalith.ChatBot.UI.Components.Governed
+@using Hexalith.ChatBot.UI.Services
+@using Microsoft.AspNetCore.Components.Web
+@inject ChatBotCultureFormatter Formatter
+@inject ChatBotUiTextLocalizer UiText
+@inject IServiceProvider Services
+
+<aside id="@PanelElementId"
+       class="chatbot-intent-evidence-panel"
+       role="complementary"
+       aria-label="@Projection.AccessibleName"
+       aria-describedby="@DescriptionId"
+       data-chatbot-intent-evidence-panel="read-only"
+       data-chatbot-intent-posture="@Projection.Posture"
+       data-chatbot-intent-state="@Projection.EvaluationState"
+       data-chatbot-intent-category="@(Projection.IntentCategory ?? "none")"
+       data-chatbot-intent-source-permitted="@(Projection.IsSourcePermitted ? "true" : "false")"
+       data-chatbot-intent-off-surface-redaction="@Projection.RedactionState"
+       @onkeydown="HandleKeyDownAsync">
+    <FluentCard Class="chatbot-intent-evidence-panel__surface">
+        <p id="@DescriptionId" class="chatbot-visually-hidden">@Projection.AccessibleDescription</p>
+        <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.75rem">
+            <header class="chatbot-intent-evidence-panel__header">
+                <h2 id="@TitleId" tabindex="-1" class="chatbot-section-title">@UiText[ChatBotUiTextKey.IntentEvidencePanelTitle]</h2>
+                <FluentButton Type="ButtonType.Button"
+                              Appearance="ButtonAppearance.Subtle"
+                              Class="chatbot-touch-target-dense-secondary"
+                              data-chatbot-intent-evidence-close="true"
+                              aria-label="@UiText[ChatBotUiTextKey.IntentEvidencePanelCloseAction]"
+                              OnClick="CloseAsync">
+                    <span aria-hidden="true">&#215;</span>
+                </FluentButton>
+            </header>
+
+            <FluentMessageBar Intent="MessageBarIntent.Info"
+                              AllowDismiss="false"
+                              data-chatbot-intent-readonly-notice="true">
+                <FluentText>@UiText[ChatBotUiTextKey.IntentEvidenceReadOnlyNotice]</FluentText>
+            </FluentMessageBar>
+
+            @if (IsDegradedOrIndeterminate)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Warning"
+                                  AllowDismiss="false"
+                                  data-chatbot-intent-non-ai-available="true">
+                    <FluentText>@UiText[ChatBotUiTextKey.IntentEvidenceNonAiAvailableNotice]</FluentText>
+                </FluentMessageBar>
+            }
+
+            <FluentAccordion ExpandMode="AccordionExpandMode.Multi" Block="true">
+                <FluentAccordionItem Header="@UiText[ChatBotUiTextKey.IntentEvidenceAuthoritativeSectionTitle]"
+                                     HeadingLevel="3"
+                                     Expanded="true">
+                    <section class="chatbot-intent-evidence-panel__source"
+                             aria-label="@UiText[ChatBotUiTextKey.IntentEvidenceAuthoritativeSectionTitle]"
+                             data-chatbot-intent-source-channel="authoritative">
+                        <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.5rem">
+                            <FluentBadge Appearance="BadgeAppearance.Filled" Color="BadgeColor.Informative">
+                                @UiText[ChatBotUiTextKey.WhyProjectAuthoritativeChannelBadge]
+                            </FluentBadge>
+
+                            @if (Projection.IsSourcePermitted)
+                            {
+                                @if (!string.IsNullOrWhiteSpace(Item.EmailSubjectContext))
+                                {
+                                    @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.EmailConversationSubjectLabel], Item.EmailSubjectContext)
+                                }
+
+                                <div class="chatbot-intent-evidence-panel__source-body"
+                                     tabindex="0"
+                                     data-chatbot-intent-full-source="permitted">
+                                    @foreach (ChatBotIntentSourceSegment segment in Projection.HighlightedSegments)
+                                    {
+                                        if (segment.IsHighlighted)
+                                        {
+                                            <mark class="chatbot-intent-evidence-highlight"
+                                                  data-chatbot-intent-highlight="true"
+                                                  data-chatbot-intent-offset="@($"{segment.StartOffset}:{segment.EndOffset}")"
+                                                  data-chatbot-intent-evidence-ref="@segment.EvidenceReference">@segment.Text</mark>
+                                        }
+                                        else
+                                        {
+                                            <span>@segment.Text</span>
+                                        }
+                                    }
+                                </div>
+
+                                <FluentText Weight="TextWeight.Semibold">@UiText[ChatBotUiTextKey.IntentEvidenceOffsetsHeading]</FluentText>
+                                @if (Projection.ValidatedOffsets.Count > 0)
+                                {
+                                    <ol class="chatbot-intent-evidence-panel__offsets" data-chatbot-intent-offset-list="validated">
+                                        @foreach (ProjectConversationIntentEvidenceModel offset in Projection.ValidatedOffsets)
+                                        {
+                                            <li class="chatbot-intent-evidence-panel__offset-row"
+                                                data-chatbot-intent-offset-item="@offset.EvidenceReference">
+                                                <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
+                                                    @ChatBotMetadataRendering.CodeRow(UiText[ChatBotUiTextKey.ClassificationEvidenceLabel], $"{offset.EvidenceReference} [{offset.StartOffset}..{offset.EndOffset}]")
+                                                    @if (!string.IsNullOrWhiteSpace(offset.Excerpt))
+                                                    {
+                                                        <FluentText As="TextTag.Span" Class="chatbot-intent-evidence-panel__excerpt">@offset.Excerpt</FluentText>
+                                                    }
+                                                </FluentStack>
+                                            </li>
+                                        }
+                                    </ol>
+                                }
+                                else
+                                {
+                                    <FluentText As="TextTag.Paragraph" data-chatbot-intent-no-offsets="true">@UiText[ChatBotUiTextKey.IntentEvidenceNoOffsets]</FluentText>
+                                }
+                            }
+                            else
+                            {
+                                <p class="chatbot-intent-evidence-panel__redacted"
+                                   tabindex="0"
+                                   data-chatbot-intent-source-redacted="true">
+                                    @UiText[ChatBotUiTextKey.IntentEvidenceRedactedSourceNotice]
+                                </p>
+                            }
+                        </FluentStack>
+                    </section>
+                </FluentAccordionItem>
+
+                <FluentAccordionItem Header="@UiText[ChatBotUiTextKey.IntentEvidenceDerivedSectionTitle]"
+                                     HeadingLevel="3"
+                                     Expanded="true">
+                    <section class="chatbot-intent-evidence-panel__derived"
+                             aria-label="@UiText[ChatBotUiTextKey.IntentEvidenceDerivedSectionTitle]"
+                             data-chatbot-intent-derived-channel="derived">
+                        <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.5rem">
+                            <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Subtle">
+                                @UiText[ChatBotUiTextKey.WhyProjectDerivedChannelBadge]
+                            </FluentBadge>
+
+                            <ChatBotEvidenceChip State="@EvidenceChipState"
+                                                 Text="@UiText.IntentPostureLabel(Projection.Posture)"
+                                                 UnavailableReason="@(EvidenceChipState != ChatBotEvidenceState.Available ? Projection.SafeGuidanceText : null)"
+                                                 StableId="@($"intent-evidence-{Item.ItemId}")"
+                                                 OffSurfaceAffordance="@Projection.BuildContract(ChatBotOffSurfaceAffordanceKind.EvidenceCopy, UiText)" />
+
+                            <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
+                                @ChatBotMetadataRendering.LabelTextCodeRow(
+                                    UiText[ChatBotUiTextKey.ClassificationIntentCategoryLabel],
+                                    Projection.IntentCategory is not null
+                                        ? UiText.DetectedActionKindLabel(Projection.IntentCategory)
+                                        : UiText.IntentPostureLabel(Projection.Posture),
+                                    Projection.IntentCategory ?? Projection.Posture)
+                                @ChatBotMetadataRendering.LabelTextCodeRow(
+                                    UiText[ChatBotUiTextKey.ClassificationEvaluationStateLabel],
+                                    UiText.TaskIntentEvaluationStateLabel(Projection.EvaluationState),
+                                    Projection.EvaluationState)
+                                @ChatBotMetadataRendering.CodeRow(UiText[ChatBotUiTextKey.ClassificationDetectorVersionLabel], Projection.DetectorVersion)
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.ClassificationDetectorArtifactLabel], Classification?.DetectorArtifactId)
+                                @if (ShowConfidence)
+                                {
+                                    @ChatBotMetadataRendering.TextRow(UiText[ChatBotUiTextKey.ConfidenceLabel], Formatter.FormatConfidence(Classification!.ConfidenceScore))
+                                }
+                                @if (Classification?.EvaluatedAtUtc is { } evaluatedAt)
+                                {
+                                    <FluentStack Orientation="Orientation.Horizontal" HorizontalGap="0.5rem" VerticalAlignment="VerticalAlignment.Center">
+                                        <FluentText Weight="TextWeight.Semibold">@UiText[ChatBotUiTextKey.ClassificationEvaluatedAtLabel]</FluentText>
+                                        <time datetime="@FormatUtc(evaluatedAt)">@FormatDisplayUtc(evaluatedAt)</time>
+                                    </FluentStack>
+                                }
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.ClassificationSourceIdentityLabel], SafeSourceMessageId)
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.ClassificationSourceVersionLabel], Classification?.SourceMessageVersion?.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.ClassificationEvidenceVersionLabel], Classification?.EvidenceVersion?.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.SourceProvenanceLabel], Classification?.SourceProvenance ?? Item.SourceProvenance)
+                                @ChatBotMetadataRendering.LabelTextCodeRow(UiText[ChatBotUiTextKey.RedactionStateLabel], UiText.RedactionStateLabel(EffectiveRedactionState), EffectiveRedactionState)
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.RetentionClassLabel], Classification?.RetentionClass ?? Item.RetentionClass)
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.CorrelationIdLabel], Classification?.CorrelationId ?? Item.CorrelationId)
+                                @ChatBotMetadataRendering.CodeRowIf(UiText[ChatBotUiTextKey.ClassificationMessageCodeLabel], Classification?.MessageCode)
+                                @ChatBotMetadataRendering.TextRow(UiText[ChatBotUiTextKey.ClassificationSafeGuidanceLabel], Projection.SafeGuidanceText)
+                            </FluentStack>
+
+                            <FluentText As="TextTag.Paragraph"
+                                        Class="chatbot-metadata"
+                                        data-chatbot-intent-non-authority="true">
+                                @Projection.NonAuthorityNotice
+                            </FluentText>
+                        </FluentStack>
+                    </section>
+                </FluentAccordionItem>
+            </FluentAccordion>
+        </FluentStack>
+    </FluentCard>
+</aside>
+
+@code {
+    [Parameter]
+    public ProjectConversationItemModel Item { get; set; } = default!;
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    /// <summary>When <see langword="true"/>, moves keyboard focus into the panel heading when opened.</summary>
+    [Parameter]
+    public bool FocusHeadingOnOpen { get; set; }
+
+    private ChatBotIntentOffSurfaceProjection? _cachedProjection;
+    private string? _lastFocusedItemId;
+
+    private ProjectConversationItemClassificationModel? Classification => Item.Classification;
+
+    private string PanelElementId => $"chatbot-intent-evidence-panel-{Item.ItemId}";
+
+    private string TitleId => $"chatbot-intent-evidence-panel-{Item.ItemId}-title";
+
+    private string DescriptionId => $"chatbot-intent-evidence-panel-{Item.ItemId}-description";
+
+    private ChatBotIntentOffSurfaceProjection Projection
+        => _cachedProjection ??= ChatBotIntentOffSurfaceProjection.Create(Item, UiText, Formatter);
+
+    private ChatBotEvidenceState EvidenceChipState
+        => Projection.RedactionState switch
+        {
+            ChatBotOffSurfaceRedactionState.Available => ChatBotEvidenceState.Available,
+            ChatBotOffSurfaceRedactionState.Unauthorized => ChatBotEvidenceState.Unauthorized,
+            _ => ChatBotEvidenceState.Redacted,
+        };
+
+    private string EffectiveRedactionState
+        => Projection.Posture == "redacted"
+            ? "redacted"
+            : Classification?.RedactionState ?? Item.RedactionState;
+
+    private bool IsDegradedOrIndeterminate
+        => Projection.Posture is "indeterminate" or "failure";
+
+    private bool ShowConfidence
+        => Classification is not null && Projection.Posture is not ("redacted" or "failure");
+
+    private string? SafeSourceMessageId
+        => Projection.Posture == "redacted" ? null : Classification?.SourceMessageId;
+
+    protected override void OnParametersSet()
+    {
+        _cachedProjection = ChatBotIntentOffSurfaceProjection.Create(Item, UiText, Formatter);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (FocusHeadingOnOpen &&
+            !string.Equals(_lastFocusedItemId, Item.ItemId, StringComparison.Ordinal))
+        {
+            _lastFocusedItemId = Item.ItemId;
+            await ChatBotFocusInterop.FocusElementByIdAsync(Services, TitleId).ConfigureAwait(true);
+        }
+    }
+
+    private Task CloseAsync()
+        => OnClose.HasDelegate ? OnClose.InvokeAsync() : Task.CompletedTask;
+
+    private async Task HandleKeyDownAsync(KeyboardEventArgs args)
+    {
+        if (string.Equals(args.Key, "Escape", StringComparison.Ordinal))
+        {
+            await CloseAsync().ConfigureAwait(true);
+        }
+    }
+
+    private static string FormatUtc(DateTimeOffset timestamp)
+        => timestamp.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string FormatDisplayUtc(DateTimeOffset timestamp)
+        => timestamp.ToUniversalTime().ToString("u", System.Globalization.CultureInfo.InvariantCulture);
+}

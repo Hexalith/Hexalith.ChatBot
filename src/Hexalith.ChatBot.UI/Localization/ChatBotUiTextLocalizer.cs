@@ -356,12 +356,75 @@ public sealed class ChatBotUiTextLocalizer(IStringLocalizer<SharedResource> loca
     public string DetectedActionKindLabel(string? actionKind)
         => Get(actionKind switch
         {
+            "informational" or "Informational" => ChatBotUiTextKey.ClassificationKindInformational,
             "request-information" or "RequestInformation" => ChatBotUiTextKey.DetectedActionKindRequestInformation,
             "request-action" or "RequestAction" => ChatBotUiTextKey.DetectedActionKindRequestAction,
             "request-decision" or "RequestDecision" => ChatBotUiTextKey.DetectedActionKindRequestDecision,
             "inform-only" or "InformOnly" => ChatBotUiTextKey.DetectedActionKindInformOnly,
             _ => ChatBotUiTextKey.DecisionUnavailableValue,
         });
+
+    /// <summary>Resolves the localized classification posture label for informational, actionable, indeterminate, failure, or redacted entries.</summary>
+    public string IntentPostureLabel(string? posture)
+        => Get(posture switch
+        {
+            "informational" => ChatBotUiTextKey.ClassificationKindInformational,
+            "actionable" => ChatBotUiTextKey.ClassificationKindActionable,
+            "indeterminate" => ChatBotUiTextKey.ClassificationKindIndeterminate,
+            "failure" => ChatBotUiTextKey.ClassificationKindFailure,
+            "redacted" => ChatBotUiTextKey.ClassificationKindRedacted,
+            _ => ChatBotUiTextKey.DecisionUnavailableValue,
+        });
+
+    /// <summary>Resolves the localized evaluation state label for TaskIntentDetector outcomes.</summary>
+    public string TaskIntentEvaluationStateLabel(string? evaluationState)
+        => Get(evaluationState switch
+        {
+            "classified" or "Classified" => ChatBotUiTextKey.ClassificationEvalStateClassified,
+            "indeterminate" or "Indeterminate" => ChatBotUiTextKey.ClassificationEvalStateIndeterminate,
+            "low-confidence" or "LowConfidence" => ChatBotUiTextKey.ClassificationEvalStateLowConfidence,
+            "conflicting-evidence" or "ConflictingEvidence" => ChatBotUiTextKey.ClassificationEvalStateConflictingEvidence,
+            "source-version-mismatch" or "SourceVersionMismatch" => ChatBotUiTextKey.ClassificationEvalStateSourceVersionMismatch,
+            "malformed-offsets" or "MalformedOffsets" => ChatBotUiTextKey.ClassificationEvalStateMalformedOffsets,
+            "detector-failure" or "DetectorFailure" => ChatBotUiTextKey.ClassificationEvalStateDetectorFailure,
+            "detector-unavailable" or "DetectorUnavailable" => ChatBotUiTextKey.ClassificationEvalStateDetectorUnavailable,
+            "provider-unavailable" or "ProviderUnavailable" => ChatBotUiTextKey.ClassificationEvalStateProviderUnavailable,
+            "redacted" or "Redacted" => ChatBotUiTextKey.ClassificationEvalStateRedacted,
+            _ => ChatBotUiTextKey.ClassificationEvalStateIndeterminate,
+        });
+
+    /// <summary>Resolves localized read-only safe guidance for later governed disposition.</summary>
+    public string IntentSafeGuidanceLabel(string? guidanceCode, string? evaluationState, string? intentCategory)
+    {
+        if (!string.IsNullOrWhiteSpace(guidanceCode))
+        {
+            string? key = guidanceCode switch
+            {
+                "intent_guidance_informational_only" => ChatBotUiTextKey.IntentGuidanceInformationalOnly,
+                "intent_guidance_actionable_governed_review" => ChatBotUiTextKey.IntentGuidanceActionableGovernedReview,
+                "intent_guidance_indeterminate_manual_review" => ChatBotUiTextKey.IntentGuidanceIndeterminateManualReview,
+                "intent_guidance_refresh_and_inspect_source" => ChatBotUiTextKey.IntentGuidanceRefreshAndInspectSource,
+                "intent_guidance_manual_review_detector_unavailable" => ChatBotUiTextKey.IntentGuidanceManualReviewDetectorUnavailable,
+                "intent_guidance_redacted_restricted" => ChatBotUiTextKey.IntentGuidanceRedactedRestricted,
+                "intent_guidance_untrusted_instruction_contained" => ChatBotUiTextKey.IntentGuidanceUntrustedInstructionContained,
+                _ => null,
+            };
+            if (key is not null)
+            {
+                return Get(key);
+            }
+        }
+
+        return evaluationState switch
+        {
+            "redacted" => Get(ChatBotUiTextKey.IntentGuidanceRedactedRestricted),
+            "source-version-mismatch" or "malformed-offsets" => Get(ChatBotUiTextKey.IntentGuidanceRefreshAndInspectSource),
+            "detector-failure" or "detector-unavailable" or "provider-unavailable" => Get(ChatBotUiTextKey.IntentGuidanceManualReviewDetectorUnavailable),
+            "indeterminate" or "low-confidence" or "conflicting-evidence" => Get(ChatBotUiTextKey.IntentGuidanceIndeterminateManualReview),
+            _ when intentCategory is "request-information" or "request-action" or "request-decision" => Get(ChatBotUiTextKey.IntentGuidanceActionableGovernedReview),
+            _ => Get(ChatBotUiTextKey.IntentGuidanceInformationalOnly),
+        };
+    }
 
     public string ReviewHistoryActionLabel(string? actionCode)
         => Get(actionCode switch

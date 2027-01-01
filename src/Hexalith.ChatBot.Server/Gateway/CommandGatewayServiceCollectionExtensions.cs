@@ -201,6 +201,7 @@ internal static class CommandGatewayServiceCollectionExtensions
         services.TryAddSingleton<TaskIntentProjectionHandler>();
         services.TryAddSingleton<ApprovalProjectionHandler>();
         services.TryAddSingleton<IMailboxMessageContentSource, UnavailableMailboxMessageContentSource>();
+        services.TryAddSingleton<Governance.IntentDetection.ITaskIntentDetector, Governance.IntentDetection.TaskIntentDetector>();
         services.TryAddSingleton<IMemoriesCaseResolver, UnavailableMemoriesCaseResolver>();
         services.TryAddSingleton<IIngestionBindingWorkflowRuntime, UnavailableIngestionBindingWorkflowRuntime>();
         services.TryAddSingleton<IIngestionBindingCoordinator, DaprIngestionBindingCoordinator>();

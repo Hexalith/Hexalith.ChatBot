@@ -151,6 +151,8 @@ public static class ProjectConversationReducers
                  !string.Equals(incoming.ParticipantBlockedReason, prior.ParticipantBlockedReason, StringComparison.Ordinal) ||
                  !string.Equals(incoming.ParticipantAuthorityUnavailableReason, prior.ParticipantAuthorityUnavailableReason, StringComparison.Ordinal) ||
                  !incoming.ParticipantFieldRedactions.SequenceEqual(prior.ParticipantFieldRedactions, StringComparer.Ordinal) ||
+                 !string.Equals(incoming.Classification?.RedactionState, prior.Classification?.RedactionState, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.Classification?.EvaluationState, prior.Classification?.EvaluationState, StringComparison.Ordinal) ||
                  incoming.IsCorrectedContextStale != prior.IsCorrectedContextStale));
 
             bool requiresImmediateSafetyUpdate = action.Conversation.IsBlockedOrStale

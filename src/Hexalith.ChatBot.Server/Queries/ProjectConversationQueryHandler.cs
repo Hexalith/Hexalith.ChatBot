@@ -12,6 +12,7 @@ using Hexalith.ChatBot.Server.Authentication;
 using Hexalith.ChatBot.Server.Authorization;
 using Hexalith.ChatBot.Server.Gateway;
 using Hexalith.ChatBot.Server.Governance.AiMediation;
+using Hexalith.ChatBot.Server.Governance.IntentDetection;
 using Hexalith.ChatBot.Server.Lifecycle.Attachments;
 using Hexalith.ChatBot.Server.Lifecycle.Workflows;
 using Hexalith.ChatBot.Server.Observability;
@@ -35,7 +36,8 @@ internal sealed class ProjectConversationQueryHandler(
     EventStoreDomainDiagnostics? diagnostics = null,
     IMailboxMessageContentSource? messageContentSource = null,
     IParticipantDisplayDirectory? participantDisplayDirectory = null,
-    MailboxAssociationSourceReader? mailboxSource = null)
+    MailboxAssociationSourceReader? mailboxSource = null,
+    ITaskIntentDetector? taskIntentDetector = null)
     : ChatBotReadQueryHandler<ProjectConversationQuery>(requestContextResolver, requestAuthorizer, attempts)
 {
     private const string ReadActivityName = "chatbot.project_conversation.read";
@@ -142,6 +144,13 @@ internal sealed class ProjectConversationQueryHandler(
                 nowUtc,
                 cancellationToken).ConfigureAwait(false);
             RequireCurrentAuthority(principal);
+            IReadOnlyDictionary<string, TaskIntentClassificationEnrichment> intentEnrichments = BuildIntentEnrichments(
+                query.TenantId,
+                request.ProjectId,
+                page,
+                emailEnrichments,
+                correctedContextBlocked,
+                nowUtc);
 
             DateTimeOffset cursorExpiresAtUtc = nowUtc.Add(ProjectConversationCursorPosition.DefaultLifetime);
             string? nextCursor = ChatBotReadQueryResultMapper.EncodeNextCursor(
@@ -158,7 +167,8 @@ internal sealed class ProjectConversationQueryHandler(
                 emailEnrichments,
                 participantEnrichments,
                 annotations,
-                principal.HasAdminScope("compliance"));
+                principal.HasAdminScope("compliance"),
+                intentEnrichments);
 
             double? lagSeconds = page.LatestItem is { ProjectedAtUtc: { } projectedAtUtc } latest
                 ? Math.Max(0, (projectedAtUtc.ToUniversalTime() - latest.OccurredAt.ToUniversalTime()).TotalSeconds)
@@ -884,6 +894,506 @@ internal sealed class ProjectConversationQueryHandler(
 
         return sanitized;
     }
+
+    private IReadOnlyDictionary<string, TaskIntentClassificationEnrichment> BuildIntentEnrichments(
+        string tenantId,
+        string projectId,
+        ProjectConversationPage page,
+        IReadOnlyDictionary<string, EmailSourceContextEnrichment> emailEnrichments,
+        bool correctedContextBlocked,
+        DateTimeOffset nowUtc)
+    {
+        Dictionary<string, TaskIntentClassificationEnrichment> results = new(StringComparer.Ordinal);
+        TaskIntentDetectorArtifactDescriptor fallbackDescriptor = taskIntentDetector?.Descriptor ?? TaskIntentDetectorArtifactDescriptor.DefaultM0;
+
+        foreach (ProjectConversationItemView item in page.Items)
+        {
+            if (item.Kind != ProjectConversationItemKind.EmailDerived)
+            {
+                continue;
+            }
+
+            _ = emailEnrichments.TryGetValue(item.ItemId, out EmailSourceContextEnrichment? emailEnrichment);
+            long currentSourceVersion = item.SourceEmailVersion ?? item.SourceVersion;
+            string? sourceMessageId = !string.IsNullOrWhiteSpace(item.SourceProviderMessageId)
+                ? item.SourceProviderMessageId
+                : item.IntakeId;
+            string? canonicalSourceText = emailEnrichment is { ContentState: EmailSourceContentState.Available, SuppressSensitiveMetadata: false }
+                ? ResolveCanonicalIntentSourceText(emailEnrichment)
+                : null;
+            bool isRestrictedSource = emailEnrichment?.SuppressSensitiveMetadata == true ||
+                IsRestrictedIntentRedaction(item.RedactionState) ||
+                item.IntentMarker is { EvaluationState: TaskIntentEvaluationState.Redacted } ||
+                IsRestrictedIntentRedaction(item.IntentMarker?.RedactionState);
+
+            if (isRestrictedSource)
+            {
+                TaskIntentMarkerView? marker = item.IntentMarker;
+                results[item.ItemId] = new TaskIntentClassificationEnrichment(
+                    Category: null,
+                    EvaluationState: TaskIntentEvaluationState.Redacted,
+                    ConfidenceScore: 0.0,
+                    DetectorVersion: marker?.DetectorVersion ?? fallbackDescriptor.DetectorVersion,
+                    DetectorArtifactId: marker?.DetectorArtifactId ?? fallbackDescriptor.ArtifactId,
+                    EvaluatedAtUtc: marker?.EvaluatedAtUtc ?? nowUtc,
+                    SourceMessageId: null,
+                    SourceMessageVersion: currentSourceVersion,
+                    EvidenceVersion: marker?.EvidenceVersion ?? currentSourceVersion,
+                    SourceProvenance: marker?.SourceProvenance ?? item.SourceProvenance,
+                    RedactionState: "redacted",
+                    RetentionClass: marker?.RetentionClass ?? item.RetentionClass,
+                    CorrelationId: marker?.CorrelationId ?? item.CorrelationId,
+                    MessageCode: marker is not null
+                        ? TaskIntentDetectorReasonCodes.RedactedSource
+                        : "conversation_item_informational",
+                    SafeGuidanceCode: TaskIntentSafeGuidanceCodes.RedactedSourceRestricted,
+                    EvidenceOffsets: null,
+                    SuppressDetectedIntent: true);
+                continue;
+            }
+
+            if (item.IntentMarker is { } projectedMarker)
+            {
+                results[item.ItemId] = EvaluateProjectedMarker(
+                    tenantId,
+                    projectId,
+                    item,
+                    projectedMarker,
+                    currentSourceVersion,
+                    canonicalSourceText,
+                    correctedContextBlocked || emailEnrichment?.ContentState == EmailSourceContentState.Stale);
+                continue;
+            }
+
+            if (correctedContextBlocked ||
+                emailEnrichment is not { ContentState: EmailSourceContentState.Available } ||
+                string.IsNullOrWhiteSpace(canonicalSourceText) ||
+                string.IsNullOrWhiteSpace(sourceMessageId))
+            {
+                continue;
+            }
+
+            if (taskIntentDetector is null)
+            {
+                results[item.ItemId] = BuildFailedIntentEnrichment(
+                    item,
+                    fallbackDescriptor.DetectorVersion,
+                    fallbackDescriptor.ArtifactId,
+                    nowUtc,
+                    currentSourceVersion,
+                    currentSourceVersion,
+                    item.SourceProvenance,
+                    item.RetentionClass,
+                    item.CorrelationId,
+                    TaskIntentEvaluationState.DetectorUnavailable,
+                    TaskIntentDetectorReasonCodes.DetectorUnavailable,
+                    TaskIntentSafeGuidanceCodes.ManualReviewWhileDetectorUnavailable);
+                continue;
+            }
+
+            results[item.ItemId] = EvaluateLiveReadOnly(
+                tenantId,
+                projectId,
+                item,
+                sourceMessageId,
+                currentSourceVersion,
+                canonicalSourceText,
+                nowUtc);
+        }
+
+        return results;
+    }
+
+    private static TaskIntentClassificationEnrichment EvaluateProjectedMarker(
+        string tenantId,
+        string projectId,
+        ProjectConversationItemView item,
+        TaskIntentMarkerView marker,
+        long currentSourceVersion,
+        string? canonicalSourceText,
+        bool isStaleContext)
+    {
+        if (!string.Equals(marker.TenantId, tenantId, StringComparison.Ordinal) ||
+            !string.Equals(marker.ProjectId, projectId, StringComparison.Ordinal))
+        {
+            return BuildFailedIntentEnrichment(
+                item,
+                marker.DetectorVersion,
+                marker.DetectorArtifactId,
+                marker.EvaluatedAtUtc,
+                currentSourceVersion,
+                marker.EvidenceVersion,
+                marker.SourceProvenance,
+                marker.RetentionClass,
+                marker.CorrelationId,
+                TaskIntentEvaluationState.DetectorFailure,
+                TaskIntentDetectorReasonCodes.InvalidScope,
+                TaskIntentSafeGuidanceCodes.ManualReviewWhileDetectorUnavailable);
+        }
+
+        if (marker.SourceVersion != currentSourceVersion)
+        {
+            return BuildFailedIntentEnrichment(
+                item,
+                marker.DetectorVersion,
+                marker.DetectorArtifactId,
+                marker.EvaluatedAtUtc,
+                currentSourceVersion,
+                marker.EvidenceVersion,
+                marker.SourceProvenance,
+                marker.RetentionClass,
+                marker.CorrelationId,
+                TaskIntentEvaluationState.SourceVersionMismatch,
+                TaskIntentDetectorReasonCodes.SourceVersionMismatch,
+                TaskIntentSafeGuidanceCodes.RefreshAndInspectSource);
+        }
+
+        if (marker.EvaluationState is TaskIntentEvaluationState.DetectorUnavailable
+            or TaskIntentEvaluationState.ProviderUnavailable
+            or TaskIntentEvaluationState.DetectorFailure
+            or TaskIntentEvaluationState.SourceVersionMismatch
+            or TaskIntentEvaluationState.MalformedOffsets)
+        {
+            return BuildFailedIntentEnrichment(
+                item,
+                marker.DetectorVersion,
+                marker.DetectorArtifactId,
+                marker.EvaluatedAtUtc,
+                currentSourceVersion,
+                marker.EvidenceVersion,
+                marker.SourceProvenance,
+                marker.RetentionClass,
+                marker.CorrelationId,
+                marker.EvaluationState,
+                marker.ReasonCode,
+                marker.SafeGuidanceCode);
+        }
+
+        if (!TaskIntentOffsetValidator.AreOffsetsStructurallyValid(marker.EvaluationState, marker.EvidenceOffsets))
+        {
+            return BuildFailedIntentEnrichment(
+                item,
+                marker.DetectorVersion,
+                marker.DetectorArtifactId,
+                marker.EvaluatedAtUtc,
+                currentSourceVersion,
+                marker.EvidenceVersion,
+                marker.SourceProvenance,
+                marker.RetentionClass,
+                marker.CorrelationId,
+                TaskIntentEvaluationState.MalformedOffsets,
+                TaskIntentDetectorReasonCodes.MalformedOffsets,
+                TaskIntentSafeGuidanceCodes.RefreshAndInspectSource);
+        }
+
+        if (isStaleContext)
+        {
+            return BuildFailedIntentEnrichment(
+                item,
+                marker.DetectorVersion,
+                marker.DetectorArtifactId,
+                marker.EvaluatedAtUtc,
+                currentSourceVersion,
+                marker.EvidenceVersion,
+                marker.SourceProvenance,
+                marker.RetentionClass,
+                marker.CorrelationId,
+                TaskIntentEvaluationState.SourceVersionMismatch,
+                TaskIntentDetectorReasonCodes.SourceVersionMismatch,
+                TaskIntentSafeGuidanceCodes.RefreshAndInspectSource);
+        }
+
+        if (!string.IsNullOrWhiteSpace(canonicalSourceText))
+        {
+            if (marker.EvidenceOffsets.Count == 0 && marker.EvaluationState == TaskIntentEvaluationState.Classified)
+            {
+                return BuildFailedIntentEnrichment(
+                    item,
+                    marker.DetectorVersion,
+                    marker.DetectorArtifactId,
+                    marker.EvaluatedAtUtc,
+                    currentSourceVersion,
+                    marker.EvidenceVersion,
+                    marker.SourceProvenance,
+                    marker.RetentionClass,
+                    marker.CorrelationId,
+                    TaskIntentEvaluationState.MalformedOffsets,
+                    TaskIntentDetectorReasonCodes.MalformedOffsets,
+                    TaskIntentSafeGuidanceCodes.RefreshAndInspectSource);
+            }
+
+            if (marker.EvidenceOffsets.Count > 0)
+            {
+                if (!TaskIntentOffsetValidator.TryValidateOffsets(canonicalSourceText, marker.EvidenceOffsets, redactedSpans: null, out IReadOnlyList<TaskIntentEvidenceSpan> validated))
+                {
+                    return BuildFailedIntentEnrichment(
+                        item,
+                        marker.DetectorVersion,
+                        marker.DetectorArtifactId,
+                        marker.EvaluatedAtUtc,
+                        currentSourceVersion,
+                        marker.EvidenceVersion,
+                        marker.SourceProvenance,
+                        marker.RetentionClass,
+                        marker.CorrelationId,
+                        TaskIntentEvaluationState.MalformedOffsets,
+                        TaskIntentDetectorReasonCodes.MalformedOffsets,
+                        TaskIntentSafeGuidanceCodes.RefreshAndInspectSource);
+                }
+
+                ProjectConversationIntentEvidence[] permittedOffsets = validated
+                    .Select(static span => new ProjectConversationIntentEvidence(
+                        span.EvidenceReference,
+                        span.StartOffset,
+                        span.EndOffset,
+                        span.RedactionState,
+                        span.Excerpt))
+                    .ToArray();
+                return new TaskIntentClassificationEnrichment(
+                    marker.EvaluationState == TaskIntentEvaluationState.Classified ? marker.Category : null,
+                    marker.EvaluationState,
+                    marker.ConfidenceScore,
+                    marker.DetectorVersion,
+                    marker.DetectorArtifactId,
+                    marker.EvaluatedAtUtc,
+                    marker.SourceMessageId,
+                    marker.SourceVersion,
+                    marker.EvidenceVersion,
+                    marker.SourceProvenance,
+                    "metadata_only",
+                    marker.RetentionClass,
+                    marker.CorrelationId,
+                    marker.ReasonCode,
+                    marker.SafeGuidanceCode,
+                    permittedOffsets,
+                    SuppressDetectedIntent: marker.EvaluationState != TaskIntentEvaluationState.Classified);
+            }
+        }
+
+        ProjectConversationIntentEvidence[] metadataOffsets = marker.EvidenceOffsets
+            .Where(static offset => offset.StartOffset is >= 0 && offset.EndOffset is { } end && end > offset.StartOffset.Value)
+            .Select(static offset => new ProjectConversationIntentEvidence(
+                offset.EvidenceReference,
+                offset.StartOffset!.Value,
+                offset.EndOffset!.Value,
+                "metadata_only"))
+            .ToArray();
+        return new TaskIntentClassificationEnrichment(
+            marker.EvaluationState == TaskIntentEvaluationState.Classified ? marker.Category : null,
+            marker.EvaluationState,
+            marker.ConfidenceScore,
+            marker.DetectorVersion,
+            marker.DetectorArtifactId,
+            marker.EvaluatedAtUtc,
+            marker.SourceMessageId,
+            marker.SourceVersion,
+            marker.EvidenceVersion,
+            marker.SourceProvenance,
+            "metadata_only",
+            marker.RetentionClass,
+            marker.CorrelationId,
+            marker.ReasonCode,
+            marker.SafeGuidanceCode,
+            metadataOffsets.Length > 0 ? metadataOffsets : null,
+            SuppressDetectedIntent: marker.EvaluationState != TaskIntentEvaluationState.Classified);
+    }
+
+    private TaskIntentClassificationEnrichment EvaluateLiveReadOnly(
+        string tenantId,
+        string projectId,
+        ProjectConversationItemView item,
+        string sourceMessageId,
+        long currentSourceVersion,
+        string canonicalSourceText,
+        DateTimeOffset nowUtc)
+    {
+        TaskIntentDetectorArtifactDescriptor descriptor = taskIntentDetector!.Descriptor;
+        try
+        {
+            TaskIntentEvaluationResult evaluated = taskIntentDetector.Evaluate(new TaskIntentEvaluationInput(
+                TenantId: tenantId,
+                ProjectId: projectId,
+                SourceMessageId: sourceMessageId,
+                SourceVersion: currentSourceVersion,
+                SourceContent: canonicalSourceText,
+                SourceProvenance: item.SourceProvenance,
+                RedactionState: "metadata_only",
+                RetentionClass: item.RetentionClass,
+                CorrelationId: item.CorrelationId,
+                ExpectedSourceVersion: currentSourceVersion,
+                EvidenceVersion: currentSourceVersion,
+                EvaluatedAtUtc: nowUtc));
+
+            if (!double.IsFinite(evaluated.ConfidenceScore) ||
+                evaluated.ConfidenceScore is < 0.0 or > 1.0 ||
+                (evaluated.State == TaskIntentEvaluationState.Classified && evaluated.Category is null))
+            {
+                return BuildFailedIntentEnrichment(
+                    item,
+                    descriptor.DetectorVersion,
+                    descriptor.ArtifactId,
+                    nowUtc,
+                    currentSourceVersion,
+                    currentSourceVersion,
+                    item.SourceProvenance,
+                    item.RetentionClass,
+                    item.CorrelationId,
+                    TaskIntentEvaluationState.DetectorFailure,
+                    TaskIntentDetectorReasonCodes.DetectorFailure,
+                    TaskIntentSafeGuidanceCodes.ManualReviewWhileDetectorUnavailable);
+            }
+
+            if (evaluated.SourceVersion != currentSourceVersion)
+            {
+                return BuildFailedIntentEnrichment(
+                    item,
+                    evaluated.DetectorVersion,
+                    evaluated.DetectorArtifactId,
+                    evaluated.EvaluatedAtUtc,
+                    currentSourceVersion,
+                    evaluated.EvidenceVersion,
+                    evaluated.SourceProvenance,
+                    evaluated.RetentionClass,
+                    evaluated.CorrelationId,
+                    TaskIntentEvaluationState.SourceVersionMismatch,
+                    TaskIntentDetectorReasonCodes.SourceVersionMismatch,
+                    TaskIntentSafeGuidanceCodes.RefreshAndInspectSource);
+            }
+
+            List<ProjectConversationIntentEvidence>? validatedEvidence = null;
+            if (evaluated.EvidenceSpans.Count > 0)
+            {
+                validatedEvidence = new List<ProjectConversationIntentEvidence>(evaluated.EvidenceSpans.Count);
+                foreach (TaskIntentEvidenceSpan span in evaluated.EvidenceSpans)
+                {
+                    if (!TaskIntentOffsetValidator.IsSafeEvidenceReference(span.EvidenceReference) ||
+                        !TaskIntentOffsetValidator.TrySliceValidatedExcerpt(
+                            canonicalSourceText,
+                            span.StartOffset,
+                            span.EndOffset,
+                            redactedSpans: null,
+                            out string excerpt) ||
+                        !string.Equals(span.Excerpt, excerpt, StringComparison.Ordinal))
+                    {
+                        return BuildFailedIntentEnrichment(
+                            item,
+                            evaluated.DetectorVersion,
+                            evaluated.DetectorArtifactId,
+                            evaluated.EvaluatedAtUtc,
+                            currentSourceVersion,
+                            evaluated.EvidenceVersion,
+                            evaluated.SourceProvenance,
+                            evaluated.RetentionClass,
+                            evaluated.CorrelationId,
+                            TaskIntentEvaluationState.MalformedOffsets,
+                            TaskIntentDetectorReasonCodes.MalformedOffsets,
+                            TaskIntentSafeGuidanceCodes.RefreshAndInspectSource);
+                    }
+
+                    validatedEvidence.Add(new ProjectConversationIntentEvidence(
+                        span.EvidenceReference,
+                        span.StartOffset,
+                        span.EndOffset,
+                        "permitted",
+                        excerpt));
+                }
+            }
+            else if (evaluated.State == TaskIntentEvaluationState.Classified)
+            {
+                return BuildFailedIntentEnrichment(
+                    item,
+                    evaluated.DetectorVersion,
+                    evaluated.DetectorArtifactId,
+                    evaluated.EvaluatedAtUtc,
+                    currentSourceVersion,
+                    evaluated.EvidenceVersion,
+                    evaluated.SourceProvenance,
+                    evaluated.RetentionClass,
+                    evaluated.CorrelationId,
+                    TaskIntentEvaluationState.MalformedOffsets,
+                    TaskIntentDetectorReasonCodes.MalformedOffsets,
+                    TaskIntentSafeGuidanceCodes.RefreshAndInspectSource);
+            }
+
+            return new TaskIntentClassificationEnrichment(
+                evaluated.State == TaskIntentEvaluationState.Classified ? evaluated.Category : null,
+                evaluated.State,
+                evaluated.ConfidenceScore,
+                evaluated.DetectorVersion,
+                evaluated.DetectorArtifactId,
+                evaluated.EvaluatedAtUtc,
+                evaluated.State == TaskIntentEvaluationState.Redacted ? null : evaluated.SourceMessageId,
+                evaluated.SourceVersion,
+                evaluated.EvidenceVersion,
+                evaluated.SourceProvenance,
+                evaluated.State == TaskIntentEvaluationState.Redacted ? "redacted" : "metadata_only",
+                evaluated.RetentionClass,
+                evaluated.CorrelationId,
+                evaluated.ReasonCode,
+                evaluated.SafeGuidanceCode,
+                evaluated.State == TaskIntentEvaluationState.Redacted ? null : validatedEvidence,
+                SuppressDetectedIntent: evaluated.State != TaskIntentEvaluationState.Classified);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return BuildFailedIntentEnrichment(
+                item,
+                descriptor.DetectorVersion,
+                descriptor.ArtifactId,
+                nowUtc,
+                currentSourceVersion,
+                currentSourceVersion,
+                item.SourceProvenance,
+                item.RetentionClass,
+                item.CorrelationId,
+                TaskIntentEvaluationState.DetectorFailure,
+                TaskIntentDetectorReasonCodes.DetectorFailure,
+                TaskIntentSafeGuidanceCodes.ManualReviewWhileDetectorUnavailable);
+        }
+    }
+
+    private static TaskIntentClassificationEnrichment BuildFailedIntentEnrichment(
+        ProjectConversationItemView item,
+        string detectorVersion,
+        string detectorArtifactId,
+        DateTimeOffset evaluatedAtUtc,
+        long currentSourceVersion,
+        long evidenceVersion,
+        string sourceProvenance,
+        string retentionClass,
+        string correlationId,
+        TaskIntentEvaluationState state,
+        string reasonCode,
+        string safeGuidanceCode)
+        => new(
+            Category: null,
+            EvaluationState: state,
+            ConfidenceScore: 0.0,
+            DetectorVersion: detectorVersion,
+            DetectorArtifactId: detectorArtifactId,
+            EvaluatedAtUtc: evaluatedAtUtc,
+            SourceMessageId: !string.IsNullOrWhiteSpace(item.SourceProviderMessageId) ? item.SourceProviderMessageId : item.IntakeId,
+            SourceMessageVersion: currentSourceVersion,
+            EvidenceVersion: evidenceVersion,
+            SourceProvenance: sourceProvenance,
+            RedactionState: "unavailable",
+            RetentionClass: retentionClass,
+            CorrelationId: correlationId,
+            MessageCode: reasonCode,
+            SafeGuidanceCode: safeGuidanceCode,
+            EvidenceOffsets: null,
+            SuppressDetectedIntent: true);
+
+    private static string? ResolveCanonicalIntentSourceText(EmailSourceContextEnrichment enrichment)
+        => !string.IsNullOrWhiteSpace(enrichment.BodyContext)
+            ? enrichment.BodyContext
+            : enrichment.SubjectContext;
+
+    private static bool IsRestrictedIntentRedaction(string? state)
+        => string.Equals(state, "redacted", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(state, "unauthorized", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(state, "audit_only", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(state, "audit-only", StringComparison.OrdinalIgnoreCase);
 
     private static string CursorScope(string tenantId, string projectId)
         => QueryCursorScope.Create()
