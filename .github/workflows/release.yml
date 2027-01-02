@@ -39,33 +39,47 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: false
-      - name: Initialize references submodules
-        run: git submodule update --init
+      - name: Initialize required references submodules
+        run: >-
+          git -c submodule.recurse=false submodule update --init --depth 1 --jobs 8 --
+          references/Hexalith.Builds
+          references/Hexalith.Commons
+          references/Hexalith.EventStore
+          references/Hexalith.Memories
+          references/Hexalith.Parties
+          references/Hexalith.Platform
+          references/Hexalith.Projects
+          references/Hexalith.Tenants
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
-      - name: Restore and build Release
+      - name: Cache NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('Directory.Packages.props', 'references/Hexalith.Builds/Props/Directory.Packages.props', 'global.json', '.config/dotnet-tools.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+      - name: Restore and build Release.Tests
         run: |
-          dotnet restore Hexalith.ChatBot.slnx -p:Configuration=Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
-          dotnet build Hexalith.ChatBot.slnx --no-restore --configuration Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
-      - name: Install the Chromium revision required by the integration tests
-        run: pwsh tests/Hexalith.ChatBot.IntegrationTests/bin/Release/net11.0/playwright.ps1 install --with-deps chromium
+          dotnet restore tests/Hexalith.ChatBot.Release.Tests/Hexalith.ChatBot.Release.Tests.csproj -p:Configuration=Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
+          dotnet build tests/Hexalith.ChatBot.Release.Tests/Hexalith.ChatBot.Release.Tests.csproj --no-restore --configuration Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
       - name: Setup DAPR CLI
         run: wget -q https://raw.githubusercontent.com/dapr/cli/master/install/install.sh -O - | /bin/bash -s 1.19.1
       - name: Initialize DAPR runtime
+        id: dapr-init
         run: dapr init --runtime-version 1.19.3
       - name: Require live prerequisites
         id: runtime
-        run: python3 .github/actions/after-unit-tests/require-runtime.py
+        run: python3 .github/actions/after-unit-tests/require-runtime.py --no-browser
       - name: Run positive-state release gate
         env:
           Configuration: Release
-          CHROME_EXECUTABLE_PATH: ${{ steps.runtime.outputs.chrome_executable_path }}
           HexalithBuildsPublishedToolRoot: ${{ steps.runtime.outputs.published_tool_root }}
           Hexalith1BuildPackageProps: ${{ steps.runtime.outputs.catalog_package_props }}
           Hexalith2BuildPackageProps: ${{ steps.runtime.outputs.catalog_package_props }}
         run: python3 .github/actions/nightly/run-release.py
       - name: Stop DAPR runtime
-        if: always()
+        if: always() && steps.dapr-init.outcome != 'skipped'
         run: dapr uninstall --all

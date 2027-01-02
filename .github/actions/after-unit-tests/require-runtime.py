@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -101,15 +102,31 @@ def validate_single_line(name: str, value: str) -> str:
     return value
 
 
-def main() -> None:
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    """Parse CLI arguments for runtime prerequisite verification."""
+    parser = argparse.ArgumentParser(
+        description="Verify existing live ChatBot prerequisites without installing tools.",
+    )
+    parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Skip Playwright Chromium verification for non-browser lanes.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
     """Verify existing tools without rebuilding or installing an environment."""
+    args = parse_args([] if argv is None else argv)
     subprocess.run(["docker", "info"], check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["dapr", "--version"], check=True, stdout=sys.stderr)
 
-    browser = validate_single_line(
-        "CHROME_EXECUTABLE_PATH",
-        str(playwright_chromium_executable(PLAYWRIGHT_DRIVER, platform.system(), platform.machine())),
-    )
+    browser: str | None = None
+    if not args.no_browser:
+        browser = validate_single_line(
+            "CHROME_EXECUTABLE_PATH",
+            str(playwright_chromium_executable(PLAYWRIGHT_DRIVER, platform.system(), platform.machine())),
+        )
     tool_root = validate_single_line(
         "HexalithBuildsPublishedToolRoot",
         subprocess.run(
@@ -132,19 +149,22 @@ def main() -> None:
         raise FileNotFoundError(f"Builds package catalog is missing: {CATALOG_PROPS}")
     catalog_props = validate_single_line("Hexalith1BuildPackageProps", str(CATALOG_PROPS.resolve()))
 
-    dynamic_settings = {
-        "CHROME_EXECUTABLE_PATH": browser,
+    dynamic_settings: dict[str, str] = {}
+    if browser is not None:
+        dynamic_settings["CHROME_EXECUTABLE_PATH"] = browser
+    dynamic_settings.update({
         "HexalithBuildsPublishedToolRoot": tool_root,
         "Hexalith1BuildPackageProps": catalog_props,
         "Hexalith2BuildPackageProps": catalog_props,
-    }
+    })
     RUNTIME_MANIFEST.parent.mkdir(parents=True, exist_ok=True)
     RUNTIME_MANIFEST.write_text(json.dumps(dynamic_settings, indent=2) + "\n", encoding="utf-8")
 
     github_output = os.environ.get("GITHUB_OUTPUT")
     if github_output:
         with Path(github_output).open("a", encoding="utf-8") as stream:
-            stream.write(f"chrome_executable_path={browser}\n")
+            if browser is not None:
+                stream.write(f"chrome_executable_path={browser}\n")
             stream.write(f"published_tool_root={tool_root}\n")
             stream.write(f"catalog_package_props={catalog_props}\n")
     else:
@@ -154,4 +174,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

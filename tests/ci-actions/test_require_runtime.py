@@ -123,6 +123,50 @@ class RequireRuntimeTests(unittest.TestCase):
                     self.assertIn(["export", f"CHROME_EXECUTABLE_PATH={chromium.resolve()}"], exports)
                     self.assertIn(["export", "HEXALITH_CHATBOT_TIER3_REQUIRED=1"], exports)
 
+    def test_no_browser_flag_skips_playwright_resolution_and_omits_chrome_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tool_root = root / "published tooling"
+            tool_root.mkdir()
+            (tool_root / "Hexalith.Builds.Tooling.dll").touch()
+
+            catalog = root / "references/Hexalith.Builds/Props/Directory.Packages.props"
+            catalog.parent.mkdir(parents=True)
+            catalog.write_text("<Project />\n", encoding="utf-8")
+
+            output_file = root / "github-output"
+            for extra_env in ({"GITHUB_OUTPUT": str(output_file)}, {}):
+                results = [
+                    subprocess.CompletedProcess([], 0, stdout=None),
+                    subprocess.CompletedProcess([], 0, stdout=None),
+                    subprocess.CompletedProcess([], 0, stdout=str(tool_root) + "\n"),
+                ]
+                stdout = io.StringIO()
+                with (
+                    patch.dict(os.environ, extra_env, clear=True),
+                    patch("subprocess.run", side_effect=results),
+                    contextlib.chdir(root),
+                    contextlib.redirect_stdout(stdout),
+                ):
+                    RUNTIME["main"](["--no-browser"])
+
+                recorded = json.loads((root / "TestResults/chatbot-runtime.json").read_text(encoding="utf-8"))
+                self.assertNotIn("CHROME_EXECUTABLE_PATH", recorded)
+                self.assertEqual(recorded["HexalithBuildsPublishedToolRoot"], str(tool_root))
+                self.assertEqual(recorded["Hexalith1BuildPackageProps"], str(catalog.resolve()))
+                self.assertEqual(recorded["Hexalith2BuildPackageProps"], str(catalog.resolve()))
+
+                if extra_env:
+                    content = output_file.read_text(encoding="utf-8")
+                    self.assertNotIn("chrome_executable_path=", content)
+                    self.assertIn(f"published_tool_root={tool_root}\n", content)
+                    self.assertIn(f"catalog_package_props={catalog.resolve()}\n", content)
+                    self.assertEqual(stdout.getvalue(), "")
+                else:
+                    exports = [shlex.split(line) for line in stdout.getvalue().splitlines()]
+                    self.assertFalse(any(entry[1].startswith("CHROME_EXECUTABLE_PATH=") for entry in exports))
+                    self.assertIn(["export", "HEXALITH_CHATBOT_TIER3_REQUIRED=1"], exports)
+
 
 if __name__ == "__main__":
     unittest.main()

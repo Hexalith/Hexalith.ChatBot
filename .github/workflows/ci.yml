@@ -29,23 +29,33 @@ env:
 
 jobs:
   build:
+    name: build, unit tests, and required Aspire + DAPR topology acceptance
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
+    concurrency:
+      group: ci-build-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
           submodules: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Initialize references submodules
-        run: git submodule update --init
+        run: git -c submodule.recurse=false submodule update --init --depth 1 --jobs 8
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
+      - name: Cache NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('Directory.Packages.props', 'references/Hexalith.Builds/Props/Directory.Packages.props', 'global.json', '.config/dotnet-tools.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
       - name: Restore
         run: dotnet restore Hexalith.ChatBot.slnx -p:Configuration=Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
       - name: Build
@@ -58,61 +68,94 @@ jobs:
       - name: Test ordinary projects independently
         run: |
           set -euo pipefail
-          for project in \
-            tests/Hexalith.ChatBot.AppHost.Tests/Hexalith.ChatBot.AppHost.Tests.csproj \
-            tests/Hexalith.ChatBot.Architecture.Tests/Hexalith.ChatBot.Architecture.Tests.csproj \
-            tests/Hexalith.ChatBot.Cli.Tests/Hexalith.ChatBot.Cli.Tests.csproj \
-            tests/Hexalith.ChatBot.Client.Tests/Hexalith.ChatBot.Client.Tests.csproj \
-            tests/Hexalith.ChatBot.Conformance.Tests/Hexalith.ChatBot.Conformance.Tests.csproj \
-            tests/Hexalith.ChatBot.Contracts.Tests/Hexalith.ChatBot.Contracts.Tests.csproj \
-            tests/Hexalith.ChatBot.Mcp.Tests/Hexalith.ChatBot.Mcp.Tests.csproj \
-            tests/Hexalith.ChatBot.Server.Tests/Hexalith.ChatBot.Server.Tests.csproj \
-            tests/Hexalith.ChatBot.Testing.Tests/Hexalith.ChatBot.Testing.Tests.csproj \
-            tests/Hexalith.ChatBot.UI.Tests/Hexalith.ChatBot.UI.Tests.csproj \
-            tests/Hexalith.ChatBot.Workers.Tests/Hexalith.ChatBot.Workers.Tests.csproj
-          do
-            dotnet test --project "$project" --configuration Release --no-build --no-restore
+          log_dir="$(mktemp -d)"
+          trap 'rm -rf "$log_dir"' EXIT
+          suites=(
+            Hexalith.ChatBot.Server.Tests
+            Hexalith.ChatBot.Architecture.Tests
+            Hexalith.ChatBot.Conformance.Tests
+            Hexalith.ChatBot.AppHost.Tests
+            Hexalith.ChatBot.Cli.Tests
+            Hexalith.ChatBot.Client.Tests
+            Hexalith.ChatBot.Contracts.Tests
+            Hexalith.ChatBot.Mcp.Tests
+            Hexalith.ChatBot.Testing.Tests
+            Hexalith.ChatBot.UI.Tests
+            Hexalith.ChatBot.Workers.Tests
+          )
+          for suite in "${suites[@]}"; do
+            bin="tests/${suite}/bin/Release/net11.0/${suite}"
+            if [ ! -x "$bin" ]; then
+              echo "::error::Expected compiled test executable is missing: $bin" >&2
+              exit 1
+            fi
           done
-
-  topology-acceptance:
-    name: required Aspire + DAPR topology acceptance
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    env:
-      HEXALITH_CHATBOT_TIER3: "1"
-      HEXALITH_CHATBOT_TIER3_REQUIRED: "1"
-      ChatBotServiceGrants__LifetimeDays: "90"
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+          max_jobs=4
+          active=0
+          for suite in "${suites[@]}"; do
+            bin="tests/${suite}/bin/Release/net11.0/${suite}"
+            while [ "$active" -ge "$max_jobs" ]; do
+              wait -n || true
+              active=$((active - 1))
+            done
+            (
+              set +e
+              "$bin" </dev/null >"${log_dir}/${suite}.log" 2>&1
+              printf '%d\n' "$?" >"${log_dir}/${suite}.rc"
+            ) &
+            active=$((active + 1))
+          done
+          wait
+          failed=0
+          for suite in "${suites[@]}"; do
+            if [ -f "${log_dir}/${suite}.rc" ]; then
+              rc="$(cat "${log_dir}/${suite}.rc")"
+            else
+              rc=1
+            fi
+            if [ "$rc" -eq 0 ]; then
+              echo "::group::${suite} — PASS"
+              cat "${log_dir}/${suite}.log"
+              echo "::endgroup::"
+            else
+              failed=1
+              echo "::error title=Test suite failed::${suite} failed with exit code ${rc}"
+              echo "=== ${suite} (exit ${rc}) ==="
+              cat "${log_dir}/${suite}.log"
+            fi
+          done
+          exit "$failed"
+      - name: Cache Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          fetch-depth: 0
-          submodules: false
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Initialize references submodules
-        run: git submodule update --init
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
-      - name: Restore and build Release
-        run: |
-          dotnet restore Hexalith.ChatBot.slnx -p:Configuration=Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
-          dotnet build Hexalith.ChatBot.slnx --no-restore --configuration Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-chromium-${{ hashFiles('tests/Hexalith.ChatBot.IntegrationTests/bin/Release/net11.0/.playwright/package/browsers.json') }}
+      - name: Install Chromium OS dependencies (cache hit)
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: pwsh tests/Hexalith.ChatBot.IntegrationTests/bin/Release/net11.0/playwright.ps1 install-deps chromium
       - name: Install the Chromium revision required by the integration tests
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: pwsh tests/Hexalith.ChatBot.IntegrationTests/bin/Release/net11.0/playwright.ps1 install --with-deps chromium
       - name: Setup DAPR CLI
         run: wget -q https://raw.githubusercontent.com/dapr/cli/master/install/install.sh -O - | /bin/bash -s 1.19.1
       - name: Initialize DAPR runtime
+        id: dapr-init
         run: dapr init --runtime-version 1.19.3
       - name: Record DAPR runtime state
         run: docker ps --format '{{.Names}}\t{{.Status}}\t{{.Ports}}' --filter name=dapr_
       - name: Run after-unit-tests live prerequisites and native review queue checks
+        env:
+          HEXALITH_CHATBOT_TIER3: "1"
+          HEXALITH_CHATBOT_TIER3_REQUIRED: "1"
+          ChatBotServiceGrants__LifetimeDays: "90"
         uses: ./.github/actions/after-unit-tests
       - name: Run exact Story 13.2 authenticated production-client matrix
+        id: story132
+        env:
+          HEXALITH_CHATBOT_TIER3: "1"
+          HEXALITH_CHATBOT_TIER3_REQUIRED: "1"
+          ChatBotServiceGrants__LifetimeDays: "90"
         run: |
           set -euo pipefail
           mkdir -p TestResults
@@ -123,13 +166,13 @@ jobs:
         run: >-
           python3 -c "import xml.etree.ElementTree as E; r=E.parse('TestResults/story132-topology-acceptance.trx').getroot(); c=next(x for x in r.iter() if x.tag.endswith('Counters')).attrib; assert c.get('executed') == '1' and c.get('passed') == '1' and c.get('notExecuted') == '0', c"
       - name: Upload topology acceptance evidence
-        if: always()
+        if: always() && steps.story132.outcome != 'skipped'
         uses: actions/upload-artifact@v7
         with:
           name: topology-acceptance-evidence
           path: TestResults
       - name: Stop DAPR runtime
-        if: always()
+        if: always() && steps.dapr-init.outcome != 'skipped'
         run: dapr uninstall --all
 
   nightly:
@@ -148,24 +191,58 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: false
-      - name: Initialize references submodules
-        run: git submodule update --init
+      - name: Initialize required references submodules
+        run: >-
+          git -c submodule.recurse=false submodule update --init --depth 1 --jobs 8 --
+          references/Hexalith.Builds
+          references/Hexalith.Commons
+          references/Hexalith.EventStore
+          references/Hexalith.Memories
+          references/Hexalith.Parties
+          references/Hexalith.Platform
+          references/Hexalith.Projects
+          references/Hexalith.Tenants
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
-      - name: Restore and build Release
+      - name: Cache NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('Directory.Packages.props', 'references/Hexalith.Builds/Props/Directory.Packages.props', 'global.json', '.config/dotnet-tools.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+      - name: Restore and build nightly Release test projects
         run: |
-          dotnet restore Hexalith.ChatBot.slnx -p:Configuration=Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
-          dotnet build Hexalith.ChatBot.slnx --no-restore --configuration Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
+          set -euo pipefail
+          for project in \
+            tests/Hexalith.ChatBot.Release.Tests/Hexalith.ChatBot.Release.Tests.csproj \
+            tests/Hexalith.ChatBot.Recovery.Tests/Hexalith.ChatBot.Recovery.Tests.csproj \
+            tests/Hexalith.ChatBot.RecoveryGate.Tests/Hexalith.ChatBot.RecoveryGate.Tests.csproj
+          do
+            dotnet restore "$project" -p:Configuration=Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
+            dotnet build "$project" --no-restore --configuration Release -p:UseHexalithProjectReferences=false -m:1 /nr:false
+          done
+      - name: Cache Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-chromium-${{ hashFiles('tests/Hexalith.ChatBot.IntegrationTests/bin/Release/net11.0/.playwright/package/browsers.json') }}
+      - name: Install Chromium OS dependencies (cache hit)
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: pwsh tests/Hexalith.ChatBot.IntegrationTests/bin/Release/net11.0/playwright.ps1 install-deps chromium
       - name: Install the Chromium revision required by the integration tests
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: pwsh tests/Hexalith.ChatBot.IntegrationTests/bin/Release/net11.0/playwright.ps1 install --with-deps chromium
       - name: Setup DAPR CLI
         run: wget -q https://raw.githubusercontent.com/dapr/cli/master/install/install.sh -O - | /bin/bash -s 1.19.1
       - name: Initialize DAPR runtime
+        id: dapr-init
         run: dapr init --runtime-version 1.19.3
       - name: Run ChatBot release and weekly recovery validation
         uses: ./.github/actions/nightly
       - name: Stop DAPR runtime
-        if: always()
+        if: always() && steps.dapr-init.outcome != 'skipped'
         run: dapr uninstall --all
