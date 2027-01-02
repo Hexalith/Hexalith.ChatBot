@@ -66,6 +66,17 @@ internal static class ConversationWorkflowHistory
             AiFailureCode = SafeToken(row.AiFailureCode),
             PriorProjectId = row.PriorProjectId == row.ProjectId ? row.PriorProjectId : null,
             CorrectedProjectId = row.CorrectedProjectId == row.ProjectId ? row.CorrectedProjectId : null,
+            AiProviderIdentifier = SafeToken(row.AiProviderIdentifier),
+            AiModelIdentifier = SafeToken(row.AiModelIdentifier),
+            AiModelVersion = SafeToken(row.AiModelVersion),
+            AiPolicyVersion = SafeToken(row.AiPolicyVersion),
+            AiRedactionVersion = SafeToken(row.AiRedactionVersion),
+            AiRetentionVersion = SafeToken(row.AiRetentionVersion),
+            AiAuthorityStatus = SafeToken(row.AiAuthorityStatus),
+            AiRemediationAction = SafeToken(row.AiRemediationAction),
+            AiSourceFragments = row.AiSourceFragments is { Count: > 0 } fragments
+                ? Governance.AiMediation.UntrustedInstructionGuard.Instance.EnforceImmutableFragmentBoundaries(fragments)
+                : null,
         };
         if (row.Kind != ProjectConversationItemKind.FailureState)
         {

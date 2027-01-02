@@ -696,15 +696,61 @@ public sealed class ProjectConversationService(IChatBotClient client)
                 WireToken(intent.RedactionState));
 
     private static ProjectConversationAiSummaryProvenanceModel? MapAiSummaryProvenance(ProjectConversationAiSummaryProvenance? provenance)
-        => provenance is null
-            ? null
-            : new ProjectConversationAiSummaryProvenanceModel(
-                provenance.GeneratedBy,
-                provenance.GeneratedAtUtc,
-                provenance.SourceEvidenceIds?.ToArray() ?? [],
-                provenance.ContextPackageId,
-                provenance.ContextPackageVersion,
-                WireToken(provenance.RedactionState));
+    {
+        if (provenance is null)
+        {
+            return null;
+        }
+
+        string redactionState = WireToken(provenance.RedactionState);
+        string? completionState = WireToken(provenance.CompletionState);
+        bool suppressSummary = string.Equals(redactionState, "redacted", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(redactionState, "unavailable", StringComparison.OrdinalIgnoreCase) ||
+            completionState is "redacted" or "failed" or "unavailable";
+
+        ProjectConversationAiSourceFragmentModel[] fragments = (provenance.SourceFragments ?? [])
+            .Where(static fragment => fragment is not null && !string.IsNullOrWhiteSpace(fragment.SourceEvidenceId))
+            .Select(static fragment => new ProjectConversationAiSourceFragmentModel(
+                fragment.SourceEvidenceId,
+                WireToken(fragment.Origin),
+                "untrusted-data",
+                "data-only",
+                WireToken(fragment.RedactionState),
+                fragment.ExtractionBoundary)
+            {
+                SourceVersion = fragment.SourceVersion,
+                FreshnessState = WireToken(fragment.FreshnessState),
+                ObservedAtUtc = fragment.ObservedAtUtc,
+            })
+            .ToArray();
+
+        return new ProjectConversationAiSummaryProvenanceModel(
+            provenance.GeneratedBy,
+            provenance.GeneratedAtUtc,
+            provenance.SourceEvidenceIds?.ToArray() ?? [],
+            provenance.ContextPackageId,
+            provenance.ContextPackageVersion,
+            redactionState)
+        {
+            ProviderIdentifier = provenance.ProviderIdentifier,
+            ModelIdentifier = provenance.ModelIdentifier,
+            ModelVersion = provenance.ModelVersion,
+            SourceFragments = fragments,
+            PolicyVersion = provenance.PolicyVersion,
+            RedactionVersion = provenance.RedactionVersion,
+            RetentionVersion = provenance.RetentionVersion,
+            CompletionState = completionState,
+            InvocationOrigin = WireToken(provenance.InvocationOrigin),
+            OutcomeCategory = WireToken(provenance.OutcomeCategory),
+            AuthorityStatus = provenance.AuthorityStatus,
+            SafeReasonCode = provenance.SafeReasonCode,
+            SummaryText = suppressSummary ? null : provenance.SummaryText,
+            SummaryLanguage = suppressSummary ? null : provenance.SummaryLanguage,
+            IsCommittedProjectMessage = false,
+            ReplacesSourceAuthority = false,
+            RemediationAction = provenance.RemediationAction,
+        };
+    }
 
     private static ProjectConversationReviewHistoryEntryModel MapReviewHistoryEntry(ProjectConversationReviewHistoryEntry entry)
         => new(

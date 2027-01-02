@@ -2,7 +2,9 @@ using System.Security.Cryptography;
 using System.Text;
 
 using Hexalith.ChatBot.Contracts.Enums;
+using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Contracts.Queries;
+using Hexalith.ChatBot.Server.Governance.AiMediation;
 using Hexalith.ChatBot.Server.Projections;
 
 namespace Hexalith.ChatBot.Server.Lifecycle.Attachments;
@@ -25,6 +27,8 @@ internal sealed class DefaultProjectAiContextPackageAssembler : IProjectAiContex
         ArgumentException.ThrowIfNullOrWhiteSpace(request.ProjectId);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.CorrelationId);
         cancellationToken.ThrowIfCancellationRequested();
+
+        IUntrustedInstructionGuard guard = request.UntrustedInstructionGuard ?? UntrustedInstructionGuard.Instance;
 
         bool projectCorrectionBlocked = request.CorrectedContextBlocked;
 
@@ -54,6 +58,9 @@ internal sealed class DefaultProjectAiContextPackageAssembler : IProjectAiContex
 
         var included = new List<ProjectAiContextPackageFile>();
         var excluded = new List<ProjectAiContextPackageExclusion>();
+        List<AiContextFragmentInput> candidateFragments = [];
+        Dictionary<string, ProjectConversationItemView> attachmentByReferenceToken = new(StringComparer.Ordinal);
+        bool contaminatedAttachmentDetected = false;
         foreach (ProjectConversationItemView attachment in scopedItems.Where(static item => item.Kind is ProjectConversationItemKind.Attachment))
         {
             bool correctionStale = projectCorrectionBlocked ||
@@ -73,26 +80,135 @@ internal sealed class DefaultProjectAiContextPackageAssembler : IProjectAiContex
                 reason = "not-yet-eligible";
             }
 
-            if (reason.Length == 0)
+            bool excludedByOwnerWorkflow = request.ExcludedFragmentIds is not null &&
+                ((!string.IsNullOrWhiteSpace(attachment.SourceProviderAttachmentId) && request.ExcludedFragmentIds.Contains(attachment.SourceProviderAttachmentId)) ||
+                 request.ExcludedFragmentIds.Contains(attachment.ItemId));
+
+            if (reason.Length == 0 &&
+                !excludedByOwnerWorkflow &&
+                guard.ContainsUntrustedInstruction(attachment.AttachmentDisplayName))
             {
+                reason = ChatBotRefusalReasonCodes.UntrustedInstructionDetected;
+                contaminatedAttachmentDetected = true;
+                candidateFragments.Add(new AiContextFragmentInput(
+                    attachment.SourceProviderAttachmentId ?? attachment.ItemId,
+                    AiContextFragmentOrigin.Filename,
+                    attachment.AttachmentDisplayName,
+                    RedactionState: attachment.AttachmentRedactionState ?? attachment.RedactionState,
+                    ExtractionBoundary: "sanitized-attachment-filename",
+                    SourceVersion: attachment.SourceVersion,
+                    FreshnessState: SourceEvidenceFreshness.Fresh,
+                    ObservedAtUtc: attachment.ProjectedAtUtc ?? attachment.OccurredAt));
+            }
+
+            if (reason.Length == 0 && !excludedByOwnerWorkflow)
+            {
+                string stableToken = StableReferenceToken(attachment, redacted: false);
                 included.Add(new ProjectAiContextPackageFile(
-                    StableReferenceToken(attachment, redacted: false),
+                    stableToken,
                     attachment.AttachmentFolderId!,
                     attachment.AttachmentFileId!,
                     attachment.SourceProviderAttachmentId!,
                     attachment.AttachmentRedactionState ?? attachment.RedactionState,
                     attachment.RetentionClass,
                     evidence!));
+                attachmentByReferenceToken[stableToken] = attachment;
+                candidateFragments.Add(new AiContextFragmentInput(
+                    attachment.SourceProviderAttachmentId!,
+                    AiContextFragmentOrigin.Attachment,
+                    Content: null,
+                    RedactionState: attachment.AttachmentRedactionState ?? attachment.RedactionState,
+                    ExtractionBoundary: "quarantined-attachment-reference",
+                    SourceVersion: attachment.SourceVersion,
+                    FreshnessState: SourceEvidenceFreshness.Fresh,
+                    ObservedAtUtc: attachment.ProjectedAtUtc ?? attachment.OccurredAt));
                 continue;
             }
 
+            if (excludedByOwnerWorkflow && reason.Length == 0)
+            {
+                reason = "policy-denied";
+            }
+
             excluded.Add(new ProjectAiContextPackageExclusion(
-                StableReferenceToken(attachment, IsRedactedReason(reason)),
+                StableReferenceToken(attachment, IsRedactedReason(reason) || reason == ChatBotRefusalReasonCodes.UntrustedInstructionDetected),
                 reason,
-                IsRedactedReason(reason) || correctionStale ? null : evidence));
+                IsRedactedReason(reason) || correctionStale || reason == ChatBotRefusalReasonCodes.UntrustedInstructionDetected ? null : evidence));
         }
 
-        string[] sourceEvidenceReferences = projectCorrectionBlocked
+        if (!projectCorrectionBlocked)
+        {
+            foreach (ProjectConversationItemView contextItem in scopedItems.Where(item =>
+                item.Kind is not ProjectConversationItemKind.Attachment &&
+                item.IsCorrectedContextStale != true &&
+                item.LifecycleState is not (LifecycleState.Correcting or LifecycleState.CorrectionDelayed) &&
+                (string.IsNullOrWhiteSpace(item.AssociationId) || !blockedAssociations.Contains(item.AssociationId)) &&
+                ShouldSurfacePackageEvidence(item, policySnapshotId)))
+            {
+                string? evidenceRef = SourceEvidenceReferenceFor(contextItem);
+                if (!string.IsNullOrWhiteSpace(evidenceRef))
+                {
+                    candidateFragments.Add(new AiContextFragmentInput(
+                        evidenceRef,
+                        contextItem.Kind == ProjectConversationItemKind.EmailDerived
+                            ? AiContextFragmentOrigin.EmailBody
+                            : AiContextFragmentOrigin.RetrievedProjectContext,
+                        Content: null,
+                        RedactionState: contextItem.RedactionState,
+                        ExtractionBoundary: contextItem.Kind == ProjectConversationItemKind.EmailDerived
+                            ? "sanitized-email-body"
+                            : "retrieved-project-context-manifest",
+                        SourceVersion: contextItem.SourceEmailVersion ?? contextItem.SourceVersion,
+                        FreshnessState: SourceEvidenceFreshness.Fresh,
+                        ObservedAtUtc: contextItem.ProjectedAtUtc ?? contextItem.OccurredAt));
+                }
+            }
+        }
+
+        if (request.CandidateFragments is { Count: > 0 })
+        {
+            candidateFragments.AddRange(request.CandidateFragments);
+        }
+
+        AiUntrustedInstructionEvaluation guardEvaluation = guard.EvaluateFragments(
+            request.TenantId,
+            request.ProjectId,
+            request.AttemptId,
+            candidateFragments,
+            request.ExcludedFragmentIds,
+            request.SupersedesAttemptId);
+
+        bool untrustedDetected = contaminatedAttachmentDetected || guardEvaluation.IsDetected;
+        IReadOnlyList<string>? quarantinedRefs = untrustedDetected
+            ? guardEvaluation.QuarantinedFragmentReferences
+                .Concat(excluded
+                    .Where(static item => string.Equals(item.ReasonCode, ChatBotRefusalReasonCodes.UntrustedInstructionDetected, StringComparison.Ordinal))
+                    .Select(static item => item.ReferenceToken))
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal)
+                .ToArray()
+            : null;
+
+        if (untrustedDetected && included.Count > 0)
+        {
+            // Fail closed: when untrusted instruction-like content is detected in candidate context,
+            // prevent model/tool invocation by withholding package files until excluded/quarantined in a new linked request.
+            foreach (ProjectAiContextPackageFile file in included)
+            {
+                bool alreadyExcluded = excluded.Any(e => string.Equals(e.ReferenceToken, file.ReferenceToken, StringComparison.Ordinal));
+                if (!alreadyExcluded)
+                {
+                    excluded.Add(new ProjectAiContextPackageExclusion(
+                        file.ReferenceToken,
+                        ChatBotRefusalReasonCodes.UntrustedInstructionDetected,
+                        null));
+                }
+            }
+
+            included.Clear();
+        }
+
+        string[] sourceEvidenceReferences = projectCorrectionBlocked || untrustedDetected
             ? []
             : scopedItems
                 .Where(item => item.IsCorrectedContextStale != true &&
@@ -123,7 +239,16 @@ internal sealed class DefaultProjectAiContextPackageAssembler : IProjectAiContex
             excluded.OrderBy(static file => file.ReferenceToken, StringComparer.Ordinal).ToArray(),
             sourceEvidenceReferences,
             AssociationCandidateView.MailboxSourceProvenance,
-            ProjectAiContextPackage.DerivationKernelVersionValue));
+            ProjectAiContextPackage.DerivationKernelVersionValue)
+        {
+            ContextFragments = !untrustedDetected && guardEvaluation.ValidatedFragments.Count > 0
+                ? guardEvaluation.ValidatedFragments
+                : null,
+            UntrustedInstructionDetected = untrustedDetected ? true : null,
+            RefusalReasonCode = untrustedDetected ? ChatBotRefusalReasonCodes.UntrustedInstructionDetected : null,
+            RemediationRequired = untrustedDetected ? UntrustedInstructionGuard.LinkedRequestRemediationToken : null,
+            QuarantinedFragmentReferences = quarantinedRefs is { Count: > 0 } ? quarantinedRefs : null,
+        });
     }
 
     private static string AttachmentDedupeKey(ProjectConversationItemView item)

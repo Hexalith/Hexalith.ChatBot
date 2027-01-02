@@ -309,6 +309,7 @@ public sealed class ChatBotUiTextLocalizer(IStringLocalizer<SharedResource> loca
     public string RedactionStateLabel(string? state)
         => Get(state switch
         {
+            "Permitted" or "permitted" => ChatBotUiTextKey.DecisionPermittedValue,
             "Metadata_only" or "metadata_only" or "metadata-only" => ChatBotUiTextKey.DecisionMetadataOnlyValue,
             "Redacted" or "redacted" => ChatBotUiTextKey.DecisionRedactedValue,
             "Audit_only" or "audit_only" or "audit-only" => ChatBotUiTextKey.DecisionAuditOnlyValue,
@@ -790,5 +791,68 @@ public sealed class ChatBotUiTextLocalizer(IStringLocalizer<SharedResource> loca
             "service" or "Service" => ChatBotUiTextKey.AiOutcomeActorService,
             "system" or "System" => ChatBotUiTextKey.AiOutcomeActorSystem,
             _ => ChatBotUiTextKey.AiOutcomeActorAi,
+        });
+
+    /// <summary>Resolves the localized FR22 AI-outcome category label.</summary>
+    public string AiOutcomeCategoryLabel(string? category)
+        => Get(category switch
+        {
+            "proposal" or "Proposal" => ChatBotUiTextKey.AiOutcomeCategoryProposal,
+            "allowed-response" or "AllowedResponse" => ChatBotUiTextKey.AiOutcomeCategoryAllowedResponse,
+            "denied-request" or "DeniedRequest" => ChatBotUiTextKey.AiOutcomeCategoryDeniedRequest,
+            "failed-request" or "FailedRequest" => ChatBotUiTextKey.AiOutcomeCategoryFailedRequest,
+            "completed-execution" or "CompletedExecution" => ChatBotUiTextKey.AiOutcomeCategoryCompletedExecution,
+            "ai-summary" or "AiSummary" => ChatBotUiTextKey.AiOutcomeCategoryAiSummary,
+            _ => ChatBotUiTextKey.AiOutcomeCategoryProposal,
+        });
+
+    /// <summary>Resolves the localized completion/availability state label for an AI summary or outcome.</summary>
+    public string AiSummaryCompletionStateLabel(string? state)
+        => Get(state switch
+        {
+            "complete" or "Complete" => ChatBotUiTextKey.AiSummaryCompletionComplete,
+            "partial" or "Partial" => ChatBotUiTextKey.AiSummaryCompletionPartial,
+            "stale" or "Stale" => ChatBotUiTextKey.AiSummaryCompletionStale,
+            "superseded" or "Superseded" => ChatBotUiTextKey.AiSummaryCompletionSuperseded,
+            "failed" or "Failed" => ChatBotUiTextKey.AiSummaryCompletionFailed,
+            "redacted" or "Redacted" => ChatBotUiTextKey.AiSummaryCompletionRedacted,
+            "missing-source" or "MissingSource" => ChatBotUiTextKey.AiSummaryCompletionMissingSource,
+            _ => ChatBotUiTextKey.AiSummaryCompletionUnavailable,
+        });
+
+    /// <summary>Resolves the localized explicit condition explanation for a degraded or incomplete AI summary.</summary>
+    public string AiSummaryCompletionConditionNotice(string? state)
+        => Get(state switch
+        {
+            "partial" or "Partial" => ChatBotUiTextKey.AiSummaryPartialNotCommittedNotice,
+            "stale" or "Stale" => ChatBotUiTextKey.AiSummaryStaleNotice,
+            "superseded" or "Superseded" => ChatBotUiTextKey.AiSummarySupersededNotice,
+            "failed" or "Failed" => ChatBotUiTextKey.AiSummaryFailedNotice,
+            "redacted" or "Redacted" => ChatBotUiTextKey.AiSummaryRedactedWithheldNotice,
+            "missing-source" or "MissingSource" => ChatBotUiTextKey.AiSummaryMissingSourceNotice,
+            _ => ChatBotUiTextKey.AiSummaryUnavailableNotice,
+        });
+
+    /// <summary>Resolves the localized invocation-origin disclosure label (live production, A5-blocked, or conformance fixture).</summary>
+    public string AiInvocationOriginLabel(string? origin)
+        => Get(origin switch
+        {
+            "live-production" or "LiveProduction" => ChatBotUiTextKey.AiInvocationOriginLiveProduction,
+            "conformance-fixture" or "ConformanceFixture" => ChatBotUiTextKey.AiInvocationOriginConformanceFixture,
+            _ => ChatBotUiTextKey.AiInvocationOriginA5Blocked,
+        });
+
+    /// <summary>Resolves the localized immutable fragment origin label across all eight untrusted origins.</summary>
+    public string AiFragmentOriginLabel(string? origin)
+        => Get(origin switch
+        {
+            "email-body" or "EmailBody" => ChatBotUiTextKey.AiFragmentOriginEmailBody,
+            "quoted-thread" or "QuotedThread" => ChatBotUiTextKey.AiFragmentOriginQuotedThread,
+            "attachment" or "Attachment" => ChatBotUiTextKey.AiFragmentOriginAttachment,
+            "filename" or "Filename" => ChatBotUiTextKey.AiFragmentOriginFilename,
+            "extracted-text" or "ExtractedText" => ChatBotUiTextKey.AiFragmentOriginExtractedText,
+            "model-output" or "ModelOutput" => ChatBotUiTextKey.AiFragmentOriginModelOutput,
+            "tool-result" or "ToolResult" => ChatBotUiTextKey.AiFragmentOriginToolResult,
+            _ => ChatBotUiTextKey.AiFragmentOriginRetrievedProjectContext,
         });
 }

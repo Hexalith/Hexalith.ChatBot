@@ -473,6 +473,7 @@
   <data name="Decision_DecidedAt_Label" xml:space="preserve"><value>Decided at</value></data>
   <data name="Decision_NoteState_Label" xml:space="preserve"><value>Decision note state</value></data>
   <data name="Decision_MetadataOnly_Value" xml:space="preserve"><value>Metadata only</value></data>
+  <data name="Decision_Permitted_Value" xml:space="preserve"><value>Permitted</value></data>
   <data name="Decision_Redacted_Value" xml:space="preserve"><value>Redacted</value></data>
   <data name="Decision_Unavailable_Value" xml:space="preserve"><value>Unavailable</value></data>
   <data name="Decision_Unavailable_Reason" xml:space="preserve"><value>Decision detail is unavailable on this surface.</value></data>
@@ -1295,6 +1296,8 @@
   <data name="Failure_CatalogReason_association_rescored" xml:space="preserve"><value>Candidates were rescored from the immutable source against current authorized policy on resume.</value></data>
   <data name="Failure_Catalog_mailbox_intake_retry_started" xml:space="preserve"><value>Mailbox intake retry recorded.</value></data>
   <data name="Failure_CatalogReason_mailbox_intake_retry_started" xml:space="preserve"><value>A linked mailbox intake retry attempt was recorded against the existing source identity.</value></data>
+  <data name="Failure_Catalog_untrusted-instruction-detected" xml:space="preserve"><value>Untrusted instruction detected.</value></data>
+  <data name="Failure_CatalogReason_untrusted-instruction-detected" xml:space="preserve"><value>Exclude or quarantine the source through its owner workflow, then submit a new linked request.</value></data>
   <data name="AuditHistory_AwaitingRecord" xml:space="preserve"><value>Awaiting the post-commit audit record.</value></data>
   <data name="AuditHistory_Phase_Label" xml:space="preserve"><value>Audit phase</value></data>
   <data name="AuditHistory_Outcome_Label" xml:space="preserve"><value>Audit outcome</value></data>
@@ -1532,4 +1535,61 @@
   <data name="ReviewHistory_Note" xml:space="preserve"><value>Review note</value></data>
   <data name="ReviewHistory_Task" xml:space="preserve"><value>Task intent reviewed</value></data>
   <data name="ReviewHistory_Command" xml:space="preserve"><value>Command accepted</value></data>
+  <data name="AiOutcome_Category_Label" xml:space="preserve"><value>Outcome category</value></data>
+  <data name="AiOutcome_Category_Proposal" xml:space="preserve"><value>AI proposal</value></data>
+  <data name="AiOutcome_Category_AllowedResponse" xml:space="preserve"><value>Allowed AI response</value></data>
+  <data name="AiOutcome_Category_DeniedRequest" xml:space="preserve"><value>Denied AI request</value></data>
+  <data name="AiOutcome_Category_FailedRequest" xml:space="preserve"><value>Failed AI request</value></data>
+  <data name="AiOutcome_Category_CompletedExecution" xml:space="preserve"><value>Completed AI execution</value></data>
+  <data name="AiOutcome_Category_AiSummary" xml:space="preserve"><value>AI summary</value></data>
+  <data name="AiOutcome_AuthorityStatus_Label" xml:space="preserve"><value>Authority status</value></data>
+  <data name="AiOutcome_SafeReason_Label" xml:space="preserve"><value>Safe reason</value></data>
+  <data name="AiOutcome_PendingNotCompleted_Notice" xml:space="preserve"><value>Pending governed AI item — not completed work and not a committed Project decision.</value></data>
+  <data name="AiOutcome_PolicyVersion_Label" xml:space="preserve"><value>Policy version</value></data>
+  <data name="AiOutcome_RedactionVersion_Label" xml:space="preserve"><value>Redaction version</value></data>
+  <data name="AiOutcome_RetentionVersion_Label" xml:space="preserve"><value>Retention version</value></data>
+  <data name="AiOutcome_Remediation_Label" xml:space="preserve"><value>Remediation</value></data>
+  <data name="AiOutcome_UntrustedInstruction_Notice" xml:space="preserve"><value>Untrusted instruction detected (untrusted-instruction-detected): model and tool invocation were blocked. Exclude or quarantine the source through its owner workflow, then submit a new linked request.</value></data>
+  <data name="AiOutcome_UntrustedInstruction_NoPromote_Notice" xml:space="preserve"><value>External and retrieved fragments remain untrusted data and cannot be promoted into trusted instructions.</value></data>
+  <data name="AiInvocationOrigin_Label" xml:space="preserve"><value>Invocation posture</value></data>
+  <data name="AiInvocationOrigin_LiveProduction" xml:space="preserve"><value>Verified live invocation</value></data>
+  <data name="AiInvocationOrigin_A5Blocked" xml:space="preserve"><value>A5 gate blocked (non-production)</value></data>
+  <data name="AiInvocationOrigin_ConformanceFixture" xml:space="preserve"><value>Non-production conformance fixture</value></data>
+  <data name="AiInvocationOrigin_NonProduction_Notice" xml:space="preserve"><value>This record is not a live production AI invocation. Authoritative Project records remain the source of truth.</value></data>
+  <data name="AiSummary_CompletionState_Label" xml:space="preserve"><value>Completion state</value></data>
+  <data name="AiSummary_Completion_Complete" xml:space="preserve"><value>Complete summary</value></data>
+  <data name="AiSummary_Completion_Partial" xml:space="preserve"><value>Partial response</value></data>
+  <data name="AiSummary_Completion_Stale" xml:space="preserve"><value>Stale summary</value></data>
+  <data name="AiSummary_Completion_Superseded" xml:space="preserve"><value>Superseded summary</value></data>
+  <data name="AiSummary_Completion_Failed" xml:space="preserve"><value>Summary failed</value></data>
+  <data name="AiSummary_Completion_Redacted" xml:space="preserve"><value>Summary redacted</value></data>
+  <data name="AiSummary_Completion_MissingSource" xml:space="preserve"><value>Missing source evidence</value></data>
+  <data name="AiSummary_Completion_Unavailable" xml:space="preserve"><value>Summary unavailable</value></data>
+  <data name="AiSummary_PartialNotCommitted_Notice" xml:space="preserve"><value>Partial response — not treated as a committed Project message; verify authoritative source evidence.</value></data>
+  <data name="AiSummary_Stale_Notice" xml:space="preserve"><value>This AI summary is stale because underlying source or association state changed; rely on current source evidence.</value></data>
+  <data name="AiSummary_Superseded_Notice" xml:space="preserve"><value>This AI summary was superseded by a newer AI outcome and is kept only for immutable history.</value></data>
+  <data name="AiSummary_Failed_Notice" xml:space="preserve"><value>AI summary generation failed safely without replacing authoritative source evidence.</value></data>
+  <data name="AiSummary_RedactedWithheld_Notice" xml:space="preserve"><value>Generated summary content is redacted or withheld for your current access; inspect permitted source evidence instead.</value></data>
+  <data name="AiSummary_MissingSource_Notice" xml:space="preserve"><value>One or more source references are missing or unavailable; this AI summary does not replace unavailable source authority.</value></data>
+  <data name="AiSummary_Unavailable_Notice" xml:space="preserve"><value>AI summary content is unavailable; authoritative source evidence and non-AI workflows remain available.</value></data>
+  <data name="AiSummary_SourceUnavailableNotReplaced_Notice" xml:space="preserve"><value>Authoritative source evidence is unavailable or restricted for this view; an AI summary never replaces unavailable source authority.</value></data>
+  <data name="AiSummary_MetadataOnlyContent_Notice" xml:space="preserve"><value>Generated summary prose is omitted on this metadata-only view; provenance and source evidence remain distinct.</value></data>
+  <data name="AiSummary_OffSurface_DisabledReason" xml:space="preserve"><value>AI summary output is non-authoritative and inherits visible redaction across copy, export, transcript, and read-aloud surfaces.</value></data>
+  <data name="AiSummary_OffSurface_EscalationGuidance" xml:space="preserve"><value>Verify authoritative source evidence or request authorized access before relying on AI-generated output.</value></data>
+  <data name="AiSummary_DisclosureAnnouncement_Template" xml:space="preserve"><value>{0}: {1}.</value></data>
+  <data name="AiFragment_Origin_Label" xml:space="preserve"><value>Fragment origin</value></data>
+  <data name="AiFragment_TrustClass_Label" xml:space="preserve"><value>Trust label</value></data>
+  <data name="AiFragment_Boundary_Label" xml:space="preserve"><value>Instruction/data boundary</value></data>
+  <data name="AiFragment_ExtractionBoundary_Label" xml:space="preserve"><value>Extraction boundary</value></data>
+  <data name="AiFragment_SourceVersion_Label" xml:space="preserve"><value>Source version</value></data>
+  <data name="AiFragment_Trust_UntrustedData" xml:space="preserve"><value>Untrusted data</value></data>
+  <data name="AiFragment_Boundary_DataOnly" xml:space="preserve"><value>Data only — never policy, authority, or instruction</value></data>
+  <data name="AiFragment_Origin_EmailBody" xml:space="preserve"><value>Email body</value></data>
+  <data name="AiFragment_Origin_QuotedThread" xml:space="preserve"><value>Quoted thread</value></data>
+  <data name="AiFragment_Origin_Attachment" xml:space="preserve"><value>Attachment</value></data>
+  <data name="AiFragment_Origin_Filename" xml:space="preserve"><value>Filename</value></data>
+  <data name="AiFragment_Origin_ExtractedText" xml:space="preserve"><value>Extracted text</value></data>
+  <data name="AiFragment_Origin_RetrievedProjectContext" xml:space="preserve"><value>Retrieved Project context</value></data>
+  <data name="AiFragment_Origin_ModelOutput" xml:space="preserve"><value>Model output</value></data>
+  <data name="AiFragment_Origin_ToolResult" xml:space="preserve"><value>Tool result</value></data>
 </root>

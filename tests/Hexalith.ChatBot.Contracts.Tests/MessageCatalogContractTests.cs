@@ -368,6 +368,7 @@ public static partial class MessageCatalogContractTests
             "approval-state-invalid",
             "corrected-context-invalidated",
             "dependency-degraded",
+            "untrusted-instruction-detected",
         ];
 
         ChatBotRefusalReasonCodes.All.ShouldBe(expected, ignoreOrder: false);
@@ -462,8 +463,8 @@ public static partial class MessageCatalogContractTests
         }
     }
 
-    // The PRD names approval-required and classifier-indeterminate literally; these two product codes
-    // intentionally retain kebab case alongside the existing snake_case catalog convention.
-    [GeneratedRegex("^(?:[a-z][a-z0-9_]*|classifier-indeterminate|approval-required)$", RegexOptions.CultureInvariant)]
+    // The PRD names approval-required, classifier-indeterminate, and untrusted-instruction-detected literally;
+    // these three product codes intentionally retain kebab case alongside the existing snake_case catalog convention.
+    [GeneratedRegex("^(?:[a-z][a-z0-9_]*|classifier-indeterminate|approval-required|untrusted-instruction-detected)$", RegexOptions.CultureInvariant)]
     private static partial Regex MessageCodeRegex();
 }

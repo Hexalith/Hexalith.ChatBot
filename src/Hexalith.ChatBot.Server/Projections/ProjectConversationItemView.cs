@@ -248,6 +248,51 @@ internal sealed record ProjectConversationItemView(
     /// <summary>Safe reason supplied by the attachment projection.</summary>
     public string? AttachmentReasonCode { get; init; }
 
+    /// <summary>Gets the safe AI provider identifier token persisted in metadata-only projection state.</summary>
+    public string? AiProviderIdentifier { get; init; }
+
+    /// <summary>Gets the safe AI model identifier token persisted in metadata-only projection state.</summary>
+    public string? AiModelIdentifier { get; init; }
+
+    /// <summary>Gets the safe AI model version token persisted in metadata-only projection state.</summary>
+    public string? AiModelVersion { get; init; }
+
+    /// <summary>Gets the UTC timestamp when the AI summary or outcome was generated.</summary>
+    public DateTimeOffset? AiGeneratedAtUtc { get; init; }
+
+    /// <summary>Gets the immutable metadata-only source fragments linked to this AI entry.</summary>
+    public IReadOnlyList<ProjectConversationAiSourceFragment>? AiSourceFragments { get; init; }
+
+    /// <summary>Gets the policy version or snapshot token bound to this AI entry.</summary>
+    public string? AiPolicyVersion { get; init; }
+
+    /// <summary>Gets the redaction contract version bound to this AI entry.</summary>
+    public string? AiRedactionVersion { get; init; }
+
+    /// <summary>Gets the retention policy version bound to this AI entry.</summary>
+    public string? AiRetentionVersion { get; init; }
+
+    /// <summary>Gets the explicit completion state of the AI summary or outcome.</summary>
+    public AiSummaryCompletionState? AiSummaryCompletionState { get; init; }
+
+    /// <summary>Gets whether the AI entry reflects a live invocation, A5-blocked state, or conformance fixture.</summary>
+    public AiInvocationOrigin? AiInvocationOrigin { get; init; }
+
+    /// <summary>Gets the explicit FR22 AI-outcome category.</summary>
+    public AiOutcomeCategory? AiOutcomeCategory { get; init; }
+
+    /// <summary>Gets the safe authority posture token for this AI outcome.</summary>
+    public string? AiAuthorityStatus { get; init; }
+
+    /// <summary>Gets the visibility state for model/provider details (<c>authorized</c>, <c>redacted</c>, or <c>unavailable</c>).</summary>
+    public string? AiModelDetailVisibility { get; init; }
+
+    /// <summary>Gets the optional BCP-47 language tag (<c>en</c> or <c>fr</c>) for generated summary prose.</summary>
+    public string? AiSummaryLanguage { get; init; }
+
+    /// <summary>Gets the safe remediation token when untrusted instructions require source exclusion and a new linked request.</summary>
+    public string? AiRemediationAction { get; init; }
+
     /// <summary>Committed decision slot, unchanged by later propagation events.</summary>
     public string? DecisionSlotId { get; init; }
 
@@ -648,22 +693,244 @@ internal sealed record ProjectConversationItemView(
             _ => "unavailable",
         };
 
-    public ProjectConversationAiSummaryProvenance? BuildAiSummaryProvenance()
+    public ProjectConversationAiSummaryProvenance? BuildAiSummaryProvenance(
+        Queries.AiSummaryReadEnrichment? enrichment = null,
+        Governance.AiMediation.IA5ProviderGateEvaluator? a5GateEvaluator = null)
     {
         if (Kind is not ProjectConversationItemKind.AiOutcome)
         {
             return null;
         }
 
+        if (enrichment is not null)
+        {
+            return new ProjectConversationAiSummaryProvenance(
+                enrichment.GeneratedBy,
+                enrichment.GeneratedAtUtc,
+                enrichment.SourceEvidenceIds,
+                enrichment.ContextPackageId,
+                enrichment.ContextPackageVersion,
+                enrichment.RedactionState)
+            {
+                ProviderIdentifier = enrichment.ProviderIdentifier,
+                ModelIdentifier = enrichment.ModelIdentifier,
+                ModelVersion = enrichment.ModelVersion,
+                SourceFragments = enrichment.SourceFragments.Count > 0 ? enrichment.SourceFragments : null,
+                PolicyVersion = enrichment.PolicyVersion,
+                RedactionVersion = enrichment.RedactionVersion,
+                RetentionVersion = enrichment.RetentionVersion,
+                CompletionState = enrichment.CompletionState,
+                InvocationOrigin = enrichment.InvocationOrigin,
+                OutcomeCategory = enrichment.OutcomeCategory,
+                AuthorityStatus = enrichment.AuthorityStatus,
+                SafeReasonCode = enrichment.SafeReasonCode,
+                SummaryText = enrichment.SummaryText,
+                SummaryLanguage = enrichment.SummaryLanguage,
+                IsCommittedProjectMessage = enrichment.IsCommittedProjectMessage,
+                ReplacesSourceAuthority = enrichment.ReplacesSourceAuthority,
+                RemediationAction = enrichment.RemediationAction,
+            };
+        }
+
         IReadOnlyList<string> sourceEvidenceIds = SafeEvidenceIds();
+        IReadOnlyList<ProjectConversationAiSourceFragment> fragments = ResolveEffectiveSourceFragments(sourceEvidenceIds);
+        bool hideModelDetail = IsUnavailableReferenceStatus(AiModelDetailVisibility) ||
+            string.Equals(AiModelDetailVisibility, "restricted", StringComparison.OrdinalIgnoreCase);
+        string? providerId = hideModelDetail ? null : AiProviderIdentifier;
+        string? modelId = hideModelDetail ? null : AiModelIdentifier;
+        string? modelVersion = hideModelDetail ? null : AiModelVersion;
+        string generatedBy = FormatGeneratedBy(providerId, modelId, modelVersion);
+
+        Governance.AiMediation.A5ProviderGateAssessment a5Assessment = (a5GateEvaluator ?? Governance.AiMediation.OpenA5ProviderGateEvaluator.Instance)
+            .Evaluate(TenantId, ProjectId ?? "unavailable", OccurredAt);
+        AiInvocationOrigin invocationOrigin = AiOutcomeProjectionTranslator.ResolveInvocationOrigin(
+            AiInvocationOrigin,
+            AiProviderIdentifier,
+            AiFailureCode,
+            a5Assessment);
+        AiSummaryCompletionState completionState = ResolveDefaultCompletionState(invocationOrigin);
+        AiOutcomeCategory outcomeCategory = ResolveDefaultOutcomeCategory();
+        string redactionState = NormalizeProvenanceRedactionState(
+            FirstNonBlank(AiGeneratedSummaryRedactionState, AiGeneratedContentVisibility, AiContextRedactionState, RedactionState));
+
         return new ProjectConversationAiSummaryProvenance(
-            "unavailable",
-            OccurredAt,
+            generatedBy,
+            AiGeneratedAtUtc ?? OccurredAt,
             sourceEvidenceIds,
             IsUnavailableReferenceStatus(AiContextRedactionState) ? null : AiContextPackageId,
             IsUnavailableReferenceStatus(AiContextRedactionState) ? null : AiContextPackageVersion,
-            FirstNonBlank(AiGeneratedSummaryRedactionState, AiGeneratedContentVisibility, AiContextRedactionState, RedactionState) ?? "unavailable");
+            redactionState)
+        {
+            ProviderIdentifier = providerId,
+            ModelIdentifier = modelId,
+            ModelVersion = modelVersion,
+            SourceFragments = fragments.Count > 0 ? fragments : null,
+            PolicyVersion = AiPolicyVersion ?? AiPolicySnapshotId,
+            RedactionVersion = AiRedactionVersion ?? "chatbot.redaction.v1",
+            RetentionVersion = AiRetentionVersion ?? RetentionClass,
+            CompletionState = completionState,
+            InvocationOrigin = invocationOrigin,
+            OutcomeCategory = outcomeCategory,
+            AuthorityStatus = ResolveDefaultAuthorityStatus(),
+            SafeReasonCode = FirstNonBlank(AiFailureCode, AiIndeterminateReason, AiPolicyReasonCode, AiExecutionOutcomeCode),
+            SummaryText = null,
+            SummaryLanguage = AiSummaryLanguage,
+            IsCommittedProjectMessage = false,
+            ReplacesSourceAuthority = false,
+            RemediationAction = AiRemediationAction ??
+                (string.Equals(AiFailureCode, Contracts.Messages.ChatBotRefusalReasonCodes.UntrustedInstructionDetected, StringComparison.Ordinal)
+                    ? Governance.AiMediation.UntrustedInstructionGuard.LinkedRequestRemediationToken
+                    : null),
+        };
     }
+
+    internal static string FormatGeneratedBy(string? providerIdentifier, string? modelIdentifier, string? modelVersion)
+    {
+        string? head = !string.IsNullOrWhiteSpace(providerIdentifier) && !string.IsNullOrWhiteSpace(modelIdentifier)
+            ? $"{providerIdentifier}/{modelIdentifier}"
+            : FirstNonBlank(modelIdentifier, providerIdentifier);
+        if (string.IsNullOrWhiteSpace(head))
+        {
+            return "unavailable";
+        }
+
+        return string.IsNullOrWhiteSpace(modelVersion) || string.Equals(modelVersion, "none", StringComparison.OrdinalIgnoreCase)
+            ? head
+            : $"{head}+{modelVersion}";
+    }
+
+    internal IReadOnlyList<ProjectConversationAiSourceFragment> ResolveEffectiveSourceFragments(IReadOnlyList<string> fallbackIds)
+    {
+        IReadOnlyList<ProjectConversationAiSourceFragment> enforced =
+            Governance.AiMediation.UntrustedInstructionGuard.Instance.EnforceImmutableFragmentBoundaries(AiSourceFragments);
+        if (enforced.Count > 0)
+        {
+            return enforced;
+        }
+
+        return fallbackIds
+            .Where(static id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .Select(id => new ProjectConversationAiSourceFragment(
+                id,
+                AiContextFragmentOrigin.RetrievedProjectContext,
+                AiContextTrustClass.UntrustedData,
+                AiInstructionDataBoundary.DataOnly,
+                NormalizeProvenanceRedactionState(AiContextRedactionState ?? RedactionState),
+                "retrieved-project-context-manifest")
+            {
+                SourceVersion = SourceVersion,
+                FreshnessState = IsCorrectedContextStale == true ? SourceEvidenceFreshness.Stale : SourceEvidenceFreshness.Fresh,
+                ObservedAtUtc = OccurredAt.ToUniversalTime(),
+            })
+            .ToArray();
+    }
+
+    internal AiSummaryCompletionState ResolveDefaultCompletionState(AiInvocationOrigin invocationOrigin)
+    {
+        if (IsCorrectedContextStale == true ||
+            AiOutcomeKind == Contracts.Enums.AiOutcomeKind.CorrectedContextInvalidated ||
+            AiOutcomeStatus == Contracts.Enums.AiOutcomeStatus.Invalidated)
+        {
+            return Contracts.Enums.AiSummaryCompletionState.Stale;
+        }
+
+        if (!string.IsNullOrWhiteSpace(SupersededByAiOutcomeId))
+        {
+            return Contracts.Enums.AiSummaryCompletionState.Superseded;
+        }
+
+        if (string.Equals(AiGeneratedSummaryRedactionState, "redacted", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(AiGeneratedContentVisibility, "redacted", StringComparison.OrdinalIgnoreCase))
+        {
+            return Contracts.Enums.AiSummaryCompletionState.Redacted;
+        }
+
+        if (AiSummaryCompletionState is { } explicitState && Enum.IsDefined(explicitState))
+        {
+            return explicitState;
+        }
+
+        if (string.Equals(AiResponseProgressState, "rendering", StringComparison.OrdinalIgnoreCase) ||
+            AiResponseIsTerminal == false ||
+            AiOutcomeStatus == Contracts.Enums.AiOutcomeStatus.Executing)
+        {
+            return Contracts.Enums.AiSummaryCompletionState.Partial;
+        }
+
+        if (AiOutcomeStatus is Contracts.Enums.AiOutcomeStatus.Failed or Contracts.Enums.AiOutcomeStatus.Denied or Contracts.Enums.AiOutcomeStatus.Blocked)
+        {
+            return invocationOrigin == Contracts.Enums.AiInvocationOrigin.A5Blocked &&
+                string.Equals(AiFailureCode, "ai_provider_disabled", StringComparison.OrdinalIgnoreCase)
+                    ? Contracts.Enums.AiSummaryCompletionState.Unavailable
+                    : Contracts.Enums.AiSummaryCompletionState.Failed;
+        }
+
+        return AiOutcomeStatus == Contracts.Enums.AiOutcomeStatus.Succeeded
+            ? Contracts.Enums.AiSummaryCompletionState.Complete
+            : Contracts.Enums.AiSummaryCompletionState.Unavailable;
+    }
+
+    internal AiOutcomeCategory ResolveDefaultOutcomeCategory()
+    {
+        if (AiOutcomeCategory is { } explicitCategory && Enum.IsDefined(explicitCategory))
+        {
+            return explicitCategory;
+        }
+
+        if (AiOutcomeKind is Contracts.Enums.AiOutcomeKind.Denial or Contracts.Enums.AiOutcomeKind.Refusal ||
+            AiOutcomeStatus is Contracts.Enums.AiOutcomeStatus.Denied or Contracts.Enums.AiOutcomeStatus.Blocked)
+        {
+            return Contracts.Enums.AiOutcomeCategory.DeniedRequest;
+        }
+
+        if (AiOutcomeKind == Contracts.Enums.AiOutcomeKind.ExecutionFailed ||
+            AiOutcomeStatus == Contracts.Enums.AiOutcomeStatus.Failed)
+        {
+            return Contracts.Enums.AiOutcomeCategory.FailedRequest;
+        }
+
+        if (AiOutcomeKind is Contracts.Enums.AiOutcomeKind.Proposal or Contracts.Enums.AiOutcomeKind.ApprovalLinked ||
+            AiOutcomeStatus is Contracts.Enums.AiOutcomeStatus.Proposed or Contracts.Enums.AiOutcomeStatus.PendingApproval)
+        {
+            return Contracts.Enums.AiOutcomeCategory.Proposal;
+        }
+
+        if (AiOutcomeKind is Contracts.Enums.AiOutcomeKind.ExecutionSucceeded or Contracts.Enums.AiOutcomeKind.OutcomeRecorded &&
+            AiOutcomeStatus == Contracts.Enums.AiOutcomeStatus.Succeeded)
+        {
+            return AiRiskClass == AiActionRiskClass.LowRisk ||
+                string.Equals(AiExecutionOutcomeCode, "low-risk-assistance-generated", StringComparison.OrdinalIgnoreCase)
+                    ? Contracts.Enums.AiOutcomeCategory.AllowedResponse
+                    : Contracts.Enums.AiOutcomeCategory.CompletedExecution;
+        }
+
+        return Contracts.Enums.AiOutcomeCategory.Proposal;
+    }
+
+    internal string ResolveDefaultAuthorityStatus()
+        => FirstNonBlank(
+            AiAuthorityStatus,
+            AiApprovalStatus is not null ? $"approval:{AiApprovalStatus}" : null,
+            AiOutcomeStatus switch
+            {
+                Contracts.Enums.AiOutcomeStatus.PendingApproval or Contracts.Enums.AiOutcomeStatus.Proposed => "awaiting-human-approval",
+                Contracts.Enums.AiOutcomeStatus.Approved => "human-approved",
+                Contracts.Enums.AiOutcomeStatus.Denied or Contracts.Enums.AiOutcomeStatus.Blocked => "authority-denied-or-blocked",
+                Contracts.Enums.AiOutcomeStatus.Invalidated => "invalidated-by-correction",
+                Contracts.Enums.AiOutcomeStatus.Succeeded when AiRiskClass == AiActionRiskClass.LowRisk => "low-risk-policy-allowed",
+                Contracts.Enums.AiOutcomeStatus.Succeeded => "human-approved-execution",
+                _ => "non-authoritative-ai",
+            }) ?? "non-authoritative-ai";
+
+    private static string NormalizeProvenanceRedactionState(string? raw)
+        => raw?.Trim().ToLowerInvariant() switch
+        {
+            "metadata_only" => "metadata_only",
+            "redacted" or "audit_only" or "audit-only" or "unauthorized" => "redacted",
+            _ => "unavailable",
+        };
 
     public AiResponseProgress? BuildAiResponseProgress()
     {
@@ -1812,6 +2079,7 @@ internal sealed record ProjectConversationItemView(
             outcome.SourceVersion,
             outcome.CorrelationId,
             SafeNextAction: outcome.SafeNextAction,
+            SurfaceOrigin: outcome.SurfaceOrigin,
             AiOutcomeKind: outcome.OutcomeKind,
             AiOutcomeStatus: outcome.OutcomeStatus,
             AiActorId: outcome.ActorId,
@@ -1859,7 +2127,26 @@ internal sealed record ProjectConversationItemView(
             AiResponseIsTerminal: outcome.AiResponseIsTerminal,
             AiResponseStartedSourceVersion: string.Equals(outcome.AiResponseProgressState, "rendering", StringComparison.Ordinal)
                 ? outcome.SourceVersion
-                : null);
+                : null)
+        {
+            AiProviderIdentifier = outcome.ProviderIdentifier,
+            AiModelIdentifier = outcome.ModelIdentifier,
+            AiModelVersion = outcome.ModelVersion,
+            AiGeneratedAtUtc = outcome.GeneratedAtUtc ?? outcome.OccurredAtUtc,
+            AiSourceFragments = outcome.SourceFragments,
+            AiPolicyVersion = IsUnavailableReferenceStatus(outcome.PolicySnapshotVisibility)
+                ? null
+                : outcome.PolicyVersion ?? AuthorizedPolicySnapshotId(outcome.PolicySnapshotId, outcome.PolicySnapshotVisibility),
+            AiRedactionVersion = outcome.RedactionVersion,
+            AiRetentionVersion = outcome.RetentionVersion ?? outcome.RetentionClass,
+            AiSummaryCompletionState = outcome.CompletionState,
+            AiInvocationOrigin = outcome.InvocationOrigin,
+            AiOutcomeCategory = outcome.OutcomeCategory,
+            AiAuthorityStatus = outcome.AuthorityStatus,
+            AiModelDetailVisibility = outcome.ModelDetailVisibility,
+            AiSummaryLanguage = outcome.SummaryLanguage,
+            AiRemediationAction = outcome.RemediationAction,
+        };
     }
 
     public static string ParticipantItemIdFor(string resolutionId, string sourceParticipantId)

@@ -2733,7 +2733,8 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
         }
 
         if (state!.InvalidatedAiActionProposals.ContainsKey(execution.ProposalId) &&
-            !IsCorrectionFailure(command.Record))
+            !IsCorrectionFailure(command.Record) &&
+            !IsUntrustedInstructionFailure(command.Record))
         {
             return DomainResult.Rejection(new IRejectionEvent[]
             {
@@ -5758,11 +5759,24 @@ public sealed class GovernedOperationAggregate : EventStoreAggregate<GovernedOpe
             SafeNextAction: "wait-for-propagation",
         };
 
+    private static bool IsUntrustedInstructionFailure(LowRiskAiAssistanceExecutionRecord record)
+        => record is
+        {
+            Outcome: "failed",
+            ProviderName: "blocked-by-untrusted-instruction",
+            ModelVersion: "none",
+            PolicyReasonCode: ChatBotRefusalReasonCodes.UntrustedInstructionDetected,
+            FailureCode: ChatBotRefusalReasonCodes.UntrustedInstructionDetected,
+            GeneratedContentVisibility: "blocked",
+            Retryability: "new-linked-request-required",
+            SafeNextAction: ChatBotMessageNextActions.CorrectRequest,
+        };
+
     private static bool IsValidExecutionNextAction(LowRiskAiAssistanceExecutionRecord record)
         => record.Outcome switch
         {
             "success" => string.Equals(record.SafeNextAction, "none", StringComparison.Ordinal),
-            "failed" when IsCorrectionFailure(record) => true,
+            "failed" when IsCorrectionFailure(record) || IsUntrustedInstructionFailure(record) => true,
             "failed" or "pending-approval" => string.Equals(record.SafeNextAction, "review-ai-action", StringComparison.Ordinal),
             _ => false,
         };

@@ -466,9 +466,10 @@ internal sealed class ChatBotCommandAdmissionPipeline(
             }
             if (approval.Kind is ChatBotApprovalResultKind.Blocked)
             {
-                // Keep the typed terminal outcome of an unreadable or unclassifiable command; other blocks stay denials.
+                // Keep the typed terminal outcome of an unreadable, unclassifiable, correction-invalidated,
+                // or untrusted-instruction-blocked command; other blocks stay denials.
                 string blockedReason = approval.ReasonCode is ChatBotMessageCodes.ClassifierIndeterminate or ChatBotMessageCodes.CommandContractInvalid
-                    or ChatBotRefusalReasonCodes.CorrectedContextInvalidated
+                    or ChatBotRefusalReasonCodes.CorrectedContextInvalidated or ChatBotRefusalReasonCodes.UntrustedInstructionDetected
                     ? approval.ReasonCode
                     : ChatBotAuthorizationReasonCodes.CommandNotAllowlisted;
                 return await RefuseFreshAsync(context, blockedReason, cancellationToken, approval.ReasonCode, approvalRefusal: true).ConfigureAwait(false);

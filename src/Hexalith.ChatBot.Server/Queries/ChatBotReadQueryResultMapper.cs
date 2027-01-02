@@ -50,7 +50,8 @@ internal static class ChatBotReadQueryResultMapper
         IReadOnlyDictionary<string, ParticipantAttributionEnrichment>? participantEnrichments = null,
         IReadOnlyDictionary<string, IReadOnlyList<ProjectConversationReviewHistoryEntry>>? annotations = null,
         bool auditDetail = false,
-        IReadOnlyDictionary<string, TaskIntentClassificationEnrichment>? intentEnrichments = null)
+        IReadOnlyDictionary<string, TaskIntentClassificationEnrichment>? intentEnrichments = null,
+        IReadOnlyDictionary<string, AiSummaryReadEnrichment>? aiSummaryEnrichments = null)
     {
         bool InScope(ProjectConversationItemView row) => row.TenantId == tenantId && row.ProjectId == projectId &&
             (row.Kind is ProjectConversationItemKind.EmailDerived or ProjectConversationItemKind.Participant or ProjectConversationItemKind.Attachment ||
@@ -149,6 +150,47 @@ internal static class ChatBotReadQueryResultMapper
                 };
             })
             .ToArray();
+        HashSet<string> suppressedAcrossPage = new(StringComparer.Ordinal);
+        if (aiSummaryEnrichments is { Count: > 0 })
+        {
+            foreach (AiSummaryReadEnrichment enrichment in aiSummaryEnrichments.Values)
+            {
+                foreach (string suppressed in enrichment.SuppressedSourceIds)
+                {
+                    suppressedAcrossPage.Add(suppressed);
+                }
+            }
+
+            if (aiContextPackage is not null && suppressedAcrossPage.Count > 0)
+            {
+                aiContextPackage = aiContextPackage with
+                {
+                    IncludedFiles = aiContextPackage.IncludedFiles
+                        .Where(file =>
+                            !suppressedAcrossPage.Contains(file.SourceEvidenceReference) &&
+                            !suppressedAcrossPage.Contains(file.SourceProviderAttachmentId) &&
+                            !suppressedAcrossPage.Contains(file.ReferenceToken) &&
+                            !suppressedAcrossPage.Contains(file.FileId) &&
+                            !suppressedAcrossPage.Contains(file.FolderId))
+                        .ToArray(),
+                    ExcludedFiles = aiContextPackage.ExcludedFiles
+                        .Where(file =>
+                            !suppressedAcrossPage.Contains(file.ReferenceToken) &&
+                            (string.IsNullOrWhiteSpace(file.SourceEvidenceReference) || !suppressedAcrossPage.Contains(file.SourceEvidenceReference)))
+                        .ToArray(),
+                    SourceEvidenceReferences = aiContextPackage.SourceEvidenceReferences
+                        .Where(reference => !suppressedAcrossPage.Contains(reference))
+                        .ToArray(),
+                    ContextFragments = aiContextPackage.ContextFragments?
+                        .Where(fragment => !suppressedAcrossPage.Contains(fragment.SourceEvidenceId))
+                        .ToArray(),
+                    QuarantinedFragmentReferences = aiContextPackage.QuarantinedFragmentReferences?
+                        .Where(reference => !suppressedAcrossPage.Any(suppressed => reference.Contains(suppressed, StringComparison.Ordinal)))
+                        .ToArray(),
+                };
+            }
+        }
+
         return new ProjectConversationResponse(
             projectId,
             visible.FirstOrDefault(static item => !string.IsNullOrWhiteSpace(item.ProjectDisplayName))?.ProjectDisplayName,
@@ -169,10 +211,13 @@ internal static class ChatBotReadQueryResultMapper
                     : null,
                 intentEnrichments is not null && intentEnrichments.TryGetValue(item.ItemId, out TaskIntentClassificationEnrichment? intentEnrichment)
                     ? intentEnrichment
+                    : null,
+                aiSummaryEnrichments is not null && aiSummaryEnrichments.TryGetValue(item.ItemId, out AiSummaryReadEnrichment? aiSummaryEnrichment)
+                    ? aiSummaryEnrichment
                     : null)).ToArray(),
             new ProjectConversationCursorPage(nextCursor, page.HasMore, page.PageSize)
             {
-                AuthoritativeCoverage = BuildConversationCoverage(page),
+                AuthoritativeCoverage = BuildConversationCoverage(page, suppressedAcrossPage),
                 IsAllCoveringEmpty = (page.AuthoritativeItems ?? page.Items).Count == 0 && !page.HasMore,
             },
             AssociationCandidateView.MailboxSourceProvenance,
@@ -184,9 +229,12 @@ internal static class ChatBotReadQueryResultMapper
             aiContextPackage);
     }
 
-    private static IReadOnlyList<ProjectConversationStreamCoverage> BuildConversationCoverage(ProjectConversationPage page)
+    private static IReadOnlyList<ProjectConversationStreamCoverage> BuildConversationCoverage(
+        ProjectConversationPage page,
+        HashSet<string>? suppressedSourceIds = null)
         => (page.AuthoritativeItems ?? page.Items)
-            .Where(static item => !string.IsNullOrWhiteSpace(item.SourceConversationId))
+            .Where(item => !string.IsNullOrWhiteSpace(item.SourceConversationId) &&
+                (suppressedSourceIds is not { Count: > 0 } || !suppressedSourceIds.Contains(item.SourceConversationId)))
             .GroupBy(static item => item.SourceConversationId, StringComparer.Ordinal)
             .Select(static group =>
             {
@@ -544,7 +592,8 @@ internal static class ChatBotReadQueryResultMapper
         IReadOnlyList<ProjectConversationReviewHistoryEntry>? history,
         EmailSourceContextEnrichment? emailEnrichment = null,
         ParticipantAttributionEnrichment? participantEnrichment = null,
-        TaskIntentClassificationEnrichment? intentEnrichment = null)
+        TaskIntentClassificationEnrichment? intentEnrichment = null,
+        AiSummaryReadEnrichment? aiSummaryEnrichment = null)
     {
         bool isEmailStaleByProjection = item.Kind == ProjectConversationItemKind.EmailDerived &&
             (item.IsCorrectedContextStale == true || item.LifecycleState is LifecycleState.Correcting or LifecycleState.CorrectionDelayed);
@@ -632,6 +681,61 @@ internal static class ChatBotReadQueryResultMapper
                     RedactionState = effectiveRedactionState,
                 }
                 : item;
+
+        if (aiSummaryEnrichment is not null)
+        {
+            IReadOnlySet<string> suppressed = aiSummaryEnrichment.SuppressedSourceIds;
+            bool hasSuppressed = suppressed.Count > 0;
+            bool sourceConversationSuppressed = hasSuppressed &&
+                !string.IsNullOrWhiteSpace(effectiveItem.SourceConversationId) &&
+                suppressed.Contains(effectiveItem.SourceConversationId);
+            string safeSourceConversationId = sourceConversationSuppressed
+                ? effectiveItem.AiProposalId ?? effectiveItem.AiOperationId ?? effectiveItem.ItemId
+                : effectiveItem.SourceConversationId;
+            bool contextPackageSuppressed = aiSummaryEnrichment.ContextPackageId is null &&
+                !string.IsNullOrWhiteSpace(effectiveItem.AiContextPackageId);
+
+            effectiveItem = effectiveItem with
+            {
+                SourceConversationId = safeSourceConversationId,
+                SourceThreadId = hasSuppressed &&
+                    !string.IsNullOrWhiteSpace(effectiveItem.SourceThreadId) &&
+                    suppressed.Contains(effectiveItem.SourceThreadId)
+                    ? null
+                    : effectiveItem.SourceThreadId,
+                AiAuthorizedContextReferences = hasSuppressed
+                    ? effectiveItem.AiAuthorizedContextReferences?.Where(reference => !suppressed.Contains(reference)).ToArray()
+                    : effectiveItem.AiAuthorizedContextReferences,
+                EvidenceReferenceSummary = hasSuppressed
+                    ? effectiveItem.EvidenceReferenceSummary?.Where(reference => !suppressed.Contains(reference)).ToArray()
+                    : effectiveItem.EvidenceReferenceSummary,
+                ApprovalEvidenceReferences = hasSuppressed
+                    ? effectiveItem.ApprovalEvidenceReferences?.Where(reference => !suppressed.Contains(reference)).ToArray()
+                    : effectiveItem.ApprovalEvidenceReferences,
+                AiSourceFragments = hasSuppressed
+                    ? effectiveItem.AiSourceFragments?.Where(fragment => !suppressed.Contains(fragment.SourceEvidenceId)).ToArray()
+                    : effectiveItem.AiSourceFragments,
+                AiSourceConversationItemId = hasSuppressed &&
+                    !string.IsNullOrWhiteSpace(effectiveItem.AiSourceConversationItemId) &&
+                    suppressed.Contains(effectiveItem.AiSourceConversationItemId)
+                    ? null
+                    : effectiveItem.AiSourceConversationItemId,
+                AiSourceMessageId = hasSuppressed &&
+                    !string.IsNullOrWhiteSpace(effectiveItem.AiSourceMessageId) &&
+                    suppressed.Contains(effectiveItem.AiSourceMessageId)
+                    ? null
+                    : effectiveItem.AiSourceMessageId,
+                AiContextPackageId = aiSummaryEnrichment.ContextPackageId,
+                AiContextPackageVersion = aiSummaryEnrichment.ContextPackageVersion,
+                AiContextRedactionState = contextPackageSuppressed ? "redacted" : effectiveItem.AiContextRedactionState,
+                AiGeneratedSummaryRedactionState = aiSummaryEnrichment.WithholdGeneratedFields
+                    ? "redacted"
+                    : effectiveItem.AiGeneratedSummaryRedactionState,
+                AiGeneratedContentVisibility = aiSummaryEnrichment.WithholdGeneratedFields
+                    ? "redacted"
+                    : effectiveItem.AiGeneratedContentVisibility,
+            };
+        }
 
         string? participantSourceRole = effectiveItem.Kind == ProjectConversationItemKind.Participant
             ? (participantEnrichment?.SuppressSourceRole == true ? "redacted" : effectiveItem.ParticipantSourceRole)
@@ -821,10 +925,16 @@ internal static class ChatBotReadQueryResultMapper
             effectiveItem.AiContextPackageId,
             effectiveItem.AiContextPackageVersion,
             effectiveItem.AiContextRedactionState,
-            effectiveItem.AiAuthorizedContextReferences,
+            aiSummaryEnrichment is { SuppressedSourceIds.Count: > 0 }
+                ? effectiveItem.AiAuthorizedContextReferences?.Where(reference => !aiSummaryEnrichment.SuppressedSourceIds.Contains(reference)).ToArray()
+                : effectiveItem.AiAuthorizedContextReferences,
             effectiveItem.AiExcludedContextReasons,
-            effectiveItem.AiGeneratedSummaryRedactionState,
-            effectiveItem.AiGeneratedContentVisibility,
+            aiSummaryEnrichment is { WithholdGeneratedFields: true }
+                ? "redacted"
+                : effectiveItem.AiGeneratedSummaryRedactionState,
+            aiSummaryEnrichment is { WithholdGeneratedFields: true }
+                ? "redacted"
+                : effectiveItem.AiGeneratedContentVisibility,
             effectiveItem.AiCommandName,
             effectiveItem.AiCommandAllowlistVersion,
             effectiveItem.AiApprovalId,
@@ -842,9 +952,9 @@ internal static class ChatBotReadQueryResultMapper
             effectiveItem.BuildStatusSummary(),
             BuildContractClassification(effectiveItem, intentEnrichment, suppressEmailSensitiveMetadata),
             BuildContractDetectedIntent(effectiveItem, intentEnrichment, suppressEmailSensitiveMetadata),
-            effectiveItem.BuildAiSummaryProvenance(),
+            effectiveItem.BuildAiSummaryProvenance(aiSummaryEnrichment),
             ConversationWorkflowHistory.Visible(effectiveItem)
-                ? history ?? effectiveItem.BuildReviewHistory() : [],
+                ? FilterSuppressedReviewHistory(history ?? effectiveItem.BuildReviewHistory(), aiSummaryEnrichment) : [],
             effectiveItem.Authenticity,
             effectiveItem.DelegatedSender,
             effectiveItem.ExternalSender)
@@ -876,6 +986,27 @@ internal static class ChatBotReadQueryResultMapper
             ParticipantAuthorityUnavailableReason = participantAuthorityUnavailableReason,
             ParticipantFieldRedactions = participantEnrichment?.FieldRedactions,
         };
+    }
+
+    private static IReadOnlyList<ProjectConversationReviewHistoryEntry> FilterSuppressedReviewHistory(
+        IReadOnlyList<ProjectConversationReviewHistoryEntry> entries,
+        AiSummaryReadEnrichment? aiSummaryEnrichment)
+    {
+        if (aiSummaryEnrichment is not { SuppressedSourceIds.Count: > 0 } || entries.Count == 0)
+        {
+            return entries;
+        }
+
+        return entries
+            .Select(entry => entry.EvidenceReferences is { Count: > 0 }
+                ? entry with
+                {
+                    EvidenceReferences = entry.EvidenceReferences
+                        .Where(reference => !aiSummaryEnrichment.SuppressedSourceIds.Contains(reference))
+                        .ToArray(),
+                }
+                : entry)
+            .ToArray();
     }
 
     private static ProjectConversationItemClassification BuildContractClassification(

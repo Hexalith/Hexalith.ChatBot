@@ -170,6 +170,9 @@ internal static class CommandGatewayServiceCollectionExtensions
         services.TryAddSingleton<IAttachmentAuthorizationService, ProjectionAttachmentAuthorizationService>();
         services.TryAddSingleton<IAttachmentCaptureCoordinator, AttachmentCaptureCoordinator>();
         services.TryAddSingleton<IProjectAiContextPackageAssembler, DefaultProjectAiContextPackageAssembler>();
+        services.TryAddSingleton<IA5ProviderGateEvaluator, OpenA5ProviderGateEvaluator>();
+        services.TryAddSingleton<IUntrustedInstructionGuard, UntrustedInstructionGuard>();
+        services.TryAddSingleton<IAiSummaryContentSource, UnavailableAiSummaryContentSource>();
         services.TryAddSingleton<ITenantAiPolicySnapshotProvider, UnavailableTenantAiPolicySnapshotProvider>();
         services.TryAddSingleton<IAiActionPolicyEvaluator, DefaultAiActionPolicyEvaluator>();
         services.TryAddSingleton<IAiAssistanceProvider, DisabledAiAssistanceProvider>();

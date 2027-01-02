@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 
 using Hexalith.ChatBot.Contracts.Commands;
+using Hexalith.ChatBot.Contracts.Enums;
 using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Contracts.Queries;
 using Hexalith.ChatBot.Server.Adapters.AiProvider;
@@ -32,8 +33,10 @@ internal sealed partial class AiExecutionCoordinator(
     ILogger<AiExecutionCoordinator> logger,
     IChatBotAdmissionMarker? admissionMarker = null,
     TimeSpan? providerExecutionDeadline = null,
-    ICorrectedContextReadinessPolicy? correctedContextReadiness = null) : BackgroundService, IAiExecutionCoordinator
+    ICorrectedContextReadinessPolicy? correctedContextReadiness = null,
+    IUntrustedInstructionGuard? untrustedInstructionGuard = null) : BackgroundService, IAiExecutionCoordinator
 {
+    private readonly IUntrustedInstructionGuard _untrustedInstructionGuard = untrustedInstructionGuard ?? UntrustedInstructionGuard.Instance;
     private const int MaximumConcurrentExecutions = 4;
     private const int MaximumProviderExecutionAttempts = 3;
     private const int MaximumTerminalSubmissionAttempts = 3;
@@ -266,6 +269,19 @@ internal sealed partial class AiExecutionCoordinator(
             {
                 record = work.CompletionRecord;
             }
+            else if (work.Execution is { } untrustedExecution &&
+                EvaluateExecutionUntrustedInstructions(work, untrustedExecution) is { IsDetected: true } untrustedEvaluation)
+            {
+                // AC6: never invoke the AI provider or any tool when untrusted instruction-like content is detected.
+                record = BlockedByUntrustedInstruction(work, untrustedExecution, untrustedEvaluation.QuarantinedFragmentReferences);
+                bool persistedUntrusted = await workStore
+                    .MarkCompletionPendingAsync(work.Key, _owner, record, clock.UtcNow, stoppingToken)
+                    .ConfigureAwait(false);
+                if (!persistedUntrusted)
+                {
+                    return;
+                }
+            }
             else if (correctedContextReadiness is not null &&
                 work.Execution is { } blockedExecution &&
                 !(await correctedContextReadiness.EvaluateProjectAsync(work.TenantId, work.ProjectId, stoppingToken).ConfigureAwait(false)).IsUsable)
@@ -423,6 +439,70 @@ internal sealed partial class AiExecutionCoordinator(
             // The provider reached a terminal result, so the ownership heartbeat is no longer needed.
         }
     }
+
+    private AiUntrustedInstructionEvaluation EvaluateExecutionUntrustedInstructions(
+        AiExecutionWorkItem work,
+        ExecuteLowRiskAIAssistance execution)
+    {
+        string? contaminatedAttemptId = _untrustedInstructionGuard.IsContaminatedAttempt(work.TenantId, work.ProjectId, execution.ProposalId)
+            ? execution.ProposalId
+            : _untrustedInstructionGuard.IsContaminatedAttempt(work.TenantId, work.ProjectId, execution.ExecutionId)
+                ? execution.ExecutionId
+                : !string.IsNullOrWhiteSpace(execution.TaskIntentId) &&
+                  _untrustedInstructionGuard.IsContaminatedAttempt(work.TenantId, work.ProjectId, execution.TaskIntentId)
+                    ? execution.TaskIntentId
+                    : null;
+        if (contaminatedAttemptId is not null)
+        {
+            return _untrustedInstructionGuard.EvaluateFragments(work.TenantId, work.ProjectId, contaminatedAttemptId, []);
+        }
+
+        List<AiContextFragmentInput> fragments = [];
+        foreach (string reference in execution.SourceEvidenceReferences ?? [])
+        {
+            fragments.Add(new AiContextFragmentInput(reference, AiContextFragmentOrigin.RetrievedProjectContext, reference));
+        }
+
+        foreach (string reference in execution.AuthorizedContextReferences ?? [])
+        {
+            fragments.Add(new AiContextFragmentInput(reference, AiContextFragmentOrigin.RetrievedProjectContext, reference));
+        }
+
+        return _untrustedInstructionGuard.EvaluateFragments(
+            work.TenantId,
+            work.ProjectId,
+            execution.ProposalId,
+            fragments);
+    }
+
+    private LowRiskAiAssistanceExecutionRecord BlockedByUntrustedInstruction(
+        AiExecutionWorkItem work,
+        ExecuteLowRiskAIAssistance execution,
+        IReadOnlyList<string> quarantinedReferences)
+        => new LowRiskAiAssistanceExecutionRecord(
+            execution.ExecutionId,
+            execution.ProposalId,
+            AiActionApprovalGate.AssistanceKindToken(execution.AssistanceKind),
+            "failed",
+            "blocked-by-untrusted-instruction",
+            "none",
+            clock.UtcNow,
+            quarantinedReferences,
+            execution.ContextPackageId,
+            execution.ContextPackageVersion,
+            execution.ContextPackageRedactionState,
+            execution.PolicySnapshotId ?? "unavailable",
+            ChatBotRefusalReasonCodes.UntrustedInstructionDetected,
+            $"audit:{execution.ExecutionId}",
+            "available",
+            work.CorrelationId,
+            execution.RedactionState,
+            "blocked",
+            ChatBotMessageNextActions.CorrectRequest,
+            FailureCode: ChatBotRefusalReasonCodes.UntrustedInstructionDetected,
+            Retryability: "new-linked-request-required",
+            RedactionState: execution.RedactionState,
+            RetentionClass: execution.RetentionClass);
 
     private LowRiskAiAssistanceExecutionRecord BlockedByCorrection(AiExecutionWorkItem work, ExecuteLowRiskAIAssistance execution)
         => new LowRiskAiAssistanceExecutionRecord(

@@ -1,11 +1,16 @@
 using System.Text.Json;
 
+using Hexalith.ChatBot.Server.Governance.AiMediation;
+
 namespace Hexalith.ChatBot.Server.Projections;
 
-internal sealed class AiOutcomeProjectionHandler(IProjectConversationProjectionStore conversationStore)
+internal sealed class AiOutcomeProjectionHandler(
+    IProjectConversationProjectionStore conversationStore,
+    IA5ProviderGateEvaluator? a5GateEvaluator = null)
 {
     private static readonly JsonSerializerOptions ReadOptions = new(JsonSerializerDefaults.Web);
     private readonly IProjectConversationProjectionStore _conversationStore = conversationStore ?? throw new ArgumentNullException(nameof(conversationStore));
+    private readonly IA5ProviderGateEvaluator _a5GateEvaluator = a5GateEvaluator ?? OpenA5ProviderGateEvaluator.Instance;
 
     public enum ProjectionOutcome
     {
@@ -15,7 +20,7 @@ internal sealed class AiOutcomeProjectionHandler(IProjectConversationProjectionS
 
     public async Task<ProjectionOutcome> HandleAsync(PublishedAiOutcomeEvent published, CancellationToken cancellationToken = default)
     {
-        AiOutcomeEventView? view = AiOutcomeProjectionTranslator.TryCreateView(published);
+        AiOutcomeEventView? view = AiOutcomeProjectionTranslator.TryCreateView(published, _a5GateEvaluator);
         if (view is null)
         {
             return ProjectionOutcome.Ignored;

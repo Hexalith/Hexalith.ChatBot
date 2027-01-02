@@ -49,7 +49,8 @@ public sealed record ChatBotMessageCatalogEntry(
         ChatBotMessageCodes.AssociationAiContextBlocked or
         ChatBotMessageCodes.WorkflowPoisonQuarantined or
         ChatBotMessageCodes.GraphPermissionDrift or
-        ChatBotMessageCodes.MailboxScopeMismatch => "blocked",
+        ChatBotMessageCodes.MailboxScopeMismatch or
+        ChatBotMessageCodes.UntrustedInstructionDetected => "blocked",
         ChatBotMessageCodes.ClassifierIndeterminate or
         ChatBotMessageCodes.TerminalFailure or
         ChatBotMessageCodes.FailedCommand or

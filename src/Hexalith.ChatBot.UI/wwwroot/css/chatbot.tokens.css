@@ -223,8 +223,27 @@ body {
     min-block-size: var(--chatbot-touch-target-dense-secondary);
 }
 
-.chatbot-ai-outcome-conversation-item__source-evidence {
+.chatbot-ai-outcome-conversation-item__source-evidence,
+.chatbot-ai-outcome-conversation-item__generated {
     padding: 0.5rem;
+    min-width: 0;
+}
+
+.chatbot-ai-outcome-conversation-item__evidence-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.chatbot-ai-outcome-conversation-item__fragment,
+.chatbot-ai-outcome-conversation-item__provenance,
+.chatbot-ai-outcome-conversation-item__summary-body {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .chatbot-ai-action-preview__reason,
@@ -359,7 +378,13 @@ body {
 .chatbot-ai-action-preview__reason:focus,
 .chatbot-ai-action-preview__reason:focus-visible,
 .chatbot-ai-action-preview__section:focus,
-.chatbot-ai-action-preview__section:focus-visible {
+.chatbot-ai-action-preview__section:focus-visible,
+.chatbot-ai-outcome-conversation-item:focus,
+.chatbot-ai-outcome-conversation-item:focus-visible,
+.chatbot-ai-outcome-conversation-item__reason:focus,
+.chatbot-ai-outcome-conversation-item__reason:focus-visible,
+.chatbot-ai-outcome-conversation-item__source-evidence:focus-within,
+.chatbot-ai-outcome-conversation-item__generated:focus-within {
     outline: 2px solid var(--colorStrokeFocus2);
     outline-offset: 2px;
 }
@@ -475,7 +500,10 @@ body {
     .chatbot-ai-action-preview__reason,
     .chatbot-ai-action-preview__section,
     .chatbot-ai-outcome-conversation-item,
-    .chatbot-ai-outcome-conversation-item__reason {
+    .chatbot-ai-outcome-conversation-item__reason,
+    .chatbot-ai-outcome-conversation-item__source-evidence,
+    .chatbot-ai-outcome-conversation-item__generated,
+    .chatbot-ai-outcome-conversation-item__regions {
         animation: none !important;
         transition-duration: 0.01ms !important;
         transition-delay: 0s !important;
@@ -540,7 +568,13 @@ body {
     .chatbot-ai-action-preview__reason:focus,
     .chatbot-ai-action-preview__reason:focus-visible,
     .chatbot-ai-action-preview__section:focus,
-    .chatbot-ai-action-preview__section:focus-visible {
+    .chatbot-ai-action-preview__section:focus-visible,
+    .chatbot-ai-outcome-conversation-item:focus,
+    .chatbot-ai-outcome-conversation-item:focus-visible,
+    .chatbot-ai-outcome-conversation-item__reason:focus,
+    .chatbot-ai-outcome-conversation-item__reason:focus-visible,
+    .chatbot-ai-outcome-conversation-item__source-evidence:focus-within,
+    .chatbot-ai-outcome-conversation-item__generated:focus-within {
         outline: 2px solid Highlight;
         outline-offset: 2px;
     }

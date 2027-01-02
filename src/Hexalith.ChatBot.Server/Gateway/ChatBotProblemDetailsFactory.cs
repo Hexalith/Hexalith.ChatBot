@@ -274,6 +274,7 @@ internal sealed class ChatBotProblemDetailsFactory : IChatBotProblemDetailsFacto
             ChatBotRefusalReasonCodes.ApprovalStateInvalid => ChatBotRefusalReasonCodes.CatalogCodeFor(ChatBotRefusalReasonCodes.ApprovalStateInvalid),
             ChatBotRefusalReasonCodes.ApprovedCommandScopeExceeded => ChatBotMessageCodes.RefusalBlockedAction,
             ChatBotRefusalReasonCodes.EvidenceExpired => ChatBotRefusalReasonCodes.CatalogCodeFor(ChatBotRefusalReasonCodes.EvidenceExpired),
+            ChatBotRefusalReasonCodes.UntrustedInstructionDetected => ChatBotRefusalReasonCodes.CatalogCodeFor(ChatBotRefusalReasonCodes.UntrustedInstructionDetected),
             ChatBotMessageCodes.AssociationCorrectionAuditUnavailable => ChatBotMessageCodes.AssociationCorrectionAuditUnavailable,
             ChatBotMessageCodes.DependencyDegraded => ChatBotMessageCodes.DependencyDegraded,
             ChatBotAuthorizationReasonCodes.CommandNotAllowlisted => ChatBotRefusalReasonCodes.CatalogCodeFor(ChatBotRefusalReasonCodes.CommandNotAllowlisted),
@@ -328,7 +329,8 @@ internal sealed class ChatBotProblemDetailsFactory : IChatBotProblemDetailsFacto
             ChatBotRefusalReasonCodes.ApprovalStateInvalid or
             ChatBotRefusalReasonCodes.ApprovedCommandScopeExceeded or
             ChatBotMessageCodes.ProjectAiContextPackageUnavailable or
-            ChatBotRefusalReasonCodes.EvidenceExpired;
+            ChatBotRefusalReasonCodes.EvidenceExpired or
+            ChatBotRefusalReasonCodes.UntrustedInstructionDetected;
 
     private static ProblemDetailsClientAction ClientAction(string action)
         => action switch

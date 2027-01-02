@@ -2461,6 +2461,32 @@ components:
           type: string
           enum:
             - chatbot.project-ai-context-package.kernel.v1
+        contextFragments:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectConversationAiSourceFragment"
+          description: Immutable origin, trust, and instruction-versus-data boundary records for context fragments.
+        untrustedInstructionDetected:
+          type: boolean
+          description: True when untrusted instruction-like content was detected and blocked before model or tool invocation.
+        refusalReasonCode:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Safe refusal reason code when packaging fails closed.
+        remediationRequired:
+          type: string
+          minLength: 1
+          maxLength: 160
+          description: Safe remediation guidance token requiring source exclusion or quarantine and a new linked request.
+        quarantinedFragmentReferences:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            maxLength: 256
+          description: Safe metadata-only references of fragments excluded or quarantined due to untrusted instructions.
     ProjectAiContextPackageFile:
       type: object
       additionalProperties: false
@@ -2531,6 +2557,7 @@ components:
             - unauthorized
             - not-yet-eligible
             - corrected-context-stale
+            - untrusted-instruction-detected
         sourceEvidenceReference:
           type: string
           minLength: 1
@@ -3886,6 +3913,95 @@ components:
             - metadata_only
             - redacted
             - unavailable
+    AiSummaryCompletionState:
+      type: string
+      enum:
+        - complete
+        - partial
+        - stale
+        - superseded
+        - failed
+        - redacted
+        - missing-source
+        - unavailable
+    AiInvocationOrigin:
+      type: string
+      enum:
+        - live-production
+        - a5-blocked
+        - conformance-fixture
+    AiOutcomeCategory:
+      type: string
+      enum:
+        - proposal
+        - allowed-response
+        - denied-request
+        - failed-request
+        - completed-execution
+        - ai-summary
+    AiContextFragmentOrigin:
+      type: string
+      enum:
+        - email-body
+        - quoted-thread
+        - attachment
+        - filename
+        - extracted-text
+        - retrieved-project-context
+        - model-output
+        - tool-result
+    AiContextTrustClass:
+      type: string
+      enum:
+        - untrusted-data
+    AiInstructionDataBoundary:
+      type: string
+      enum:
+        - data-only
+    ProjectConversationAiSourceFragment:
+      type: object
+      additionalProperties: false
+      required:
+        - sourceEvidenceId
+        - origin
+        - trustClass
+        - instructionDataBoundary
+        - redactionState
+        - extractionBoundary
+      properties:
+        sourceEvidenceId:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: Stable identifier of the authoritative source evidence fragment.
+        sourceVersion:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Immutable source version of the underlying authoritative evidence when known.
+        origin:
+          $ref: "#/components/schemas/AiContextFragmentOrigin"
+        trustClass:
+          $ref: "#/components/schemas/AiContextTrustClass"
+        instructionDataBoundary:
+          $ref: "#/components/schemas/AiInstructionDataBoundary"
+        redactionState:
+          type: string
+          enum:
+            - metadata_only
+            - redacted
+            - unavailable
+            - permitted
+        extractionBoundary:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Extraction or packaging boundary that produced this fragment reference.
+        freshnessState:
+          $ref: "#/components/schemas/SourceEvidenceFreshness"
+        observedAtUtc:
+          type: string
+          format: date-time
     ProjectConversationAiSummaryProvenance:
       type: object
       additionalProperties: false
@@ -3924,6 +4040,74 @@ components:
             - metadata_only
             - redacted
             - unavailable
+        providerIdentifier:
+          type: string
+          minLength: 1
+          maxLength: 160
+          description: Authorized safe provider identifier token; omitted when model detail authority is lacking.
+        modelIdentifier:
+          type: string
+          minLength: 1
+          maxLength: 160
+          description: Authorized safe model identifier token; omitted when model detail authority is lacking.
+        modelVersion:
+          type: string
+          minLength: 1
+          maxLength: 160
+          description: Authorized safe model version token; omitted when model detail authority is lacking.
+        sourceFragments:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectConversationAiSourceFragment"
+          description: Immutable origin, trust, boundary, version, and freshness provenance for each permitted source fragment.
+        policyVersion:
+          type: string
+          minLength: 1
+          maxLength: 160
+        redactionVersion:
+          type: string
+          minLength: 1
+          maxLength: 160
+        retentionVersion:
+          type: string
+          minLength: 1
+          maxLength: 160
+        completionState:
+          $ref: "#/components/schemas/AiSummaryCompletionState"
+        invocationOrigin:
+          $ref: "#/components/schemas/AiInvocationOrigin"
+        outcomeCategory:
+          $ref: "#/components/schemas/AiOutcomeCategory"
+        authorityStatus:
+          type: string
+          minLength: 1
+          maxLength: 120
+        safeReasonCode:
+          type: string
+          minLength: 1
+          maxLength: 160
+        summaryText:
+          type: string
+          minLength: 1
+          maxLength: 4000
+          description: Sanitized permitted AI summary text only when authorized and not dependent on suppressed sources.
+        summaryLanguage:
+          type: string
+          minLength: 2
+          maxLength: 16
+          pattern: "^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$"
+          description: BCP-47 language tag for language-of-parts rendering of generated summary prose.
+        isCommittedProjectMessage:
+          type: boolean
+          description: False for partial or AI-generated summaries so they are never treated as committed Project messages.
+        replacesSourceAuthority:
+          type: boolean
+          description: Always false; summaries never replace authoritative or unavailable source evidence.
+        remediationAction:
+          type: string
+          minLength: 1
+          maxLength: 160
+          description: Safe remediation token when untrusted instructions or stale context require a new linked request.
     ProjectConversationReviewHistoryEntry:
       type: object
       additionalProperties: false
@@ -4236,6 +4420,7 @@ components:
         - association_skipped
         - association_rescored
         - mailbox_intake_retry_started
+        - untrusted-instruction-detected
     ProblemDetails:
       type: object
       additionalProperties: false

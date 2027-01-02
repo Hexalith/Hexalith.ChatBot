@@ -153,6 +153,26 @@ public static class ProjectConversationReducers
                  !incoming.ParticipantFieldRedactions.SequenceEqual(prior.ParticipantFieldRedactions, StringComparer.Ordinal) ||
                  !string.Equals(incoming.Classification?.RedactionState, prior.Classification?.RedactionState, StringComparison.Ordinal) ||
                  !string.Equals(incoming.Classification?.EvaluationState, prior.Classification?.EvaluationState, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.AiOutcomeStatus, prior.AiOutcomeStatus, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.AiGeneratedSummaryRedactionState, prior.AiGeneratedSummaryRedactionState, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.AiGeneratedContentVisibility, prior.AiGeneratedContentVisibility, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.AiSourceConversationItemId, prior.AiSourceConversationItemId, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.AiSourceMessageId, prior.AiSourceMessageId, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.AiContextPackageId, prior.AiContextPackageId, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.AiContextPackageVersion, prior.AiContextPackageVersion, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.AiContextRedactionState, prior.AiContextRedactionState, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.AiFailureCode, prior.AiFailureCode, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.SupersededByAiOutcomeId, prior.SupersededByAiOutcomeId, StringComparison.Ordinal) ||
+                 !SameStringSequence(incoming.AiAuthorizedContextReferences, prior.AiAuthorizedContextReferences) ||
+                 !string.Equals(incoming.AiSummaryProvenance?.RedactionState, prior.AiSummaryProvenance?.RedactionState, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.AiSummaryProvenance?.CompletionState, prior.AiSummaryProvenance?.CompletionState, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.AiSummaryProvenance?.InvocationOrigin, prior.AiSummaryProvenance?.InvocationOrigin, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.AiSummaryProvenance?.GeneratedBy, prior.AiSummaryProvenance?.GeneratedBy, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.AiSummaryProvenance?.SummaryText, prior.AiSummaryProvenance?.SummaryText, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.AiSummaryProvenance?.SafeReasonCode, prior.AiSummaryProvenance?.SafeReasonCode, StringComparison.Ordinal) ||
+                 !string.Equals(incoming.AiSummaryProvenance?.RemediationAction, prior.AiSummaryProvenance?.RemediationAction, StringComparison.Ordinal) ||
+                 !SameStringSequence(incoming.AiSummaryProvenance?.SourceEvidenceIds, prior.AiSummaryProvenance?.SourceEvidenceIds) ||
+                 !SameAiSourceFragments(incoming.AiSummaryProvenance?.SourceFragments, prior.AiSummaryProvenance?.SourceFragments) ||
                  incoming.IsCorrectedContextStale != prior.IsCorrectedContextStale));
 
             bool requiresImmediateSafetyUpdate = action.Conversation.IsBlockedOrStale
@@ -788,4 +808,14 @@ public static class ProjectConversationReducers
             nudge.SourceVersion >= current.SourceVersion &&
             nudge.Sequence > current.Sequence;
     }
+
+    private static bool SameStringSequence(IReadOnlyList<string>? left, IReadOnlyList<string>? right)
+        => ReferenceEquals(left, right) ||
+            (left ?? []).SequenceEqual(right ?? [], StringComparer.Ordinal);
+
+    private static bool SameAiSourceFragments(
+        IReadOnlyList<ProjectConversationAiSourceFragmentModel>? left,
+        IReadOnlyList<ProjectConversationAiSourceFragmentModel>? right)
+        => ReferenceEquals(left, right) ||
+            (left ?? []).SequenceEqual(right ?? []);
 }

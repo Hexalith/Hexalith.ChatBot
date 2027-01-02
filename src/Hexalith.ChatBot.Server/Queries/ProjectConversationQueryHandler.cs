@@ -37,13 +37,17 @@ internal sealed class ProjectConversationQueryHandler(
     IMailboxMessageContentSource? messageContentSource = null,
     IParticipantDisplayDirectory? participantDisplayDirectory = null,
     MailboxAssociationSourceReader? mailboxSource = null,
-    ITaskIntentDetector? taskIntentDetector = null)
+    ITaskIntentDetector? taskIntentDetector = null,
+    IAiSummaryContentSource? aiSummaryContentSource = null,
+    IA5ProviderGateEvaluator? a5ProviderGateEvaluator = null)
     : ChatBotReadQueryHandler<ProjectConversationQuery>(requestContextResolver, requestAuthorizer, attempts)
 {
     private const string ReadActivityName = "chatbot.project_conversation.read";
     private const string TenantSafeScopeToken = "tenant-project-conversation";
     private readonly ISystemClock _clock = clock ?? new SystemClock();
     private readonly IChatBotMetrics _metrics = metrics ?? NullChatBotMetrics.Instance;
+    private readonly IAiSummaryContentSource _aiSummaryContentSource = aiSummaryContentSource ?? UnavailableAiSummaryContentSource.Instance;
+    private readonly IA5ProviderGateEvaluator _a5ProviderGateEvaluator = a5ProviderGateEvaluator ?? OpenA5ProviderGateEvaluator.Instance;
 
     /// <summary>Declares this actual protected query handler and its existing output.</summary>
     public static Hexalith.EventStore.Contracts.Routing.RouteContractDeclaration CatalogDeclaration { get; } =
@@ -151,6 +155,16 @@ internal sealed class ProjectConversationQueryHandler(
                 emailEnrichments,
                 correctedContextBlocked,
                 nowUtc);
+            RequireCurrentAuthority(principal);
+            IReadOnlyDictionary<string, AiSummaryReadEnrichment> aiSummaryEnrichments = await BuildAiSummaryEnrichmentsAsync(
+                query.TenantId,
+                request.ProjectId,
+                page,
+                principal,
+                denied,
+                correctedContextBlocked,
+                nowUtc,
+                cancellationToken).ConfigureAwait(false);
 
             DateTimeOffset cursorExpiresAtUtc = nowUtc.Add(ProjectConversationCursorPosition.DefaultLifetime);
             string? nextCursor = ChatBotReadQueryResultMapper.EncodeNextCursor(
@@ -168,7 +182,8 @@ internal sealed class ProjectConversationQueryHandler(
                 participantEnrichments,
                 annotations,
                 principal.HasAdminScope("compliance"),
-                intentEnrichments);
+                intentEnrichments,
+                aiSummaryEnrichments);
 
             double? lagSeconds = page.LatestItem is { ProjectedAtUtc: { } projectedAtUtc } latest
                 ? Math.Max(0, (projectedAtUtc.ToUniversalTime() - latest.OccurredAt.ToUniversalTime()).TotalSeconds)
@@ -1394,6 +1409,263 @@ internal sealed class ProjectConversationQueryHandler(
             string.Equals(state, "unauthorized", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(state, "audit_only", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(state, "audit-only", StringComparison.OrdinalIgnoreCase);
+
+    private async Task<IReadOnlyDictionary<string, AiSummaryReadEnrichment>> BuildAiSummaryEnrichmentsAsync(
+        string tenantId,
+        string projectId,
+        ProjectConversationPage page,
+        ChatBotAuthorityPrincipal principal,
+        HashSet<(string Association, string Intake)> deniedSources,
+        bool correctedContextBlocked,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        Dictionary<string, AiSummaryReadEnrichment> results = new(StringComparer.Ordinal);
+        A5ProviderGateAssessment a5Assessment = _a5ProviderGateEvaluator.Evaluate(tenantId, projectId, nowUtc);
+        HashSet<string> deniedIds = new(StringComparer.Ordinal);
+        foreach ((string association, string intake) in deniedSources)
+        {
+            if (!string.IsNullOrWhiteSpace(association))
+            {
+                deniedIds.Add(association);
+            }
+
+            if (!string.IsNullOrWhiteSpace(intake))
+            {
+                deniedIds.Add(intake);
+            }
+        }
+
+        bool viewerAllowsModelDetail = !HasDenyClaim(principal, "chatbot:restrict_ai_model_detail");
+        bool viewerAllowsGeneratedFields = !HasDenyClaim(principal, "chatbot:restrict_ai_generated_content");
+
+        foreach (ProjectConversationItemView item in page.Items)
+        {
+            if (item.Kind != ProjectConversationItemKind.AiOutcome)
+            {
+                continue;
+            }
+
+            RequireCurrentAuthority(principal);
+            bool itemAllowsModelDetail = viewerAllowsModelDetail &&
+                !IsRestrictedAiDetailState(item.AiModelDetailVisibility);
+            bool itemAllowsGenerated = viewerAllowsGeneratedFields &&
+                !IsRestrictedAiDetailState(item.AiGeneratedSummaryRedactionState) &&
+                !IsRestrictedAiDetailState(item.AiGeneratedContentVisibility);
+
+            ProjectConversationAiSummaryProvenance? baseline = item.BuildAiSummaryProvenance(enrichment: null, _a5ProviderGateEvaluator);
+            IReadOnlyList<string> candidateSourceIds = baseline?.SourceEvidenceIds ?? [];
+
+            AiSummaryContentResult contentResult;
+            try
+            {
+                contentResult = await _aiSummaryContentSource
+                    .ReadAsync(
+                        new AiSummaryContentRequest(
+                            tenantId,
+                            projectId,
+                            item.ItemId,
+                            item.AiProposalId,
+                            item.AiOperationId,
+                            principal.Context.SubjectId,
+                            principal.Context.ActorClass,
+                            itemAllowsModelDetail,
+                            itemAllowsGenerated,
+                            candidateSourceIds,
+                            deniedIds),
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                contentResult = new AiSummaryContentResult(
+                    Available: false,
+                    AllowModelDetail: itemAllowsModelDetail,
+                    AllowGeneratedContent: itemAllowsGenerated,
+                    CompletionStateOverride: AiSummaryCompletionState.Unavailable,
+                    RedactionState: "unavailable");
+            }
+
+            HashSet<string> suppressedSources = new(deniedIds, StringComparer.Ordinal);
+            if (contentResult.SuppressedSourceIds is { Count: > 0 })
+            {
+                foreach (string suppressed in contentResult.SuppressedSourceIds.Where(static id => !string.IsNullOrWhiteSpace(id)))
+                {
+                    suppressedSources.Add(suppressed);
+                }
+            }
+
+            IReadOnlyList<ProjectConversationAiSourceFragment> rawFragments = item.ResolveEffectiveSourceFragments(candidateSourceIds);
+            foreach (ProjectConversationAiSourceFragment fragment in rawFragments)
+            {
+                if (IsRestrictedAiDetailState(fragment.RedactionState))
+                {
+                    suppressedSources.Add(fragment.SourceEvidenceId);
+                }
+            }
+
+            // AC7: Omit suppressed sources completely before response assembly — no count, citation, placeholder, or error confirms them.
+            string[] permittedSourceIds = candidateSourceIds
+                .Where(id => !suppressedSources.Contains(id))
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal)
+                .ToArray();
+            ProjectConversationAiSourceFragment[] permittedFragments = rawFragments
+                .Where(fragment => !suppressedSources.Contains(fragment.SourceEvidenceId))
+                .Select(fragment => correctedContextBlocked || item.IsCorrectedContextStale == true
+                    ? fragment with { FreshnessState = SourceEvidenceFreshness.Stale }
+                    : fragment)
+                .ToArray();
+
+            bool anySourceSuppressed = rawFragments.Any(fragment => suppressedSources.Contains(fragment.SourceEvidenceId)) ||
+                candidateSourceIds.Any(id => suppressedSources.Contains(id)) ||
+                (contentResult.SuppressedSourceIds is { Count: > 0 });
+            bool dependentSourceSuppressed = contentResult.DependentSourceIds is { Count: > 0 }
+                ? contentResult.DependentSourceIds.Any(id => suppressedSources.Contains(id))
+                : anySourceSuppressed;
+
+            bool allowModelDetail = itemAllowsModelDetail && contentResult.AllowModelDetail;
+            bool allowGeneratedContent = itemAllowsGenerated && contentResult.AllowGeneratedContent && !dependentSourceSuppressed;
+
+            string? providerId = allowModelDetail ? ConversationWorkflowHistory.SafeToken(item.AiProviderIdentifier) : null;
+            string? modelId = allowModelDetail ? ConversationWorkflowHistory.SafeToken(item.AiModelIdentifier) : null;
+            string? modelVersion = allowModelDetail ? ConversationWorkflowHistory.SafeToken(item.AiModelVersion) : null;
+            string generatedBy = ProjectConversationItemView.FormatGeneratedBy(providerId, modelId, modelVersion);
+
+            AiInvocationOrigin resolvedOrigin = AiOutcomeProjectionTranslator.ResolveInvocationOrigin(
+                contentResult.InvocationOriginOverride ?? item.AiInvocationOrigin,
+                providerId,
+                ConversationWorkflowHistory.SafeToken(item.AiFailureCode),
+                a5Assessment);
+
+            // AC7: Never count suppressed sources as "missing" — doing so would confirm the suppressed source's existence.
+            bool hasMissingSources = contentResult.MissingSourceIds is { Count: > 0 } missingIds &&
+                missingIds.Any(id => !string.IsNullOrWhiteSpace(id) && !suppressedSources.Contains(id));
+            AiSummaryCompletionState completionState;
+            if (!allowGeneratedContent)
+            {
+                completionState = AiSummaryCompletionState.Redacted;
+            }
+            else if (correctedContextBlocked || item.IsCorrectedContextStale == true)
+            {
+                completionState = AiSummaryCompletionState.Stale;
+            }
+            else if (!string.IsNullOrWhiteSpace(item.SupersededByAiOutcomeId))
+            {
+                completionState = AiSummaryCompletionState.Superseded;
+            }
+            else if (hasMissingSources)
+            {
+                completionState = AiSummaryCompletionState.MissingSource;
+            }
+            else if (contentResult.CompletionStateOverride is { } explicitState && Enum.IsDefined(explicitState))
+            {
+                completionState = explicitState;
+            }
+            else
+            {
+                completionState = item.ResolveDefaultCompletionState(resolvedOrigin);
+            }
+
+            string? safeSummaryText = allowGeneratedContent &&
+                contentResult.Available &&
+                completionState is AiSummaryCompletionState.Complete or AiSummaryCompletionState.Partial or AiSummaryCompletionState.Stale or AiSummaryCompletionState.Superseded or AiSummaryCompletionState.MissingSource
+                    ? SanitizeSummaryProse(contentResult.SummaryText)
+                    : null;
+            string? safeSummaryLanguage = safeSummaryText is null
+                ? null
+                : AiOutcomeProjectionTranslator.SafeLanguageTag(contentResult.SummaryLanguage ?? item.AiSummaryLanguage);
+            string effectiveRedaction = !allowGeneratedContent
+                ? "redacted"
+                : completionState is AiSummaryCompletionState.Unavailable or AiSummaryCompletionState.Failed
+                    ? "unavailable"
+                    : NormalizeAiProvenanceRedaction(contentResult.RedactionState ?? baseline?.RedactionState);
+
+            bool contextRestricted = IsRestrictedAiDetailState(item.AiContextRedactionState) || dependentSourceSuppressed;
+            bool policyRestricted = IsRestrictedAiDetailState(item.AiPolicySnapshotVisibility) ||
+                string.Equals(item.AiPolicySnapshotVisibility, "unavailable", StringComparison.OrdinalIgnoreCase);
+            string? safePolicyVersion = policyRestricted
+                ? null
+                : ConversationWorkflowHistory.SafeToken(item.AiPolicyVersion)
+                    ?? (string.Equals(item.AiPolicySnapshotVisibility, "authorized", StringComparison.OrdinalIgnoreCase)
+                        ? ConversationWorkflowHistory.SafeToken(item.AiPolicySnapshotId)
+                        : null);
+            string? safeFailureCode = ConversationWorkflowHistory.SafeToken(item.AiFailureCode);
+            string? safeReasonCode = !string.IsNullOrWhiteSpace(safeFailureCode)
+                ? safeFailureCode
+                : ConversationWorkflowHistory.SafeToken(item.AiIndeterminateReason)
+                    ?? ConversationWorkflowHistory.SafeToken(item.AiPolicyReasonCode)
+                    ?? ConversationWorkflowHistory.SafeToken(item.AiExecutionOutcomeCode);
+
+            results[item.ItemId] = new AiSummaryReadEnrichment(
+                GeneratedBy: generatedBy,
+                ProviderIdentifier: providerId,
+                ModelIdentifier: modelId,
+                ModelVersion: modelVersion,
+                GeneratedAtUtc: item.AiGeneratedAtUtc ?? item.OccurredAt,
+                SourceEvidenceIds: permittedSourceIds,
+                SourceFragments: permittedFragments,
+                ContextPackageId: contextRestricted ? null : ConversationWorkflowHistory.SafeToken(item.AiContextPackageId),
+                ContextPackageVersion: contextRestricted ? null : ConversationWorkflowHistory.SafeToken(item.AiContextPackageVersion),
+                PolicyVersion: safePolicyVersion,
+                RedactionVersion: ConversationWorkflowHistory.SafeToken(item.AiRedactionVersion) ?? "chatbot.redaction.v1",
+                RetentionVersion: ConversationWorkflowHistory.SafeToken(item.AiRetentionVersion) ?? ConversationWorkflowHistory.SafeToken(item.RetentionClass),
+                CompletionState: completionState,
+                InvocationOrigin: resolvedOrigin,
+                OutcomeCategory: item.ResolveDefaultOutcomeCategory(),
+                AuthorityStatus: ConversationWorkflowHistory.SafeToken(item.ResolveDefaultAuthorityStatus()) ?? "non-authoritative-ai",
+                SafeReasonCode: safeReasonCode,
+                RedactionState: effectiveRedaction,
+                SummaryText: safeSummaryText,
+                SummaryLanguage: safeSummaryLanguage,
+                IsCommittedProjectMessage: false,
+                ReplacesSourceAuthority: false,
+                RemediationAction: ConversationWorkflowHistory.SafeToken(item.AiRemediationAction) ??
+                    (string.Equals(safeFailureCode, Contracts.Messages.ChatBotRefusalReasonCodes.UntrustedInstructionDetected, StringComparison.Ordinal)
+                        ? UntrustedInstructionGuard.LinkedRequestRemediationToken
+                        : null),
+                SuppressedSourceIds: suppressedSources,
+                WithholdGeneratedFields: !allowGeneratedContent);
+        }
+
+        return results;
+    }
+
+    private static bool HasDenyClaim(ChatBotAuthorityPrincipal principal, string claimType)
+        => principal.Context.Principal.Claims.Any(claim =>
+            string.Equals(claim.Type, claimType, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(claim.Value, "true", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsRestrictedAiDetailState(string? state)
+        => string.Equals(state, "redacted", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(state, "restricted", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(state, "unauthorized", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(state, "audit_only", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(state, "audit-only", StringComparison.OrdinalIgnoreCase);
+
+    private static string NormalizeAiProvenanceRedaction(string? value)
+        => value?.Trim().ToLowerInvariant() switch
+        {
+            "metadata_only" => "metadata_only",
+            "redacted" or "audit_only" or "audit-only" or "unauthorized" => "redacted",
+            _ => "unavailable",
+        };
+
+    private static string? SanitizeSummaryProse(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        string trimmed = raw.Trim();
+        if (trimmed.Length > 4000)
+        {
+            trimmed = trimmed[..4000];
+        }
+
+        return EmailContentSanitizer.SanitizeBody(trimmed, "text/plain");
+    }
 
     private static string CursorScope(string tenantId, string projectId)
         => QueryCursorScope.Create()

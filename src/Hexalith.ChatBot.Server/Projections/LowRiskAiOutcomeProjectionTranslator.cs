@@ -1,4 +1,5 @@
 using Hexalith.ChatBot.Contracts.Enums;
+using Hexalith.ChatBot.Contracts.Messages;
 using Hexalith.ChatBot.Contracts.Queries;
 using Hexalith.ChatBot.Server.Governance.AiMediation;
 
@@ -68,6 +69,44 @@ internal static class LowRiskAiOutcomeProjectionTranslator
         ArgumentNullException.ThrowIfNull(record);
         bool success = string.Equals(record.Outcome, "success", StringComparison.Ordinal);
         bool pendingApproval = string.Equals(record.Outcome, "pending-approval", StringComparison.Ordinal);
+        bool untrustedBlocked = string.Equals(record.FailureCode, ChatBotRefusalReasonCodes.UntrustedInstructionDetected, StringComparison.Ordinal);
+        bool a5Disabled = string.Equals(record.ProviderName, "disabled", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(record.FailureCode, "ai_provider_disabled", StringComparison.OrdinalIgnoreCase);
+        bool isFixtureProvider = string.Equals(record.ProviderName, "deterministic-test", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(record.ProviderName, "conformance-fixture", StringComparison.OrdinalIgnoreCase);
+        AiInvocationOrigin invocationOrigin = isFixtureProvider
+            ? AiInvocationOrigin.ConformanceFixture
+            : AiInvocationOrigin.A5Blocked;
+        AiSummaryCompletionState completionState = pendingApproval || a5Disabled
+            ? AiSummaryCompletionState.Unavailable
+            : success
+                ? AiSummaryCompletionState.Complete
+                : AiSummaryCompletionState.Failed;
+        AiOutcomeCategory outcomeCategory = pendingApproval
+            ? AiOutcomeCategory.Proposal
+            : untrustedBlocked
+                ? AiOutcomeCategory.DeniedRequest
+                : success
+                    ? AiOutcomeCategory.AllowedResponse
+                    : AiOutcomeCategory.FailedRequest;
+        IReadOnlyList<string> effectiveRefs = authorizedContextReferences ?? record.SourceEvidenceIds;
+        ProjectConversationAiSourceFragment[] sourceFragments = effectiveRefs
+            .Where(static reference => !string.IsNullOrWhiteSpace(reference))
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .Select(reference => new ProjectConversationAiSourceFragment(
+                reference,
+                AiContextFragmentOrigin.RetrievedProjectContext,
+                AiContextTrustClass.UntrustedData,
+                AiInstructionDataBoundary.DataOnly,
+                record.ContextRedactionState,
+                "retrieved-project-context-manifest")
+            {
+                SourceVersion = sourceVersion,
+                FreshnessState = SourceEvidenceFreshness.Fresh,
+                ObservedAtUtc = record.GeneratedAtUtc.ToUniversalTime(),
+            })
+            .ToArray();
         // Story 10.6b producer: close the AI response with a server-verified terminal progress state. success -> completed,
         // failure -> failed, routed-to-approval -> unavailable (no inline response was delivered; the proposal is reviewed
         // through the Epic 4 approval surface). The token doubles as the terminal reason (valid AiResponseTerminalReason).
@@ -80,8 +119,8 @@ internal static class LowRiskAiOutcomeProjectionTranslator
             record.GeneratedAtUtc,
             record.CorrelationId,
             projectId,
-            pendingApproval ? AiOutcomeKind.ApprovalLinked : success ? AiOutcomeKind.ExecutionSucceeded : AiOutcomeKind.ExecutionFailed,
-            pendingApproval ? AiOutcomeStatus.PendingApproval : success ? AiOutcomeStatus.Succeeded : AiOutcomeStatus.Failed,
+            pendingApproval ? AiOutcomeKind.ApprovalLinked : untrustedBlocked ? AiOutcomeKind.Refusal : success ? AiOutcomeKind.ExecutionSucceeded : AiOutcomeKind.ExecutionFailed,
+            pendingApproval ? AiOutcomeStatus.PendingApproval : untrustedBlocked ? AiOutcomeStatus.Blocked : success ? AiOutcomeStatus.Succeeded : AiOutcomeStatus.Failed,
             actorId,
             "ai",
             ProposalId: record.ProposalId,
@@ -97,7 +136,7 @@ internal static class LowRiskAiOutcomeProjectionTranslator
             ContextPackageId: record.ContextPackageId,
             ContextPackageVersion: record.ContextPackageVersion,
             ContextRedactionState: record.ContextRedactionState,
-            AuthorizedContextReferences: authorizedContextReferences ?? record.SourceEvidenceIds,
+            AuthorizedContextReferences: effectiveRefs,
             ExcludedContextReasons: excludedContextReasons,
             GeneratedSummaryRedactionState: record.GeneratedSummaryRedactionState,
             GeneratedContentVisibility: record.GeneratedContentVisibility,
@@ -115,7 +154,27 @@ internal static class LowRiskAiOutcomeProjectionTranslator
             AiResponseVisibilityState: "metadata_only",
             AiResponseIsTerminal: true,
             RedactionState: record.RedactionState,
-            RetentionClass: record.RetentionClass);
+            RetentionClass: record.RetentionClass)
+        {
+            ProviderIdentifier = record.ProviderName,
+            ModelVersion = record.ModelVersion,
+            GeneratedAtUtc = record.GeneratedAtUtc,
+            SourceFragments = sourceFragments.Length > 0 ? sourceFragments : null,
+            PolicyVersion = record.PolicySnapshotId,
+            RedactionVersion = record.SchemaVersion,
+            RetentionVersion = record.RetentionClass,
+            CompletionState = completionState,
+            InvocationOrigin = invocationOrigin,
+            OutcomeCategory = outcomeCategory,
+            AuthorityStatus = pendingApproval
+                ? "pending-human-approval"
+                : untrustedBlocked
+                    ? "blocked-untrusted-instruction"
+                    : success
+                        ? "low-risk-policy-allowed"
+                        : "non-authoritative-ai",
+            RemediationAction = untrustedBlocked ? UntrustedInstructionGuard.LinkedRequestRemediationToken : null,
+        };
     }
 
     /// <summary>

@@ -4409,6 +4409,36 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
         public ProjectAiContextPackageDerivationKernelVersion DerivationKernelVersion { get; set; } = default!;
 
+        /// <summary>
+        /// Immutable origin, trust, and instruction-versus-data boundary records for context fragments.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("contextFragments", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.ICollection<ProjectConversationAiSourceFragment>? ContextFragments { get; set; } = default!;
+
+        /// <summary>
+        /// True when untrusted instruction-like content was detected and blocked before model or tool invocation.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("untrustedInstructionDetected", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? UntrustedInstructionDetected { get; set; } = default!;
+
+        /// <summary>
+        /// Safe refusal reason code when packaging fails closed.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("refusalReasonCode", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? RefusalReasonCode { get; set; } = default!;
+
+        /// <summary>
+        /// Safe remediation guidance token requiring source exclusion or quarantine and a new linked request.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("remediationRequired", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? RemediationRequired { get; set; } = default!;
+
+        /// <summary>
+        /// Safe metadata-only references of fragments excluded or quarantined due to untrusted instructions.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("quarantinedFragmentReferences", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.ICollection<string>? QuarantinedFragmentReferences { get; set; } = default!;
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -5707,6 +5737,170 @@ namespace Hexalith.ChatBot.Client.Generated
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum AiSummaryCompletionState
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"complete")]
+        Complete = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"partial")]
+        Partial = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"stale")]
+        Stale = 2,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"superseded")]
+        Superseded = 3,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"failed")]
+        Failed = 4,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"redacted")]
+        Redacted = 5,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"missing-source")]
+        MissingSource = 6,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"unavailable")]
+        Unavailable = 7,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum AiInvocationOrigin
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"live-production")]
+        LiveProduction = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"a5-blocked")]
+        A5Blocked = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"conformance-fixture")]
+        ConformanceFixture = 2,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum AiOutcomeCategory
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"proposal")]
+        Proposal = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"allowed-response")]
+        AllowedResponse = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"denied-request")]
+        DeniedRequest = 2,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"failed-request")]
+        FailedRequest = 3,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"completed-execution")]
+        CompletedExecution = 4,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"ai-summary")]
+        AiSummary = 5,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum AiContextFragmentOrigin
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"email-body")]
+        EmailBody = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"quoted-thread")]
+        QuotedThread = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"attachment")]
+        Attachment = 2,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"filename")]
+        Filename = 3,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"extracted-text")]
+        ExtractedText = 4,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"retrieved-project-context")]
+        RetrievedProjectContext = 5,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"model-output")]
+        ModelOutput = 6,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"tool-result")]
+        ToolResult = 7,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum AiContextTrustClass
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"untrusted-data")]
+        UntrustedData = 0,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum AiInstructionDataBoundary
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"data-only")]
+        DataOnly = 0,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ProjectConversationAiSourceFragment
+    {
+
+        /// <summary>
+        /// Stable identifier of the authoritative source evidence fragment.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("sourceEvidenceId", Required = Newtonsoft.Json.Required.Always)]
+        public string SourceEvidenceId { get; set; } = default!;
+
+        /// <summary>
+        /// Immutable source version of the underlying authoritative evidence when known.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("sourceVersion", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public long? SourceVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("origin", Required = Newtonsoft.Json.Required.Always)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public AiContextFragmentOrigin Origin { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("trustClass", Required = Newtonsoft.Json.Required.Always)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public AiContextTrustClass TrustClass { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("instructionDataBoundary", Required = Newtonsoft.Json.Required.Always)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public AiInstructionDataBoundary InstructionDataBoundary { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("redactionState", Required = Newtonsoft.Json.Required.Always)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public ProjectConversationAiSourceFragmentRedactionState RedactionState { get; set; } = default!;
+
+        /// <summary>
+        /// Extraction or packaging boundary that produced this fragment reference.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("extractionBoundary", Required = Newtonsoft.Json.Required.Always)]
+        public string ExtractionBoundary { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("freshnessState", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public SourceEvidenceFreshness? FreshnessState { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("observedAtUtc", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTimeOffset? ObservedAtUtc { get; set; } = default!;
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
     public partial class ProjectConversationAiSummaryProvenance
     {
 
@@ -5734,6 +5928,87 @@ namespace Hexalith.ChatBot.Client.Generated
         [Newtonsoft.Json.JsonProperty("redactionState", Required = Newtonsoft.Json.Required.Always)]
         [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
         public ProjectConversationAiSummaryProvenanceRedactionState RedactionState { get; set; } = default!;
+
+        /// <summary>
+        /// Authorized safe provider identifier token; omitted when model detail authority is lacking.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("providerIdentifier", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? ProviderIdentifier { get; set; } = default!;
+
+        /// <summary>
+        /// Authorized safe model identifier token; omitted when model detail authority is lacking.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("modelIdentifier", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? ModelIdentifier { get; set; } = default!;
+
+        /// <summary>
+        /// Authorized safe model version token; omitted when model detail authority is lacking.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("modelVersion", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? ModelVersion { get; set; } = default!;
+
+        /// <summary>
+        /// Immutable origin, trust, boundary, version, and freshness provenance for each permitted source fragment.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("sourceFragments", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.ICollection<ProjectConversationAiSourceFragment>? SourceFragments { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("policyVersion", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? PolicyVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("redactionVersion", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? RedactionVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("retentionVersion", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? RetentionVersion { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("completionState", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public AiSummaryCompletionState? CompletionState { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("invocationOrigin", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public AiInvocationOrigin? InvocationOrigin { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("outcomeCategory", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public AiOutcomeCategory? OutcomeCategory { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("authorityStatus", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? AuthorityStatus { get; set; } = default!;
+
+        [Newtonsoft.Json.JsonProperty("safeReasonCode", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? SafeReasonCode { get; set; } = default!;
+
+        /// <summary>
+        /// Sanitized permitted AI summary text only when authorized and not dependent on suppressed sources.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("summaryText", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? SummaryText { get; set; } = default!;
+
+        /// <summary>
+        /// BCP-47 language tag for language-of-parts rendering of generated summary prose.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("summaryLanguage", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? SummaryLanguage { get; set; } = default!;
+
+        /// <summary>
+        /// False for partial or AI-generated summaries so they are never treated as committed Project messages.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("isCommittedProjectMessage", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? IsCommittedProjectMessage { get; set; } = default!;
+
+        /// <summary>
+        /// Always false; summaries never replace authoritative or unavailable source evidence.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("replacesSourceAuthority", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? ReplacesSourceAuthority { get; set; } = default!;
+
+        /// <summary>
+        /// Safe remediation token when untrusted instructions or stale context require a new linked request.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("remediationAction", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string? RemediationAction { get; set; } = default!;
 
     }
 
@@ -6271,6 +6546,9 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [System.Runtime.Serialization.EnumMember(Value = @"mailbox_intake_retry_started")]
         Mailbox_intake_retry_started = 114,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"untrusted-instruction-detected")]
+        UntrustedInstructionDetected = 115,
 
     }
 
@@ -12366,6 +12644,9 @@ namespace Hexalith.ChatBot.Client.Generated
         [System.Runtime.Serialization.EnumMember(Value = @"corrected-context-stale")]
         CorrectedContextStale = 10,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"untrusted-instruction-detected")]
+        UntrustedInstructionDetected = 11,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -12833,6 +13114,24 @@ namespace Hexalith.ChatBot.Client.Generated
 
         [System.Runtime.Serialization.EnumMember(Value = @"unavailable")]
         Unavailable = 2,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum ProjectConversationAiSourceFragmentRedactionState
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"metadata_only")]
+        Metadata_only = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"redacted")]
+        Redacted = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"unavailable")]
+        Unavailable = 2,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"permitted")]
+        Permitted = 3,
 
     }
 

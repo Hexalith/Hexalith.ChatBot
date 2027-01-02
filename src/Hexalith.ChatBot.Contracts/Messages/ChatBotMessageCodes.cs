@@ -157,4 +157,6 @@ public static class ChatBotMessageCodes
     public const string AssociationRescored = "association_rescored";
     /// <summary>A linked immutable mailbox intake retry attempt was started.</summary>
     public const string MailboxIntakeRetryStarted = "mailbox_intake_retry_started";
+    /// <summary>Untrusted instruction-like content was detected and contained before model or tool invocation.</summary>
+    public const string UntrustedInstructionDetected = "untrusted-instruction-detected";
 }

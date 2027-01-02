@@ -6683,7 +6683,7 @@ public sealed class ProjectConversationE2ETests
         AssertTextOrder(
             aiOutcome,
             "data-chatbot-ai-content=\"source-evidence\"",
-            "<details",
+            "<FluentAccordionItem Id=\"@AiSummaryAccordionId\"",
             "data-chatbot-ai-content=\"ai-summary\"");
         aiOutcome.ShouldNotContain("data-chatbot-ai-content=\"ai-generated\"");
         aiOutcome.ShouldContain("AiOutcomeMetadataOnlyReason");
@@ -7070,7 +7070,7 @@ public sealed class ProjectConversationE2ETests
         AssertTextOrder(
             aiOutcome,
             "data-chatbot-ai-content=\"source-evidence\"",
-            "<details",
+            "<FluentAccordionItem Id=\"@AiSummaryAccordionId\"",
             "data-chatbot-ai-content=\"ai-summary\"",
             "AiSummaryLabel",
             "AiSummaryProvenanceLabel");

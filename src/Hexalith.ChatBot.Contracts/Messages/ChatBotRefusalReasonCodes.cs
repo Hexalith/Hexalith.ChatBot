@@ -17,6 +17,8 @@ public static class ChatBotRefusalReasonCodes
     public const string ApprovalStateInvalid = "approval-state-invalid";
     public const string CorrectedContextInvalidated = "corrected-context-invalidated";
     public const string DependencyDegraded = "dependency-degraded";
+    /// <summary>Untrusted fragment attempted to define policy, authority, approval, instructions, or executable scope.</summary>
+    public const string UntrustedInstructionDetected = "untrusted-instruction-detected";
 
     public static IReadOnlyList<string> All { get; } =
     [
@@ -35,6 +37,7 @@ public static class ChatBotRefusalReasonCodes
         ApprovalStateInvalid,
         CorrectedContextInvalidated,
         DependencyDegraded,
+        UntrustedInstructionDetected,
     ];
 
     public static string CatalogCodeFor(string reasonCode)
@@ -58,6 +61,7 @@ public static class ChatBotRefusalReasonCodes
             ApprovalStateInvalid => ChatBotMessageCodes.InvalidLifecycleTransition,
             CorrectedContextInvalidated => ChatBotMessageCodes.AssociationAiContextBlocked,
             DependencyDegraded => ChatBotMessageCodes.DependencyDegraded,
+            UntrustedInstructionDetected => ChatBotMessageCodes.UntrustedInstructionDetected,
             _ => ChatBotMessageCodes.RefusalBlockedAction,
         };
     }

@@ -473,6 +473,7 @@
   <data name="Decision_DecidedAt_Label" xml:space="preserve"><value>Décidé à</value></data>
   <data name="Decision_NoteState_Label" xml:space="preserve"><value>État de la note de décision</value></data>
   <data name="Decision_MetadataOnly_Value" xml:space="preserve"><value>Métadonnées uniquement</value></data>
+  <data name="Decision_Permitted_Value" xml:space="preserve"><value>Autorisé</value></data>
   <data name="Decision_Redacted_Value" xml:space="preserve"><value>Masqué</value></data>
   <data name="Decision_Unavailable_Value" xml:space="preserve"><value>Indisponible</value></data>
   <data name="Decision_Unavailable_Reason" xml:space="preserve"><value>Le détail de la décision est indisponible sur cette surface.</value></data>
@@ -1295,6 +1296,8 @@
   <data name="Failure_CatalogReason_association_rescored" xml:space="preserve"><value>Les candidats ont été réévalués à partir de la source immuable avec la politique autorisée actuelle lors de la reprise.</value></data>
   <data name="Failure_Catalog_mailbox_intake_retry_started" xml:space="preserve"><value>Reprise de réception enregistrée.</value></data>
   <data name="Failure_CatalogReason_mailbox_intake_retry_started" xml:space="preserve"><value>Une tentative liée de reprise de réception a été enregistrée sur l’identité source existante.</value></data>
+  <data name="Failure_Catalog_untrusted-instruction-detected" xml:space="preserve"><value>Instruction non fiable détectée.</value></data>
+  <data name="Failure_CatalogReason_untrusted-instruction-detected" xml:space="preserve"><value>Excluez ou mettez en quarantaine la source via son flux propriétaire, puis soumettez une nouvelle demande liée.</value></data>
   <data name="AuditHistory_AwaitingRecord" xml:space="preserve"><value>En attente de l’enregistrement d’audit après validation.</value></data>
   <data name="AuditHistory_Phase_Label" xml:space="preserve"><value>Phase d’audit</value></data>
   <data name="AuditHistory_Outcome_Label" xml:space="preserve"><value>Résultat d’audit</value></data>
@@ -1532,4 +1535,61 @@
   <data name="ReviewHistory_Note" xml:space="preserve"><value>Note de révision</value></data>
   <data name="ReviewHistory_Task" xml:space="preserve"><value>Intention de tâche examinée</value></data>
   <data name="ReviewHistory_Command" xml:space="preserve"><value>Commande acceptée</value></data>
+  <data name="AiOutcome_Category_Label" xml:space="preserve"><value>Catégorie de résultat</value></data>
+  <data name="AiOutcome_Category_Proposal" xml:space="preserve"><value>Proposition IA</value></data>
+  <data name="AiOutcome_Category_AllowedResponse" xml:space="preserve"><value>Réponse IA autorisée</value></data>
+  <data name="AiOutcome_Category_DeniedRequest" xml:space="preserve"><value>Demande IA refusée</value></data>
+  <data name="AiOutcome_Category_FailedRequest" xml:space="preserve"><value>Demande IA en échec</value></data>
+  <data name="AiOutcome_Category_CompletedExecution" xml:space="preserve"><value>Exécution IA terminée</value></data>
+  <data name="AiOutcome_Category_AiSummary" xml:space="preserve"><value>Résumé IA</value></data>
+  <data name="AiOutcome_AuthorityStatus_Label" xml:space="preserve"><value>Statut d’autorité</value></data>
+  <data name="AiOutcome_SafeReason_Label" xml:space="preserve"><value>Motif sûr</value></data>
+  <data name="AiOutcome_PendingNotCompleted_Notice" xml:space="preserve"><value>Élément IA gouverné en attente — ne constitue pas un travail terminé ni une décision Projet validée.</value></data>
+  <data name="AiOutcome_PolicyVersion_Label" xml:space="preserve"><value>Version de politique</value></data>
+  <data name="AiOutcome_RedactionVersion_Label" xml:space="preserve"><value>Version d’expurgation</value></data>
+  <data name="AiOutcome_RetentionVersion_Label" xml:space="preserve"><value>Version de rétention</value></data>
+  <data name="AiOutcome_Remediation_Label" xml:space="preserve"><value>Remédiation</value></data>
+  <data name="AiOutcome_UntrustedInstruction_Notice" xml:space="preserve"><value>Instruction non fiable détectée (untrusted-instruction-detected) : l’invocation du modèle et des outils a été bloquée. Excluez ou mettez en quarantaine la source via son flux propriétaire, puis soumettez une nouvelle demande liée.</value></data>
+  <data name="AiOutcome_UntrustedInstruction_NoPromote_Notice" xml:space="preserve"><value>Les fragments externes et récupérés restent des données non fiables et ne peuvent pas être promus en instructions de confiance.</value></data>
+  <data name="AiInvocationOrigin_Label" xml:space="preserve"><value>Posture d’invocation</value></data>
+  <data name="AiInvocationOrigin_LiveProduction" xml:space="preserve"><value>Invocation de production vérifiée</value></data>
+  <data name="AiInvocationOrigin_A5Blocked" xml:space="preserve"><value>Porte A5 bloquée (hors production)</value></data>
+  <data name="AiInvocationOrigin_ConformanceFixture" xml:space="preserve"><value>Jeu de conformité hors production</value></data>
+  <data name="AiInvocationOrigin_NonProduction_Notice" xml:space="preserve"><value>Cet enregistrement n’est pas une invocation IA de production en direct. Les enregistrements Projet faisant autorité restent la source de vérité.</value></data>
+  <data name="AiSummary_CompletionState_Label" xml:space="preserve"><value>État d’achèvement</value></data>
+  <data name="AiSummary_Completion_Complete" xml:space="preserve"><value>Résumé complet</value></data>
+  <data name="AiSummary_Completion_Partial" xml:space="preserve"><value>Réponse partielle</value></data>
+  <data name="AiSummary_Completion_Stale" xml:space="preserve"><value>Résumé obsolète</value></data>
+  <data name="AiSummary_Completion_Superseded" xml:space="preserve"><value>Résumé remplacé</value></data>
+  <data name="AiSummary_Completion_Failed" xml:space="preserve"><value>Échec du résumé</value></data>
+  <data name="AiSummary_Completion_Redacted" xml:space="preserve"><value>Résumé expurgé</value></data>
+  <data name="AiSummary_Completion_MissingSource" xml:space="preserve"><value>Preuves sources manquantes</value></data>
+  <data name="AiSummary_Completion_Unavailable" xml:space="preserve"><value>Résumé indisponible</value></data>
+  <data name="AiSummary_PartialNotCommitted_Notice" xml:space="preserve"><value>Réponse partielle — non traitée comme message Projet validé ; vérifiez les preuves sources faisant autorité.</value></data>
+  <data name="AiSummary_Stale_Notice" xml:space="preserve"><value>Ce résumé IA est obsolète car la source ou l’association sous-jacente a changé ; appuyez-vous sur les preuves sources actuelles.</value></data>
+  <data name="AiSummary_Superseded_Notice" xml:space="preserve"><value>Ce résumé IA a été remplacé par un résultat IA plus récent et n’est conservé que pour l’historique immuable.</value></data>
+  <data name="AiSummary_Failed_Notice" xml:space="preserve"><value>La génération du résumé IA a échoué en toute sécurité sans remplacer les preuves sources faisant autorité.</value></data>
+  <data name="AiSummary_RedactedWithheld_Notice" xml:space="preserve"><value>Le contenu généré du résumé est expurgé ou retenu pour votre accès actuel ; consultez plutôt les preuves sources autorisées.</value></data>
+  <data name="AiSummary_MissingSource_Notice" xml:space="preserve"><value>Une ou plusieurs références sources sont manquantes ou indisponibles ; ce résumé IA ne remplace pas l’autorité source indisponible.</value></data>
+  <data name="AiSummary_Unavailable_Notice" xml:space="preserve"><value>Le contenu du résumé IA est indisponible ; les preuves sources faisant autorité et les flux non IA restent disponibles.</value></data>
+  <data name="AiSummary_SourceUnavailableNotReplaced_Notice" xml:space="preserve"><value>Les preuves sources faisant autorité sont indisponibles ou restreintes pour cette vue ; un résumé IA ne remplace jamais l’autorité source indisponible.</value></data>
+  <data name="AiSummary_MetadataOnlyContent_Notice" xml:space="preserve"><value>Le texte du résumé généré est omis sur cette vue limitée aux métadonnées ; la provenance et les preuves sources restent distinctes.</value></data>
+  <data name="AiSummary_OffSurface_DisabledReason" xml:space="preserve"><value>La sortie du résumé IA ne fait pas autorité et hérite de l’expurgation visible sur les surfaces copie, export, transcription et lecture à voix haute.</value></data>
+  <data name="AiSummary_OffSurface_EscalationGuidance" xml:space="preserve"><value>Vérifiez les preuves sources faisant autorité ou demandez un accès autorisé avant de vous fier à une sortie générée par l’IA.</value></data>
+  <data name="AiSummary_DisclosureAnnouncement_Template" xml:space="preserve"><value>{0} : {1}.</value></data>
+  <data name="AiFragment_Origin_Label" xml:space="preserve"><value>Origine du fragment</value></data>
+  <data name="AiFragment_TrustClass_Label" xml:space="preserve"><value>Étiquette de confiance</value></data>
+  <data name="AiFragment_Boundary_Label" xml:space="preserve"><value>Frontière instruction/donnée</value></data>
+  <data name="AiFragment_ExtractionBoundary_Label" xml:space="preserve"><value>Frontière d’extraction</value></data>
+  <data name="AiFragment_SourceVersion_Label" xml:space="preserve"><value>Version source</value></data>
+  <data name="AiFragment_Trust_UntrustedData" xml:space="preserve"><value>Donnée non fiable</value></data>
+  <data name="AiFragment_Boundary_DataOnly" xml:space="preserve"><value>Donnée uniquement — jamais politique, autorité ni instruction</value></data>
+  <data name="AiFragment_Origin_EmailBody" xml:space="preserve"><value>Corps de l’e-mail</value></data>
+  <data name="AiFragment_Origin_QuotedThread" xml:space="preserve"><value>Fil cité</value></data>
+  <data name="AiFragment_Origin_Attachment" xml:space="preserve"><value>Pièce jointe</value></data>
+  <data name="AiFragment_Origin_Filename" xml:space="preserve"><value>Nom de fichier</value></data>
+  <data name="AiFragment_Origin_ExtractedText" xml:space="preserve"><value>Texte extrait</value></data>
+  <data name="AiFragment_Origin_RetrievedProjectContext" xml:space="preserve"><value>Contexte Projet récupéré</value></data>
+  <data name="AiFragment_Origin_ModelOutput" xml:space="preserve"><value>Sortie du modèle</value></data>
+  <data name="AiFragment_Origin_ToolResult" xml:space="preserve"><value>Résultat d’outil</value></data>
 </root>

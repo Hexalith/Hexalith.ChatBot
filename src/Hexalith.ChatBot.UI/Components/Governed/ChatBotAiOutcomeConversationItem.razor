@@ -1,11 +1,20 @@
 @namespace Hexalith.ChatBot.UI.Components.Governed
+@using Hexalith.FrontComposer.Contracts.Attributes
+@using Hexalith.FrontComposer.Shell.Components.Badges
 @inject ChatBotUiTextLocalizer UiText
 
 <article class="chatbot-ai-outcome-conversation-item"
          data-chatbot-conversation-item-kind="@Item.Kind"
          data-chatbot-conversation-item-id="@Item.ItemId"
+         data-chatbot-ai-outcome-category="@Projection.OutcomeCategory"
+         data-chatbot-ai-completion-state="@Projection.CompletionState"
+         data-chatbot-ai-invocation-origin="@Projection.InvocationOrigin"
+         data-chatbot-ai-off-surface-redaction="@Projection.RedactionState"
+         data-chatbot-ai-pending="@(Projection.IsPendingOutcome ? "true" : "false")"
          tabindex="0"
-         aria-label="@AccessibleLabel">
+         aria-label="@Projection.AccessibleName"
+         aria-describedby="@AccessibleDescriptionId">
+    <p id="@AccessibleDescriptionId" class="chatbot-visually-hidden">@Projection.AccessibleDescription</p>
     <FluentCard Class="chatbot-ai-outcome-conversation-item__surface">
         <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.75rem">
             <FluentStack Orientation="Orientation.Horizontal"
@@ -18,6 +27,8 @@
                 <ChatBotRiskChip RiskClass="@RiskActionClass"
                                  PolicyReason="@RiskSummary" />
                 <FluentText As="TextTag.Span" Class="chatbot-ai-outcome-conversation-item__status">@UiText.AiOutcomeStatusLabel(Item.AiOutcomeStatus)</FluentText>
+                <FcStatusBadge Slot="@OutcomeStatusSlot"
+                               Label="@UiText.AiOutcomeCategoryLabel(Projection.OutcomeCategory)" />
                 <ChatBotActorBadge Category="ChatBotActorCategory.AiActor"
                                    DisplayLabel="@ActorLabel"
                                    OriginLabel="@UiText.ActorOriginText(ChatBotActorAttribution.ResolveOriginToken(Item.ActorKind, Item.ParticipantOrigin, Item.SurfaceOrigin, Item.SourceProvenance))"
@@ -27,96 +38,264 @@
                     @FormatDisplayUtc(Item.OccurredAt)
                 </time>
             </FluentStack>
-    <ChatBotConversationItemStatusSummary ItemId="@Item.ItemId"
-                                          Summary="@Item.StatusSummary" />
-    <ChatBotConversationItemClassificationBadge ItemId="@Item.ItemId"
-                                                Classification="@Item.Classification"
-                                                DetectedIntent="@Item.DetectedIntent" />
-    <ChatBotAiActionPreviewSections Item="@Item" />
-    <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem" Class="chatbot-ai-outcome-conversation-item__metadata">
-        @MetadataLabelValueRow(ChatBotUiTextKey.AiOutcomeKindLabel, UiText.AiOutcomeKindLabel(Item.AiOutcomeKind), Item.AiOutcomeKind)
-        @MetadataLabelValueRow(ChatBotUiTextKey.AiOutcomeStatusLabel, UiText.AiOutcomeStatusLabel(Item.AiOutcomeStatus), Item.AiOutcomeStatus)
-        @MetadataLabelValueRow(ChatBotUiTextKey.AiOutcomeActorTypeLabel, UiText.AiOutcomeActorTypeLabel(Item.AiActorType), Item.AiActorType)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeActorIdLabel, Item.AiActorId)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeProposalIdLabel, Item.AiProposalId)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeRequestIdLabel, Item.AiRequestId)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeRequesterIdLabel, Item.AiRequesterId)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeSourceConversationItemLabel, Item.AiSourceConversationItemId)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeSourceMessageLabel, Item.AiSourceMessageId)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeOperationIdLabel, Item.AiOperationId)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeRiskClassLabel, Item.AiRiskClass)
-        @ListRow(ChatBotUiTextKey.AiOutcomeRiskActionsLabel, Item.AiRiskActionClasses)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomePolicyReasonLabel, Item.AiPolicyReasonCode)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeClassifierVersionLabel, Item.AiClassifierVersion)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeRiskInputTupleLabel, Item.AiRiskInputTuple)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeRequesterAuthorityLabel, Item.AiRequesterAuthorityClass)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeIndeterminateReasonLabel, Item.AiIndeterminateReason)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomePolicySnapshotLabel, Item.AiPolicySnapshotId)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomePolicyVisibilityLabel, Item.AiPolicySnapshotVisibility)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeContextPackageLabel, Item.AiContextPackageId)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeContextPackageVersionLabel, Item.AiContextPackageVersion)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeContextRedactionLabel, Item.AiContextRedactionState)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeCommandNameLabel, Item.AiCommandName)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeCommandAllowlistVersionLabel, Item.AiCommandAllowlistVersion)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeApprovalIdLabel, Item.AiApprovalId)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeApprovalStatusLabel, Item.AiApprovalStatus)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeExecutionStatusLabel, Item.AiExecutionStatus)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeExecutionOutcomeCodeLabel, Item.AiExecutionOutcomeCode)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeAuditOperationLabel, DisplayAuditOperationId)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeAuditStatusLabel, Item.AiAuditStatus)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeFailureCodeLabel, Item.AiFailureCode)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeRetryabilityLabel, Item.AiRetryability)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeSupersedesLabel, Item.SupersedesAiOutcomeId)
-        @MetadataRow(ChatBotUiTextKey.AiOutcomeSupersededByLabel, Item.SupersededByAiOutcomeId)
-        @CodeRow(UiText[ChatBotUiTextKey.AiOutcomeSafeNextActionLabel], ResolvedSafeNextAction)
-        @CodeRow(UiText[ChatBotUiTextKey.CorrelationIdLabel], Item.CorrelationId)
-    </FluentStack>
-    <section class="chatbot-ai-outcome-conversation-item__source-evidence"
-             aria-label="@UiText[ChatBotUiTextKey.AiOutcomeSourceEvidenceLabel]"
-             data-chatbot-ai-content="source-evidence">
-        <p class="chatbot-ai-outcome-conversation-item__reason" tabindex="0">
-            <strong>@UiText[ChatBotUiTextKey.AiOutcomeSourceEvidenceLabel]</strong> @UiText[ChatBotUiTextKey.AiOutcomeSourceEvidenceReason]
-        </p>
-        @if (Item.AiAuthorizedContextReferences is { Count: > 0 })
-        {
-            <ul class="chatbot-ai-outcome-conversation-item__evidence-list">
-                @foreach (string reference in Item.AiAuthorizedContextReferences)
-                {
-                    <li><ChatBotEvidenceChip State="ChatBotEvidenceState.Available"
-                                             Text="@reference"
-                                             StableId="@($"{Item.ItemId}{ScopeSuffix}-evidence-{reference}")" /></li>
-                }
-            </ul>
-        }
-        <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
-            @ListRow(ChatBotUiTextKey.AiOutcomeAuthorizedContextLabel, Item.AiAuthorizedContextReferences)
-            @ListRow(ChatBotUiTextKey.AiOutcomeExcludedContextLabel, Item.AiExcludedContextReasons)
-        </FluentStack>
-    </section>
-    <details class="chatbot-ai-outcome-conversation-item__generated"
-             aria-label="@UiText.Get(ChatBotUiTextKey.AiSummaryAccessible, Item.ItemId)"
-             data-chatbot-ai-content="ai-summary">
-        <summary>@UiText[ChatBotUiTextKey.AiSummaryLabel]</summary>
-        <p class="chatbot-ai-outcome-conversation-item__reason" tabindex="0">
-            <strong>@UiText[ChatBotUiTextKey.AiSummaryLabel]</strong> @UiText[ChatBotUiTextKey.AiOutcomeGeneratedDistinctReason]
-        </p>
-        <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
-            @MetadataRow(ChatBotUiTextKey.AiOutcomeGeneratedContentVisibilityLabel, Item.AiGeneratedContentVisibility)
-            @MetadataRow(ChatBotUiTextKey.AiOutcomeGeneratedSummaryStateLabel, Item.AiGeneratedSummaryRedactionState)
-            @TextRowIf(UiText[ChatBotUiTextKey.AiSummaryProvenanceLabel], ProvenanceText)
-        </FluentStack>
-    </details>
-    <p class="chatbot-ai-outcome-conversation-item__reason" tabindex="0">
-        <strong>@UiText[ChatBotUiTextKey.AiOutcomeMetadataOnlyReason]</strong>
-    </p>
-    @if (ShouldExplainAudit)
-    {
-        <p class="chatbot-ai-outcome-conversation-item__reason" tabindex="0">
-            <strong>@UiText[ChatBotUiTextKey.WhyUnavailable]</strong> @UiText[ChatBotUiTextKey.AiOutcomeAuditUnavailableReason]
-        </p>
-    }
-    <ChatBotConversationItemReviewHistory ItemId="@Item.ItemId"
-                                          Entries="@Item.ReviewHistory" />
+
+            @if (Projection.IsPendingOutcome)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Info"
+                                  AllowDismiss="false"
+                                  data-chatbot-ai-pending-notice="true">
+                    <FluentText>@UiText[ChatBotUiTextKey.AiOutcomePendingNotCompletedNotice]</FluentText>
+                </FluentMessageBar>
+            }
+
+            @if (IsNonProductionInvocation)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Warning"
+                                  AllowDismiss="false"
+                                  data-chatbot-ai-non-production-notice="@Projection.InvocationOrigin">
+                    <FluentText>@UiText.AiInvocationOriginLabel(Projection.InvocationOrigin) — @UiText[ChatBotUiTextKey.AiInvocationOriginNonProductionNotice]</FluentText>
+                </FluentMessageBar>
+            }
+
+            @if (Projection.IsUntrustedInstructionDetected)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Error"
+                                  AllowDismiss="false"
+                                  data-chatbot-ai-untrusted-instruction-notice="true">
+                    <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
+                        <FluentText>@UiText[ChatBotUiTextKey.AiOutcomeUntrustedInstructionNotice]</FluentText>
+                        <FluentText Class="chatbot-metadata">@UiText[ChatBotUiTextKey.AiOutcomeUntrustedInstructionNoPromoteNotice]</FluentText>
+                    </FluentStack>
+                </FluentMessageBar>
+            }
+
+            <ChatBotConversationItemStatusSummary ItemId="@Item.ItemId"
+                                                  Summary="@Item.StatusSummary" />
+            <ChatBotConversationItemClassificationBadge ItemId="@Item.ItemId"
+                                                        Classification="@Item.Classification"
+                                                        DetectedIntent="@Item.DetectedIntent" />
+            <ChatBotAiActionPreviewSections Item="@PreviewItem" />
+
+            <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem" Class="chatbot-ai-outcome-conversation-item__metadata">
+                @ChatBotMetadataRendering.LabelTextCodeRow(UiText[ChatBotUiTextKey.AiOutcomeCategoryLabel], UiText.AiOutcomeCategoryLabel(Projection.OutcomeCategory), Projection.OutcomeCategory)
+                @MetadataLabelValueRow(ChatBotUiTextKey.AiOutcomeKindLabel, UiText.AiOutcomeKindLabel(Item.AiOutcomeKind), Item.AiOutcomeKind)
+                @MetadataLabelValueRow(ChatBotUiTextKey.AiOutcomeStatusLabel, UiText.AiOutcomeStatusLabel(Item.AiOutcomeStatus), Item.AiOutcomeStatus)
+                @ChatBotMetadataRendering.LabelTextCodeRow(UiText[ChatBotUiTextKey.AiInvocationOriginLabel], UiText.AiInvocationOriginLabel(Projection.InvocationOrigin), Projection.InvocationOrigin)
+                @MetadataLabelValueRow(ChatBotUiTextKey.AiOutcomeActorTypeLabel, UiText.AiOutcomeActorTypeLabel(Item.AiActorType), Item.AiActorType)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeActorIdLabel, Item.AiActorId)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeAuthorityStatusLabel, Projection.AuthorityStatus)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeProposalIdLabel, Item.AiProposalId)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeRequestIdLabel, Item.AiRequestId)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeRequesterIdLabel, Item.AiRequesterId)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeSourceConversationItemLabel, Item.AiSourceConversationItemId)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeSourceMessageLabel, Item.AiSourceMessageId)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeOperationIdLabel, ResolvedOperationId)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeSafeReasonLabel, Projection.SafeReasonCode)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeRiskClassLabel, Item.AiRiskClass)
+                @ListRow(ChatBotUiTextKey.AiOutcomeRiskActionsLabel, Item.AiRiskActionClasses)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomePolicyReasonLabel, Item.AiPolicyReasonCode)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeClassifierVersionLabel, Item.AiClassifierVersion)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeRiskInputTupleLabel, Item.AiRiskInputTuple)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeRequesterAuthorityLabel, Item.AiRequesterAuthorityClass)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeIndeterminateReasonLabel, Item.AiIndeterminateReason)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomePolicySnapshotLabel, Item.AiPolicySnapshotId)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomePolicyVisibilityLabel, Item.AiPolicySnapshotVisibility)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomePolicyVersionLabel, Item.AiSummaryProvenance?.PolicyVersion)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeRedactionVersionLabel, Item.AiSummaryProvenance?.RedactionVersion)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeRetentionVersionLabel, Item.AiSummaryProvenance?.RetentionVersion)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeContextPackageLabel, Projection.SafeContextPackageId)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeContextPackageVersionLabel, Projection.SafeContextPackageVersion)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeContextRedactionLabel, Item.AiContextRedactionState)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeCommandNameLabel, Item.AiCommandName)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeCommandAllowlistVersionLabel, Item.AiCommandAllowlistVersion)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeApprovalIdLabel, Item.AiApprovalId)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeApprovalStatusLabel, Item.AiApprovalStatus)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeExecutionStatusLabel, Item.AiExecutionStatus)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeExecutionOutcomeCodeLabel, Item.AiExecutionOutcomeCode)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeAuditOperationLabel, DisplayAuditOperationId)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeAuditStatusLabel, Item.AiAuditStatus)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeFailureCodeLabel, Item.AiFailureCode)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeRetryabilityLabel, Item.AiRetryability)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeRemediationLabel, Item.AiSummaryProvenance?.RemediationAction)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeSupersedesLabel, Item.SupersedesAiOutcomeId)
+                @MetadataRow(ChatBotUiTextKey.AiOutcomeSupersededByLabel, Item.SupersededByAiOutcomeId)
+                @ChatBotMetadataRendering.LabelTextCodeRow(UiText[ChatBotUiTextKey.AiOutcomeSafeNextActionLabel], UiText.FailureNextActionLabel(ResolvedSafeNextAction), ResolvedSafeNextAction)
+                @ChatBotMetadataRendering.CodeRow(UiText[ChatBotUiTextKey.CorrelationIdLabel], Item.CorrelationId)
+            </FluentStack>
+
+            <FluentAccordion ExpandMode="AccordionExpandMode.Multi"
+                             Block="true"
+                             Class="chatbot-ai-outcome-conversation-item__regions"
+                             data-chatbot-ai-evidence-summary-accordion="true">
+                <FluentAccordionItem Id="@SourceEvidenceAccordionId"
+                                     Header="@UiText[ChatBotUiTextKey.AiOutcomeSourceEvidenceLabel]"
+                                     HeadingLevel="3"
+                                     Expanded="@_sourceEvidenceExpanded"
+                                     ExpandedChanged="@OnSourceEvidenceExpandedChanged"
+                                     data-chatbot-ai-accordion-item="source-evidence">
+                    <section class="chatbot-ai-outcome-conversation-item__source-evidence"
+                             aria-label="@UiText[ChatBotUiTextKey.AiOutcomeSourceEvidenceLabel]"
+                             data-chatbot-ai-content="source-evidence"
+                             data-chatbot-ai-authority="authoritative">
+                        <FluentCard Class="chatbot-ai-outcome-conversation-item__region-card">
+                            <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.5rem">
+                                <FluentBadge Appearance="BadgeAppearance.Filled" Color="BadgeColor.Informative">
+                                    @UiText[ChatBotUiTextKey.WhyProjectAuthoritativeChannelBadge]
+                                </FluentBadge>
+                                <p class="chatbot-ai-outcome-conversation-item__reason" tabindex="0">
+                                    <strong>@UiText[ChatBotUiTextKey.AiOutcomeSourceEvidenceLabel]</strong> @UiText[ChatBotUiTextKey.AiOutcomeSourceEvidenceReason]
+                                </p>
+                                @if (Projection.PermittedFragments.Count > 0)
+                                {
+                                    <ol class="chatbot-ai-outcome-conversation-item__evidence-list"
+                                        data-chatbot-ai-source-fragments="true">
+                                        @foreach (ProjectConversationAiSourceFragmentModel fragment in Projection.PermittedFragments)
+                                        {
+                                            <li class="chatbot-ai-outcome-conversation-item__fragment"
+                                                data-chatbot-fragment-id="@fragment.SourceEvidenceId"
+                                                data-chatbot-fragment-origin="@fragment.Origin"
+                                                data-chatbot-fragment-trust="untrusted-data"
+                                                data-chatbot-fragment-boundary="data-only">
+                                                <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
+                                                    <ChatBotEvidenceChip State="ChatBotEvidenceState.Available"
+                                                                         Text="@fragment.SourceEvidenceId"
+                                                                         StableId="@($"{Item.ItemId}{ScopeSuffix}-evidence-{fragment.SourceEvidenceId}")"
+                                                                         FreshnessState="@fragment.FreshnessState"
+                                                                         ObservedAtUtc="@fragment.ObservedAtUtc"
+                                                                         ShowFreshnessIndicator="@(!string.IsNullOrWhiteSpace(fragment.FreshnessState))" />
+                                                    @ChatBotMetadataRendering.LabelTextCodeRow(UiText[ChatBotUiTextKey.AiFragmentOriginLabel], UiText.AiFragmentOriginLabel(fragment.Origin), fragment.Origin)
+                                                    @ChatBotMetadataRendering.LabelTextCodeRow(UiText[ChatBotUiTextKey.AiFragmentTrustClassLabel], UiText[ChatBotUiTextKey.AiFragmentTrustUntrustedData], "untrusted-data")
+                                                    @ChatBotMetadataRendering.LabelTextCodeRow(UiText[ChatBotUiTextKey.AiFragmentBoundaryLabel], UiText[ChatBotUiTextKey.AiFragmentBoundaryDataOnly], "data-only")
+                                                    @ChatBotMetadataRendering.CodeRow(UiText[ChatBotUiTextKey.AiFragmentExtractionBoundaryLabel], fragment.ExtractionBoundary)
+                                                    @if (fragment.SourceVersion is { } fragmentVersion)
+                                                    {
+                                                        @ChatBotMetadataRendering.CodeRow(UiText[ChatBotUiTextKey.AiFragmentSourceVersionLabel], fragmentVersion.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                                                    }
+                                                    @ChatBotMetadataRendering.LabelTextCodeRow(UiText[ChatBotUiTextKey.RedactionStateLabel], UiText.RedactionStateLabel(fragment.RedactionState), fragment.RedactionState)
+                                                </FluentStack>
+                                            </li>
+                                        }
+                                    </ol>
+                                }
+                                else
+                                {
+                                    <p class="chatbot-ai-outcome-conversation-item__reason"
+                                       tabindex="0"
+                                       data-chatbot-ai-source-missing="true">
+                                        @UiText[ChatBotUiTextKey.AiSummarySourceUnavailableNotReplacedNotice]
+                                    </p>
+                                }
+                                <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
+                                    @ListRow(ChatBotUiTextKey.AiOutcomeAuthorizedContextLabel, Projection.PermittedSourceIds)
+                                    @ListRow(ChatBotUiTextKey.AiOutcomeExcludedContextLabel, Item.AiExcludedContextReasons)
+                                </FluentStack>
+                            </FluentStack>
+                        </FluentCard>
+                    </section>
+                </FluentAccordionItem>
+
+                <FluentAccordionItem Id="@AiSummaryAccordionId"
+                                     Header="@UiText[ChatBotUiTextKey.AiSummaryLabel]"
+                                     HeadingLevel="3"
+                                     Expanded="@_aiSummaryExpanded"
+                                     ExpandedChanged="@OnAiSummaryExpandedChanged"
+                                     data-chatbot-ai-accordion-item="ai-summary">
+                    <section class="chatbot-ai-outcome-conversation-item__generated"
+                             aria-label="@UiText.Get(ChatBotUiTextKey.AiSummaryAccessible, Item.ItemId)"
+                             data-chatbot-ai-content="ai-summary"
+                             data-chatbot-ai-authority="non-authoritative"
+                             data-chatbot-ai-completion-state="@Projection.CompletionState"
+                             data-chatbot-ai-committed="false"
+                             data-chatbot-ai-replaces-source="false">
+                        <FluentCard Class="chatbot-ai-outcome-conversation-item__region-card">
+                            <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.5rem">
+                                <FluentStack Orientation="Orientation.Horizontal"
+                                             VerticalAlignment="VerticalAlignment.Center"
+                                             HorizontalGap="0.5rem"
+                                             Wrap="true">
+                                    <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Subtle">
+                                        @UiText[ChatBotUiTextKey.AiSummaryLabel]
+                                    </FluentBadge>
+                                    <FcStatusBadge Slot="@CompletionBadgeSlot"
+                                                   Label="@UiText.AiSummaryCompletionStateLabel(Projection.CompletionState)" />
+                                </FluentStack>
+
+                                @* AC2 / FR27 / UX-DR23: one-line provenance string strictly precedes generated summary content. *@
+                                <FluentText As="TextTag.Paragraph"
+                                            Class="chatbot-ai-outcome-conversation-item__provenance"
+                                            data-chatbot-ai-summary-provenance="true">
+                                    @Projection.ProvenanceLine
+                                </FluentText>
+
+                                @if (!string.IsNullOrWhiteSpace(Projection.SummaryText))
+                                {
+                                    @if (!string.Equals(Projection.CompletionState, "complete", StringComparison.Ordinal))
+                                    {
+                                        <p class="chatbot-ai-outcome-conversation-item__reason"
+                                           tabindex="0"
+                                           data-chatbot-ai-completion-notice="@Projection.CompletionState">
+                                            @UiText.AiSummaryCompletionConditionNotice(Projection.CompletionState)
+                                        </p>
+                                    }
+
+                                    <FluentText As="TextTag.Paragraph"
+                                                Class="chatbot-ai-outcome-conversation-item__summary-body"
+                                                lang="@Projection.SummaryLanguage"
+                                                data-chatbot-ai-summary-body="true">
+                                        @Projection.SummaryText
+                                    </FluentText>
+                                }
+                                else
+                                {
+                                    <p class="chatbot-ai-outcome-conversation-item__reason"
+                                       tabindex="0"
+                                       data-chatbot-ai-completion-notice="@(!string.Equals(Projection.CompletionState, "complete", StringComparison.Ordinal) ? Projection.CompletionState : null)"
+                                       data-chatbot-ai-summary-withheld="true">
+                                        @WithheldOrMetadataSummaryNotice
+                                    </p>
+                                }
+
+                                <p class="chatbot-ai-outcome-conversation-item__reason" tabindex="0">
+                                    <strong>@UiText[ChatBotUiTextKey.AiSummaryLabel]</strong> @UiText[ChatBotUiTextKey.AiOutcomeGeneratedDistinctReason]
+                                </p>
+
+                                <ChatBotEvidenceChip State="@AiSummaryChipState"
+                                                     Text="@UiText[ChatBotUiTextKey.AiSummaryLabel]"
+                                                     UnavailableReason="@(AiSummaryChipState != ChatBotEvidenceState.Available ? Projection.RedactionNotice : null)"
+                                                     StableId="@($"{Item.ItemId}{ScopeSuffix}-summary-offsurface")"
+                                                     OffSurfaceAffordance="@Projection.BuildContract(ChatBotOffSurfaceAffordanceKind.EvidenceCopy)" />
+
+                                <FluentStack Orientation="Orientation.Vertical" VerticalGap="0.25rem">
+                                    @ChatBotMetadataRendering.LabelTextCodeRow(UiText[ChatBotUiTextKey.AiSummaryCompletionStateLabel], UiText.AiSummaryCompletionStateLabel(Projection.CompletionState), Projection.CompletionState)
+                                    @MetadataRow(ChatBotUiTextKey.AiOutcomeGeneratedContentVisibilityLabel, Item.AiGeneratedContentVisibility)
+                                    @MetadataRow(ChatBotUiTextKey.AiOutcomeGeneratedSummaryStateLabel, Item.AiGeneratedSummaryRedactionState)
+                                    @ChatBotMetadataRendering.TextRowIf(UiText[ChatBotUiTextKey.AiSummaryProvenanceLabel], Projection.ProvenanceLine)
+                                </FluentStack>
+                            </FluentStack>
+                        </FluentCard>
+                    </section>
+                </FluentAccordionItem>
+            </FluentAccordion>
+
+            <span class="chatbot-visually-hidden"
+                  role="status"
+                  aria-live="polite"
+                  aria-atomic="true"
+                  data-chatbot-ai-disclosure-announcement="true">
+                @_disclosureAnnouncement
+            </span>
+
+            <p class="chatbot-ai-outcome-conversation-item__reason" tabindex="0">
+                <strong>@UiText[ChatBotUiTextKey.AiOutcomeMetadataOnlyReason]</strong>
+            </p>
+            @if (ShouldExplainAudit)
+            {
+                <p class="chatbot-ai-outcome-conversation-item__reason" tabindex="0">
+                    <strong>@UiText[ChatBotUiTextKey.WhyUnavailable]</strong> @UiText[ChatBotUiTextKey.AiOutcomeAuditUnavailableReason]
+                </p>
+            }
+            <ChatBotConversationItemReviewHistory ItemId="@Item.ItemId"
+                                                  Entries="@Item.ReviewHistory" />
         </FluentStack>
     </FluentCard>
 </article>
@@ -132,12 +311,46 @@
     [Parameter]
     public string? IdScope { get; set; }
 
+    private bool _sourceEvidenceExpanded = true;
+    private bool _aiSummaryExpanded;
+    private string? _disclosureAnnouncement;
+    private ChatBotAiOutcomeOffSurfaceProjection? _cachedProjection;
+
+    protected override void OnParametersSet()
+    {
+        base.OnParametersSet();
+        _cachedProjection = ChatBotAiOutcomeOffSurfaceProjection.Create(Item, UiText);
+    }
+
+    private ChatBotAiOutcomeOffSurfaceProjection Projection
+        => _cachedProjection ??= ChatBotAiOutcomeOffSurfaceProjection.Create(Item, UiText);
+
+    private ProjectConversationItemModel PreviewItem
+        => Item with
+        {
+            AiAuthorizedContextReferences = Projection.PermittedSourceIds,
+            AiContextPackageId = Projection.SafeContextPackageId,
+            AiContextPackageVersion = Projection.SafeContextPackageVersion,
+        };
+
     private string ScopeSuffix => string.IsNullOrWhiteSpace(IdScope) ? string.Empty : $"-{IdScope}";
+
+    private string AccessibleDescriptionId => $"ai-outcome-description-{Item.ItemId}{ScopeSuffix}";
+
+    private string SourceEvidenceAccordionId => $"ai-source-evidence-{Item.ItemId}{ScopeSuffix}";
+
+    private string AiSummaryAccordionId => $"ai-summary-{Item.ItemId}{ScopeSuffix}";
+
+    private bool IsNonProductionInvocation
+        => !string.Equals(Projection.InvocationOrigin, "live-production", StringComparison.Ordinal);
 
     private string ActorLabel
         => string.IsNullOrWhiteSpace(Item.ActorLabel)
             ? UiText.AiOutcomeActorTypeLabel(Item.AiActorType)
             : Item.ActorLabel;
+
+    private string? ResolvedOperationId
+        => !string.IsNullOrWhiteSpace(Item.AiOperationId) ? Item.AiOperationId : Item.OperationId;
 
     private string ResolvedSafeNextAction
         => string.IsNullOrWhiteSpace(Item.AiSafeNextAction)
@@ -148,6 +361,39 @@
         => string.IsNullOrWhiteSpace(Item.AiRiskClass)
             ? UiText[ChatBotUiTextKey.AiOutcomeMetadataOnlyReason]
             : Item.AiRiskClass;
+
+    private BadgeSlot OutcomeStatusSlot
+        => Projection.OutcomeStatus.ToLowerInvariant() switch
+        {
+            "succeeded" or "approved" => BadgeSlot.Success,
+            "failed" or "denied" or "blocked" => BadgeSlot.Danger,
+            "proposed" or "pending-approval" or "executing" or "invalidated" => BadgeSlot.Warning,
+            _ => BadgeSlot.Neutral,
+        };
+
+    private BadgeSlot CompletionBadgeSlot
+        => Projection.CompletionState switch
+        {
+            "complete" => BadgeSlot.Success,
+            "failed" => BadgeSlot.Danger,
+            "partial" or "stale" or "superseded" or "missing-source" or "unavailable" => BadgeSlot.Warning,
+            _ => BadgeSlot.Neutral,
+        };
+
+    private ChatBotEvidenceState AiSummaryChipState
+        => Projection.RedactionState switch
+        {
+            ChatBotOffSurfaceRedactionState.Unauthorized => ChatBotEvidenceState.Unauthorized,
+            ChatBotOffSurfaceRedactionState.Redacted => ChatBotEvidenceState.Redacted,
+            _ => ChatBotEvidenceState.Available,
+        };
+
+    private string WithheldOrMetadataSummaryNotice
+        => Projection.IsSummaryRedacted
+            ? UiText[ChatBotUiTextKey.AiSummaryRedactedWithheldNotice]
+            : !string.Equals(Projection.CompletionState, "complete", StringComparison.Ordinal)
+                ? UiText.AiSummaryCompletionConditionNotice(Projection.CompletionState)
+                : UiText[ChatBotUiTextKey.AiSummaryMetadataOnlyContentNotice];
 
     private ChatBotRiskActionClass RiskActionClass
         => Item.AiRiskActionClasses?.FirstOrDefault(static value => string.Equals(value, "exposes-files", StringComparison.OrdinalIgnoreCase) || string.Equals(value, "file-exposing", StringComparison.OrdinalIgnoreCase)) is not null
@@ -168,62 +414,42 @@
     private bool ShouldExplainAudit
         => IsUnavailableReferenceStatus(Item.AiAuditStatus);
 
-    private string? ProvenanceText
-        => Item.AiSummaryProvenance is null
-            ? null
-            : UiText.Get(
-                ChatBotUiTextKey.AiSummaryProvenanceTemplate,
-                Item.AiSummaryProvenance.GeneratedBy,
-                Item.AiSummaryProvenance.GeneratedAtUtc?.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture)
-                    ?? UiText[ChatBotUiTextKey.DecisionUnavailableValue],
-                Item.AiSummaryProvenance.SourceEvidenceIds.Count == 0
-                    ? UiText[ChatBotUiTextKey.DecisionUnavailableValue]
-                    : string.Join(", ", Item.AiSummaryProvenance.SourceEvidenceIds));
+    private void OnSourceEvidenceExpandedChanged(bool expanded)
+    {
+        _sourceEvidenceExpanded = expanded;
+        string stateText = expanded
+            ? UiText[ChatBotUiTextKey.EmailSourceEvidenceExpandedState]
+            : UiText[ChatBotUiTextKey.EmailSourceEvidenceCollapsedState];
+        _disclosureAnnouncement = UiText.Get(
+            ChatBotUiTextKey.AiSummaryDisclosureAnnouncementTemplate,
+            UiText[ChatBotUiTextKey.AiOutcomeSourceEvidenceLabel],
+            stateText);
+    }
 
-    private string AccessibleLabel
-        => UiText.Get(
-            ChatBotUiTextKey.AiOutcomeAccessible,
-            UiText.AiOutcomeActorTypeLabel(Item.AiActorType),
-            UiText.AiOutcomeKindLabel(Item.AiOutcomeKind),
-            UiText.AiOutcomeStatusLabel(Item.AiOutcomeStatus),
-            FormatDisplayUtc(Item.OccurredAt));
+    private void OnAiSummaryExpandedChanged(bool expanded)
+    {
+        _aiSummaryExpanded = expanded;
+        string stateText = expanded
+            ? UiText[ChatBotUiTextKey.EmailSourceEvidenceExpandedState]
+            : UiText[ChatBotUiTextKey.EmailSourceEvidenceCollapsedState];
+        _disclosureAnnouncement = UiText.Get(
+            ChatBotUiTextKey.AiSummaryDisclosureAnnouncementTemplate,
+            UiText[ChatBotUiTextKey.AiSummaryLabel],
+            stateText);
+    }
 
     private static bool IsUnavailableReferenceStatus(string? status)
         => string.Equals(status, "redacted", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(status, "unavailable", StringComparison.OrdinalIgnoreCase);
 
-    // Story 13.4: the former <dl> AI-outcome metadata dumps render as
-    // structured Fluent key-value blocks. The three label-value rows split a localized label (FluentText)
-    // from the opaque token (<code>); every other metadata value is an opaque id / version / status / reason
-    // code / raw enum token and keeps <code class="chatbot-code">; the localized AI-summary provenance
-    // sentence renders as plain FluentText (AC3). Blank-guarded rows render nothing.
     private RenderFragment? MetadataRow(string labelKey, string? value)
-        => string.IsNullOrWhiteSpace(value) ? null : CodeRow(UiText[labelKey], value);
+        => ChatBotMetadataRendering.CodeRowIf(UiText[labelKey], value);
 
     private RenderFragment? MetadataLabelValueRow(string labelKey, string label, string? value)
-        => string.IsNullOrWhiteSpace(value) ? null : LabelTextCodeRow(UiText[labelKey], label, value);
+        => string.IsNullOrWhiteSpace(value) ? null : ChatBotMetadataRendering.LabelTextCodeRow(UiText[labelKey], label, value);
 
     private RenderFragment? ListRow(string labelKey, IReadOnlyList<string>? values)
-        => values is not { Count: > 0 } ? null : CodeRow(UiText[labelKey], string.Join(", ", values));
-
-    private static RenderFragment CodeRow(string label, string? value) =>@<FluentStack Orientation="Orientation.Horizontal" HorizontalGap="0.5rem" VerticalAlignment="VerticalAlignment.Center">
-        <FluentText Weight="TextWeight.Semibold">@label</FluentText>
-        <code class="chatbot-code">@value</code>
-    </FluentStack>;
-
-    private static RenderFragment TextRow(string label, string? value) =>@<FluentStack Orientation="Orientation.Horizontal" HorizontalGap="0.5rem" VerticalAlignment="VerticalAlignment.Center">
-        <FluentText Weight="TextWeight.Semibold">@label</FluentText>
-        <FluentText>@value</FluentText>
-    </FluentStack>;
-
-    private static RenderFragment? TextRowIf(string label, string? value)
-        => string.IsNullOrWhiteSpace(value) ? null : TextRow(label, value);
-
-    private static RenderFragment LabelTextCodeRow(string label, string? text, string? token) =>@<FluentStack Orientation="Orientation.Horizontal" HorizontalGap="0.5rem" VerticalAlignment="VerticalAlignment.Center">
-        <FluentText Weight="TextWeight.Semibold">@label</FluentText>
-        <FluentText>@text</FluentText>
-        <code class="chatbot-code">@token</code>
-    </FluentStack>;
+        => values is not { Count: > 0 } ? null : ChatBotMetadataRendering.CodeRow(UiText[labelKey], string.Join(", ", values));
 
     private static string FormatUtc(DateTimeOffset value)
         => value.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture);

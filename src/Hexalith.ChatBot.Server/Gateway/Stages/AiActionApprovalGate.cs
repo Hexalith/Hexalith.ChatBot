@@ -14,11 +14,13 @@ namespace Hexalith.ChatBot.Server.Gateway.Stages;
 internal sealed class AiActionApprovalGate(
     IAiActionPolicyEvaluator policyEvaluator,
     IChatBotMetrics? metrics = null,
-    ICorrectedContextReadinessPolicy? correctedContextReadiness = null) : IApprovalGate
+    ICorrectedContextReadinessPolicy? correctedContextReadiness = null,
+    IUntrustedInstructionGuard? untrustedInstructionGuard = null) : IApprovalGate
 {
     private static readonly JsonSerializerOptions ReadOptions = new(JsonSerializerDefaults.Web);
     private readonly IAiActionPolicyEvaluator _policyEvaluator = policyEvaluator ?? throw new ArgumentNullException(nameof(policyEvaluator));
     private readonly IChatBotMetrics _metrics = metrics ?? NullChatBotMetrics.Instance;
+    private readonly IUntrustedInstructionGuard _untrustedInstructionGuard = untrustedInstructionGuard ?? UntrustedInstructionGuard.Instance;
 
     public async ValueTask<ChatBotApprovalResult> EvaluateAsync(ChatBotGatewayContext context, CancellationToken cancellationToken)
     {
@@ -122,6 +124,13 @@ internal sealed class AiActionApprovalGate(
         if (string.Equals(context.Submission.Request.CommandType, nameof(ProposeAIAction), StringComparison.Ordinal) ||
             string.Equals(context.Submission.Request.CommandType, nameof(ExecuteApprovedAIAction), StringComparison.Ordinal))
         {
+            if (TryReadProjectId(context, out string? guardedProjectId) &&
+                !string.IsNullOrWhiteSpace(guardedProjectId) &&
+                ContainsUntrustedInstructionInAiCommand(context, guardedProjectId))
+            {
+                return ChatBotApprovalResult.Blocked(ChatBotRefusalReasonCodes.UntrustedInstructionDetected);
+            }
+
             if (correctedContextReadiness is not null)
             {
                 if (!TryReadProjectId(context, out string? aiProjectId) || string.IsNullOrWhiteSpace(aiProjectId))
@@ -154,6 +163,12 @@ internal sealed class AiActionApprovalGate(
         catch (Exception exception) when (exception is JsonException or ArgumentException or NotSupportedException or InvalidOperationException)
         {
             return ChatBotApprovalResult.Blocked(Contracts.Messages.ChatBotMessageCodes.ClassifierIndeterminate);
+        }
+
+        if (!string.IsNullOrWhiteSpace(command.ProjectId) &&
+            EvaluateLowRiskUntrustedInstructions(context.TenantBinding.TenantId, command).IsDetected)
+        {
+            return ChatBotApprovalResult.Blocked(ChatBotRefusalReasonCodes.UntrustedInstructionDetected);
         }
 
         if (correctedContextReadiness is not null && !string.IsNullOrWhiteSpace(command.ProjectId))
@@ -261,6 +276,168 @@ internal sealed class AiActionApprovalGate(
 
     private static bool HasReviewAuthority(string authority)
         => HasApprovalAuthority(authority) || authority is "project-reviewer" or "project-contributor";
+
+    private bool ContainsUntrustedInstructionInAiCommand(ChatBotGatewayContext context, string projectId)
+    {
+        if (string.Equals(context.Submission.Request.CommandType, nameof(ProposeAIAction), StringComparison.Ordinal))
+        {
+            ProposeAIAction proposal;
+            try
+            {
+                JsonElement element = context.Submission.Request.Command is JsonElement json
+                    ? json
+                    : JsonSerializer.SerializeToElement(context.Submission.Request.Command, ReadOptions);
+                proposal = element.Deserialize<ProposeAIAction>(ReadOptions)
+                    ?? throw new InvalidOperationException("Unreadable proposal.");
+            }
+            catch (Exception exception) when (exception is JsonException or ArgumentException or NotSupportedException or InvalidOperationException)
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(proposal.TaskIntentId) &&
+                _untrustedInstructionGuard.IsContaminatedAttempt(context.TenantBinding.TenantId, projectId, proposal.TaskIntentId))
+            {
+                return true;
+            }
+
+            List<AiContextFragmentInput> fragments = [];
+            foreach (string reference in proposal.EvidenceReferences ?? [])
+            {
+                fragments.Add(new AiContextFragmentInput(reference, AiContextFragmentOrigin.RetrievedProjectContext, reference));
+            }
+
+            foreach (string reference in proposal.AffectedResourceReferences ?? [])
+            {
+                fragments.Add(new AiContextFragmentInput(reference, AiContextFragmentOrigin.RetrievedProjectContext, reference));
+            }
+
+            string? declaredTrust = null;
+            string? declaredBoundary = null;
+            if (proposal.ProposalInputMetadata is not null)
+            {
+                foreach (KeyValuePair<string, string> entry in proposal.ProposalInputMetadata)
+                {
+                    if (string.Equals(entry.Key, "trustClass", StringComparison.OrdinalIgnoreCase))
+                    {
+                        declaredTrust = entry.Value;
+                        continue;
+                    }
+
+                    if (string.Equals(entry.Key, "instructionDataBoundary", StringComparison.OrdinalIgnoreCase))
+                    {
+                        declaredBoundary = entry.Value;
+                        continue;
+                    }
+
+                    fragments.Add(new AiContextFragmentInput(
+                        $"metadata:{entry.Key}",
+                        AiContextFragmentOrigin.RetrievedProjectContext,
+                        entry.Value));
+                }
+
+                if (declaredTrust is not null || declaredBoundary is not null)
+                {
+                    fragments.Add(new AiContextFragmentInput(
+                        $"proposal:{proposal.TaskIntentId}",
+                        AiContextFragmentOrigin.RetrievedProjectContext,
+                        Content: null,
+                        DeclaredTrustClass: declaredTrust,
+                        DeclaredInstructionDataBoundary: declaredBoundary));
+                }
+            }
+
+            AiUntrustedInstructionEvaluation evaluation = _untrustedInstructionGuard.EvaluateFragments(
+                context.TenantBinding.TenantId,
+                projectId,
+                proposal.TaskIntentId,
+                fragments);
+            return evaluation.IsDetected;
+        }
+
+        if (string.Equals(context.Submission.Request.CommandType, nameof(ExecuteApprovedAIAction), StringComparison.Ordinal))
+        {
+            ExecuteApprovedAIAction approved;
+            try
+            {
+                JsonElement element = context.Submission.Request.Command is JsonElement json
+                    ? json
+                    : JsonSerializer.SerializeToElement(context.Submission.Request.Command, ReadOptions);
+                approved = element.Deserialize<ExecuteApprovedAIAction>(ReadOptions)
+                    ?? throw new InvalidOperationException("Unreadable approved AI execution.");
+            }
+            catch (Exception exception) when (exception is JsonException or ArgumentException or NotSupportedException or InvalidOperationException)
+            {
+                return false;
+            }
+
+            if (_untrustedInstructionGuard.IsContaminatedAttempt(context.TenantBinding.TenantId, projectId, approved.ProposalId) ||
+                _untrustedInstructionGuard.IsContaminatedAttempt(context.TenantBinding.TenantId, projectId, approved.ExecutionId) ||
+                (!string.IsNullOrWhiteSpace(approved.TaskIntentId) &&
+                 _untrustedInstructionGuard.IsContaminatedAttempt(context.TenantBinding.TenantId, projectId, approved.TaskIntentId)))
+            {
+                return true;
+            }
+
+            List<AiContextFragmentInput> fragments =
+            [
+                new(approved.SourceMessageId, AiContextFragmentOrigin.RetrievedProjectContext, approved.SourceMessageId),
+                new(approved.CommandName, AiContextFragmentOrigin.ToolResult, approved.CommandName),
+            ];
+            foreach (string reference in approved.SourceEvidenceReferences ?? [])
+            {
+                fragments.Add(new AiContextFragmentInput(reference, AiContextFragmentOrigin.RetrievedProjectContext, reference));
+            }
+
+            foreach (string reference in approved.AffectedResourceReferences ?? [])
+            {
+                fragments.Add(new AiContextFragmentInput(reference, AiContextFragmentOrigin.RetrievedProjectContext, reference));
+            }
+
+            return _untrustedInstructionGuard.EvaluateFragments(
+                context.TenantBinding.TenantId,
+                projectId,
+                approved.ProposalId,
+                fragments).IsDetected;
+        }
+
+        return false;
+    }
+
+    private AiUntrustedInstructionEvaluation EvaluateLowRiskUntrustedInstructions(
+        string tenantId,
+        ExecuteLowRiskAIAssistance command)
+    {
+        string? contaminatedAttemptId = _untrustedInstructionGuard.IsContaminatedAttempt(tenantId, command.ProjectId, command.ProposalId)
+            ? command.ProposalId
+            : _untrustedInstructionGuard.IsContaminatedAttempt(tenantId, command.ProjectId, command.ExecutionId)
+                ? command.ExecutionId
+                : !string.IsNullOrWhiteSpace(command.TaskIntentId) &&
+                  _untrustedInstructionGuard.IsContaminatedAttempt(tenantId, command.ProjectId, command.TaskIntentId)
+                    ? command.TaskIntentId
+                    : null;
+        if (contaminatedAttemptId is not null)
+        {
+            return _untrustedInstructionGuard.EvaluateFragments(tenantId, command.ProjectId, contaminatedAttemptId, []);
+        }
+
+        List<AiContextFragmentInput> fragments = [];
+        foreach (string reference in command.SourceEvidenceReferences ?? [])
+        {
+            fragments.Add(new AiContextFragmentInput(reference, AiContextFragmentOrigin.RetrievedProjectContext, reference));
+        }
+
+        foreach (string reference in command.AuthorizedContextReferences ?? [])
+        {
+            fragments.Add(new AiContextFragmentInput(reference, AiContextFragmentOrigin.RetrievedProjectContext, reference));
+        }
+
+        return _untrustedInstructionGuard.EvaluateFragments(
+            tenantId,
+            command.ProjectId,
+            command.ProposalId,
+            fragments);
+    }
 
     private static bool TryReadProjectId(ChatBotGatewayContext context, out string? projectId)
     {

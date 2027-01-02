@@ -93,7 +93,12 @@ internal static class ApprovedAiActionOutcomeProjectionTranslator
             SafeNextAction: record.SafeNextAction,
             GeneratedContentVisibility: record.GeneratedContentVisibility,
             RedactionState: record.RedactionState,
-            RetentionClass: record.RetentionClass);
+            RetentionClass: record.RetentionClass)
+        {
+            OutcomeCategory = success ? AiOutcomeCategory.CompletedExecution : AiOutcomeCategory.FailedRequest,
+            AuthorityStatus = "human-approved",
+            CompletionState = success ? AiSummaryCompletionState.Complete : AiSummaryCompletionState.Failed,
+        };
     }
 
     public static PublishedAiOutcomeEvent FromOutcomeRecorded(
@@ -155,7 +160,15 @@ internal static class ApprovedAiActionOutcomeProjectionTranslator
             Retryability: string.Equals(entry.NextAction, ChatBotMessageNextActions.RetryLater, StringComparison.Ordinal) ? "retryable" : null,
             SafeNextAction: entry.NextAction,
             RedactionState: rejected.RedactionState,
-            RetentionClass: rejected.RetentionClass);
+            RetentionClass: rejected.RetentionClass)
+        {
+            OutcomeCategory = AiOutcomeCategory.DeniedRequest,
+            AuthorityStatus = "blocked",
+            CompletionState = AiSummaryCompletionState.Failed,
+            RemediationAction = string.Equals(rejected.ReasonCode, ChatBotRefusalReasonCodes.UntrustedInstructionDetected, StringComparison.Ordinal)
+                ? UntrustedInstructionGuard.LinkedRequestRemediationToken
+                : null,
+        };
     }
 
     public static PublishedAiOutcomeEvent FromInvalidated(

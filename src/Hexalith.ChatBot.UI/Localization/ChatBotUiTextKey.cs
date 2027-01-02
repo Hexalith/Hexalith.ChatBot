@@ -841,6 +841,7 @@ public static class ChatBotUiTextKey
     public const string DecidedAtLabel = "Decision_DecidedAt_Label";
     public const string DecisionNoteStateLabel = "Decision_NoteState_Label";
     public const string DecisionMetadataOnlyValue = "Decision_MetadataOnly_Value";
+    public const string DecisionPermittedValue = "Decision_Permitted_Value";
     public const string DecisionRedactedValue = "Decision_Redacted_Value";
     public const string DecisionUnavailableValue = "Decision_Unavailable_Value";
     public const string DecisionUnavailableReason = "Decision_Unavailable_Reason";
@@ -1424,6 +1425,65 @@ public static class ChatBotUiTextKey
     public const string OperationDetailFailureClassificationLabel = "OperationDetail_FailureClassificationLabel";
     /// <summary>Localized label for terminality flag on operation detail.</summary>
     public const string OperationDetailTerminalityLabel = "OperationDetail_TerminalityLabel";
+
+    // Story 3.7: AI summary vs authoritative source separation, FR22 AI-outcome states, immutable fragment provenance, and containment.
+    public const string AiOutcomeCategoryLabel = "AiOutcome_Category_Label";
+    public const string AiOutcomeCategoryProposal = "AiOutcome_Category_Proposal";
+    public const string AiOutcomeCategoryAllowedResponse = "AiOutcome_Category_AllowedResponse";
+    public const string AiOutcomeCategoryDeniedRequest = "AiOutcome_Category_DeniedRequest";
+    public const string AiOutcomeCategoryFailedRequest = "AiOutcome_Category_FailedRequest";
+    public const string AiOutcomeCategoryCompletedExecution = "AiOutcome_Category_CompletedExecution";
+    public const string AiOutcomeCategoryAiSummary = "AiOutcome_Category_AiSummary";
+    public const string AiOutcomeAuthorityStatusLabel = "AiOutcome_AuthorityStatus_Label";
+    public const string AiOutcomeSafeReasonLabel = "AiOutcome_SafeReason_Label";
+    public const string AiOutcomePendingNotCompletedNotice = "AiOutcome_PendingNotCompleted_Notice";
+    public const string AiOutcomePolicyVersionLabel = "AiOutcome_PolicyVersion_Label";
+    public const string AiOutcomeRedactionVersionLabel = "AiOutcome_RedactionVersion_Label";
+    public const string AiOutcomeRetentionVersionLabel = "AiOutcome_RetentionVersion_Label";
+    public const string AiOutcomeRemediationLabel = "AiOutcome_Remediation_Label";
+    public const string AiOutcomeUntrustedInstructionNotice = "AiOutcome_UntrustedInstruction_Notice";
+    public const string AiOutcomeUntrustedInstructionNoPromoteNotice = "AiOutcome_UntrustedInstruction_NoPromote_Notice";
+    public const string AiInvocationOriginLabel = "AiInvocationOrigin_Label";
+    public const string AiInvocationOriginLiveProduction = "AiInvocationOrigin_LiveProduction";
+    public const string AiInvocationOriginA5Blocked = "AiInvocationOrigin_A5Blocked";
+    public const string AiInvocationOriginConformanceFixture = "AiInvocationOrigin_ConformanceFixture";
+    public const string AiInvocationOriginNonProductionNotice = "AiInvocationOrigin_NonProduction_Notice";
+    public const string AiSummaryCompletionStateLabel = "AiSummary_CompletionState_Label";
+    public const string AiSummaryCompletionComplete = "AiSummary_Completion_Complete";
+    public const string AiSummaryCompletionPartial = "AiSummary_Completion_Partial";
+    public const string AiSummaryCompletionStale = "AiSummary_Completion_Stale";
+    public const string AiSummaryCompletionSuperseded = "AiSummary_Completion_Superseded";
+    public const string AiSummaryCompletionFailed = "AiSummary_Completion_Failed";
+    public const string AiSummaryCompletionRedacted = "AiSummary_Completion_Redacted";
+    public const string AiSummaryCompletionMissingSource = "AiSummary_Completion_MissingSource";
+    public const string AiSummaryCompletionUnavailable = "AiSummary_Completion_Unavailable";
+    public const string AiSummaryPartialNotCommittedNotice = "AiSummary_PartialNotCommitted_Notice";
+    public const string AiSummaryStaleNotice = "AiSummary_Stale_Notice";
+    public const string AiSummarySupersededNotice = "AiSummary_Superseded_Notice";
+    public const string AiSummaryFailedNotice = "AiSummary_Failed_Notice";
+    public const string AiSummaryRedactedWithheldNotice = "AiSummary_RedactedWithheld_Notice";
+    public const string AiSummaryMissingSourceNotice = "AiSummary_MissingSource_Notice";
+    public const string AiSummaryUnavailableNotice = "AiSummary_Unavailable_Notice";
+    public const string AiSummarySourceUnavailableNotReplacedNotice = "AiSummary_SourceUnavailableNotReplaced_Notice";
+    public const string AiSummaryMetadataOnlyContentNotice = "AiSummary_MetadataOnlyContent_Notice";
+    public const string AiSummaryOffSurfaceDisabledReason = "AiSummary_OffSurface_DisabledReason";
+    public const string AiSummaryOffSurfaceEscalationGuidance = "AiSummary_OffSurface_EscalationGuidance";
+    public const string AiSummaryDisclosureAnnouncementTemplate = "AiSummary_DisclosureAnnouncement_Template";
+    public const string AiFragmentOriginLabel = "AiFragment_Origin_Label";
+    public const string AiFragmentTrustClassLabel = "AiFragment_TrustClass_Label";
+    public const string AiFragmentBoundaryLabel = "AiFragment_Boundary_Label";
+    public const string AiFragmentExtractionBoundaryLabel = "AiFragment_ExtractionBoundary_Label";
+    public const string AiFragmentSourceVersionLabel = "AiFragment_SourceVersion_Label";
+    public const string AiFragmentTrustUntrustedData = "AiFragment_Trust_UntrustedData";
+    public const string AiFragmentBoundaryDataOnly = "AiFragment_Boundary_DataOnly";
+    public const string AiFragmentOriginEmailBody = "AiFragment_Origin_EmailBody";
+    public const string AiFragmentOriginQuotedThread = "AiFragment_Origin_QuotedThread";
+    public const string AiFragmentOriginAttachment = "AiFragment_Origin_Attachment";
+    public const string AiFragmentOriginFilename = "AiFragment_Origin_Filename";
+    public const string AiFragmentOriginExtractedText = "AiFragment_Origin_ExtractedText";
+    public const string AiFragmentOriginRetrievedProjectContext = "AiFragment_Origin_RetrievedProjectContext";
+    public const string AiFragmentOriginModelOutput = "AiFragment_Origin_ModelOutput";
+    public const string AiFragmentOriginToolResult = "AiFragment_Origin_ToolResult";
 
     public static IReadOnlyList<string> All { get; } =
     [
@@ -2072,6 +2132,7 @@ public static class ChatBotUiTextKey
         DecidedAtLabel,
         DecisionNoteStateLabel,
         DecisionMetadataOnlyValue,
+        DecisionPermittedValue,
         DecisionRedactedValue,
         DecisionUnavailableValue,
         DecisionUnavailableReason,
@@ -2700,5 +2761,62 @@ public static class ChatBotUiTextKey
         WhyProjectAnnouncementRefreshedTemplate,
         WhyProjectAnnouncementExpiredOnceTemplate,
         WhyProjectAnnouncementFollowedLinkTemplate,
+        AiOutcomeCategoryLabel,
+        AiOutcomeCategoryProposal,
+        AiOutcomeCategoryAllowedResponse,
+        AiOutcomeCategoryDeniedRequest,
+        AiOutcomeCategoryFailedRequest,
+        AiOutcomeCategoryCompletedExecution,
+        AiOutcomeCategoryAiSummary,
+        AiOutcomeAuthorityStatusLabel,
+        AiOutcomeSafeReasonLabel,
+        AiOutcomePendingNotCompletedNotice,
+        AiOutcomePolicyVersionLabel,
+        AiOutcomeRedactionVersionLabel,
+        AiOutcomeRetentionVersionLabel,
+        AiOutcomeRemediationLabel,
+        AiOutcomeUntrustedInstructionNotice,
+        AiOutcomeUntrustedInstructionNoPromoteNotice,
+        AiInvocationOriginLabel,
+        AiInvocationOriginLiveProduction,
+        AiInvocationOriginA5Blocked,
+        AiInvocationOriginConformanceFixture,
+        AiInvocationOriginNonProductionNotice,
+        AiSummaryCompletionStateLabel,
+        AiSummaryCompletionComplete,
+        AiSummaryCompletionPartial,
+        AiSummaryCompletionStale,
+        AiSummaryCompletionSuperseded,
+        AiSummaryCompletionFailed,
+        AiSummaryCompletionRedacted,
+        AiSummaryCompletionMissingSource,
+        AiSummaryCompletionUnavailable,
+        AiSummaryPartialNotCommittedNotice,
+        AiSummaryStaleNotice,
+        AiSummarySupersededNotice,
+        AiSummaryFailedNotice,
+        AiSummaryRedactedWithheldNotice,
+        AiSummaryMissingSourceNotice,
+        AiSummaryUnavailableNotice,
+        AiSummarySourceUnavailableNotReplacedNotice,
+        AiSummaryMetadataOnlyContentNotice,
+        AiSummaryOffSurfaceDisabledReason,
+        AiSummaryOffSurfaceEscalationGuidance,
+        AiSummaryDisclosureAnnouncementTemplate,
+        AiFragmentOriginLabel,
+        AiFragmentTrustClassLabel,
+        AiFragmentBoundaryLabel,
+        AiFragmentExtractionBoundaryLabel,
+        AiFragmentSourceVersionLabel,
+        AiFragmentTrustUntrustedData,
+        AiFragmentBoundaryDataOnly,
+        AiFragmentOriginEmailBody,
+        AiFragmentOriginQuotedThread,
+        AiFragmentOriginAttachment,
+        AiFragmentOriginFilename,
+        AiFragmentOriginExtractedText,
+        AiFragmentOriginRetrievedProjectContext,
+        AiFragmentOriginModelOutput,
+        AiFragmentOriginToolResult,
     ];
 }
